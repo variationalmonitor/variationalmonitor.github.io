@@ -2,7 +2,8 @@
 
 Nothing here calls the Omni API. Snapshots are read from the capture folders; the two old derived
 files for 20 and 21 Nov 2026 are read through an adapter. Everything is idempotent: a snapshot
-already in `platform.jsonl` is not read again and a sealed day file is never rewritten.
+already in `platform.jsonl` is not read again and a sealed day file is never rewritten, except a day sealed
+under an older schema and an `approx` day once a snapshot within ten minutes of its end is on disk.
 
 Day assignment. A snapshot belongs to the UTC day whose end (00:00 of the next day) is nearest to
 its capture time; that is the day with the larger overlap with its trailing-24h window. The
@@ -281,14 +282,17 @@ def seal(refs, classifier, fin_cfg, pairs, log=print):
         end = day_start(d) + timedelta(days=1)
         if last_t < end:
             continue
-        resealed = False
-        if os.path.exists(day_path(d)):
-            if load_day(d).get("schema", 1) >= SCHEMA:
-                continue
-            resealed = True
         boundary = min(by_day[d], key=lambda r: (abs((r.t - end).total_seconds()), -r.t.timestamp()))
         offset = (boundary.t - end).total_seconds() / 60.0
         approx = abs(boundary.t - end) > MIDNIGHT_TOLERANCE
+        resealed = False
+        if os.path.exists(day_path(d)):
+            # sealed again under a newer schema, or when an approximate day now has a snapshot at its midnight
+            # (relay.py adds earlier half-hourly snapshots): an exact day is never rewritten
+            old = load_day(d)
+            if old.get("schema", 1) >= SCHEMA and not (old.get("approx") and not approx):
+                continue
+            resealed = True
         start = day_start(d)
         samples = [r for r in live if start + MIDNIGHT_TOLERANCE < r.t <= end + MIDNIGHT_TOLERANCE]
         if boundary not in samples:

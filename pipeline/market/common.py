@@ -37,7 +37,7 @@ SIZE_FIELD = {"1k": "size_1k", "100k": "size_100k", "1m": "size_1m"}
 
 MIDNIGHT_TOLERANCE = timedelta(minutes=10)   # a snapshot this close to 00:00 UTC counts as taken at 00:00
 PUBLICATION_DATE = "2026-11-24"
-CONTINUOUS_START = "2026-11-22"
+CONTINUOUS_START = "2026-10-18"   # half-hourly snapshots: our capture from 22 Nov 2026, relay copies before (sources/relay.py)
 STALE_AFTER_MINUTES = 120
 
 

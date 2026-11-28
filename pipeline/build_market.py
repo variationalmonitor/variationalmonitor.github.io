@@ -15,7 +15,8 @@ Store (.cache/store/): platform.jsonl, listings_seen.json, days/YYYY-MM-DD.json,
 and the owner's export of DefiLlama's daily Perp Volume with its provenance note; see sources/defillama.py).
 Daily volume before our own counter days is DefiLlama's figure, else the reported two-week average; CoinGecko
 is not used for volume (sources/coingecko.py stays for token data after a launch).
-Never calls the Omni API: it reads the capture loop's snapshot files. Python standard library only.
+Never calls the Omni API: it reads the capture loop's snapshot files, and once the relay's earlier copies
+(sources/relay.py, skipped with --classify). Python standard library only.
 """
 import json
 import os
@@ -25,7 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from market import check, classify, financing, history, intraday, listings, outputs, scope, store   # noqa: E402
 from market.common import CONFIG, OUT, STORE, GROUPS, CLASSES, median, read_json, write_json   # noqa: E402
-from sources import defillama   # noqa: E402
+from sources import defillama, relay   # noqa: E402
 
 
 def log(msg=""):
@@ -91,6 +92,8 @@ def main(argv):
     financing.self_test()
 
     log("store: %s" % STORE)
+    if "--classify" not in argv:
+        relay.fill(offline=offline, log=log)   # once: the relay's copies before our capture, into the seed folder
     refs = store.list_refs()
     if not refs:
         log("no snapshots found")

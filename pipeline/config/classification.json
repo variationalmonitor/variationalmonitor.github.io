@@ -587,9 +587,9 @@
       "name": "Anthropic PBC",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-11-19",
+        "date": "2026-11-17",
         "evidence": "snapshot",
-        "source": "legacy:2026-11-20.json"
+        "source": "snapshots_seed/20261117T1130Z.json.gz"
       }
     },
     "ANTHROPIC-PERP": {
@@ -3293,9 +3293,9 @@
       "name": "Hut 8 Corp.",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-11-19",
-        "evidence": "announcement",
-        "source": "https://t.me/variational_io/462"
+        "date": "2026-11-18",
+        "evidence": "snapshot",
+        "source": "snapshots_seed/20261118T1100Z.json.gz"
       }
     },
     "HYPE-PERP": {
@@ -4965,9 +4965,9 @@
       "name": "Pfizer Inc.",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-11-19",
-        "evidence": "announcement",
-        "source": "https://t.me/variational_io/461"
+        "date": "2026-11-18",
+        "evidence": "snapshot",
+        "source": "snapshots_seed/20261118T2330Z.json.gz"
       }
     },
     "PHA-PERP": {
@@ -6076,9 +6076,9 @@
       "name": "ProShares - UltraPro Short QQQ",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-11-10",
+        "date": "2026-11-04",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20261111T0201Z.json.gz"
+        "source": "snapshots_seed/20261104T0730Z.json.gz"
       }
     },
     "SSV-PERP": {
@@ -7055,9 +7055,9 @@
       "name": "Viking Therapeutics, Inc.",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-11-19",
+        "date": "2026-11-18",
         "evidence": "snapshot",
-        "source": "legacy:2026-11-20.json"
+        "source": "snapshots_seed/20261118T2330Z.json.gz"
       }
     },
     "VRT-PERP": {
@@ -7066,9 +7066,9 @@
       "name": "Vertiv Holdings Co",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-11-19",
+        "date": "2026-11-18",
         "evidence": "snapshot",
-        "source": "legacy:2026-11-20.json"
+        "source": "snapshots_seed/20261118T1100Z.json.gz"
       }
     },
     "VVV-PERP": {
