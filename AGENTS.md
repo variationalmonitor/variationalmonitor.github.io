@@ -33,7 +33,9 @@ description of the site; this file is for whoever changes the code.
    three minutes for its reading and exits. GitHub's own schedule fires about 2% of this repository's slots, so it
    is not a timer anyway.
 6. Never write a token, key, account id or email address into the repository.
-7. History of volume and open interest comes from DefiLlama. CoinGecko is for token market data once the token trades.
+7. History of volume and open interest before 17 Oct 2026 comes from DefiLlama. From that day it is sealed from
+   copies of the Omni stats API: a public relay's until 22 Nov 2026 (`pipeline/sources/relay.py`), the collector's
+   after. CoinGecko is for token market data once the token trades.
 
 ## Rules for anything a reader sees
 
@@ -95,6 +97,16 @@ only with tests and a rehearsal against a copy of the `data` branch, and say so 
   cannot do.
 - `d1607b1` A rejected push logs every line git and the remote gave, not only the last one.
 - The collector switched from the loop to ticks at 03:00 UTC.
+
+## Changes on 28 Nov 2026
+
+- `9b9b32f` Per-market history from 17 Oct to 22 Nov 2026 is filled from `github.com/cryptgaku/fr-relay`, a public
+  repository that has committed a raw copy of the Omni stats response every 15 minutes since 17 Oct 2026. The market
+  builder clones it once, writes the half-hourly copies to the store's `snapshots_seed` and records the fill in
+  `relay.json`; after that it reads and calls nothing. Its cumulative volume ties to Variational's own reports
+  (30 Oct and 13 Nov 2026) within 0.03%. Nothing exists before 17 Oct: those days stay unsplit, never estimated.
+- `qa/accept.json` carries the owner's waivers: the history restated by that fill (remove once deployed) and the
+  two Protocol Treasury holdings tiles, which may print the same figure (stays).
 
 ## Checks before a push
 

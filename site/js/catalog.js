@@ -137,7 +137,7 @@ export const CATALOG = [
   },
   {
     id: 'ov.volume', tab: 'overview', span: 12, title: 'Trading volume', pointer: 'mk.volume',
-    info: "USD notional traded per UTC day across all products, split into crypto and TradFi where the split is known. From 22 Nov 2026 it is the daily change in the Omni API's cumulative volume. Earlier days are DefiLlama's, and before 29 Dec 2025 Variational's reported two-week averages.",
+    info: "USD notional traded per UTC day across all products, split into crypto and TradFi where the split is known. From 17 Oct 2026 it comes from the Omni API's own volume counters. Earlier days are DefiLlama's, and before 29 Dec 2025 Variational's reported two-week averages.",
     source: 'Omni API, DefiLlama, Variational reports', file: 'volume_daily',
     unit: 'usd', agg: 'sum', mark: 'bar',
     series: [S('total', 'Volume', 'blue')],
@@ -240,7 +240,7 @@ export const CATALOG = [
   // and is identical in every scope; three cards appear only in the scope they belong to.
   {
     id: 'mk.volume', tab: 'omni/markets', span: 6, scoped: true, title: 'Trading volume',
-    info: "USD notional traded per UTC day in the selected markets. Splits by market come from Omni API snapshots, saved from 22 Nov 2026 and on earlier sampled dates. Before that the all-markets total is DefiLlama's daily figure, and before 29 Dec 2025 Variational's reported two-week totals averaged per day.",
+    info: "USD notional traded per UTC day in the selected markets. Splits by market come from Omni API snapshots, half-hourly from 17 Oct 2026 and on earlier sampled dates. Before that the all-markets total is DefiLlama's daily figure, and before 29 Dec 2025 Variational's reported two-week totals averaged per day.",
     source: 'Omni API, DefiLlama, Variational reports', file: 'markets_scope', keys: ['volume'],
     // a flow: always bars, stacked by band; a day whose total is known without its split is one grey Not split bar
     unit: 'usd', agg: 'sum', mark: 'bar', bands: 'volume', valueName: 'Volume',
@@ -251,7 +251,7 @@ export const CATALOG = [
   },
   {
     id: 'mk.oi', tab: 'omni/markets', span: 6, scoped: true, title: 'Open interest, one-sided',
-    info: "Traders' long plus short positions at the end of each UTC day in the selected markets. OLP holds the opposite side. Splits by market come from Omni API snapshots, saved from 22 Nov 2026 and on earlier sampled dates. Before that the all-markets total is DefiLlama's daily figure.",
+    info: "Traders' long plus short positions at the end of each UTC day in the selected markets. OLP holds the opposite side. Splits by market come from Omni API snapshots, half-hourly from 17 Oct 2026 and on earlier sampled dates. Before that the all-markets total is DefiLlama's daily figure.",
     source: 'Omni API, DefiLlama, Variational reports', file: 'markets_scope', keys: ['oi'],
     // stacked bars by band, with Not split where the total is known without its split; one series is a line
     unit: 'usd', agg: 'last', mark: 'bar', singleMark: 'line', bands: 'oi', valueName: 'Open interest',
@@ -330,29 +330,29 @@ export const CATALOG = [
   {
     // the market page, `#/<page>/<TICKER>`: not a card on the grid, opened from a row of the table
     id: 'mk.market', tab: 'omni/markets', span: 12, form: 'market', page: true, title: 'Market history',
-    info: "Daily values from Omni API snapshots, UTC. Volume is the trailing 24 hours read at 00:00. Slippage is half of Omni's indicative quoted bid-ask at each size, in basis points from mid, daily median. History begins 1 Nov 2026.",
+    info: "Daily values from Omni API snapshots, UTC. Volume is the trailing 24 hours read at 00:00. Slippage is half of Omni's indicative quoted bid-ask at each size, in basis points from mid, daily median. History begins 17 Oct 2026.",
     source: 'Omni API', file: 'market/<TICKER>', keys: ['*'],
     // the same five as the Markets page, in the same order; each is a card with the latest value as its headline
     panels: [
       { key: 'volume', title: 'Trading volume, trailing 24h', unit: 'usd', agg: 'last', mark: 'bar', series: [S('vol24h', 'Volume, trailing 24h', 'blue')],
-        info: 'Daily values from Omni API snapshots, UTC. Volume is the trailing 24 hours read at 00:00. History begins 1 Nov 2026.',
+        info: 'Daily values from Omni API snapshots, UTC. Volume is the trailing 24 hours read at 00:00. History begins 17 Oct 2026.',
         headline: { rule: 'last', col: 'vol24h', label: '{date}' } },
       { key: 'oi', title: 'Open interest, long and short', unit: 'usd', agg: 'last', mark: 'area', mirror: true, series: [S('oi_long', 'Long', 'long'), S('oi_short', 'Short', 'short', { neg: true })],
-        info: 'Daily values from Omni API snapshots, UTC. History begins 1 Nov 2026.',
+        info: 'Daily values from Omni API snapshots, UTC. History begins 17 Oct 2026.',
         // the file's one-sided total; until it carries one, the two sides are added here
         headline: { rule: 'last', col: 'oi', or: 'lastStack', label: 'One-sided, {date}' } },
       { key: 'ls', title: 'Long/short ratio', unit: 'ratio', agg: 'last', mark: 'line', series: [S('ls_ratio', 'Long/short ratio', 'blue')], tip: [{ label: 'Long', col: 'oi_long' }, { label: 'Short', col: 'oi_short' }, { label: 'Long minus short', minus: ['oi_long', 'oi_short'] }],
-        info: 'Daily values from Omni API snapshots, UTC. History begins 1 Nov 2026.',
+        info: 'Daily values from Omni API snapshots, UTC. History begins 17 Oct 2026.',
         headline: { rule: 'last', col: 'ls_ratio', label: '{date}' } },
       { key: 'funding', title: 'Funding, annualised', only: 'perp', unit: 'rate', agg: 'last', mark: 'line', series: [S('funding_ann', 'Funding', 'blue')],
-        info: 'Daily values from Omni API snapshots, UTC. History begins 1 Nov 2026.',
+        info: 'Daily values from Omni API snapshots, UTC. History begins 17 Oct 2026.',
         headline: { rule: 'last', col: 'funding_ann', label: '{date}' } },
       { key: 'financing', title: 'Financing, annualised', only: 'swap', unit: 'rate', agg: 'last', mark: 'line', series: [S('fin_long_ann', 'Longs pay', 'blue'), S('fin_short_ann', 'Shorts receive', 'blue', { faint: true })],
-        info: 'Daily values from Omni API snapshots, UTC. History begins 1 Nov 2026.',
+        info: 'Daily values from Omni API snapshots, UTC. History begins 17 Oct 2026.',
         headline: { rule: 'last', col: 'fin_long_ann', label: 'Longs pay, {date}' } },
       // slippage is one way from mid; the file carries it at each size
       { key: 'slippage', title: 'Slippage by order size, quoted', unit: 'bps', agg: 'last', mark: 'line', series: [S('slip1k_bps', '$1K', 'ramp:1'), S('slip100k_bps', '$100K', 'ramp:3'), S('slip1m_bps', '$1M', 'ramp:5')],
-        info: "Daily values from Omni API snapshots, UTC. Slippage is half of Omni's indicative quoted bid-ask at each size, in basis points from mid, daily median. History begins 1 Nov 2026.",
+        info: "Daily values from Omni API snapshots, UTC. Slippage is half of Omni's indicative quoted bid-ask at each size, in basis points from mid, daily median. History begins 17 Oct 2026.",
         headline: { rule: 'last', col: 'slip100k_bps', label: '$100K, {date}' } },
     ],
   },
@@ -773,7 +773,7 @@ export const DATASETS = {
   oi_daily: 'Open interest at the end of each UTC day, one-sided and dual-sided, with the asset-class split.',
   peers_oi: 'One-sided open interest for Omni and the six largest other on-chain venues, per day.',
   markets_latest: 'Every listing in the latest Omni API snapshot.',
-  markets_scope: 'Volume, open interest, long and short, listings, funding and slippage per day, for each asset and instrument scope.',
+  markets_scope: 'Volume, open interest, long and short, listings, funding and slippage per day, for each asset and instrument scope. From 17 Oct to 22 Nov 2026 read from the copies of the Omni API kept by github.com/cryptgaku/fr-relay.',
   tradfi: 'TradFi share of volume and open interest, by asset class and by instrument, and TradFi listings.',
   swap_pairs: 'Bid-ask and carry for each underlying listed as both a perpetual and a swap.',
   quote_depth: 'Listings quoted at $1M, per day.',

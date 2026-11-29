@@ -1,5 +1,4846 @@
 {
  "_doc": "Waivers the owner grants the gate. history: restatements of deployed history to let through, each {file, series (or *), from, to (dates), reason, expires (date)}. headline: pairs of cards on one page whose printed figures may coincide, each {cards: [id, id], reason}. Remove entries once they have passed.",
- "history": [],
- "headline": []
+ "history": [
+  {
+   "file": "concentration",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/0G-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/1000000MOG-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/1000BONK-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/1000FLOKI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/1000PEPE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/1INCH-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/1NEIRO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/2Z-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/4-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/A-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AAOI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AAPL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AAVE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ACE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ACH-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ADA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ADBE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AERO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AEVO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AGI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-11",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AGLD-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AIOT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AIOZ-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AIXBT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AKE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AKT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ALAB-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ALCH-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ALGO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ALICE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ALLORA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ALPINE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ALT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AMAT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AMC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AMD-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AMZN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ANIME-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ANKR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ANT-PERP",
+   "series": "*",
+   "from": "2026-11-19",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ANTHROPIC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-11",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/APE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/APEX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/API3-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/APP-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/APRO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/APT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ARB-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ARCSOL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ARIA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ARK-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ARKM-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ARM-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ARPA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ASML-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ASR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ASTER-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ASTR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ASTS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ATH-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ATOM-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AUCTION-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AVA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AVAX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AVGO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AVNT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AXL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AXS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/AZTEC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/B2-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/B3-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BABA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BABYL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BAC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BAN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BANANAS31-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BAND-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BARD-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BASED-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BAT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BBIT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BBX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BCH-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BCHSV-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BEAM-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BEAT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BEL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BERA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BICO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BIGTIME-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BIO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BITLIGHT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BLESS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BLUR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BMNR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BMT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BNB-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BNC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BOBA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BOME-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BOT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BRETT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BREV-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BRKB-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BROCCOLI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BSB-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BSP-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BTC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BTR0-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/BZ-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/C-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/C98-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CAKE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CAP-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CARV-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CASHCAT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CAT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CATI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CBRS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CELO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CETUS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CFX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CGPT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CHILLGUY-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CHIP-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CHR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CHZ-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CIEN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CKB-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CLANKER-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CNA50-SWAP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/COCOA-SWAP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/COIN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/COMP-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/COOKIE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/COPP-SWAP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/COPPER-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CORE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/COST-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/COTI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/COW-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CRCL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CRDO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CRM-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CRO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CROSS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CRV-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CRWD-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CRWV-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CSCO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CTC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CVC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CVNA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CVX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CYBER-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/CYS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/DASH-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/DBR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/DEEP-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/DELL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/DEXE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/DIA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/DIS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/DJT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/DKNG-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/DOGE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/DOLO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/DOOD-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/DOT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/DRAM-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/DRIFT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/DRV-PERP",
+   "series": "*",
+   "from": "2026-11-03",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/DUSK-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/DXI-SWAP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/DYM-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/EBAY-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/EDGE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/EDU-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/EGLD-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/EIDO-PERP",
+   "series": "*",
+   "from": "2026-11-03",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/EIGEN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ELSA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ENA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ENJ-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ENS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ENSO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ERA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ESPORTS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ESPRESSO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ETC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ETH-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ETHFI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/EUL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/EWJ-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/EWT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/EWY-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/EWZ-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/EWZS-PERP",
+   "series": "*",
+   "from": "2026-11-19",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/F-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/FARTCOIN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/FET-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/FF0-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/FIDA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/FIL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/FLNC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/FLOCK-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/FLOW-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/FLR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/FLUID-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/FLUX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/FOGO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/FOLKS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/FWDI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/GALA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/GAS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/GASOL-SWAP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/GENIUS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/GIGGLE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/GLM-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/GLW-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/GME-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/GMT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/GMX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/GOAT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/GOOGL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/GPRO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/GPS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/GRASS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/GRT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/GRVT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/GTLB-PERP",
+   "series": "*",
+   "from": "2026-11-10",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/GUA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/GWEI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/H-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/HAEDAL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/HBAR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/HD-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/HEI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/HEMI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/HIMS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/HMSTR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/HNT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/HOIL-SWAP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/HOLO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/HOME-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/HOOD-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/HPE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/HUMA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/HUMIDIFI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/HUT-PERP",
+   "series": "*",
+   "from": "2026-11-19",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/HYPE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/HYPER-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/IBKR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/IBM-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ICNT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ICP-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ID-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/IDOL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ILV-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/IMX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/IN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/INIT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/INJ-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/INTC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/IO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/IONQ-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/IOST-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/IOTA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/IOTX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/IREN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/IRYS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/IWM-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/JASMY-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/JPM-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/JST-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/JTO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/JUP-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/KAIA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/KAITO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/KAS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/KAVA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/KERNEL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/KGEN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/KITE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/KLAC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/KMNO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/KNC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/KO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/KOMA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/KSM-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/KSTR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/LAB-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/LAGRANGE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/LDO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/LIGHTER-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/LINEA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/LINK-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/LITE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/LLY-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/LPT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/LQTY-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/LRC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/LSK-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/LTC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/LUMIA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/LUNA2-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/M-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MAGIC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MAGMA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MANA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MANTA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MARA-PERP",
+   "series": "*",
+   "from": "2026-11-10",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MARSCOIN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MASK-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MAV-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MAVIA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MCD-PERP",
+   "series": "*",
+   "from": "2026-11-10",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MDB-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ME-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MEGA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MELANIA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MERL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/META-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/METEORA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/METIS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MEW-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MINA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MMT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MNT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MON-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MOODENG-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MORPHO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MOVE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MOVR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MRNA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MRVL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MSFT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MSTR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MU-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MUBARAK-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/MYX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/NAORIS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/NATGAS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/NBIS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/NEAR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/NEO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/NFLX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/NIL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/NMR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/NOK-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/NOT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/NOW-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/NVDA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/NVO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/NXPC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/O-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/OG-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/OKB-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ON-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ONDO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ONDS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ONE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ONG-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ONT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/OP-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/OPENAI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/OPG-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/OPN_OPINION-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ORCA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ORCL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ORDER-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ORDI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/OVERTAKE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PARTI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PAXG-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PAYP-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PEAQ-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PENDLE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PENG-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PENGU-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PEOPLE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PFE-PERP",
+   "series": "*",
+   "from": "2026-11-19",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PHA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PIEVERSE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PIXEL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PLTR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PLUME-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PNUT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/POL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/POLYX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PONS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/POPCAT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PORTAL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/POWER-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/POWR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PROVE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PUFFER-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PUMPFUN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PUNDIX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/PYTH-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/Q-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/QCOM-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/QNT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/QNTX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/QQQ-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/QTUM-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/RARE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/RAVE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/RAY-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/RDDT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/RECALL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/RED-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/RENDER-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/REZ-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/RE_ETH-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/RIVER-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/RIVN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/RKLB-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/RLC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ROSE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/RPL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/RSR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/RUNE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/RVN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/S-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SAFE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SAGA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SAHARA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SAND-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SANTOS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SAPIEN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SEI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SENTIENT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SFP-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SHAZ-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SHELL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SHOP-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SIGN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SKHY-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SKL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SKRS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SKY-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SLP-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SMCI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SNDK-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SNOW-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SNT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SNX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SOFI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SOL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SOMI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SONIC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SONY-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SOON-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SOPHON-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SOSO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SOXL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SOXS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SPCX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SPELL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SPK-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SPX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SQD-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SQQQ-PERP",
+   "series": "*",
+   "from": "2026-11-10",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SSV-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/STABLE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/STBL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/STEEM-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/STO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/STORJ-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/STRC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/STRK-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/STX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/STXX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SUI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SUN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SUPER-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SUSHI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SXT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/SYRUP-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/T-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TAC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TAG-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TAIKO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TAO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TBT-PERP",
+   "series": "*",
+   "from": "2026-11-10",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TEAM-PERP",
+   "series": "*",
+   "from": "2026-11-10",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TENCENT-PERP",
+   "series": "*",
+   "from": "2026-11-19",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TER-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/THETA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TIA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TLM-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TMF-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TNSR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TOWNS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TRADOOR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TRB-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TREE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TRUMP-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TRUST-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TRX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TSLA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TSM-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TTWO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TURTLE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TUTORIAL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TWI-SWAP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TWT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TXN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/TZA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/UAI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/UB-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/UBER-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/UKOIL-SWAP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/UMA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/UNI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/URNM-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/US-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/US100-SWAP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/US2K-SWAP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/US30-SWAP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/US400-SWAP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/US500-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/US500-SWAP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/USAR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/USELESS-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/USFNG-SWAP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/USOIL-SWAP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/USTC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/USUAL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/UVXY-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/VANATOKEN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/VELO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/VELVET-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/VET-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/VIRTUAL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/VISA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/VKTX-PERP",
+   "series": "*",
+   "from": "2026-11-19",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/VRT-PERP",
+   "series": "*",
+   "from": "2026-11-19",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/VVV-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/VXI-SWAP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/W-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/WAL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/WAVES-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/WCT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/WEN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/WIF-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/WLD-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/WLFI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/WMT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/WOO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/XAG-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/XAG-SWAP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/XAN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/XAU-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/XAU-SWAP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/XAUT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/XBI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/XCN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/XDC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/XLE-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/XLM-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/XMR-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/XNY-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/XOM-PERP",
+   "series": "*",
+   "from": "2026-11-03",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/XPD-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/XPIN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/XPL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/XPT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/XRP-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/XTZ-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/XVG-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/YB-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/YFI-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/YGG-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ZAMA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ZBCN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ZBT-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ZCSH-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ZEC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ZEN-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ZEREBRO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ZETA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ZIL-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ZK-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ZKC-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ZM-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ZORA-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ZRO-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "market/ZRX-PERP",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "markets_listed",
+   "series": "*",
+   "from": "2026-11-19",
+   "to": "2026-11-19",
+   "reason": "relay backfill: 11-19 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "oi_daily",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "olp_market",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "quote_depth",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "swap_pairs",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  },
+  {
+   "file": "tradfi",
+   "series": "*",
+   "from": "2026-11-01",
+   "to": "2026-11-22",
+   "reason": "relay backfill: 11-01, 11-03, 11-10, 11-11, 11-19, 11-21, 11-22 sealed again from the relay's 00:00 UTC copy, was approximate (pipeline/sources/relay.py)",
+   "expires": "2026-12-31"
+  }
+ ],
+ "headline": [
+  {
+   "cards": [
+    "tr.t_onchain",
+    "tr.t_reported"
+   ],
+   "reason": "Two independent readings of the same balance (the contract on Arbitrum and Variational's biweekly update) that agree by design; granted by the owner on 28 Nov 2026 to stay."
+  }
+ ]
 }
