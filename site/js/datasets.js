@@ -22,6 +22,12 @@ function tableOf(file) {
     walk(file, '', 0);
     return [['date'].concat(cols.map(c => c[0]))].concat(file.dates.map((d, i) => [d].concat(cols.map(c => c[1][i]))));
   }
+  // a file of calendar months: one row per month
+  const mo = file.monthly;
+  if (mo && Array.isArray(mo.months)) {
+    const n = mo.months.length, cols = Object.entries(mo).filter(([k, v]) => k !== 'months' && Array.isArray(v) && v.length === n);
+    return [['month'].concat(cols.map(c => c[0]))].concat(mo.months.map((m, i) => [m].concat(cols.map(c => c[1][i]))));
+  }
   const lists = Object.values(file).filter(v => Array.isArray(v) && v.length && v[0] && typeof v[0] === 'object' && !Array.isArray(v[0]));
   if (!lists.length) return null;
   const rows = lists.sort((a, b) => b.length - a.length)[0];

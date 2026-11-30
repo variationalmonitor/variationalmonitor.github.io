@@ -164,6 +164,10 @@ only with tests and a rehearsal against a copy of the `data` branch, and say so 
 - The aggregator's state is version 2 (`STATE_VERSION`): per pool, the last spread day, the fees not yet swept and the
   month's spread pulls. A version 1 state is never resumed; `ci/onchain.py` starts from `pipeline/onchain/seed/`, built
   from the full ledger with `pipeline/onchain/run.py seed`, and saves the result to the data branch at once.
+- `revenue_accounts.json` (built by `pipeline/reports/account_revenue.py`, after financials): per calendar month, the
+  largest accounts' share of gross revenue, gross revenue by month first funded and per paying account, from
+  `paying.json` at the treasury share `spreads_daily.json` uses. A month is shown only when one share holds on every
+  day (from April 2026); the others are in `left_out` with the reason. No account address is in it.
 
 ## Checks before a push
 

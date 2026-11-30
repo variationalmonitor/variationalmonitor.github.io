@@ -370,7 +370,8 @@ export function buildTime(cfg, file, st, app) {
     const v = series[0].values.map((x, b) => (x == null || !den[b] ? null : x / den[b]));
     series = [{ id: 'share', label: "Omni's share", lgLabel: "Omni's share", lg: 'share', color: 'blue', mark: 'line', values: v }];
     unit = 'pct';
-  } else if (st.share && canShare && (stacked || mirror)) {
+  } else if ((st.share && canShare || cfg.shares) && (stacked || mirror)) {
+    // `shares`: a stack the file already holds as shares of the whole, always drawn on the share axis (no toggle)
     const den = bks.map((_, b) => series.reduce((a, s) => a + (s.values[b] || 0), 0));
     series.forEach(s => { s.values = s.values.map((v, b) => (v == null || !den[b] ? null : v / den[b])); });
     unit = 'pct'; shareAxis = true; // shares of a whole tick in quarters

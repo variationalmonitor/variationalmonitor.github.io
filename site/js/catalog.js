@@ -418,6 +418,37 @@ export const CATALOG = [
     toggles: ['share'],
     headline: { rule: 'last', col: 'states.holding', label: 'Holding a balance', delta: 'pct' },
   },
+  // Gross revenue by account: the Protocol Treasury's share of each spread, taken from the account's pool, at the share in
+  // force (revenue_accounts.json). Months with one share throughout only; no account is named.
+  {
+    id: 'ac.rev_top', tab: 'omni/accounts', span: 4, title: 'Gross revenue from the largest accounts',
+    info: "Share of each month's gross revenue, which Variational reports as spreads paid, that came from the 10, 100 and 1,000 accounts that paid the most. Implied from the share the Protocol Treasury takes from each account's settlement pool. From April 2026, the first full month at one treasury share.",
+    source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
+    unit: 'pct', agg: 'last', mark: 'line',
+    series: [S('top10', 'Largest 10', 'blue'), S('top100', 'Largest 100', 'teal'), S('top1000', 'Largest 1,000', 'violet')],
+    headline: { rule: 'last', col: 'half', label: 'Accounts paying half', unit: 'count', delta: 'pct' },
+  },
+  {
+    id: 'ac.rev_age', tab: 'omni/accounts', span: 4, title: 'Gross revenue by month first funded',
+    info: "Each month's gross revenue, which Variational reports as spreads paid, by how many months before it the paying account was first funded. Implied from the share the Protocol Treasury takes from each account's settlement pool. From April 2026, the first full month at one treasury share.",
+    source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
+    unit: 'pct', agg: 'last', mark: 'bar', stack: true, shares: true,
+    series: [S('age_12', '12 or more months before', 'violet'), S('age_6_11', '6 to 11 months before', 'pink'), S('age_3_5', '3 to 5 months before', 'honey'),
+      S('age_1_2', '1 to 2 months before', 'teal'), S('age_0', 'Same month', 'blue')],
+  },
+  {
+    id: 'ac.rev_per', tab: 'omni/accounts', span: 4, title: 'Gross revenue per paying account, monthly',
+    info: "Gross revenue, which Variational reports as spreads paid, per account that paid a spread in the month, as the average or the median account's. The Protocol Treasury's share taken from each account's settlement pool, divided by that share. From April 2026, the first full month at one treasury share.",
+    source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
+    unit: 'usd', agg: 'last', mark: 'bar',
+    controls: [{
+      key: 'measure', label: 'Measure', default: 'mean', options: [
+        { v: 'mean', label: 'Average', set: { series: [S('per_account', 'Average', 'blue')] } },
+        { v: 'median', label: 'Median', needs: 'median', set: { series: [S('median', 'Median', 'blue')] } },
+      ],
+    }],
+    headline: { rule: 'last', label: 'Latest month', delta: 'pct' },
+  },
   {
     id: 'ac.cohorts', tab: 'omni/accounts', span: 12, form: 'heatmap', title: 'Accounts still active, by month first funded',
     info: "Of the accounts first funded in each month, the share active in that month and each one after. An account is active in a month when the Protocol Treasury took its share of a spread from its settlement pool. From February 2026, the first full month of these pulls.",
@@ -782,6 +813,7 @@ export const DATASETS = {
   olp_chain: 'Core OLP Vault balance at the end of each UTC day.',
   accounts: 'Accounts first funded, active accounts, deposits, withdrawals, pool balances and pool states, per day.',
   cohorts: 'Share of each first-funded month that paid a spread in each later month.',
+  revenue_accounts: 'Gross revenue by account per month: the largest accounts\' share, by month first funded, and per paying account.',
   pools_snapshot: 'Settlement pools by balance tier and the 100 largest pools.',
   tvl: 'USDC held on-chain at the end of each UTC day.',
   treasury: 'Protocol Treasury holdings and inflow, per day, with reported holdings.',
