@@ -3,9 +3,18 @@
 Store: `<store>/docs/llms-full.txt` (the file as served) and `<store>/docs/meta.json`
 ({fetched_at, url, sha256}). Parsing reads only the `# $VAR` and `# Roadmap`
 sections and fails loudly if their shape changes; nothing is inferred.
+
+Every distinct copy is also kept (since 30 Nov 2026), because llms-full.txt is
+overwritten and the data branch's history is squashed weekly:
+`<store>/docs/versions/<sha256>.txt.gz` (the bytes as served, gzipped) and one line
+per copy in `<store>/docs/versions.jsonl`: {sha256, first_seen, bytes, source}.
+`first_seen` is the fetch that first brought it; `source` is "fetch", or "store" for
+the copy already in the store when keeping began, whose first_seen is that copy's
+fetched_at (it was seen no later than that). Keeping a version never fails a fetch.
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import os
@@ -37,13 +46,54 @@ def fetch(store: Path, timeout: int = 60) -> bool:
         return False
     d = _dir(store)
     d.mkdir(parents=True, exist_ok=True)
+    fetched_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:                                    # the copy about to be overwritten, if it was never kept
+        held, held_meta = (d / "llms-full.txt").read_bytes(), json.loads((d / "meta.json").read_text(encoding="utf-8"))
+        keep_version(store, held, held_meta["fetched_at"], "store")
+    except Exception:
+        pass
     tmp = d / "llms-full.txt.tmp"
     tmp.write_bytes(body)
     os.replace(tmp, d / "llms-full.txt")
-    meta = {"fetched_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "url": URL, "sha256": hashlib.sha256(body).hexdigest()}
+    meta = {"fetched_at": fetched_at, "url": URL, "sha256": hashlib.sha256(body).hexdigest()}
     (d / "meta.json").write_text(json.dumps(meta, separators=(",", ":")), encoding="utf-8")
+    try:
+        keep_version(store, body, fetched_at, "fetch")
+    except Exception:
+        pass
     return True
+
+
+def versions(store: Path) -> list[dict]:
+    """The kept copies, oldest first: [{sha256, first_seen, bytes, source}]."""
+    try:
+        lines = (_dir(store) / "versions.jsonl").read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return []
+    return [json.loads(line) for line in lines if line.strip()]
+
+
+def keep_version(store: Path, body: bytes, seen_at: str, source: str) -> bool:
+    """Keep `body` as docs/versions/<sha256>.txt.gz with one line in versions.jsonl, unless that copy is already
+    kept. True when it was added."""
+    sha = hashlib.sha256(body).hexdigest()
+    if any(v.get("sha256") == sha for v in versions(store)):
+        return False
+    folder = _dir(store) / "versions"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / (sha + ".txt.gz")
+    tmp = folder / (sha + ".txt.gz.tmp")
+    tmp.write_bytes(gzip.compress(body, compresslevel=9, mtime=0))
+    os.replace(tmp, path)
+    row = {"sha256": sha, "first_seen": seen_at, "bytes": len(body), "source": source}
+    with open(_dir(store) / "versions.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(row, separators=(",", ":")) + "\n")
+    return True
+
+
+def load_version(store: Path, sha256: str) -> bytes:
+    """The bytes of one kept copy."""
+    return gzip.decompress((_dir(store) / "versions" / (sha256 + ".txt.gz")).read_bytes())
 
 
 def load(store: Path):
