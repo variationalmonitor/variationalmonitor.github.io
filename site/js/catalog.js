@@ -119,15 +119,15 @@ export const CATALOG = [
   },
   {
     id: 'ov.t_revenue', tab: 'overview', span: 3, form: 'stat', title: 'Cumulative gross revenue', pointer: 'fin.cumulative',
-    info: "The spread traders paid, summed over every two-week period Variational has reported. Company-reported and unaudited.",
+    info: "The spread traders paid, summed over every two-week period from the update of 6 Mar 2026, the first to report it. Company-reported and unaudited.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
-    headline: { rule: 'sumAll', col: 'spreads_paid', label: 'All reported periods', unit: 'usd' },
+    headline: { rule: 'sumAll', col: 'spreads_paid', label: 'From 21 Feb 2026', unit: 'usd' },
   },
   {
     id: 'ov.t_profit', tab: 'overview', span: 3, form: 'stat', title: 'Cumulative net profit', pointer: 'fin.cumulative',
-    info: "Gross revenue minus market-making costs and user rewards, summed over every two-week period Variational has reported. Company-reported and unaudited.",
+    info: "Gross revenue minus market-making costs and user rewards, summed over every two-week period from the update of 6 Mar 2026, the first to report it. Company-reported and unaudited.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
-    headline: { rule: 'sumAll', col: 'net_profit', label: 'All reported periods', unit: 'usd' },
+    headline: { rule: 'sumAll', col: 'net_profit', label: 'From 21 Feb 2026', unit: 'usd' },
   },
   {
     id: 'ov.t_accounts', tab: 'overview', span: 3, form: 'stat', title: 'Accounts funded', pointer: 'ac.new',
@@ -490,9 +490,9 @@ export const CATALOG = [
   },
   {
     id: 'olp.periods', tab: 'omni/olp', span: 3, form: 'stat', title: 'Periods in profit',
-    info: "The number of reported two-week periods in which OLP made a profit, as stated in Variational's biweekly updates.",
+    info: "The number of two-week periods in which OLP made a profit, as stated in Variational's biweekly updates from 6 Mar 2026, the first to report it per period.",
     source: 'Variational reports', file: 'financials', keys: ['olp_summary.positive'],
-    figure: { path: 'olp_summary.positive', of: 'olp_summary.periods', label: 'Two-week periods' },
+    figure: { path: 'olp_summary.positive', of: 'olp_summary.periods', label: 'From 21 Feb 2026' },
   },
   {
     id: 'olp.offset', tab: 'omni/olp', span: 3, form: 'stat', title: 'Offsetting open interest',
