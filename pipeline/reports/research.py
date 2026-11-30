@@ -2,13 +2,14 @@
 
 One config per piece, `pipeline/config/research/<slug>.json` (the slug is the file name):
   title         the piece's title
+  author        who wrote it
   publisher     who publishes it
   published_at  UTC timestamp (or date) of publication; null while the piece is scheduled
   scheduled_for date (YYYY-MM-DD) the piece is scheduled for; required while published_at is null
   url           public https address once published; null until then
 A piece is never invented here; a config is added when one is scheduled.
 
-Output `site/data/research.json` = {as_of, pieces: [{slug, title, publisher, date, url, status}]}, newest first
+Output `site/data/research.json` = {as_of, pieces: [{slug, title, author, publisher, date, url, status}]}, newest first
 (by date, then slug): status is "published" when published_at is set, otherwise "scheduled"; date is the UTC day
 of publication, or scheduled_for while unpublished; as_of is the build time.
 """
@@ -22,8 +23,8 @@ from urllib.parse import urlparse
 from .util import CONFIG, iso_z, parse_date, parse_time, read_json, read_json_or_none, write_json
 
 RESEARCH_CONFIG = CONFIG / "research"
-CONFIG_KEYS = {"title", "publisher", "published_at", "scheduled_for", "url"}
-PIECE_KEYS = ["slug", "title", "publisher", "date", "url", "status"]
+CONFIG_KEYS = {"title", "author", "publisher", "published_at", "scheduled_for", "url"}
+PIECE_KEYS = ["slug", "title", "author", "publisher", "date", "url", "status"]
 STATUSES = ("published", "scheduled")
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,99}")
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -43,6 +44,7 @@ def _piece(cfg, slug: str, now: datetime) -> dict:
     extra = sorted(k for k in cfg if k not in CONFIG_KEYS and not k.startswith("_"))
     need(not extra, "unknown keys %s (allowed: %s)" % (extra, ", ".join(sorted(CONFIG_KEYS))))
     need(isinstance(cfg.get("title"), str) and cfg["title"].strip(), "title missing")
+    need(isinstance(cfg.get("author"), str) and cfg["author"].strip(), "author missing")
     need(isinstance(cfg.get("publisher"), str) and cfg["publisher"].strip(), "publisher missing")
     if cfg.get("published_at") is not None:
         try:
@@ -66,7 +68,7 @@ def _piece(cfg, slug: str, now: datetime) -> dict:
         need(ok, "a piece without published_at needs scheduled_for as a date (YYYY-MM-DD)")
         need(cfg.get("url") is None, "a scheduled piece has no url yet")
         status, day = "scheduled", sched
-    return {"slug": slug, "title": cfg["title"].strip(), "publisher": cfg["publisher"].strip(),
+    return {"slug": slug, "title": cfg["title"].strip(), "author": cfg["author"].strip(), "publisher": cfg["publisher"].strip(),
             "date": day, "url": cfg.get("url"), "status": status}
 
 

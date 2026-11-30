@@ -346,10 +346,10 @@ a.addr:hover { color: var(--brand); text-decoration: none; }
 .hm tbody tr:hover > * { background: none; }
 /* every card in a row takes the row's height, so no row ends with a tall card beside a short one */
 
-/* ---------- the Research Library: title, publisher, date ---------- */
+/* ---------- the Research Library: title, author, publisher, date ---------- */
 .lib { padding: var(--sp-2) var(--sp-6) var(--sp-2); }
 .lib-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) 180px 120px;
+  display: grid; grid-template-columns: minmax(0, 1fr) 140px 180px 120px;
   align-items: center; column-gap: var(--sp-6);
   min-height: 48px; margin: 0 calc(-1 * var(--sp-3)); padding: var(--sp-1) var(--sp-3);
   border-bottom: 1px solid var(--line);
@@ -464,8 +464,8 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
   .st td { min-width: 92px; }
   .st th, .st td { padding: 0 var(--sp-3); }
   .lib { padding: var(--sp-2) var(--sp-4); }
-  /* a phone stacks each row: the title, then publisher and date on one line */
-  .lib-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--sp-1); column-gap: var(--sp-3); padding: var(--sp-3); }
+  /* a phone stacks each row: the title, then author, publisher and date on one line */
+  .lib-row { grid-template-columns: auto minmax(0, 1fr) auto; row-gap: var(--sp-1); column-gap: var(--sp-3); padding: var(--sp-3); }
   .lib-row .lib-t { grid-column: 1 / -1; }
   .lib-row.th-head { display: none; }
   .ds-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--sp-1); column-gap: var(--sp-3); }

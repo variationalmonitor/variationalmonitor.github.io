@@ -1,5 +1,5 @@
 // Research Library: one plain list of pieces, newest first. A row is the title (linking to the page where the
-// piece is published), the publisher and the date; a piece not yet out carries a quiet Scheduled tag.
+// piece is published), the author, the publisher and the date; a piece not yet out carries a quiet Scheduled tag.
 // A new piece in data/research.json simply adds a row.
 
 import { load } from './data.js';
@@ -32,11 +32,12 @@ export class LibraryPage {
     const rows = pieces.map(p => ({ p, day: dayOf(p), url: urlOf(p), scheduled: statusOf(p) === 'scheduled' }))
       .sort((a, b) => String(b.day || '').localeCompare(String(a.day || '')));
     const head = h('div', { class: 'lib-row th-head', role: 'row' },
-      ['Title', 'Publisher', 'Date'].map(t => h('span', { role: 'columnheader', text: t })));
+      ['Title', 'Author', 'Publisher', 'Date'].map(t => h('span', { role: 'columnheader', text: t })));
     this.el.replaceChildren(head, ...rows.map(({ p, day, url, scheduled }) => h('div', { class: 'lib-row', role: 'row' },
       h('span', { class: 'lib-t', role: 'cell' },
         url ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', text: p.title }) : h('span', { text: p.title }),
         scheduled ? h('span', { class: 'tag-sched', text: 'Scheduled' }) : null),
+      h('span', { class: 'lib-c lib-a', role: 'cell', text: typeof p.author === 'string' && p.author ? p.author : '—' }),
       h('span', { class: 'lib-c', role: 'cell', text: typeof p.publisher === 'string' && p.publisher ? p.publisher : '—' }),
       h('span', { class: 'lib-d', role: 'cell', text: day ? fmtDate(day) : '—' }))));
   }

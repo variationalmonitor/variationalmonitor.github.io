@@ -122,8 +122,8 @@ REQUIRED = {
     "tradfi": ["as_of", "dates", "share_volume", "share_oi", "volume_cls", "oi_cls", "volume_inst", "oi_inst", "approx", "listed"],
     "concentration": ["as_of", "dates", "top10_share", "approx"],
 }
-RESEARCH_KEYS = ["slug", "title", "publisher", "date", "url", "status"]        # research.json: one entry per piece
-RESEARCH_CONFIG_KEYS = {"title", "publisher", "published_at", "scheduled_for", "url"}
+RESEARCH_KEYS = ["slug", "title", "author", "publisher", "date", "url", "status"]        # research.json: one entry per piece
+RESEARCH_CONFIG_KEYS = {"title", "author", "publisher", "published_at", "scheduled_for", "url"}
 VOLUME_SOURCES = ["omni", "defillama", "report_avg"]
 SPLIT_KEYS = ["crypto", "tradfi"]                          # volume_daily.split: crypto majors + other crypto, TradFi perps + swaps
 DEFILLAMA_RESIDUAL_WARN = 0.07                             # DefiLlama's daily volume against a reported two-week total
@@ -1964,7 +1964,8 @@ def check_research(rep, docs):
             status, day = "scheduled", cfg.get("scheduled_for")
             if not is_date(day) or cfg.get("url") is not None:
                 bad.append("config %s: scheduled, but scheduled_for %r is not a date or url %r is set" % (slug, day, cfg.get("url")))
-        want.append({"slug": slug, "title": (cfg.get("title") or "").strip(), "publisher": (cfg.get("publisher") or "").strip(),
+        want.append({"slug": slug, "title": (cfg.get("title") or "").strip(), "author": (cfg.get("author") or "").strip(),
+                     "publisher": (cfg.get("publisher") or "").strip(),
                      "date": day, "url": cfg.get("url"), "status": status})
     want.sort(key=lambda p: (p["date"] or "", p["slug"]), reverse=True)
     got = index.get("pieces") if isinstance(index.get("pieces"), list) else None
@@ -2349,6 +2350,7 @@ def check_history(rep, docs, previous, accept, now):
 def check_copy(rep, docs):
     soft, texts = [], []
     texts += [p.get("title", "") for p in (docs.get("research") or {}).get("pieces") or [] if isinstance(p, dict)]
+    texts += [p.get("author", "") for p in (docs.get("research") or {}).get("pieces") or [] if isinstance(p, dict)]
     texts += [e.get("label", "") for e in docs.get("events") or [] if isinstance(e, dict)]
     texts += [(docs.get("execution_venue") or {}).get("fee_note", "")] + [v.get("fee_note", "") for v in (docs.get("execution_venue") or {}).get("venues", [])]
     texts += [p.get("notes") or "" for p in (docs.get("financials") or {}).get("periods", [])]
