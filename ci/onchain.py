@@ -19,6 +19,11 @@ What lives where
 The increment runs at most once per UTC day: only when the aggregates' last complete day is before yesterday.
 A failed run changes nothing; the next hourly publish tries again. The indexer's exit code 4 (balances not
 reconciled after repair) still adopts the outputs: the gate reads the reconciliation and decides.
+
+A state saved by an older aggregator (STATE_VERSION in pipeline/onchain/aggregate.py) cannot be resumed. The run then
+keeps that state's registry.bin.gz and anchors.json and takes agg_state.json.gz from pipeline/onchain/seed/, built from
+the full local ledger (`pipeline/onchain/run.py seed`). Bootstrapping from the seed re-reads every block after the
+seed's last complete day once, about 100 seconds per day of blocks, and the new state goes to the data branch at once.
 """
 import argparse
 import datetime as dt
@@ -34,6 +39,14 @@ STATE_FILES = ("registry.bin.gz", "agg_state.json.gz", "anchors.json")
 INFO = "STATE_INFO.json"
 STATE_SAVE_DAYS = 7
 TIMEOUT_S = 40 * 60
+SEED_DIR = os.path.join(ROOT, "pipeline", "onchain", "seed")
+
+
+def aggregator():
+    """pipeline/onchain/aggregate.py, for its state version (imported late: it brings the indexer with it)."""
+    sys.path.insert(0, os.path.join(ROOT, "pipeline", "onchain"))
+    import aggregate
+    return aggregate
 
 
 def log(msg):
@@ -118,6 +131,22 @@ def increment(args):
     run_state, run_out = os.path.join(p["run"], "state"), os.path.join(p["run"], "out")
     shutil.rmtree(p["run"], ignore_errors=True)
     copy_state(source, run_state)
+    agg = aggregator()
+    seeded = None
+    version = agg.state_version(os.path.join(run_state, "agg_state.json.gz"))
+    if version != agg.STATE_VERSION:
+        seed = os.path.join(args.seed_dir, "agg_state.json.gz")
+        seed_info = read_json(os.path.join(args.seed_dir, "SEED_INFO.json")) or {}
+        seed_day = seed_info.get("last_complete_day")
+        if agg.state_version(seed) != agg.STATE_VERSION or not seed_day or seed_day > state_day(source):
+            log("::warning::on-chain: the state is version %s, the aggregator reads %d, and there is no usable seed in %s "
+                "(seed day %s, state day %s); the on-chain files cannot advance" % (version, agg.STATE_VERSION, args.seed_dir, seed_day, state_day(source)))
+            output("updated", 0)
+            return 0
+        shutil.copy2(seed, os.path.join(run_state, "agg_state.json.gz"))
+        seeded = seed_day
+        log("on-chain: the state is version %s; starting from the seed of %s (state version %d) with the state's registry "
+            "and anchors, so the blocks after %s are read again" % (version, seed_day, agg.STATE_VERSION, seed_day))
     os.makedirs(run_out, exist_ok=True)
     os.makedirs(os.path.join(ROOT, ".cache", "onchain"), exist_ok=True)   # the aggregator writes a diagnostic there
     runner = args.runner or [sys.executable or "python3", os.path.join(ROOT, "pipeline", "onchain", "run.py")]
@@ -150,7 +179,9 @@ def increment(args):
     hk_path = os.path.join(p["store"], "housekeeping.json")
     hk = read_json(hk_path) or {}
     saved = hk.get("onchain_state_saved")
-    due = branch_day is None or saved is None or (today - dt.date.fromisoformat(saved)).days >= STATE_SAVE_DAYS
+    # a state started from the seed replaces the durable copy at once: an older one would send the next cold start
+    # back to the seed and through every block since it again
+    due = branch_day is None or saved is None or (today - dt.date.fromisoformat(saved)).days >= STATE_SAVE_DAYS or seeded is not None
     if due:
         copy_state(run_state, p["branch_state"])
         hk["onchain_state_saved"] = today.isoformat()
@@ -171,6 +202,7 @@ def main():
     p.add_argument("--force", action="store_true", help="run even if the aggregates are complete through yesterday")
     p.add_argument("--today", help="UTC date to plan against (testing)")
     p.add_argument("--runner", nargs="+", help="command to run instead of pipeline/onchain/run.py (testing)")
+    p.add_argument("--seed-dir", default=SEED_DIR, help="where the seed state lives (testing)")
     sub.add_parser("status")
     args = parser.parse_args()
     return increment(args) if args.cmd == "increment" else status(args)
