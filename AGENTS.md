@@ -124,6 +124,21 @@ only with tests and a rehearsal against a copy of the `data` branch, and say so 
 - Raw snapshots are no longer deleted after 14 days (`RETENTION_DAYS` in `ci/datastore.py`). A sealed day keeps
   only part of each reading, and Variational's docs list the stats API as legacy, soon to be deprecated. The branch
   grows about 3.5 MB a day until sealed days are archived whole elsewhere.
+- Nothing on a page moves once it is visible (Lighthouse had measured a layout shift of 1.0 on a phone). Cards are
+  held back (`.is-held`) and shown a band of rows at a time once every card of the band has drawn; the title block
+  waits for the first screen, the foot for the last row (`html.is-shown`, `html.is-done`, `site/js/app.js` present).
+  The first screen's files load first (`site/js/route.js`, `boot.js`). ECharts is loaded by `chart.js` after the
+  first screen is painted, so a chart draws into a box already its size. Keep any new card's size final when its
+  data arrives, or hold it the same way.
+- `qa/render.mjs` blocks on layout shift: every route, cold, in installed Chrome with scrollbars, at 390 and 1440 px,
+  as served and with files held back; budgets in `SHIFT_BUDGET`. It runs on a push and on a run by hand. Hourly
+  data publishes pass `--no-shift`, so a push whose run fails this check must be fixed or reverted before the next
+  hourly publish, which would deploy the same code without it.
+- A card whose draw throws is logged and counts as drawn, and after eight seconds anything still held back is
+  shown: a reader is never left with an empty window.
+- New data files: `markets_scope/<scope>.json`, each scope of `markets_scope.json` on its own (the Markets page loads
+  only the one it shows), and `listed` in every `market/<TICKER>.json`. The market builder's check and the gate tie
+  both to their source files.
 
 ## Checks before a push
 
