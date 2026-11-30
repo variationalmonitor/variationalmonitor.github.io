@@ -317,6 +317,9 @@ button.lg:active { opacity: 0.7; }
 .card-body > .tscroll .tbl:not(.tbl-mk) thead th { position: static; border-top: 1px solid var(--line); }
 .c-rank { width: 64px; color: var(--text-3); }
 .tbl tbody th.c-rank { color: var(--text-3); }
+/* a row set apart in a ranked list (Omni among the venues): the selected market row's treatment */
+.tbl tr.is-self > * { background: var(--brand-fill); }
+.tbl tr.is-self > th { box-shadow: inset 2px 0 0 var(--brand); color: var(--text); }
 .addr { font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--mono); color: var(--text); }
 a.addr:hover { color: var(--brand); text-decoration: none; }
 .hscroll { overflow-x: auto; overscroll-behavior-x: contain; }

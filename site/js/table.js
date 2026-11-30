@@ -1,9 +1,10 @@
 // One table renderer: the table view of every chart and the markets table.
 // cols: [{ key, label, sub, num, sortable, cell(row) -> Node | string, cls }]; `sub` is the qualifier beneath a header's label
+// rowClass(row) -> a class for the row, or '' (a row set apart, as Omni's among the venues)
 
 import { h, icon } from './ui.js';
 
-export function renderTable({ cols, rows, sort, onSort, onRow, isSelected, rowKey, caption }) {
+export function renderTable({ cols, rows, sort, onSort, onRow, isSelected, rowKey, caption, rowClass }) {
   const head = h('tr', null, cols.map(c => {
     const th = h('th', { scope: 'col', class: (c.num ? 'num ' : '') + (c.cls || '') });
     if (c.sortable && onSort) {
@@ -17,7 +18,7 @@ export function renderTable({ cols, rows, sort, onSort, onRow, isSelected, rowKe
     return th;
   }));
   const body = h('tbody', null, rows.map(r => {
-    const tr = h('tr', null, cols.map((c, i) => {
+    const tr = h('tr', rowClass ? { class: rowClass(r) || null } : null, cols.map((c, i) => {
       const v = c.cell(r);
       const td = h(i === 0 ? 'th' : 'td', { class: (c.num ? 'num ' : '') + (c.cls || '') + (sort && sort.key === c.key ? ' is-sorted' : ''), scope: i === 0 ? 'row' : null });
       if (v instanceof Node) td.append(v); else td.textContent = v == null ? '—' : v;

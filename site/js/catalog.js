@@ -40,6 +40,8 @@ export const NAV = [
               ['Swaps', { asset: 'tradfi', inst: 'swap' }],
             ],
           },
+          // Omni against the large exchanges and the perp DEXs (share.json)
+          { id: 'omni/share', label: 'Market Share' },
           { id: 'omni/execution', label: 'Execution' },
           { id: 'omni/accounts', label: 'Accounts' },
           { id: 'omni/deposits', label: 'Deposits' },
@@ -355,6 +357,77 @@ export const CATALOG = [
       { key: 'slippage', title: 'Slippage by order size, quoted', unit: 'bps', agg: 'last', mark: 'line', series: [S('slip1k_bps', '$1K', 'ramp:1'), S('slip100k_bps', '$100K', 'ramp:3'), S('slip1m_bps', '$1M', 'ramp:5')],
         info: "Daily values from Omni API snapshots, UTC. Slippage is half of Omni's indicative quoted bid-ask at each size, in basis points from mid, daily median. History begins 17 Oct 2026.",
         headline: { rule: 'last', col: 'slip100k_bps', label: '$100K, {date}' } },
+    ],
+  },
+
+  // ------------------------------------------------------------------ Products · Omni · Market Share
+  // Omni's figure as a percentage of each named venue's, never a share of a total market. Omni's own figures are the
+  // site's (Omni API, DefiLlama before 17 Oct 2026); the other venues' are CoinGecko's (owner, 30 Nov 2026), and the
+  // perp DEXs' open interest history DefiLlama's (peers_oi). Four tiles at the latest hourly reading, then the ratios.
+  {
+    id: 'sh.t_vol_hl', tab: 'omni/share', span: 3, form: 'stat', title: 'Volume against Hyperliquid',
+    info: "Omni's trailing 24-hour volume as a percentage of Hyperliquid's, at the latest hourly reading. Omni's figure is the Omni API's; Hyperliquid's is CoinGecko's, HIP-3 markets included.",
+    source: 'Omni API, CoinGecko', file: 'share',
+    headline: { rule: 'value', path: 'latest.tiles.vol_hyperliquid', label: 'Latest 24h', unit: 'pct' },
+  },
+  {
+    id: 'sh.t_vol_bn', tab: 'omni/share', span: 3, form: 'stat', title: 'Volume against Binance',
+    info: "Omni's trailing 24-hour volume as a percentage of Binance's, at the latest hourly reading. Omni's figure is the Omni API's; Binance's is CoinGecko's.",
+    source: 'Omni API, CoinGecko', file: 'share',
+    headline: { rule: 'value', path: 'latest.tiles.vol_binance', label: 'Latest 24h', unit: 'pct' },
+  },
+  {
+    id: 'sh.t_oi_hl', tab: 'omni/share', span: 3, form: 'stat', title: 'Open interest against Hyperliquid',
+    info: "Omni's one-sided open interest as a percentage of Hyperliquid's, at the latest hourly reading. Hyperliquid's API counts longs plus shorts; CoinGecko halves it, so each contract counts once, as in Omni's one-sided figure. HIP-3 markets included.",
+    source: 'Omni API, CoinGecko', file: 'share',
+    headline: { rule: 'value', path: 'latest.tiles.oi_hyperliquid', label: 'Latest', unit: 'pct' },
+  },
+  {
+    id: 'sh.t_oi_bn', tab: 'omni/share', span: 3, form: 'stat', title: 'Open interest against Binance',
+    info: "Omni's one-sided open interest as a percentage of Binance's, at the latest hourly reading. Binance's figure is as Binance reports it to CoinGecko, the same as its own API gives.",
+    source: 'Omni API, CoinGecko', file: 'share',
+    headline: { rule: 'value', path: 'latest.tiles.oi_binance', label: 'Latest', unit: 'pct' },
+  },
+  {
+    id: 'sh.vol_ex', tab: 'omni/share', span: 6, title: 'Volume against exchanges, 7-day average',
+    info: "Omni's volume over the trailing seven UTC days as a percentage of each exchange's over the same days. Omni's daily figures are the site's own; the exchanges' are CoinGecko's daily volume in BTC, converted at CoinGecko's BTC price.",
+    source: 'Omni API, DefiLlama, CoinGecko', file: 'share',
+    unit: 'pct', agg: 'last', mark: 'line',
+    series: [S('volume_7d.binance', 'Binance', 'amber'), S('volume_7d.okx', 'OKX', 'grey2'), S('volume_7d.bybit', 'Bybit', 'coral')],
+  },
+  {
+    id: 'sh.vol_dex', tab: 'omni/share', span: 6, title: 'Volume against perp DEXs, 7-day average',
+    info: "Omni's volume over the trailing seven UTC days as a percentage of Hyperliquid's, Aster's and Lighter's, the three largest venues beside Omni on the on-chain open interest card. Their figures are CoinGecko's; Hyperliquid includes HIP-3 markets, Lighter its Robinhood Chain markets.",
+    source: 'Omni API, DefiLlama, CoinGecko', file: 'share',
+    unit: 'pct', agg: 'last', mark: 'line',
+    series: [S('volume_7d.hyperliquid', 'Hyperliquid', 'teal'), S('volume_7d.aster', 'Aster', 'rose'), S('volume_7d.lighter', 'Lighter', 'sky')],
+  },
+  {
+    // read hourly from 30 Nov 2026: until 14 day ends exist the card draws the latest reading as one bar per exchange
+    id: 'sh.oi_ex', tab: 'omni/share', span: 6, title: 'Open interest against exchanges',
+    info: "Omni's one-sided open interest at the end of each UTC day as a percentage of each exchange's, read from CoinGecko hourly since 30 Nov 2026; until a day ends, the latest reading. Exchanges' figures are as each reports it to CoinGecko; Bybit's is the single-side figure, half its both-sides one.",
+    source: 'Omni API, CoinGecko', file: 'share',
+    unit: 'pct', agg: 'last', mark: 'line', valueName: 'Omni as % of venue', category: 'Venue',
+    series: [S('oi.binance', 'Binance', 'amber'), S('oi.okx', 'OKX', 'grey2'), S('oi.bybit', 'Bybit', 'coral')],
+  },
+  {
+    id: 'sh.oi_dex', tab: 'omni/share', span: 6, title: 'Open interest against perp DEXs',
+    info: "Omni's one-sided open interest at the end of each UTC day as a percentage of Hyperliquid's, Aster's and Lighter's, as DefiLlama reports them: each contract counted once, Hyperliquid's API figure halved. Hyperliquid includes HIP-3 markets.",
+    source: 'Omni API, DefiLlama', file: 'share',
+    unit: 'pct', agg: 'last', mark: 'line', valueName: 'Omni as % of venue', category: 'Venue',
+    series: [S('oi.hyperliquid', 'Hyperliquid', 'teal'), S('oi.aster', 'Aster', 'rose'), S('oi.lighter', 'Lighter', 'sky')],
+  },
+  {
+    id: 'sh.table', tab: 'omni/share', span: 12, form: 'rows', title: 'Venues ranked by volume',
+    info: "Latest hourly reading of trailing 24-hour volume and open interest: Omni's from the Omni API, the others' from CoinGecko at its BTC price. Open interest: Hyperliquid's halved and Lighter's as reported, each contract once; GMX traders' longs plus shorts; the others as each reports it to CoinGecko.",
+    source: 'Omni API, CoinGecko', file: 'share', keys: ['latest.rows'], list: 'latest.rows', pageSize: 12, mark: 'omni',
+    columns: [
+      { label: 'Venue', field: 'name', kind: 'text' },
+      { label: 'Kind', field: 'kind', kind: 'text' },
+      { label: 'Volume, 24h', field: 'volume_24h', unit: 'usd', num: true },
+      { label: 'Open interest', field: 'oi', unit: 'usd', num: true },
+      { label: 'Omni as % of volume', field: 'vol_pct', unit: 'pct', num: true },
+      { label: 'Omni as % of open interest', field: 'oi_pct', unit: 'pct', num: true },
     ],
   },
 
@@ -820,6 +893,7 @@ export const DATASETS = {
   oi_daily: 'Open interest at the end of each UTC day, one-sided and dual-sided, with the asset-class split.',
   peers_oi: 'One-sided open interest for Omni and the six largest other on-chain venues, per day.',
   markets_latest: 'Every listing in the latest Omni API snapshot.',
+  share: "Omni against Binance, OKX, Bybit and the largest perp DEXs: each venue's latest volume and open interest, and Omni's daily ratios to them.",
   markets_scope: 'Volume, open interest, long and short, listings, funding and slippage per day, for each asset and instrument scope. From 17 Oct to 22 Nov 2026 read from the copies of the Omni API kept by github.com/cryptgaku/fr-relay.',
   tradfi: 'TradFi share of volume and open interest, by asset class and by instrument, and TradFi listings.',
   swap_pairs: 'Bid-ask and carry for each underlying listed as both a perpetual and a swap.',

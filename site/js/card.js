@@ -165,10 +165,11 @@ function latestBars(cfg, fr, defs, cols, li) {
     colors: rows.map(() => blue), unit: cfg.unit, name, extra: [], unitLabel: fmtPoint(date),
     legend: two ? names.map((n, k) => ({ id: `side${k}`, label: n, color: 'blue', opacity: k ? 0.5 : undefined, key: 'rect', fixed: true })) : [],
     plotH: rows.length * (two ? 46 : 36) + 26,
+    // the bars are markets unless the entry names what they are (`category`: venues on Market Share)
     table: () => ({
-      cols: [{ label: 'Market' }].concat((names || [name]).map(n => ({ label: n, num: true }))),
+      cols: [{ label: cfg.category || 'Market' }].concat((names || [name]).map(n => ({ label: n, num: true }))),
       rows: rows.map(r => [r.label].concat(r.parts.map(p => fmt(p.v, cfg.unit)))),
-      raw: [['date', 'market'].concat((names || [name]).map(n => n.toLowerCase().replace(/ /g, '_')))].concat(rows.map(r => [date, r.label].concat(r.parts.map(p => p.v)))),
+      raw: [['date', (cfg.category || 'Market').toLowerCase()].concat((names || [name]).map(n => n.toLowerCase().replace(/ /g, '_')))].concat(rows.map(r => [date, r.label].concat(r.parts.map(p => p.v)))),
     }),
   };
 }
@@ -1107,17 +1108,21 @@ export class Card {
         if (c.kind === 'address') return address(v);
         if (c.kind === 'date') return v ? fmtDate(String(v).slice(0, 10)) : '—';
         if (c.kind === 'bare') return bare(v);
+        if (c.kind === 'text') return v == null ? '—' : String(v);
         return fmt(v, c.unit);
       },
     }));
     const rows = view.list.slice(from, from + size).map((row, k) => ({ row, i: from + k }));
+    // `mark` names a field whose row is set apart (Omni's row among the venues)
+    const rowClass = cfg.mark ? r => (r.row[cfg.mark] === true ? 'is-self' : '') : null;
     const pager = cfg.showFirst ? (n > cfg.showFirst ? h('div', { class: 'pager' },
       h('button', { class: 'ctl', type: 'button', text: st.all ? 'Show fewer' : 'Show all', onclick: () => { st.all = !st.all; this.renderRows(cfg, view); } })) : null)
       : n > size ? h('div', { class: 'pager' },
       h('span', { class: 'pager-t', text: `${fmt(from + 1, 'count')}–${fmt(Math.min(n, from + size), 'count')} of ${fmt(n, 'count')}` }),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Previous page', disabled: st.page === 0, onclick: () => { st.page--; this.renderRows(cfg, view); } }, icon('prev')),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Next page', disabled: st.page >= pages - 1, onclick: () => { st.page++; this.renderRows(cfg, view); } }, icon('next'))) : null;
-    this.bodyEl.replaceChildren(h('div', { class: 'tscroll' }, renderTable({ cols, rows, caption: this.title() })), pager);
+    // a list that fits one page has no pager (replaceChildren would print a null as text)
+    this.bodyEl.replaceChildren(...[h('div', { class: 'tscroll' }, renderTable({ cols, rows, caption: this.title(), rowClass })), pager].filter(Boolean));
   }
 
   renderLegend(view) {
