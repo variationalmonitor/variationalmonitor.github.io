@@ -152,15 +152,14 @@ only with tests and a rehearsal against a copy of the `data` branch, and say so 
 - The publish job keeps every distinct copy of Variational's docs: `docs/versions/<sha256>.txt.gz` and one line each
   in `docs/versions.jsonl` with its first-seen time (`pipeline/sources/docs.py`).
 
-## Active accounts (30 Nov 2026)
+## Active accounts and accounts that traded (30 Nov 2026)
 
-- An active account is one that paid a spread: the Protocol Treasury took its share of a spread from the account's
-  settlement pool, not counting the $0.10 deposit and withdrawal fees it sweeps about 12 hours later
-  (`pipeline/onchain/findings.md`). `ac.active`, `ac.volper` and `ac.cohorts` (and `ov.active`, which reads the same
-  series) count these; before, they counted any USDC movement, OLP margin on idle positions included.
-- The treasury began pulling at about 02:00 UTC on 23 Jan 2026. The daily series start on 24 Jan 2026 (7 and 30 days
-  once the window is whole, null before), the monthly ones in February 2026, the cohorts with February 2026. Nothing
-  earlier is shown on the old definition.
+- `ac.active`, `ac.volper` and `ac.cohorts` (and `ov.active`) count settlement pools with any USDC movement, as their
+  info texts say, from 30 Jan 2025. Beside them, `ac.traded` and `ac.cohorts_traded` count accounts that traded: the
+  Protocol Treasury took its share of a spread from the account's pool, not counting the $0.10 deposit and
+  withdrawal fees it sweeps about 12 hours later (`pipeline/onchain/findings.md`).
+- The treasury began pulling at about 02:00 UTC on 23 Jan 2026. `traded_*` start on 24 Jan 2026 (7 and 30 days once
+  the window is whole, null before), `cohorts_traded.json` with accounts first funded in February 2026.
 - The aggregator's state is version 2 (`STATE_VERSION`): per pool, the last spread day, the fees not yet swept and the
   month's spread pulls. A version 1 state is never resumed; `ci/onchain.py` starts from `pipeline/onchain/seed/`, built
   from the full ledger with `pipeline/onchain/run.py seed`, and saves the result to the data branch at once.

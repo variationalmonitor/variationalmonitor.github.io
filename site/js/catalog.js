@@ -380,7 +380,7 @@ export const CATALOG = [
   // ------------------------------------------------------------------ Products · Omni · Accounts
   {
     id: 'ac.active', tab: 'omni/accounts', span: 6, title: 'Active accounts',
-    info: "An account is active when the Protocol Treasury takes its share of a spread from the account's settlement pool, not counting the $0.10 deposit and withdrawal fees. Counted over the 1, 7 or 30 days to each date, from 24 Jan 2026, the first full day of these pulls.",
+    info: "Settlement pools with any USDC movement, including settlement of PnL and funding, within the 1, 7 or 30 days up to each date. One pool per account.",
     source: 'Arbitrum', file: 'accounts',
     unit: 'count', agg: 'last', mark: 'line',
     controls: [{
@@ -388,6 +388,21 @@ export const CATALOG = [
         { v: '1d', label: '1 day', set: { series: [S('active_1d', 'Active, 1 day', 'blue')], windowLabel: '1 day' } },
         { v: '7d', label: '7 days', needs: 'active_7d', set: { series: [S('active_7d', 'Active, 7 days', 'blue')], windowLabel: '7 days' } },
         { v: '30d', label: '30 days', needs: 'active_30d', set: { series: [S('active_30d', 'Active, 30 days', 'blue')], windowLabel: '30 days' } },
+      ],
+    }],
+    headline: { rule: 'last', label: 'Within {window}', delta: 'pct' },
+  },
+  {
+    // the stricter count beside it: accounts that paid a spread (the Protocol Treasury's pulls), from 24 Jan 2026
+    id: 'ac.traded', tab: 'omni/accounts', span: 6, title: 'Accounts that traded',
+    info: "An account traded when the Protocol Treasury took its share of a spread from the account's settlement pool, not counting the $0.10 deposit and withdrawal fees. Counted over the 1, 7 or 30 days to each date, from 24 Jan 2026, the first full day of these pulls.",
+    source: 'Arbitrum', file: 'accounts',
+    unit: 'count', agg: 'last', mark: 'line',
+    controls: [{
+      key: 'window', label: 'Traded within', default: '1d', options: [
+        { v: '1d', label: '1 day', set: { series: [S('traded_1d', 'Traded, 1 day', 'blue')], windowLabel: '1 day' } },
+        { v: '7d', label: '7 days', needs: 'traded_7d', set: { series: [S('traded_7d', 'Traded, 7 days', 'blue')], windowLabel: '7 days' } },
+        { v: '30d', label: '30 days', needs: 'traded_30d', set: { series: [S('traded_30d', 'Traded, 30 days', 'blue')], windowLabel: '30 days' } },
       ],
     }],
     headline: { rule: 'last', label: 'Within {window}', delta: 'pct' },
@@ -402,14 +417,6 @@ export const CATALOG = [
     headline: { rule: 'sum', col: 'first_funded', label: '{range} total', delta: 'pct' },
   },
   {
-    id: 'ac.volper', tab: 'omni/accounts', span: 6, title: 'Volume per active account, monthly',
-    info: "Volume traded in the calendar month divided by the accounts active in it. An account is active in a month when the Protocol Treasury took its share of a spread from the account's settlement pool. From February 2026, the first full month of these pulls.",
-    source: 'Arbitrum, Omni API', file: 'accounts', shape: 'monthly', keyPrefix: 'monthly.',
-    unit: 'usd', agg: 'last', mark: 'bar',
-    series: [S('vol_per_active', 'Volume per active account', 'blue')],
-    headline: { rule: 'last', col: 'vol_per_active', label: 'Latest month', delta: 'pct' },
-  },
-  {
     id: 'ac.states', tab: 'omni/accounts', span: 6, title: 'Settlement pools, by state',
     info: "Every settlement pool ever created, by whether it holds at least $1 now, has held USDC and been emptied, or has never received any.",
     source: 'Arbitrum', file: 'accounts',
@@ -418,26 +425,18 @@ export const CATALOG = [
     toggles: ['share'],
     headline: { rule: 'last', col: 'states.holding', label: 'Holding a balance', delta: 'pct' },
   },
+  {
+    id: 'ac.volper', tab: 'omni/accounts', span: 6, title: 'Volume per active account, monthly',
+    info: "Volume traded in the calendar month divided by settlement pools active in the 30 days to month end.",
+    source: 'Arbitrum, Omni API', file: 'accounts', shape: 'monthly', keyPrefix: 'monthly.',
+    unit: 'usd', agg: 'last', mark: 'bar',
+    series: [S('vol_per_active', 'Volume per active account', 'blue')],
+    headline: { rule: 'last', col: 'vol_per_active', label: 'Latest month', delta: 'pct' },
+  },
   // Gross revenue by account: the Protocol Treasury's share of each spread, taken from the account's pool, at the share in
   // force (revenue_accounts.json). Months with one share throughout only; no account is named.
   {
-    id: 'ac.rev_top', tab: 'omni/accounts', span: 4, title: 'Gross revenue from the largest accounts',
-    info: "Share of each month's gross revenue, which Variational reports as spreads paid, that came from the 10, 100 and 1,000 accounts that paid the most. Implied from the share the Protocol Treasury takes from each account's settlement pool. From April 2026, the first full month at one treasury share.",
-    source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
-    unit: 'pct', agg: 'last', mark: 'line',
-    series: [S('top10', 'Largest 10', 'blue'), S('top100', 'Largest 100', 'teal'), S('top1000', 'Largest 1,000', 'violet')],
-    headline: { rule: 'last', col: 'half', label: 'Accounts paying half', unit: 'count' },
-  },
-  {
-    id: 'ac.rev_age', tab: 'omni/accounts', span: 4, title: 'Gross revenue by month first funded',
-    info: "Each month's gross revenue, which Variational reports as spreads paid, by how many months before it the paying account was first funded. Implied from the share the Protocol Treasury takes from each account's settlement pool. From April 2026, the first full month at one treasury share.",
-    source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
-    unit: 'pct', agg: 'last', mark: 'bar', stack: true, shares: true,
-    series: [S('age_12', '12 or more months before', 'violet'), S('age_6_11', '6 to 11 months before', 'pink'), S('age_3_5', '3 to 5 months before', 'honey'),
-      S('age_1_2', '1 to 2 months before', 'teal'), S('age_0', 'Same month', 'blue')],
-  },
-  {
-    id: 'ac.rev_per', tab: 'omni/accounts', span: 4, title: 'Gross revenue per paying account, monthly',
+    id: 'ac.rev_per', tab: 'omni/accounts', span: 6, title: 'Gross revenue per paying account, monthly',
     info: "Gross revenue, which Variational reports as spreads paid, per account that paid a spread in the month, as the average or the median account's. The Protocol Treasury's share taken from each account's settlement pool, divided by that share. From April 2026, the first full month at one treasury share.",
     source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
     unit: 'usd', agg: 'last', mark: 'bar',
@@ -450,9 +449,30 @@ export const CATALOG = [
     headline: { rule: 'last', label: 'Latest month', delta: 'pct' },
   },
   {
+    id: 'ac.rev_top', tab: 'omni/accounts', span: 6, title: 'Gross revenue from the largest accounts',
+    info: "Share of each month's gross revenue, which Variational reports as spreads paid, that came from the 10, 100 and 1,000 accounts that paid the most. Implied from the share the Protocol Treasury takes from each account's settlement pool. From April 2026, the first full month at one treasury share.",
+    source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
+    unit: 'pct', agg: 'last', mark: 'line',
+    series: [S('top10', 'Largest 10', 'blue'), S('top100', 'Largest 100', 'teal'), S('top1000', 'Largest 1,000', 'violet')],
+    headline: { rule: 'last', col: 'half', label: 'Accounts paying half', unit: 'count' },
+  },
+  {
+    id: 'ac.rev_age', tab: 'omni/accounts', span: 6, title: 'Gross revenue by month first funded',
+    info: "Each month's gross revenue, which Variational reports as spreads paid, by how many months before it the paying account was first funded. Implied from the share the Protocol Treasury takes from each account's settlement pool. From April 2026, the first full month at one treasury share.",
+    source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
+    unit: 'pct', agg: 'last', mark: 'bar', stack: true, shares: true,
+    series: [S('age_12', '12 or more months before', 'violet'), S('age_6_11', '6 to 11 months before', 'pink'), S('age_3_5', '3 to 5 months before', 'honey'),
+      S('age_1_2', '1 to 2 months before', 'teal'), S('age_0', 'Same month', 'blue')],
+  },
+  {
     id: 'ac.cohorts', tab: 'omni/accounts', span: 12, form: 'heatmap', title: 'Accounts still active, by month first funded',
-    info: "Of the accounts first funded in each month, the share active in that month and each one after. An account is active in a month when the Protocol Treasury took its share of a spread from its settlement pool. From February 2026, the first full month of these pulls.",
+    info: "Of the accounts first funded in each month, the share with any USDC movement in each later month.",
     source: 'Arbitrum', file: 'cohorts', keys: ['cohorts'],
+  },
+  {
+    id: 'ac.cohorts_traded', tab: 'omni/accounts', span: 12, form: 'heatmap', title: 'Accounts still trading, by month first funded',
+    info: "Of the accounts first funded in each month, the share that traded in that month and each one after. An account traded in a month when the Protocol Treasury took its share of a spread from its settlement pool. From February 2026, the first full month of these pulls.",
+    source: 'Arbitrum', file: 'cohorts_traded', keys: ['cohorts'],
   },
 
   // ------------------------------------------------------------------ Products · Omni · Deposits
@@ -811,8 +831,9 @@ export const DATASETS = {
   execution_venue: 'Round-trip cost on Omni and other on-chain venues, matched samples, per range and per day.',
   olp_market: 'Offsetting long and short open interest, per day.',
   olp_chain: 'Core OLP Vault balance at the end of each UTC day.',
-  accounts: 'Accounts first funded, active accounts, deposits, withdrawals, pool balances and pool states, per day.',
-  cohorts: 'Share of each first-funded month that paid a spread in each later month.',
+  accounts: 'Accounts first funded, active accounts, accounts that traded, deposits, withdrawals, pool balances and pool states, per day.',
+  cohorts: 'Share of each first-funded month still active in each later month.',
+  cohorts_traded: 'Share of each first-funded month that traded in that month and each later one, from February 2026.',
   revenue_accounts: 'Gross revenue by account per month: the largest accounts\' share, by month first funded, and per paying account.',
   pools_snapshot: 'Settlement pools by balance tier and the 100 largest pools.',
   tvl: 'USDC held on-chain at the end of each UTC day.',
