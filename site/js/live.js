@@ -123,6 +123,8 @@ export class LiveStrip {
   }
 
   render() {
+    // what is on screen now, read whole at the end of a step (reading())
+    this.last = { day: this.day, base: this.base, block: this.block, spread: this.spread, count: this.count, treasury: this.treasury, head_ts: this.headTs };
     roll(this.vRev, fmt(this.spread / 1e6 / this.share, 'usd'), true);
     roll(this.vAcc, fmt(this.count, 'count'), this.count >= (this.shownCount ?? 0));
     this.shownCount = this.count;
@@ -302,6 +304,9 @@ export class LiveStrip {
     }
     this.count = n;
   }
+
+  /** What the strip has read, for QA scripts (window.__vm.live). */
+  reading() { return this.last ? { ...this.last, endpoint: RPCS[sticky] } : null; }
 
   hold() {}
   flash() {}

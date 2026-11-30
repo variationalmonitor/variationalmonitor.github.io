@@ -179,7 +179,7 @@ def load_state(state_dir):
     return pools, fee_due, int(extra["next_block"]), info.get("last_complete_day")
 
 
-def base(state_dir, share, now=None, log=print):
+def base(state_dir, share, now=None, log=print, top=None):
     """The base documents (live, live_state) for the current UTC day, or (None, reason)."""
     now = now or time.time()
     today = time.strftime("%Y-%m-%d", time.gmtime(now))
@@ -187,8 +187,9 @@ def base(state_dir, share, now=None, log=print):
     pools, fee_due, lo, day = load_state(state_dir)
     if day != yesterday:
         return None, "the on-chain state is complete through %s, not %s" % (day, yesterday)
-    head = int(rpc_any("eth_blockNumber", []), 16)
-    top = head - 4                                   # a second behind the head, so every provider has it
+    if top is None:
+        head = int(rpc_any("eth_blockNumber", []), 16)
+        top = head - 4                               # a second behind the head, so every provider has it
     top_ts = block_time(top)
     if time.strftime("%Y-%m-%d", time.gmtime(top_ts)) != today:
         return None, "block %d is not on %s" % (top, today)

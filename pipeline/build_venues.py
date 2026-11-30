@@ -14,12 +14,12 @@ needs the two venues on one basis, so it waits until that is established.
 
 A pair is left out of a reading when a market of it is missing there, or when the two mark prices differ by more than
 the config's tolerance (a market that changed under the same ticker). venues.json:
-  {as_of, sources, reading, rows, won, of, readings, first_reading, dates, won_daily, of_daily, top, daily}
+  {as_of, sources, reading, rows, won, of, readings, first_reading, top, history}
   rows      the latest reading: [{ticker, name, cls, hl, omni_vol, hl_vol, ratio}], Omni's largest first
   won, of   markets where Omni's 24-hour volume was above Hyperliquid's, of the pairs read at the latest reading
   top       the 20 largest by Omni volume, as {label, ratio}: the cross-section the page draws while history is short
-  dates     UTC days with a reading at 00:00; won_daily / of_daily the same count at that reading, and daily
-            {tickers, series: {ticker: [ratio]}} the ratio at that reading for the five largest markets now
+  history   {dates, won, of, tickers, series}: the UTC days with a reading at 00:00, the same count at that reading,
+            and the ratio at that reading for the five largest markets now ({ticker: [ratio]})
 """
 import argparse
 import glob
@@ -135,10 +135,13 @@ def build(store=None):
         "rows": rows, "won": won, "of": len(rows), "readings": len(readings), "first_reading": readings[0][0],
         "top": [{"label": r["ticker"].rsplit("-", 1)[0] if r["ticker"].endswith("-PERP") else r["ticker"], "ratio": r["ratio"]}
                 for r in rows if r["ratio"] is not None][:TOP_N],
-        "dates": ["%s-%s-%s" % (s[:4], s[4:6], s[6:8]) for s, _ in days],
-        "won_daily": [sum(1 for ov, hv in g.values() if ov > hv) for _, g in days],
-        "of_daily": [len(g) for _, g in days],
-        "daily": {"tickers": names, "series": {t: [round(g[t][0] / g[t][1], 6) if t in g and g[t][1] > 0 else None for _, g in days] for t in names}},
+        "history": {
+            "dates": ["%s-%s-%s" % (s[:4], s[4:6], s[6:8]) for s, _ in days],
+            "won": [sum(1 for ov, hv in g.values() if ov > hv) for _, g in days],
+            "of": [len(g) for _, g in days],
+            "tickers": names,
+            "series": {t: [round(g[t][0] / g[t][1], 6) if t in g and g[t][1] > 0 else None for _, g in days] for t in names},
+        },
     }
     return doc, None
 
@@ -172,7 +175,8 @@ def check():
                 bad.append("%s: ratio is not omni_vol / hl_vol" % r["ticker"])
         if doc["won"] != sum(1 for r in doc["rows"] if r["omni_vol"] > r["hl_vol"]) or doc["of"] != len(doc["rows"]):
             bad.append("won / of do not count the rows")
-        if any(len(v) != len(doc["dates"]) for v in [doc["won_daily"], doc["of_daily"]] + list(doc["daily"]["series"].values())):
+        hist = doc["history"]
+        if any(len(v) != len(hist["dates"]) for v in [hist["won"], hist["of"]] + list(hist["series"].values())):
             bad.append("a daily series is not as long as dates")
     for b in bad:
         print("FAIL " + b)

@@ -353,9 +353,9 @@ export const CATALOG = [
     // a cross-section of the latest reading until the file holds 14 days, then the five largest markets over time
     id: 'vs.volume', tab: 'omni/markets', span: 12, only: { scope: 'all.all' }, title: 'Volume ratio, Omni to Hyperliquid',
     info: "Omni's 24-hour volume divided by Hyperliquid's on the same underlying at the same half-hourly reading, for the markets Omni trades most. 1.0× is parity. Hyperliquid's side adds up every Hyperliquid market on that underlying.",
-    source: 'Omni API, Hyperliquid API', file: 'venues', keys: ['top', 'daily'],
-    unit: 'mult', agg: 'last', mark: 'line', dynamic: 'tickers', tickers: 'daily', valueName: 'Ratio',
-    cross: { path: 'dates', min: 14, set: { form: 'hbar', list: 'top', field: 'ratio', limit: 20, oneHue: true, ref: 1, category: 'Market', name: 'Omni to Hyperliquid' } },
+    source: 'Omni API, Hyperliquid API', file: 'venues', keys: ['top', 'history'], shape: 'sub:history',
+    unit: 'mult', agg: 'last', mark: 'line', dynamic: 'tickers', tickers: 'history', valueName: 'Ratio',
+    cross: { path: 'history.dates', min: 14, set: { form: 'hbar', list: 'top', field: 'ratio', limit: 20, oneHue: true, ref: 1, category: 'Market', name: 'Omni to Hyperliquid' } },
   },
   {
     id: 'vs.table', tab: 'omni/markets', span: 12, form: 'rows', only: { scope: 'all.all' }, title: 'Omni and Hyperliquid, same market',

@@ -469,5 +469,5 @@ async function start() {
 
 start();
 
-// expose the catalog size for QA scripts
-window.__vm = { cards: CATALOG.length };
+// expose the catalog size, and what the live strip has read, for QA scripts
+window.__vm = { cards: CATALOG.length, live: () => { const c = cards.find(x => x instanceof LiveStrip); return c ? c.reading() : null; } };

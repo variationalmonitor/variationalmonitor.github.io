@@ -64,10 +64,11 @@ class Build(unittest.TestCase):
         # B is read only where both its markets are; C's prices disagree at the latest reading; D is not on Hyperliquid
         self.assertEqual([(r["ticker"], r["omni_vol"], r["hl_vol"], r["ratio"]) for r in doc["rows"]], [("A-PERP", 3000.0, 2000.0, 1.5)])
         self.assertEqual((doc["won"], doc["of"]), (1, 1))
-        self.assertEqual(doc["dates"], ["2026-12-01"])
-        self.assertEqual((doc["won_daily"], doc["of_daily"]), ([1], [3]))  # B: 500 > 400; A: 100 < 1000; C: 10 < 50
+        self.assertNotIn("dates", doc)                                       # the daily part has its own calendar
+        self.assertEqual(doc["history"]["dates"], ["2026-12-01"])
+        self.assertEqual((doc["history"]["won"], doc["history"]["of"]), ([1], [3]))  # B: 500 > 400; A: 100 < 1000; C: 10 < 50
         self.assertEqual(doc["top"], [{"label": "A", "ratio": 1.5}])
-        self.assertEqual(doc["daily"], {"tickers": ["A-PERP"], "series": {"A-PERP": [0.1]}})
+        self.assertEqual((doc["history"]["tickers"], doc["history"]["series"]), (["A-PERP"], {"A-PERP": [0.1]}))
 
     def test_check_rebuilds_and_compares(self):
         doc, _ = V.build(self.store)

@@ -85,7 +85,9 @@ function dynamicSeries(cfg, file) {
     // the largest markets in the selection, named by the file. A swap scope carries two rates per ticker:
     // the rate longs pay (solid) and the rate shorts receive (same hue at 50%).
     const blk = pick(file, cfg.tickers) || {}, ts = (blk.tickers || []).slice(0, 5).map(String).filter(t => !t.includes('.'));
-    if (blk.series) return ts.map((t, i) => ({ col: `${cfg.tickers}.series.${t}`, label: t, color: CYCLE[i] }));
+    // a block read as its own calendar (`shape: 'sub:<block>'`) names its columns from inside it
+    const pre = cfg.shape === `sub:${cfg.tickers}` ? '' : `${cfg.tickers}.`;
+    if (blk.series) return ts.map((t, i) => ({ col: `${pre}series.${t}`, label: t, color: CYCLE[i] }));
     return ts.flatMap((t, i) => [
       { col: `${cfg.tickers}.long.${t}`, label: `${t}, longs pay`, color: CYCLE[i], lg: t, lgLabel: t, side: 'Longs pay', endLabel: false },
       { col: `${cfg.tickers}.short.${t}`, label: `${t}, shorts receive`, color: CYCLE[i], lg: t, lgLabel: t, side: 'Shorts receive', faint: true, endLabel: false },
