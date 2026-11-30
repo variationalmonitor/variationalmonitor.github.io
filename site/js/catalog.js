@@ -380,7 +380,7 @@ export const CATALOG = [
   // ------------------------------------------------------------------ Products · Omni · Accounts
   {
     id: 'ac.active', tab: 'omni/accounts', span: 6, title: 'Active accounts',
-    info: "Settlement pools with any USDC movement, including settlement of PnL and funding, within the 1, 7 or 30 days up to each date. One pool per account.",
+    info: "An account is active when the Protocol Treasury takes its share of a spread from the account's settlement pool, not counting the $0.10 deposit and withdrawal fees. Counted over the 1, 7 or 30 days to each date, from 24 Jan 2026, the first full day of these pulls.",
     source: 'Arbitrum', file: 'accounts',
     unit: 'count', agg: 'last', mark: 'line',
     controls: [{
@@ -403,7 +403,7 @@ export const CATALOG = [
   },
   {
     id: 'ac.volper', tab: 'omni/accounts', span: 6, title: 'Volume per active account, monthly',
-    info: "Volume traded in the calendar month divided by settlement pools active in the 30 days to month end.",
+    info: "Volume traded in the calendar month divided by the accounts active in it. An account is active in a month when the Protocol Treasury took its share of a spread from the account's settlement pool. From February 2026, the first full month of these pulls.",
     source: 'Arbitrum, Omni API', file: 'accounts', shape: 'monthly', keyPrefix: 'monthly.',
     unit: 'usd', agg: 'last', mark: 'bar',
     series: [S('vol_per_active', 'Volume per active account', 'blue')],
@@ -420,7 +420,7 @@ export const CATALOG = [
   },
   {
     id: 'ac.cohorts', tab: 'omni/accounts', span: 12, form: 'heatmap', title: 'Accounts still active, by month first funded',
-    info: "Of the accounts first funded in each month, the share with any USDC movement in each later month.",
+    info: "Of the accounts first funded in each month, the share active in that month and each one after. An account is active in a month when the Protocol Treasury took its share of a spread from its settlement pool. From February 2026, the first full month of these pulls.",
     source: 'Arbitrum', file: 'cohorts', keys: ['cohorts'],
   },
 
@@ -781,7 +781,7 @@ export const DATASETS = {
   olp_market: 'Offsetting long and short open interest, per day.',
   olp_chain: 'Core OLP Vault balance at the end of each UTC day.',
   accounts: 'Accounts first funded, active accounts, deposits, withdrawals, pool balances and pool states, per day.',
-  cohorts: 'Share of each first-funded month still active in each later month.',
+  cohorts: 'Share of each first-funded month that paid a spread in each later month.',
   pools_snapshot: 'Settlement pools by balance tier and the 100 largest pools.',
   tvl: 'USDC held on-chain at the end of each UTC day.',
   treasury: 'Protocol Treasury holdings and inflow, per day, with reported holdings.',

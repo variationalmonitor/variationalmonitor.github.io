@@ -40,6 +40,7 @@ Warnings: word budgets, banned words, colons in titles, non-monotone Polymarket 
 Paths: VM_SITE_DATA, VM_STORE, VM_SNAPSHOTS, VM_ONCHAIN_DATA (see ci/env.sh), with the local layout as default.
 """
 import argparse
+import calendar
 import datetime as dt
 import glob
 import gzip
@@ -740,15 +741,23 @@ def check_identities(rep, docs):
         for i, day in enumerate(ac.get("dates", [])):
             if abs((ac["net_new"][i] + ac["net_returning"][i]) - (ac["deposits"][i] - ac["withdrawals"][i])) > 0.011:
                 bad.append("%s: net_new + net_returning != deposits - withdrawals" % day)
-            if not ac["active_1d"][i] <= ac["active_7d"][i] <= ac["active_30d"][i]:
+            # the windows open one after another (1, 7, then 30 days of treasury pulls): null until then, never after
+            w = [ac["active_1d"][i], ac["active_7d"][i], ac["active_30d"][i]]
+            if None not in w and not w[0] <= w[1] <= w[2]:
                 bad.append("%s: active 1d <= 7d <= 30d broken" % day)
+            if any(w[k - 1] is None and w[k] is not None for k in (1, 2)):
+                bad.append("%s: a longer window has a value where a shorter one is null" % day)
+            if i and any(ac[k][i] is None and ac[k][i - 1] is not None for k in ("active_1d", "active_7d", "active_30d")):
+                bad.append("%s: an active window turns null after it has started" % day)
             if ac["deposits"][i] < 0 or ac["withdrawals"][i] < 0:
                 bad.append("%s: deposits and withdrawals are stored positive" % day)
         m = ac.get("monthly") or {}
-        for month, v, a, r in zip(m.get("months", []), m.get("volume", []), m.get("active_30d", []), m.get("vol_per_active", [])):
+        for month, v, a, r in zip(m.get("months", []), m.get("volume", []), m.get("active", []), m.get("vol_per_active", [])):
             want = round(v / a, 2) if (v is not None and a) else None
             if (r is None) != (want is None) or (r is not None and abs(r - want) > 0.011):
-                bad.append("monthly %s: vol_per_active %s != volume / active_30d = %s" % (month, r, want))
+                bad.append("monthly %s: vol_per_active %s != volume / active = %s" % (month, r, want))
+        if len(m.get("active", [])) != len(m.get("months", [])):
+            bad.append("monthly.active is not as long as monthly.months")
     except (KeyError, IndexError, TypeError) as exc:
         bad.append("accounts.json is not shaped as the contract says (%s)" % exc)
     rep.check("identities", "accounts: flow legs, active windows, monthly ratio", bad)
@@ -1377,6 +1386,104 @@ def check_v2(rep, docs):
 
     for name, problems, note in results:
         rep.check("ties", name, problems, note)
+
+
+def month_after(month):
+    year, mon = int(month[:4]), int(month[5:7])
+    return "%04d-%02d" % (year + mon // 12, mon % 12 + 1)
+
+
+def check_paying(rep, docs):
+    """Accounts that paid a spread: the store's on-chain aggregates against themselves and the site files.
+
+    In <VM_ONCHAIN_DATA>: every day's pool -> treasury pulls are its spread pulls plus its $0.10 fee sweeps; each closed
+    month of paying.json sums its days' spread pulls, its largest-account sums nest, and its cohorts' revenue adds up
+    to the month. Then accounts.json (active windows, monthly.active) and cohorts.json against those figures."""
+    try:
+        daily = strict_load(os.path.join(ONCHAIN_DATA, "daily.json"))
+        paying = strict_load(os.path.join(ONCHAIN_DATA, "paying.json"))
+    except (OSError, ValueError) as exc:
+        rep.check("ties", "accounts that paid a spread against the on-chain aggregates", ["aggregates unreadable at %s: %s" % (ONCHAIN_DATA, str(exc)[:120])])
+        return
+    bad = []
+    cols = daily.get("columns", [])
+    need = ["date", "partial", "fees_to_treasury_usd", "fees_to_treasury_spread_usd", "fees_to_treasury_transfer_fee_usd",
+            "accounts_paid", "accounts_paid_7d", "accounts_paid_30d"]
+    if any(c not in cols for c in need):
+        rep.check("ties", "accounts that paid a spread against the on-chain aggregates", ["daily.json lacks %s" % [c for c in need if c not in cols]])
+        return
+    rows = [dict(zip(cols, r)) for r in daily["rows"]]
+    by_day = {r["date"]: r for r in rows if not r["partial"]}
+    spread_by_month = {}
+    for r in rows:
+        if abs(r["fees_to_treasury_spread_usd"] + r["fees_to_treasury_transfer_fee_usd"] - r["fees_to_treasury_usd"]) > 0.011:
+            bad.append("%s: spread pulls %s + transfer fees %s != pool -> treasury %s" % (r["date"], r["fees_to_treasury_spread_usd"],
+                                                                                     r["fees_to_treasury_transfer_fee_usd"], r["fees_to_treasury_usd"]))
+        if r["fees_to_treasury_transfer_fee_usd"] < 0 or abs(round(r["fees_to_treasury_transfer_fee_usd"] * 10) - r["fees_to_treasury_transfer_fee_usd"] * 10) > 1e-6:
+            bad.append("%s: transfer fees %s are not a whole number of $0.10 fees" % (r["date"], r["fees_to_treasury_transfer_fee_usd"]))
+        if not r["accounts_paid"] <= r["accounts_paid_7d"] <= r["accounts_paid_30d"] or (r["accounts_paid"] == 0) != (r["fees_to_treasury_spread_usd"] == 0):
+            bad.append("%s: accounts paid %s / %s / %s against spread pulls %s" % (r["date"], r["accounts_paid"], r["accounts_paid_7d"],
+                                                                                 r["accounts_paid_30d"], r["fees_to_treasury_spread_usd"]))
+        if not r["partial"]:
+            spread_by_month[r["date"][:7]] = spread_by_month.get(r["date"][:7], 0.0) + r["fees_to_treasury_spread_usd"]
+    first = next((r["date"] for r in rows if r["accounts_paid"]), None)
+    if paying.get("first_day") != first:
+        bad.append("paying.json first_day %s, the first day with a spread pull is %s" % (paying.get("first_day"), first))
+    if paying.get("months_columns") != ["month", "payers", "spread_pulls_usd", "top10_usd", "top100_usd", "top1000_usd", "half_accounts", "median_usd"]:
+        bad.append("paying.json months_columns %s" % paying.get("months_columns"))
+    closed = {}
+    for m in paying.get("months", []):
+        month, payers, total, t10, t100, t1000, half, med = m
+        closed[month] = m
+        days = [d for d in by_day if d[:7] == month]
+        if len(days) != calendar.monthrange(int(month[:4]), int(month[5:]))[1]:
+            bad.append("%s: a closed month without every day complete in daily.json" % month)
+        if abs(spread_by_month.get(month, 0.0) - total) > 0.005 * max(1, len(days)):
+            bad.append("%s: spread pulls %.2f, its days sum to %.2f" % (month, total, spread_by_month.get(month, 0.0)))
+        if not (0 < med <= total and t10 <= t100 <= t1000 <= total + 0.011 and 1 <= half <= payers):
+            bad.append("%s: payers %s, total %s, top 10/100/1000 %s/%s/%s, half %s, median %s do not nest" % (month, payers, total, t10, t100, t1000, half, med))
+        elif half > 10 and t10 * 2 >= total + 0.02 or half <= 10 and t10 * 2 < total - 0.02:
+            bad.append("%s: accounts that paid half (%s) against the top ten's %s of %s" % (month, half, t10, total))
+    for item in paying.get("revenue_by_cohort", []):
+        if item["month"] not in closed:
+            bad.append("revenue_by_cohort %s is not a closed month" % item["month"])
+        elif abs(sum(item["by_cohort"].values()) - closed[item["month"]][2]) > 0.005 * max(1, len(item["by_cohort"])):
+            bad.append("%s: revenue by cohort sums to %.2f, the month's spread pulls are %s" % (item["month"], sum(item["by_cohort"].values()), closed[item["month"]][2]))
+        elif any(k != "none" and k > item["month"] for k in item["by_cohort"]):
+            bad.append("%s: revenue from accounts first funded after the month" % item["month"])
+    for c in paying.get("cohorts", []):
+        if any(n > c["size"] or month < c["cohort"] for month, n in c["paying"]):
+            bad.append("cohort %s: more paying accounts than its size, or a month before funding" % c["cohort"])
+
+    # the site files
+    ac, co = docs.get("accounts") or {}, docs.get("cohorts") or {}
+    start = (dt.date.fromisoformat(first) + dt.timedelta(days=1)).isoformat() if first else None
+    for key, col, span in (("active_1d", "accounts_paid", 1), ("active_7d", "accounts_paid_7d", 7), ("active_30d", "accounts_paid_30d", 30)):
+        begin = (dt.date.fromisoformat(start) + dt.timedelta(days=span - 1)).isoformat() if start else "9999"
+        for day, v in zip(ac.get("dates", []), ac.get(key, [])):
+            want = by_day[day][col] if day in by_day and day >= begin else None
+            if v != want:
+                bad.append("accounts %s %s: %s, the aggregates give %s (null before %s)" % (key, day, v, want, begin))
+                break
+    first_month = (start[:7] if start[8:] == "01" else month_after(start[:7])) if start else "9999"
+    mo = ac.get("monthly") or {}
+    for month, active in zip(mo.get("months", []), mo.get("active", [])):
+        if month < first_month or month not in closed or closed[month][1] != active:
+            bad.append("accounts monthly %s: active %s, paying.json has %s (months from %s)" % (month, active, closed.get(month, [None, None])[1], first_month))
+    src = {c["cohort"]: c for c in paying.get("cohorts", [])}
+    for row in co.get("cohorts", []):
+        c = src.get(row.get("month"))
+        if row.get("month", "") < first_month or c is None or c["size"] != row.get("size"):
+            bad.append("cohorts %s: not a cohort of paying.json from %s, or a different size" % (row.get("month"), first_month))
+            continue
+        counts, month = dict(c["paying"]), row["month"]
+        for k, v in enumerate(row.get("active") or []):
+            if v is None or abs(v - counts.get(month, 0) / c["size"]) > 0.00005:
+                bad.append("cohorts %s month %d: %s, paying.json gives %.4f" % (row["month"], k, v, counts.get(month, 0) / c["size"]))
+                break
+            month = month_after(month)
+    rep.check("ties", "accounts that paid a spread: on-chain aggregates tie, and accounts and cohorts tie to them", bad,
+              "%d closed months, first day %s" % (len(closed), first))
 
 
 # ---- the contract's v3 additions
@@ -2255,6 +2362,7 @@ def main():
         ("ties", lambda: check_latest_against_raw(rep, docs)),
         ("ties", lambda: check_sealed_volume(rep, docs)),
         ("ties", lambda: check_v2(rep, docs)),
+        ("ties", lambda: check_paying(rep, docs)),
         ("ties", lambda: check_v3(rep, docs, now)),
         ("ties", lambda: check_v31(rep, docs)),
         ("freshness", lambda: check_intraday(rep, docs)),
