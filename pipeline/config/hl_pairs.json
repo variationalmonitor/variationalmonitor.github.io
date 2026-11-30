@@ -1,13 +1,54 @@
 {
- "_doc": "Omni markets and the same market on Hyperliquid, for pipeline/build_venues.py. A pair is kept only where the underlying is verifiably the same: the reviewed pairs of pipeline/config/venues.json whose underlying is 'same'; an Omni crypto perpetual and the market of the same symbol on Hyperliquid's main dex (k is a thousand units), whose mark prices agree within 2% at every reading; an Omni TradFi perpetual and each Hyperliquid builder-dex market whose deployer's own docs name the same security, with prices within 2%. An Omni market with several such Hyperliquid markets is compared with their sum. Price evidence: Hyperliquid's markPx against Omni's mark_price at the same readings (panel/<day>.jsonl.gz and the snapshot it names). Docs read 30 Nov 2026 at about 12:00 UTC. Deployers: xyz is trade[XYZ]; para is Paragon (perpDexs deployer 0x8888888c...6ed3, as Paragon's docs list); io is Entropy (its docs name the dex io but list deployer 0xd5d18d5f..., which the API shows as a sub-deployer of 0x320c8988...; the oracle updater matches). left_out lists the doubtful ones and why.",
+ "_doc": "Omni markets and the same market on Hyperliquid, for pipeline/build_venues.py. A pair is kept only where the underlying is verifiably the same: the reviewed pairs of pipeline/config/venues.json (two of them, marked `match`, are not the same instrument: `differs` says how); an Omni crypto perpetual and the market of the same symbol on Hyperliquid's main dex (k is a thousand units), whose mark prices agree within 2% at every reading; an Omni TradFi perpetual and each Hyperliquid builder-dex market whose deployer's own docs name the same security, with prices within 2%. An Omni market with several such Hyperliquid markets is compared with their sum. Price evidence: Hyperliquid's markPx against Omni's mark_price at the same readings (panel/<day>.jsonl.gz and the snapshot it names). Docs read 30 Nov 2026 at about 12:00 UTC. Deployers: xyz is trade[XYZ]; para is Paragon (perpDexs deployer 0x8888888c...6ed3, as Paragon's docs list); io is Entropy (its docs name the dex io but list deployer 0xd5d18d5f..., which the API shows as a sub-deployer of 0x320c8988...; the oracle updater matches). left_out lists the doubtful ones and why.",
  "checked": "2026-11-30",
  "price_tolerance": 0.02,
  "volume_basis": "Omni: volume_24h of each listing in the stats API snapshot. Hyperliquid: dayNtlVlm of metaAndAssetCtxs, a USD notional (docs, API notation: Ntl = Px * Sz, https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/notation). The docs say neither its window nor whether a trade counts once or on both sides; checked on 30 Nov 2026 between 12:05 and 12:18 UTC: in 36 of 37 minutes on ATOM, APE and STX the 1-minute candle's volume equals the sizes of the trades on the public trade tape summed, one record per trade (the 37th held a burst of 33 trades, more than the tape's last ten between two polls), and dayNtlVlm is within 3% of the last 24 hourly candles' notional: a rolling 24 hours, each trade counted once.",
+ "oi_basis": "Both venues one-sided: one side of the book, half of every position held. Omni: long_open_interest plus short_open_interest of the listing, traders' positions, whose other side OLP holds (the site's one-sided open interest). Hyperliquid: openInterest x markPx / 2. Hyperliquid's docs do not define openInterest; DefiLlama's open-source adapter halves it, helpers/hyperliquid.ts in github.com/DefiLlama/dimension-adapters (commit 85d0618, 28 Nov 2026), lines 478 to 480: \"Hyperliquid's openInterest counts both sides of each contract (measured at exactly 2x CMC's one-sided figure), so halve it here to match the one-sided convention used across perp OI.\" Checked on 30 Nov 2026 at 12:53 UTC: openInterest x markPx summed over the main dex, xyz, para and io was $10.66B against DefiLlama's $5.30B for Hyperliquid that day, a ratio of 2.01. The peers card (peers_oi) already reads DefiLlama's halved figure.",
  "readings": [
   "20261130T0600Z",
   "20261130T0900Z"
  ],
  "pairs": [
+  {
+   "omni": "US100-SWAP",
+   "hl": [
+    "xyz:XYZ100"
+   ],
+   "match": "proxy",
+   "differs": "trade[XYZ]'s XYZ100 is its own index of 100 large non-financial US companies, which its docs do not name as the Nasdaq-100 that Omni's swap follows.",
+   "evidence": {
+    "source": "pipeline/config/venues.json (reviewed 2026-11-22, proxy; the Execution page compares them)",
+    "hl": "XYZ U.S. 100 Index (XYZ100): trade[XYZ]'s own modified capitalization-weighted index of 100 large non-financial US-listed companies",
+    "url": "https://docs.trade.xyz/perpetuals/markets/equity-indices/us",
+    "omni": "Swap on US Non-Financial 100: CME E-mini Nasdaq-100 futures (CME.NQ), front month discounted to a spot-equivalent value (docs.variational.io/omni/trading/swaps, Instrument Reference)",
+    "note": "Omni references Nasdaq-100 futures. trade[XYZ] publishes its own XYZ100 index with the Nasdaq-100's description and does not name the Nasdaq-100, so identity on the Hyperliquid side is inferred, not documented. Price check: the two mids differed by a median 2.9 bps (maximum 5.1) across the six 11 Nov 2026 captures, less than BTC against BTC in the same captures (median 8.0). The label is the common name of what both replicate.",
+    "price": {
+     "readings": 14,
+     "max_abs_dev": 0.0009,
+     "checked": "2026-11-30, readings 06:00 to 12:30 UTC"
+    }
+   }
+  },
+  {
+   "omni": "USOIL-SWAP",
+   "hl": [
+    "xyz:CL"
+   ],
+   "match": "same_commodity_different_roll",
+   "differs": "Both follow WTI crude futures, but each blends its own contract months, so the two prices differ by the futures curve on most days.",
+   "evidence": {
+    "source": "pipeline/config/venues.json (reviewed 2026-11-22, same_commodity_different_roll; the Execution page compares them)",
+    "hl": "WTI Light Sweet Crude Oil: one designated futures contract, rolled 20% a day over the 5th to 10th business day of the month",
+    "url": "https://docs.trade.xyz/perpetuals/markets/commodities",
+    "omni": "Swap on WTI Crude Oil: NYMEX WTI futures (CME.CL), front and second month blended with a weight that falls linearly in calendar time",
+    "note": "Same commodity and the same futures curve, but the two blends hold different contract weights on most days, so the two prices differ by the curve spread between those weights. Cost is measured in bps of each venue's own mid, which this does not affect.",
+    "price": {
+     "readings": 14,
+     "max_abs_dev": 0.0076,
+     "checked": "2026-11-30, readings 06:00 to 12:30 UTC"
+    }
+   }
+  },
   {
    "omni": "US500-SWAP",
    "hl": [
@@ -4064,16 +4105,6 @@
   }
  ],
  "left_out": [
-  {
-   "omni": "US100-SWAP",
-   "hl": "xyz:XYZ100",
-   "reason": "reviewed as proxy in pipeline/config/venues.json: Omni references Nasdaq-100 futures. trade[XYZ] publishes its own XYZ100 index with the Nasdaq-100's description and does not name the Nasdaq-100, so identity on"
-  },
-  {
-   "omni": "USOIL-SWAP",
-   "hl": "xyz:CL",
-   "reason": "reviewed as same_commodity_different_roll in pipeline/config/venues.json: Same commodity and the same futures curve, but the two blends hold different contract weights on most days, so the two prices differ by the curve spread between"
-  },
   {
    "omni": "BLUR-PERP",
    "hl": "BLUR",

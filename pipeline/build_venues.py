@@ -9,18 +9,23 @@ Reads, for every reading the collector has saved Hyperliquid's panel at (<store>
 Omni's volume_24h against Hyperliquid's dayNtlVlm (the sum over the pair's Hyperliquid markets), as a ratio. Both are a
 rolling 24 hours of USD notional with each trade counted once (the config's volume_basis says how that was checked).
 
-Open interest is not compared. Hyperliquid's docs do not define openInterest: neither whether it is one side of the
-book or long plus short, nor its unit (checked 30 Nov 2026, every page of hyperliquid.gitbook.io); the comparison
-needs the two venues on one basis, so it waits until that is established.
+Open interest is compared one-sided on both venues: Omni's long plus short (traders' positions; OLP holds the other
+side) against Hyperliquid's openInterest x markPx halved, since that field counts both sides of each contract (the
+config's oi_basis gives the evidence; Hyperliquid's docs do not define it).
 
 A pair is left out of a reading when a market of it is missing there, or when the two mark prices differ by more than
 the config's tolerance (a market that changed under the same ticker). venues.json:
-  {as_of, sources, reading, rows, won, of, readings, first_reading, top, history}
-  rows      the latest reading: [{ticker, name, cls, hl, omni_vol, hl_vol, ratio}], Omni's largest first
+  {as_of, sources, reading, rows, won, of, lead, share, readings, first_reading, top, top_oi, history, history_oi}
+  rows      the latest reading: [{ticker, name, cls, hl, match, omni_vol, hl_vol, ratio, omni_oi, hl_oi, oi_ratio}], Omni's
+            largest first (match: null, or how a reviewed pair that is not the same instrument is matched)
   won, of   markets where Omni's 24-hour volume was above Hyperliquid's, of the pairs read at the latest reading
-  top       the 20 largest by Omni volume, as {label, ratio}: the cross-section the page draws while history is short
+  lead      Omni's largest shared market: {ticker, label, ratio}
+  share     Omni's 24-hour volume in all the shared markets over Hyperliquid's in the same markets
+  top       the 20 largest by Omni volume, as {label, ratio}; top_oi the 20 largest by Omni's open interest, as
+            {label, ratio}: the cross-sections the page draws while history is short
   history   {dates, won, of, tickers, series}: the UTC days with a reading at 00:00, the same count at that reading,
-            and the ratio at that reading for the five largest markets now ({ticker: [ratio]})
+            and the volume ratio at that reading for the five largest markets now ({ticker: [ratio]}); history_oi
+            {dates, tickers, series} the open interest ratio for the five largest by open interest
 """
 import argparse
 import glob
@@ -71,17 +76,26 @@ def num(v):
 
 
 def hl_row(line, name):
-    """(dayNtlVlm, markPx) of one Hyperliquid market at a reading, or None."""
+    """(dayNtlVlm, markPx, openInterest) of one Hyperliquid market at a reading, or None."""
     dex = name.split(":", 1)[0] if ":" in name else ""
     part = (line.get("hl") or {}).get(dex) or {}
     fields, row = part.get("fields") or [], (part.get("rows") or {}).get(name)
     if not row or "dayNtlVlm" not in fields or "markPx" not in fields:
         return None
-    return num(row[fields.index("dayNtlVlm")]), num(row[fields.index("markPx")])
+    oi = num(row[fields.index("openInterest")]) if "openInterest" in fields else None
+    return num(row[fields.index("dayNtlVlm")]), num(row[fields.index("markPx")]), oi
+
+
+def omni_oi(it):
+    """Omni's one-sided open interest of a listing in USD: traders' long plus short; None when it carries neither."""
+    o = it.get("open_interest") or {}
+    lo, sh = num(o.get("long_open_interest")), num(o.get("short_open_interest"))
+    return None if lo is None and sh is None else (lo or 0) + (sh or 0)
 
 
 def compare(line, listings, pairs, tolerance):
-    """{ticker: (omni_vol, hl_vol)} for the pairs read whole at one reading, prices within tolerance."""
+    """{ticker: (omni_vol, hl_vol, omni_oi, hl_oi)} for the pairs read whole at one reading, prices within tolerance.
+    Open interest is one-sided on both: Hyperliquid's openInterest x markPx counts both sides, so it is halved."""
     out = {}
     for p in pairs:
         it = listings.get(p["omni"])
@@ -93,7 +107,8 @@ def compare(line, listings, pairs, tolerance):
             continue
         if any(abs(x[1] / op - 1) > tolerance for x in parts):
             continue
-        out[p["omni"]] = (ov, sum(x[0] for x in parts))
+        hoi = None if any(x[2] is None for x in parts) else sum(x[2] * x[1] for x in parts) / 2
+        out[p["omni"]] = (ov, sum(x[0] for x in parts), omni_oi(it), hoi)
     return out
 
 
@@ -122,26 +137,41 @@ def build(store=None):
     snap, got, listings = readings[-1]
     by = {p["omni"]: p for p in pairs}
     rows = []
-    for t, (ov, hv) in got.items():
+    rnd = lambda v: None if v is None else round(v, 2)
+    ratio = lambda a, b: round(a / b, 6) if a is not None and b else None
+    for t, (ov, hv, ooi, hoi) in got.items():
         meta = latest.get(t) or {}
         rows.append({"ticker": t, "name": meta.get("name") or listings[t].get("name"), "cls": meta.get("cls"), "hl": by[t]["hl"],
-                     "omni_vol": round(ov, 2), "hl_vol": round(hv, 2), "ratio": round(ov / hv, 6) if hv > 0 else None})
+                     "match": by[t].get("match"), "omni_vol": rnd(ov), "hl_vol": rnd(hv), "ratio": ratio(ov, hv),
+                     "omni_oi": rnd(ooi), "hl_oi": rnd(hoi), "oi_ratio": ratio(ooi, hoi)})
     rows.sort(key=lambda r: (-r["omni_vol"], r["ticker"]))
     won = sum(1 for r in rows if r["hl_vol"] is not None and r["omni_vol"] > r["hl_vol"])
+    label = lambda t: t.rsplit("-", 1)[0] if t.endswith("-PERP") else t
+    lead = next(({"ticker": r["ticker"], "label": label(r["ticker"]).replace("-SWAP", ""), "ratio": r["ratio"]} for r in rows if r["ratio"] is not None), None)
+    both = [r for r in rows if r["hl_vol"]]
+    by_oi = sorted([r for r in rows if r["oi_ratio"] is not None], key=lambda r: (-r["omni_oi"], r["ticker"]))
     # daily: the 00:00 reading of each UTC day
     days = [(s, g) for s, g, _ in readings if s[9:13] == "0000"]
     names = [r["ticker"] for r in rows if r["ratio"] is not None][:SERIES_N]
+    names_oi = [r["ticker"] for r in by_oi][:SERIES_N]
     doc = {
         "as_of": stamp_iso(snap), "sources": ["Omni API", "Hyperliquid API"], "reading": snap,
-        "rows": rows, "won": won, "of": len(rows), "readings": len(readings), "first_reading": readings[0][0],
-        "top": [{"label": r["ticker"].rsplit("-", 1)[0] if r["ticker"].endswith("-PERP") else r["ticker"], "ratio": r["ratio"]}
-                for r in rows if r["ratio"] is not None][:TOP_N],
+        "rows": rows, "won": won, "of": len(rows), "lead": lead,
+        "share": round(sum(r["omni_vol"] for r in both) / sum(r["hl_vol"] for r in both), 6) if both else None,
+        "readings": len(readings), "first_reading": readings[0][0],
+        "top": [{"label": label(r["ticker"]), "ratio": r["ratio"]} for r in rows if r["ratio"] is not None][:TOP_N],
+        "top_oi": [{"label": label(r["ticker"]), "ratio": r["oi_ratio"]} for r in by_oi][:TOP_N],
         "history": {
             "dates": ["%s-%s-%s" % (s[:4], s[4:6], s[6:8]) for s, _ in days],
-            "won": [sum(1 for ov, hv in g.values() if ov > hv) for _, g in days],
+            "won": [sum(1 for x in g.values() if x[0] > x[1]) for _, g in days],
             "of": [len(g) for _, g in days],
             "tickers": names,
             "series": {t: [round(g[t][0] / g[t][1], 6) if t in g and g[t][1] > 0 else None for _, g in days] for t in names},
+        },
+        "history_oi": {
+            "dates": ["%s-%s-%s" % (s[:4], s[4:6], s[6:8]) for s, _ in days],
+            "tickers": names_oi,
+            "series": {t: [round(g[t][2] / g[t][3], 6) if t in g and g[t][2] is not None and g[t][3] else None for _, g in days] for t in names_oi},
         },
     }
     return doc, None
@@ -176,8 +206,14 @@ def check():
                 bad.append("%s: ratio is not omni_vol / hl_vol" % r["ticker"])
         if doc["won"] != sum(1 for r in doc["rows"] if r["omni_vol"] > r["hl_vol"]) or doc["of"] != len(doc["rows"]):
             bad.append("won / of do not count the rows")
-        hist = doc["history"]
-        if any(len(v) != len(hist["dates"]) for v in [hist["won"], hist["of"]] + list(hist["series"].values())):
+        hist, ho = doc["history"], doc["history_oi"]
+        for r in doc["rows"]:
+            if r["oi_ratio"] is not None and abs(r["oi_ratio"] - r["omni_oi"] / r["hl_oi"]) > 1e-5 * max(1, r["oi_ratio"]):
+                bad.append("%s: oi_ratio is not omni_oi / hl_oi" % r["ticker"])
+        both = [r for r in doc["rows"] if r["hl_vol"]]
+        if both and abs(doc["share"] - sum(r["omni_vol"] for r in both) / sum(r["hl_vol"] for r in both)) > 1e-6:
+            bad.append("share is not the shared markets' volumes divided")
+        if any(len(v) != len(hist["dates"]) for v in [hist["won"], hist["of"]] + list(hist["series"].values()) + list(ho["series"].values())):
             bad.append("a daily series is not as long as dates")
     for b in bad:
         print("FAIL " + b)

@@ -21,11 +21,11 @@ def gz(path, text):
 
 
 def listing(t, vol, px):
-    return {"ticker": t, "name": t, "mark_price": str(px), "volume_24h": str(vol)}
+    return {"ticker": t, "name": t, "mark_price": str(px), "volume_24h": str(vol), "open_interest": {"long_open_interest": "6", "short_open_interest": "4"}}
 
 
 def panel(snap, main, xyz, io):
-    part = lambda rows: {"at": "x", "fields": ["openInterest", "markPx", "dayNtlVlm"], "rows": {k: ["1", str(px), str(v)] for k, (v, px) in rows.items()}}
+    part = lambda rows: {"at": "x", "fields": ["openInterest", "markPx", "dayNtlVlm"], "rows": {k: ["4", str(px), str(v)] for k, (v, px) in rows.items()}}
     return {"snap": snap, "t": "x", "hl": {"": part(main), "xyz": part(xyz), "io": part(io)}, "lighter": {}, "failed": {}}
 
 
@@ -64,6 +64,11 @@ class Build(unittest.TestCase):
         # B is read only where both its markets are; C's prices disagree at the latest reading; D is not on Hyperliquid
         self.assertEqual([(r["ticker"], r["omni_vol"], r["hl_vol"], r["ratio"]) for r in doc["rows"]], [("A-PERP", 3000.0, 2000.0, 1.5)])
         self.assertEqual((doc["won"], doc["of"]), (1, 1))
+        # one-sided on both: Omni's long plus short (10) against Hyperliquid's openInterest x markPx halved (4 x 10 / 2)
+        self.assertEqual((doc["rows"][0]["omni_oi"], doc["rows"][0]["hl_oi"], doc["rows"][0]["oi_ratio"]), (10.0, 20.0, 0.5))
+        self.assertEqual(doc["lead"], {"ticker": "A-PERP", "label": "A", "ratio": 1.5})
+        self.assertEqual(doc["share"], 1.5)
+        self.assertEqual(doc["top_oi"], [{"label": "A", "ratio": 0.5}])
         self.assertNotIn("dates", doc)                                       # the daily part has its own calendar
         self.assertEqual(doc["history"]["dates"], ["2026-12-01"])
         self.assertEqual((doc["history"]["won"], doc["history"]["of"]), ([1], [3]))  # B: 500 > 400; A: 100 < 1000; C: 10 < 50
