@@ -21,6 +21,7 @@ export function h(tag, props, ...kids) {
 const ICONS = {
   info: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor"><circle cx="8" cy="8" r="6.25" stroke-width="1.25"/><path d="M8 7.2v3.6M8 5.1v.2" stroke-width="1.4" stroke-linecap="round"/></svg>',
   more: '<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><circle cx="3.5" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="12.5" cy="8" r="1.1"/></svg>',
+  camera: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M2.5 5.5a1 1 0 0 1 1-1h1.8l1-1.5h3.4l1 1.5h1.8a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/><circle cx="8" cy="8.4" r="2.2"/></svg>',
   chev: '<svg viewBox="0 0 8 8" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.2 2.8 4 5.6l2.8-2.8"/></svg>',
   check: '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m2.2 6.3 2.5 2.5 5-5.4"/></svg>',
   up: '<svg viewBox="0 0 8 8" width="8" height="8" fill="currentColor"><path d="M4 1.2 7.4 6.8H.6z"/></svg>',

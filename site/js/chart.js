@@ -5,6 +5,8 @@
 // model.type 'hbar'     { cats:[label], values:[…], colors:[…], unit, name }
 // model.type 'dots'     { cats:[label], series:[{label,color,values}], unit }   one dot per series per row, joined by a hairline
 // model.type 'waterfall'{ cats:[label], bars:[{x0,x1,color,text,link}], unit }   floating horizontal bars on one zero baseline
+// model.type 'treemap'  { groups:[{name,color,items:[{name,value,...}]}], unit, tip(item)->[[value,label]], onPick(item), optionOf }
+//                        (its option builder comes with the model, from treemap.js, which loads with the first map)
 // series: { id, label, color, mark:'bar'|'line'|'area'|'marker', stack, values, draw, step, gappy, endLabel, opacity, dim, hidden }
 
 /* global echarts */
@@ -377,6 +379,8 @@ function hbarOption(m, W) {
   const valW = Math.ceil(Math.max(...all.map(v => textWidth(fmt(v, m.unit), vfont)))) + 14;
   // values below zero run left of a zero line, with their figure at the left tip
   const lo = Math.min(0, ...all.map(v => v || 0)), pad = lo < 0 ? valW : 0;
+  // a reference value (1.0x, parity) is marked by a dashed rule, and the axis always reaches it
+  const refMax = m.ref != null ? Math.max(m.ref * 1.08, ...all.map(v => v || 0)) : m.max;
   const bars = (vals, k) => ({
     type: 'bar', silent: true, barWidth: 12, barGap: '25%', name: two ? m.names[k] : m.name,
     data: vals.map((v, i) => ({
@@ -386,16 +390,20 @@ function hbarOption(m, W) {
     })),
     emphasis: { disabled: true },
     label: { show: true, position: 'right', distance: 8, color: t.text, fontFamily: t.mono, fontSize: 12, fontWeight: 500, formatter: p => fmt(p.value, m.unit) },
-    markLine: !k && lo < 0 ? { silent: true, symbol: 'none', animation: false, label: { show: false }, lineStyle: { color: t.lineStrong, width: 1, type: 'solid' }, data: [{ xAxis: 0 }] } : undefined,
+    markLine: !k && m.ref != null ? {
+      silent: true, symbol: 'none', animation: false,
+      label: { show: true, position: 'start', formatter: fmt(m.ref, 'times'), color: t.text3, fontFamily: t.mono, fontSize: 11, distance: 4 },
+      lineStyle: { color: t.text3, width: 1, type: [3, 3], opacity: 0.8 }, data: [{ xAxis: m.ref }],
+    } : !k && lo < 0 ? { silent: true, symbol: 'none', animation: false, label: { show: false }, lineStyle: { color: t.lineStrong, width: 1, type: 'solid' }, data: [{ xAxis: 0 }] } : undefined,
   });
   return {
     backgroundColor: 'transparent', textStyle: { fontFamily: t.sans },
-    grid: { left: labW + pad, right: valW, top: m.unitLabel ? 20 : 6, bottom: 6, containLabel: false },
+    grid: { left: labW + pad, right: valW, top: m.unitLabel || m.ref != null ? 20 : 6, bottom: 6, containLabel: false },
     yAxis: {
       type: 'category', inverse: true, data: m.cats, axisLine: { show: false }, axisTick: { show: false },
       axisLabel: { color: t.text2, fontFamily: t.sans, fontSize: 12, fontWeight: 500, align: 'left', margin: labW + pad },
     },
-    xAxis: { type: 'value', show: false, min: lo < 0 ? lo : 0, max: m.max },
+    xAxis: { type: 'value', show: false, min: lo < 0 ? lo : 0, max: refMax },
     series: two ? [bars(m.values, 0), bars(m.values2, 1)] : [bars(m.values, 0)],
   };
 }
@@ -570,8 +578,11 @@ export class Chart {
     if (this.ec || this.dead) return;
     this.ec = echarts.init(this.cv, null, { renderer: 'canvas' });
     const zr = this.ec.getZr();
-    zr.on('mousemove', e => this.pointer(e.offsetX, e.offsetY));
+    zr.on('mousemove', e => { if (this.model && this.model.type === 'treemap' && !e.target) this.hide(); else this.pointer(e.offsetX, e.offsetY); });
     zr.on('globalout', () => this.leave());
+    // a treemap answers by the rectangle under the pointer, and a click opens what it stands for
+    this.ec.on('mousemove', p => { if (this.model && this.model.type === 'treemap') this.treeHover(p); });
+    this.ec.on('click', p => { const it = p.data && p.data.item; if (it && this.model && this.model.onPick) this.model.onPick(it); });
     if (this.model) this.render(this.model, true);
   }
 
@@ -583,7 +594,7 @@ export class Chart {
     this.hide();
     this.w = this.host.clientWidth; this.h = this.host.clientHeight;
     if (this.ec.getWidth() !== this.w || this.ec.getHeight() !== this.h) this.ec.resize();
-    const build = model.type === 'hbar' ? hbarOption : model.type === 'dots' ? dotsOption : model.type === 'waterfall' ? waterfallOption : timeOption;
+    const build = model.type === 'hbar' ? hbarOption : model.type === 'dots' ? dotsOption : model.type === 'waterfall' ? waterfallOption : model.type === 'treemap' ? model.optionOf : timeOption;
     const option = build(model, this.w, this.h, this.small);
     const t = theme(), calm = still();
     // the entrance: now, if the plot is in view on its first draw (or comes into view: replay); otherwise drawn at once
@@ -630,7 +641,7 @@ export class Chart {
   }
 
   rect() {
-    if (!this.ec) return null;
+    if (!this.ec || (this.model && this.model.type === 'treemap')) return null;
     const g = this.ec.getModel().getComponent('grid');
     return g && g.coordinateSystem.getRect();
   }
@@ -638,6 +649,7 @@ export class Chart {
   // Zero line, event rules and line-end labels are drawn after layout, from real pixel positions.
   overlays(entering) {
     const m = this.model, t = theme(), r = this.rect();
+    if (m && m.type === 'treemap') { this.ec.setOption({ graphic: [] }, { replaceMerge: ['graphic'] }); return; }
     const g = [];
     // what is drawn at a series' end fades in as the marks arrive there
     const late = entering ? { enterFrom: { style: { opacity: 0 } }, enterAnimation: { duration: t.mid, delay: t.slow * 0.8, easing: 'cubicOut' } } : {};
@@ -738,11 +750,42 @@ export class Chart {
   }
 
   // ----- hover layer -----
-  count() { const m = this.model; return !m ? 0 : m.type === 'time' ? m.x.length : m.cats.length; }
+  count() { const m = this.model; return !m ? 0 : m.type === 'time' ? m.x.length : m.type === 'treemap' ? this.leaves().length : m.cats.length; }
+
+  /** A treemap's leaves in drawing order, with their rectangles. */
+  leaves() {
+    const out = [];
+    const series = this.ec && this.ec.getModel().getSeriesByIndex(0);
+    const tree = series && series.getData && series.getData().tree;
+    if (tree) tree.eachNode(n => { if (!n.children.length && n.getModel().option.item) out.push({ item: n.getModel().option.item, layout: n.getLayout() }); });
+    return out;
+  }
+
+  /** The tooltip of a treemap's leaf: under the pointer, or (keyboard) beside its rectangle. */
+  treeHover(p) {
+    const it = p && p.data && p.data.item;
+    if (!it) { this.hide(); return; }
+    Chart.hideAll(this);
+    this.idx = 0;
+    this.tip.replaceChildren(...treeTip(this.model, it));
+    const ev = p.event && p.event.event, r = this.cv.getBoundingClientRect();
+    const x = ev ? ev.clientX - r.left : 0, y = ev ? ev.clientY - r.top : 0;
+    this.placeTip(x, y);
+  }
+
+  placeTip(x, y) {
+    const tw = this.tip.offsetWidth, th = this.tip.offsetHeight;
+    let left = x + 14;
+    if (left + tw > this.w) left = x - 14 - tw;
+    left = clamp(left, 0, Math.max(0, this.w - tw));
+    const top = clamp(y - th / 2, 0, Math.max(0, this.h - th));
+    this.tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+    this.tip.style.opacity = '1';
+  }
 
   pointer(x, y) {
     const m = this.model;
-    if (!m || !this.ec) return;
+    if (!m || !this.ec || m.type === 'treemap') return;
     const raw = m.type === 'time' ? this.ec.convertFromPixel({ xAxisIndex: 0 }, x) : this.ec.convertFromPixel({ yAxisIndex: 0 }, y);
     if (raw == null || Number.isNaN(raw)) return;
     this.setHover(this.observed(clamp(Math.round(raw), 0, this.count() - 1)), x, y, true);
@@ -763,8 +806,9 @@ export class Chart {
   key(e) {
     const n = this.count();
     if (!n || !this.ec) return;
-    const fwd = this.model.type === 'time' ? 'ArrowRight' : 'ArrowDown', back = this.model.type === 'time' ? 'ArrowLeft' : 'ArrowUp';
+    const fwd = this.model.type === 'time' || this.model.type === 'treemap' ? 'ArrowRight' : 'ArrowDown', back = this.model.type === 'time' || this.model.type === 'treemap' ? 'ArrowLeft' : 'ArrowUp';
     if (e.key === 'Escape') { this.leave(); return; }
+    if (e.key === 'Enter' && this.model.type === 'treemap' && this.idx >= 0) { const leaf = this.leaves()[this.idx]; if (leaf && this.model.onPick) this.model.onPick(leaf.item); return; }
     if (e.key !== fwd && e.key !== back && e.key !== 'Home' && e.key !== 'End') return;
     e.preventDefault();
     const cur = this.idx < 0 ? n - 1 : this.idx;
@@ -792,6 +836,16 @@ export class Chart {
 
   /** Show crosshair and tooltip at index i. Pointer coordinates are optional (keyboard, linked panels). */
   setHover(i, x, y, emit, quiet) {
+    if (this.model && this.model.type === 'treemap') {
+      const leaf = this.leaves()[i];
+      if (!leaf) return;
+      if (emit) Chart.hideAll(this);
+      this.idx = i;
+      this.tip.replaceChildren(...treeTip(this.model, leaf.item));
+      const L = leaf.layout || {};
+      this.placeTip((L.x || 0) + (L.width || 0) / 2, (L.y || 0) + (L.height || 0) / 2);
+      return;
+    }
     const m = this.model, r = this.rect();
     if (!m || !r || i < 0 || i >= this.count()) return;
     if (emit) Chart.hideAll(this);
@@ -858,6 +912,12 @@ export class Chart {
 }
 
 // ---------- tooltip content (textContent only: names are untrusted API strings) ----------
+function treeTip(m, it) {
+  const rows = el('div', 'tip-rows');
+  (m.tip ? m.tip(it) : [[fmt(it.value, m.unit), '']]).forEach(([v, n], k) => rows.append(tipRow(k === 0 ? it.color : null, v, n, '', 'sq')));
+  return [el('div', 'tip-d', it.title || it.name), rows];
+}
+
 function tipRow(color, value, name, cls, kind) {
   const row = el('div', 'tip-row' + (cls ? ' ' + cls : ''));
   const key = el('span', 'tip-key' + (kind ? ' ' + kind : ''));

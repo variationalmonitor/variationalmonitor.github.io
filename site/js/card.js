@@ -17,6 +17,8 @@ const RANGE_KEY = { '7d': '7D', '30d': '30D', '90d': '90D', '180d': '180D', '1y'
 const TOGGLES = { share: 'Share', cum: 'Cumulative', venues: 'Venues' };
 // headline rules that add up the selected range
 const RANGE_SUMS = ['sum', 'sumStack', 'net'];
+// the forms drawn as a plot: they offer the table view, the PNG and the camera button
+const PLOTTED = ['time', 'hbar', 'dots', 'waterfall', 'segmented', 'multiples', 'unlock', 'treemap'];
 const refOf = app => ((app.meta && app.meta.data_as_of) || new Date().toISOString()).slice(0, 10);
 
 /** Report periods that end inside the selected range, and the same number of periods before them. */
@@ -83,7 +85,9 @@ function dynamicSeries(cfg, file) {
     // the largest markets in the selection, named by the file. A swap scope carries two rates per ticker:
     // the rate longs pay (solid) and the rate shorts receive (same hue at 50%).
     const blk = pick(file, cfg.tickers) || {}, ts = (blk.tickers || []).slice(0, 5).map(String).filter(t => !t.includes('.'));
-    if (blk.series) return ts.map((t, i) => ({ col: `${cfg.tickers}.series.${t}`, label: t, color: CYCLE[i] }));
+    // a block read as its own calendar (`shape: 'sub:<block>'`) names its columns from inside it
+    const pre = cfg.shape === `sub:${cfg.tickers}` ? '' : `${cfg.tickers}.`;
+    if (blk.series) return ts.map((t, i) => ({ col: `${pre}series.${t}`, label: t, color: CYCLE[i] }));
     return ts.flatMap((t, i) => [
       { col: `${cfg.tickers}.long.${t}`, label: `${t}, longs pay`, color: CYCLE[i], lg: t, lgLabel: t, side: 'Longs pay', endLabel: false },
       { col: `${cfg.tickers}.short.${t}`, label: `${t}, shorts receive`, color: CYCLE[i], lg: t, lgLabel: t, side: 'Shorts receive', faint: true, endLabel: false },
@@ -489,7 +493,7 @@ function timeTable({ gran, unit, series, total, x }) {
 // ---------- category forms ----------
 // Ordered buckets as horizontal bars with the value at the tip (pool tiers, FDV strikes, launch dates).
 function buildHbar(cfg, file) {
-  const list = (pick(file, cfg.list) || []).slice(0, 12);
+  const list = (pick(file, cfg.list) || []).slice(0, cfg.limit || 12);
   if (!list.length) return null;
   const cats = list.map(r => `${cfg.prefix || ''}${r.label}`);
   const values = list.map(r => r[cfg.field]);
@@ -497,8 +501,8 @@ function buildHbar(cfg, file) {
   const model = {
     type: 'hbar', cats, values, unit: cfg.unit, name: cfg.name,
     colors: cfg.oneHue ? list.map(() => colorOf('blue')) : ramp(list.length), // date buckets are one series, one hue
-    max: cfg.unit === 'pct' ? 1 : undefined, extra: other ? [other] : [],
-    plotH: list.length * (list.length > 7 ? 30 : 40) + 12, fit: list.length < 5, legend: [],
+    max: cfg.unit === 'pct' ? 1 : undefined, extra: other ? [other] : [], ref: cfg.ref,
+    plotH: list.length * (list.length > 7 ? 30 : 40) + 12 + (cfg.ref != null ? 14 : 0), fit: list.length < 5 || cfg.ref != null, legend: [],
   };
   model.table = () => {
     const cols = [{ label: cfg.category || 'Bucket' }, { label: cfg.name, num: true }].concat(other ? [{ label: other.label, num: true }] : []);
@@ -930,6 +934,9 @@ export class Card {
   }
 
   async update() {
+    // A card marked `lazy` (below the first screen, heavy to read or draw) keeps its place at its expected height and
+    // reads its file only when it comes within a screen of the window: it counts as drawn, so the page shows without it.
+    if (this.entry.lazy && !this.woken) { this.sleep(); return; }
     const seq = ++this.seq, e = this.entry, st = this.st;
     // a scoped card reads the block the page filters select (its own file); its title may follow the scope. The
     // shell's meta and events (the reference day, event rules) load beside it
@@ -949,6 +956,9 @@ export class Card {
     const by = e.titleBy && Object.values(this.app.G.f).find(v => e.titleBy[v]);
     this.titleEl.textContent = by ? e.titleBy[by] : e.title;
     if (!file) { this.file = null; this.empty(); return; }
+    // a title that names what the file says (`titleFrom`: the largest shared market's ticker)
+    const named = e.titleFrom && pick(file, e.titleFrom.path);
+    if (named) this.titleEl.textContent = e.titleFrom.format.replace('{}', String(named));
     this.file = file;
     const has = (path, min) => (path === 'fee'
       ? Object.values(file.range || {}).some(r => Object.values(r).some(m => Object.values(m).some(s => s && Object.keys(s).some(k => k.endsWith('_fee') && s[k] != null))))
@@ -966,8 +976,13 @@ export class Card {
     const res = resolve(dyn, st, has);
     let cfg = res.cfg;
     if (cfg.snapshotUntil && !(file.launch || []).some(l => (l.history || []).filter(v => v != null).length >= cfg.snapshotUntil)) cfg = { ...cfg, ...cfg.snapshot };
+    // a card that is a cross-section until its file holds enough days of history (`cross`: { path, min, set })
+    if (cfg.cross && ((pick(file, cfg.cross.path) || []).length < cfg.cross.min)) cfg = { ...cfg, ...cfg.cross.set };
     if (cfg.dynamic && !cfg.series) cfg = { ...cfg, series: dynamicSeries(cfg, file) };
     this.cfg = cfg;
+    // the market map's code loads with the first map drawn (treemap.js)
+    if (cfg.form === 'treemap' && !BUILD.treemap) BUILD.treemap = (await import('./treemap.js')).buildTreemap;
+    if (this.dead || seq !== this.seq) return;
     const view = (BUILD[cfg.form || 'time'] || buildTime)(cfg, file, this.cumOff ? { ...st, cum: false } : st, app);
     this.view = view;
     // sampled days are drawn as they are (buildTime), so the file's running total does not stand in for them either
@@ -992,6 +1007,20 @@ export class Card {
     if (view.type === 'stat') this.renderSpark(file);
     this.renderBody(cfg, view);
     this.renderLegend(view);
+  }
+
+  sleep() {
+    if (this.lazyIo || typeof IntersectionObserver !== 'function') { if (!this.lazyIo) { this.woken = true; this.update(); } return; }
+    const [wide, narrow] = this.entry.lazyH || [480, 400];
+    this.el.classList.add('is-lazy');
+    this.el.style.minHeight = `${window.matchMedia('(max-width: 760px)').matches ? narrow : wide}px`;
+    this.lazyIo = new IntersectionObserver(list => {
+      if (!list.some(x => x.isIntersecting) || this.dead) return;
+      this.lazyIo.disconnect();
+      this.woken = true;
+      this.update().then(() => { this.el.classList.remove('is-lazy'); this.el.style.minHeight = ''; }).catch(err => console.error(err));
+    }, { rootMargin: '100% 0px' });
+    this.lazyIo.observe(this.el);
   }
 
   empty(keepControls) {
@@ -1026,6 +1055,8 @@ export class Card {
     tog('cum', !this.cumOff && !(view && view.scattered));
     tog('venues', true);
     if (view) {
+      // the camera: what Download PNG in the menu does, one press away, on every card drawn as a plot
+      if (PLOTTED.includes(view.type) && !st.table) out.push(h('button', { class: 'icon-btn cam', type: 'button', 'aria-label': `Download PNG: ${this.title()}`, title: 'Download PNG', onclick: () => exportPng(this) }, icon('camera')));
       const more = h('button', { class: 'icon-btn more', type: 'button', 'aria-label': `More: ${this.title()}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, icon('more'));
       more.addEventListener('click', () => this.openMenu(more));
       out.push(more);
@@ -1035,7 +1066,7 @@ export class Card {
 
   openMenu(anchor) {
     const v = this.view, st = this.st;
-    const plotted = ['time', 'hbar', 'dots', 'waterfall', 'segmented', 'multiples', 'unlock'].includes(v.type);
+    const plotted = PLOTTED.includes(v.type);
     const items = [];
     if (plotted && v.table) items.push({ label: st.table ? 'View as chart' : 'View as table', value: 'table' });
     if (v.table) items.push({ label: 'Download CSV', value: 'csv' });
@@ -1089,8 +1120,8 @@ export class Card {
 
   renderBody(cfg, view) {
     const st = this.st;
-    const chartForm = ['time', 'hbar', 'dots', 'waterfall'].includes(view.type);
-    const asTable = st.table && view.table && ['time', 'hbar', 'dots', 'waterfall', 'segmented', 'multiples', 'unlock'].includes(view.type);
+    const chartForm = ['time', 'hbar', 'dots', 'waterfall', 'treemap'].includes(view.type);
+    const asTable = st.table && view.table && PLOTTED.includes(view.type);
     this.bodyEl.hidden = view.type === 'stat' || view.type === 'figure';
     if (!chartForm || asTable) this.dropCharts();
     if (asTable) {
@@ -1189,7 +1220,7 @@ export class Card {
         if (c.kind === 'address') return address(v);
         if (c.kind === 'date') return v ? fmtDate(String(v).slice(0, 10)) : '—';
         if (c.kind === 'bare') return bare(v);
-        if (c.kind === 'text') return v == null ? '—' : String(v);
+        if (c.kind === 'text') return Array.isArray(v) ? v.join(', ') : v == null ? '—' : String(v);
         return fmt(v, c.unit);
       },
     }));
@@ -1250,6 +1281,7 @@ export class Card {
 
   dispose() {
     this.dead = true;
+    if (this.lazyIo) this.lazyIo.disconnect();
     this.dropCharts();
   }
 }

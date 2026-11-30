@@ -30,7 +30,37 @@ const rangeDefault = (page, key) => (key && page.subRange ? page.subRange : '90d
 const filtersOf = page => (page && page.filters) || [];
 const scopeKey = () => filtersOf(pageOf(tab)).map(f => G.f[f.key] || f.options[0][0]).join('.');
 const app = { G, meta: null, events: [], link, onState, open, pageOf, scopeKey, crumb };
-let tab = null, sub = '', cards = [], focus = null;
+let tab = null, sub = '', cards = [], focus = null, search = null;
+
+// ---------- the live strip's place on Overview: its code (live.js) loads only there, started with the page's files ----------
+class LiveSlot {
+  constructor(a) {
+    this.app = a; this.strip = null;
+    this.entry = { id: 'ov.live', span: 12, form: 'stat', file: 'live' };
+    this.el = h('section', { class: 'card span-12 live', id: 'live', 'aria-label': 'Today' });
+  }
+  async update() {
+    if (!this.strip) {
+      const { LiveStrip } = await import('./live.js');
+      if (this.dead) return;
+      this.strip = new LiveStrip(this.app, this.el);
+    }
+    await this.strip.update();
+    if (this.strip.el.hidden) this.el.hidden = true;
+  }
+  hold() {}
+  flash() {}
+  dispose() { this.dead = true; if (this.strip) this.strip.dispose(); }
+}
+
+// ---------- quick search: the control and the shortcut are here; the box and its index (search.js) load on first use ----------
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
+async function openSearch(toggle) {
+  if (!search) search = new (await import('./search.js')).Search();
+  if (toggle) search.toggle(); else search.open();
+}
+const searchButton = cls => h('button', { class: `qs-btn ${cls}`, type: 'button', 'aria-haspopup': 'dialog', 'aria-keyshortcuts': MAC ? 'Meta+K' : 'Control+K', onclick: () => openSearch(false) },
+  h('span', { text: 'Search' }), h('kbd', { class: 'qs-k', text: MAC ? '⌘K' : 'Ctrl K' }));
 
 const $ = id => document.getElementById(id);
 const phone = () => window.matchMedia('(max-width: 760px)').matches;
@@ -223,7 +253,8 @@ function drawNav() {
     g.section ? h('h2', { class: 'nav-h', text: g.section }) : null,
     ...g.pages.flatMap(navItem),
   ]).filter(Boolean));
-  $('foot').replaceChildren(h('a', { class: 'nav-a', href: `#/${FOOT.id}`, 'aria-current': FOOT.id === tab ? 'page' : null }, h('span', { class: 'nav-l', text: FOOT.label })));
+  $('foot').replaceChildren(h('a', { class: 'nav-a', href: `#/${FOOT.id}`, 'aria-current': FOOT.id === tab ? 'page' : null }, h('span', { class: 'nav-l', text: FOOT.label })),
+    searchButton('in-rail'));
 }
 
 function setRail(on) {
@@ -273,6 +304,8 @@ function build() {
       if (e.pointer) point(c, e);
       return c;
     });
+    // Overview opens with the live strip, above its four tiles (live.js): it leaves itself out without a base
+    if (tab === HOME) cards.unshift(new LiveSlot(app));
   }
   // every card is held back until its row is shown (present)
   cards.forEach(c => c.el.classList.add('is-held'));
@@ -426,6 +459,11 @@ function fixtureBar() {
 
 async function start() {
   assertResidency();
+  // quick search: Cmd K or Ctrl K, the rail's foot, and the phone's top bar beside the menu button
+  document.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && String(e.key).toLowerCase() === 'k') { e.preventDefault(); openSearch(true); }
+  });
+  $('menu').before(searchButton('in-bar'));
   onFixture(fixtureBar);
   // meta and events load beside the first page's files; a card waits for them before it draws
   app.ready = loadMeta();
@@ -461,5 +499,5 @@ async function start() {
 
 start();
 
-// expose the catalog size for QA scripts
-window.__vm = { cards: CATALOG.length };
+// expose the catalog size, and what the live strip has read, for QA scripts
+window.__vm = { cards: CATALOG.length, live: () => { const c = cards.find(x => x instanceof LiveSlot); return c && c.strip ? c.strip.reading() : null; } };

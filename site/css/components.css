@@ -53,10 +53,15 @@
 .icon-btn.more { margin-right: calc(-1 * var(--sp-1)); }
 .card:hover .icon-btn.info, .card:focus-within .icon-btn.info { color: var(--text-2); }
 .card:hover .icon-btn.more, .card:focus-within .icon-btn.more { color: var(--text-2); }
+/* the camera sits just before the ⋯ and is as quiet until the card is pointed at */
+.icon-btn.cam { margin-right: calc(-1 * var(--sp-1)); }
+.card:hover .icon-btn.cam, .card:focus-within .icon-btn.cam { color: var(--text-2); }
 
 .card-ctl { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; margin-left: auto; min-height: 28px; }
-/* a header whose only control is the ⋯ keeps it on the title row: a long title wraps beside it instead */
+/* a header whose only control is the ⋯ keeps it on the title row: a long title wraps beside it instead (so does
+   one whose only other control is the camera) */
 .card-head:has(> .card-ctl > .more:only-child) { flex-wrap: nowrap; }
+.card-head:has(> .card-ctl > .cam):not(:has(> .card-ctl > :not(.cam):not(.more))) { flex-wrap: nowrap; }
 .ctl {
   height: 28px; padding: 0 var(--sp-2) 0 var(--sp-3);
   display: inline-flex; align-items: center; gap: var(--sp-1);
@@ -483,6 +488,10 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
   .card-ctl .more { position: absolute; top: var(--sp-4); right: var(--sp-3); margin: 0; }
   .card.is-stat .card-ctl .more { top: 11px; right: 11px; height: 24px; }
   .card-ctl:has(> .more:only-child) { display: contents; }
+  /* the camera rides the title row beside the ⋯ */
+  .card-ctl .cam { position: absolute; top: var(--sp-4); right: calc(var(--sp-3) + 28px); margin: 0; }
+  .card:has(> .card-head .cam) .card-t { padding-right: calc(var(--sp-8) + 28px); }
+  .card-ctl:has(> .cam):not(:has(> :not(.cam):not(.more))) { display: contents; }
   .card-head { gap: var(--sp-2); }
   .hl-v { font-size: var(--fs-28); line-height: var(--lh-28); letter-spacing: var(--tr-28); }
   .card.is-stat .hl-v { font-size: var(--fs-28); letter-spacing: var(--tr-28); }
@@ -526,4 +535,24 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
 @media (max-width: 760px) {
   .page:has(> [data-card="tf.share"][hidden]) > [data-card="mk.listed"],
   .page:has(> [data-card="tf.share"][hidden]) > [data-card="mk.concentration"] { grid-column: span 12; }
+}
+
+/* ---------- quick search (js/search.js): a text control, then a box and a list; no icons ---------- */
+.qs-btn {
+  display: inline-flex; align-items: center; justify-content: space-between; gap: var(--sp-2); flex: none;
+  height: 32px; padding: 0 var(--sp-2) 0 var(--sp-3);
+  background: var(--fill); border: 1px solid transparent; border-radius: var(--r-ctl);
+  font: var(--fw-label) var(--fs-12)/1 var(--sans); letter-spacing: var(--tr-12); color: var(--text-3);
+  transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+}
+.qs-btn:hover { color: var(--text); background: var(--fill-hover); }
+.qs-btn:active { background: var(--fill-press); }
+.qs-k { padding: 1px var(--sp-1); border: 1px solid var(--line-strong); border-radius: var(--r-sm); font: var(--fw-label) var(--fs-11)/14px var(--sans); color: var(--text-3); }
+.rail-foot .qs-btn { width: 104px; margin-left: var(--sp-2); }
+/* a card that waits to be read (card.js `lazy`) keeps its place, quiet */
+.card.is-lazy > .card-body, .card.is-lazy > .legend, .card.is-lazy > .hl { visibility: hidden; }
+.mbar .qs-btn { display: none; }
+@media (max-width: 760px) {
+  .mbar .qs-btn { display: inline-flex; width: 72px; justify-content: center; margin-left: auto; margin-right: var(--sp-1); }
+  .mbar .qs-btn .qs-k, .rail-foot .qs-btn { display: none; }
 }

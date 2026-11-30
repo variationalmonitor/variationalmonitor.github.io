@@ -192,6 +192,28 @@ only with tests and a rehearsal against a copy of the `data` branch, and say so 
   `paying.json` at the treasury share `spreads_daily.json` uses. A month is shown only when one share holds on every
   day (from April 2026); the others are in `left_out` with the reason. No account address is in it.
 
+## Additions (branch `additions`, 30 Nov 2026)
+
+- Live strip on Overview (`site/js/live.js`, `live-core.js`). The browser reads Arbitrum itself from two public
+  endpoints named in `RPCS` and in the page's CSP (Tenderly's gateway, then arb1.arbitrum.io; both answer CORS). It
+  starts from `live.json` and `live_state.json`, which `pipeline/build_live.py` (after reports; never fails the build,
+  writes nothing without an on-chain state complete through yesterday) builds from the day's first block with
+  `pipeline/onchain/livebase.py`: step 5b of `aggregate.py` over the day's transfers to the fee receivers and pool
+  events. A source counts in the browser only once an `eth_call` of the verifier in `live-core.js` says the factory
+  maps it back from its poolUuid. `window.__vm.live()` returns what the strip shows; `livebase.base(..., top=N)` gives
+  the pipeline's figures at the same block. `tests/live-replay.test.mjs` and `tests/test_live.py` replay 26 Nov 2026
+  (`tests/fixtures/live_2026-11-26.json.gz`, recorded by `tests/fixtures/record_live_day.py` from the committed seed).
+- `qa/render.mjs` answers the strip's endpoints itself (a node at the base block); the checks never reach the network.
+- Omni against Hyperliquid (`pipeline/build_venues.py` -> `venues.json`): 24-hour volume and one-sided open interest of
+  each pair in `pipeline/config/hl_pairs.json` at every panel reading, from the store only. Hyperliquid's
+  `openInterest x markPx` counts both sides and is halved (evidence in the config's `oi_basis`). Two reviewed pairs
+  are not the same instrument (US100 against XYZ100, oil on different rolls); `match` and `differs` say so.
+- The strip's figures are whole dollars (a live counter); its tape lists pulls of $10 of gross revenue or more
+  (`TAPE_MIN` in `live.js`, `TAPE_MIN_USD` in `livebase.py`).
+- Markets gains a market map (also on Overview as a pointer), after the table; Market Share gains the venues cards,
+  after its ranked table; both lazy (`lazy` in the catalog). Every plotted card has a camera button; Cmd K / Ctrl K
+  opens quick search (`site/js/search.js`).
+
 ## Checks before a push
 
     /usr/bin/python3 -m unittest discover -s tests -p "test_*.py"

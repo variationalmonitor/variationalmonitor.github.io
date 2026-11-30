@@ -6,6 +6,20 @@ import { load, scopeFile } from './data.js';
 
 export const pageOf = id => PAGES.find(p => p.id === id);
 
+/** A stylesheet a page needs beyond the three in index.html, appended once; resolves when it has loaded (or failed). */
+const sheets = new Map();
+export function stylesheet(href) {
+  if (!sheets.has(href)) {
+    sheets.set(href, new Promise(resolve => {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet'; link.href = href;
+      link.onload = link.onerror = () => resolve();
+      document.head.append(link);
+    }));
+  }
+  return sheets.get(href);
+}
+
 /** `#/<page id>[/<key>]?<params>` as { tab, sub, params, target }. */
 export function parse() {
   const raw = location.hash.replace(/^#\/?/, '');
@@ -89,7 +103,8 @@ export function prefetch({ tab, sub, params }) {
   const page = pageOf(tab);
   let set = FACES.sans;
   if (page && sub && page.sub === 'market') load(`market/${sub}`);
-  else if (page && !page.kind) {
+  else if (tab === HOME) { load('live'); import('./live.js'); }   // the live strip's base and code, on Overview only
+  if (page && !sub && !page.kind) {
     const lead = firstScreen(shownOf(page, params)), { scope } = filtersIn(page, params);
     if (page.few) load(scopeFile(page.few.file, scope));
     lead.flatMap(e => filesOf(e, scope)).forEach(f => load(f));

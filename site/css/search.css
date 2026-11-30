@@ -1,0 +1,28 @@
+/* Quick search's box and list (js/search.js loads this with itself; the Search control's own style is in
+   components.css). Text only, no icons. */
+.qs-esc { padding: 1px var(--sp-1); border: 1px solid var(--line-strong); border-radius: var(--r-sm); font: var(--fw-label) var(--fs-11)/14px var(--sans); color: var(--text-3); cursor: pointer; }
+.qs { position: fixed; inset: 0; z-index: 85; }
+.qs-scrim { position: absolute; inset: 0; background: rgba(1, 6, 18, 0.72); animation: fade-in var(--t-mid) var(--ease); }
+.qs-box {
+  position: relative; width: min(560px, calc(100vw - 32px)); margin: 12vh auto 0; max-height: 64vh; display: flex; flex-direction: column;
+  background: var(--pop); border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--hi-pop), var(--shadow);
+  animation: pop-in var(--t-fast) var(--ease); overflow: hidden;
+}
+.qs-top { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--line-strong); }
+.qs-in { flex: 1; min-width: 0; height: 32px; padding: 0; background: none; border: 0; font: var(--fw-text) var(--fs-15)/var(--lh-15) var(--sans); color: var(--text); }
+.qs-in:focus { outline: none; }
+.qs-in::placeholder { color: var(--text-3); }
+.qs-in::-webkit-search-cancel-button { -webkit-appearance: none; }
+.qs-list { overflow-y: auto; padding: var(--sp-1) var(--sp-2) var(--sp-2); }
+.qs-g { padding: var(--sp-3) var(--sp-2) var(--sp-1); font: var(--fw-label) var(--fs-11)/var(--lh-11) var(--sans); letter-spacing: var(--tr-11); color: var(--text-3); }
+.qs-i { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-4); min-height: 36px; padding: var(--sp-2); border-radius: var(--r-sm); color: var(--text-2); }
+.qs-i:hover { text-decoration: none; color: var(--text-2); }
+.qs-i.is-on { background: var(--fill-hover); color: var(--text); }
+.qs-t { font: var(--fw-label) var(--fs-13)/var(--lh-13) var(--sans); letter-spacing: var(--tr-13); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qs-h { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); color: var(--text-3); }
+.qs-none { padding: var(--sp-6) var(--sp-2); text-align: center; font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); color: var(--text-3); }
+html.qs-open body { overflow: hidden; }
+@media (max-width: 760px) {
+  .qs-box { margin-top: var(--sp-2); max-height: calc(100vh - 80px); }
+  .qs-in { font-size: 16px; }
+}
