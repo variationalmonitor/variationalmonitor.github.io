@@ -10,7 +10,7 @@
 Writes (site/data/): volume_daily, oi_daily, peers_oi, markets_latest, markets_listed,
 market/index + market/<TICKER>, quote_depth, swap_pairs, olp_market, tradfi, concentration, spread_majors,
 markets_scope,
-events, meta.
+events, meta, share (Market Share: Omni against other venues, market/share.py; it also takes the CoinGecko readings).
 Store (.cache/store/): platform.jsonl, listings_seen.json, days/YYYY-MM-DD.json, defillama/ (open-interest cache
 and the owner's export of DefiLlama's daily Perp Volume with its provenance note; see sources/defillama.py).
 Daily volume before our own counter days is DefiLlama's figure, else the reported two-week average; CoinGecko
@@ -24,7 +24,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from market import check, classify, financing, history, intraday, listings, outputs, scope, store   # noqa: E402
+from market import check, classify, financing, history, intraday, listings, outputs, scope, share, store   # noqa: E402
 from market.common import CONFIG, OUT, STORE, GROUPS, CLASSES, median, read_json, write_json   # noqa: E402
 from sources import defillama, relay   # noqa: E402
 
@@ -239,6 +239,10 @@ def main(argv):
         "meta.json": meta,
         "market/index.json": index,
     }
+    # Market Share: Omni against the large exchanges and the perp DEXs. CoinGecko is read here (one venues reading per
+    # publish, daily volume once a UTC day); a failed fetch keeps the store's last copy and never stops the build.
+    share.fetch(STORE, offline=offline, log=log)
+    out["share.json"], share_notes = share.build(out["volume_daily.json"], out["oi_daily.json"], peers_out, live, STORE, log=log)
     # the majors' quoted spread from our own snapshots
     out["spread_majors.json"] = outputs.spread_majors_json(days)
     outputs.add_trailing_shares(out["tradfi.json"], out["volume_daily.json"])
@@ -276,7 +280,12 @@ def main(argv):
     log("  volume_daily.json     %s, as of %s" % (span(out["volume_daily.json"]), out["volume_daily.json"]["as_of"]))
     log("  oi_daily.json         %s, as of %s" % (span(out["oi_daily.json"]), out["oi_daily.json"]["as_of"]))
     log("  peers_oi.json         %s, as of %s" % (span(peers_out), peers_out["as_of"]))
-    log("  markets_latest.json   %d rows, as of %s" % (len(latest["rows"]), latest["as_of"]))
+    sh = out["share.json"]
+    log("  share.json            %s; latest reading %s with snapshot %s; %d readings, %d day ends%s"
+        % (span(sh) if sh["dates"] else "no dates", share_notes["reading"], share_notes["snapshot"], share_notes["readings"],
+           len(share_notes["day_ends"]), "; LEFT OUT of the latest reading (an id missing): %s" % ", ".join(share_notes["missing"])
+           if share_notes["missing"] else ""))
+    log("  markets_latest.json  %d rows, as of %s" % (len(latest["rows"]), latest["as_of"]))
     log("  markets_listed.json   %s (report %d, omni %d)" % (span(out["markets_listed.json"]), listed["src"].count(0), listed["src"].count(1)))
     log("  market/               %d listings, dates %s" % (len(files), ", ".join(sorted(days))))
     msize = sum(os.path.getsize(os.path.join(mdir, f)) for f in os.listdir(mdir) if f.endswith(".json"))

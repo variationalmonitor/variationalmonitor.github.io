@@ -15,7 +15,7 @@ from .common import (OUT, CONFIG, STORE, GROUPS, CLASSES, TOP, TRADFI_CLASSES, T
 FILES = ["meta.json", "events.json", "volume_daily.json", "oi_daily.json", "peers_oi.json",
          "markets_latest.json", "markets_listed.json", "market/index.json", "quote_depth.json",
          "swap_pairs.json", "olp_market.json", "tradfi.json", "concentration.json", "spread_majors.json",
-         "markets_scope.json"]
+         "markets_scope.json", "share.json"]
 TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ROW_KEYS = ["ticker", "name", "type", "group", "cls", "vol24h", "oi_long", "oi_short", "oi", "funding_ann",
@@ -95,6 +95,73 @@ class Checker:
                     continue
                 self.ok(d["total"][i] is not None and sum(c(v) for v in vals) == c(d["total"][i]),
                         "%s %s: %s sums to %.2f, total %s" % (name, ds, label, sum(vals), d["total"][i]))
+
+
+def check_share(k, s, vol, oi, peers):
+    """share.json: aligned arrays, every ratio recomputed from the site's files and the stored CoinGecko copies."""
+    from . import share as share_mod
+    from sources import coingecko
+    k.as_of("share", s)
+    cfg = share_mod.config()
+    charted = [x for x in cfg["venues"] if x.get("chart")]
+    keys = [x["key"] for x in charted]
+    n = len(s["dates"])
+    k.dates("share", s["dates"], contiguous=True)
+    k.ok(n > 0, "share: no dates")
+    k.ok(sorted(s["volume_7d"]) == sorted(keys) and sorted(s["oi"]) == sorted(keys),
+         "share: series %s / %s, the config charts %s" % (sorted(s["volume_7d"]), sorted(s["oi"]), keys))
+    k.same_len("share", n, dict({"volume_7d." + x: a for x, a in s["volume_7d"].items()}, **{"oi." + x: a for x, a in s["oi"].items()}))
+    k.ok([x["key"] for x in s["venues"]] == [x["key"] for x in cfg["venues"]], "share: venues differ from config/share.json")
+    readings = coingecko.load_readings(STORE)
+    cache = coingecko.load_volumes(STORE)
+    omni_vol = {d: t for d, t, x in zip(vol["dates"], vol["total"], vol["src"]) if t is not None and x in share_mod.OMNI_SRC_DAILY}
+    oi_at = dict(zip(oi["dates"], oi["total"]))
+    ends = share_mod.day_end_readings(readings)
+    lt = s["latest"]
+    for x in charted:
+        want = share_mod.volume_7d(omni_vol, coingecko.venue_daily_usd(cache, x["cg"]), s["dates"])
+        for d, got in zip(s["dates"], s["volume_7d"][x["key"]]):
+            k.ok(got == want.get(d), "share volume_7d.%s %s: %s, recomputed %s" % (x["key"], d, got, want.get(d)))
+        for d, got in zip(s["dates"], s["oi"][x["key"]]):
+            if x["kind"] == "dex":
+                pv = next((pp["values"] for pp in peers["venues"] if pp["name"] == x.get("defillama")), None)
+                i = peers["dates"].index(d) if d in peers["dates"] else None
+                w = share_mod.ratio(peers["variational"][i], pv[i]) if i is not None and pv and pv[i] else None
+            elif d in ends and oi_at.get(d) is not None and coingecko.venue_btc(ends[d], x["cg"], "open_interest_btc"):
+                w = share_mod.ratio(oi_at[d], share_mod.usd(coingecko.venue_btc(ends[d], x["cg"], "open_interest_btc") * ends[d]["btc_usd"]))
+            elif lt and d == lt["at"][:10] and lt["at"][11:13] != "00":     # the current day until it ends: the latest reading
+                w = next((r["oi_pct"] for r in lt["rows"] if r["key"] == x["key"]), None)
+            else:
+                w = None
+            k.ok(got == w, "share oi.%s %s: %s, recomputed %s" % (x["key"], d, got, w))
+    if lt is None:
+        return
+    rows = lt["rows"]
+    k.ok(sum(1 for r in rows if r["omni"]) == 1, "share latest: Omni's row is not there exactly once")
+    k.ok([r["volume_24h"] for r in rows] == sorted((r["volume_24h"] for r in rows), reverse=True), "share latest: rows not ranked by volume")
+    at, oat = datetime.strptime(lt["at"], "%Y-%m-%dT%H:%M:%SZ"), datetime.strptime(lt["omni_at"], "%Y-%m-%dT%H:%M:%SZ")
+    k.ok(timedelta(0) <= at - oat <= timedelta(minutes=share_mod.PAIR_MIN), "share latest: reading %s, snapshot %s" % (lt["at"], lt["omni_at"]))
+    ref = next((r for r in store.list_refs() if r.key == lt["omni_at"]), None)
+    om = next(r for r in rows if r["omni"])
+    if k.ok(ref is not None, "share latest: no snapshot %s" % lt["omni_at"]):
+        ov, oo = share_mod.omni_at(ref)
+        k.ok(c(om["volume_24h"]) == c(ov) and c(om["oi"]) == c(oo), "share latest: Omni %s / %s, snapshot %s / %s" % (om["volume_24h"], om["oi"], ov, oo))
+    rd = next((r for r in readings if share_mod.iso(r["fetched_at"]) == lt["at"]), None)
+    if k.ok(rd is not None and rd["btc_usd"] == lt["btc_usd"], "share latest: no stored reading %s with its BTC price" % lt["at"]):
+        by = {x["key"]: x for x in cfg["venues"]}
+        for r in rows:
+            if r["omni"]:
+                continue
+            x = by[r["key"]]
+            vb, ob = coingecko.venue_btc(rd, x["cg"], "trade_volume_24h_btc"), coingecko.venue_btc(rd, x["cg"], "open_interest_btc")
+            k.ok(vb is not None and ob is not None and r["volume_24h"] == share_mod.usd(vb * rd["btc_usd"]) and r["oi"] == share_mod.usd(ob * rd["btc_usd"]),
+                 "share latest %s: %s / %s does not tie to the stored reading" % (r["key"], r["volume_24h"], r["oi"]))
+            k.ok(r["vol_pct"] == share_mod.ratio(om["volume_24h"], r["volume_24h"]) and r["oi_pct"] == share_mod.ratio(om["oi"], r["oi"]),
+                 "share latest %s: ratios %s / %s" % (r["key"], r["vol_pct"], r["oi_pct"]))
+    pct = {r["key"]: r for r in rows}
+    for t_, (key, f) in {"vol_hyperliquid": ("hyperliquid", "vol_pct"), "vol_binance": ("binance", "vol_pct"),
+                         "oi_hyperliquid": ("hyperliquid", "oi_pct"), "oi_binance": ("binance", "oi_pct")}.items():
+        k.ok(lt["tiles"].get(t_) == (pct.get(key) or {}).get(f), "share latest: tile %s" % t_)
 
 
 def run(k=None):
@@ -287,6 +354,9 @@ def _run(k):
     for v_ in p["venues"]:
         k.ok(all(x is None or x >= 0 for x in v_["values"]), "peers_oi: negative value for %s" % v_["name"])
         k.ok(v_["values"][-1] is not None, "peers_oi: %s has no latest value" % v_["name"])
+
+    # ---- share (Market Share): Omni's figures from the site's own files and snapshots, the other venues' from the store
+    check_share(k, data["share.json"], v, o, p)
 
     # ---- markets_latest
     olp_dates = data["quote_depth.json"]["dates"]      # our own snapshot days
