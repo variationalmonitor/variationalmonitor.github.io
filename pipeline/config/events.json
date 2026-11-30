@@ -12,10 +12,10 @@
     {
       "key": "binance_hack",
       "date": "2026-10-29",
-      "label": "Possible Binance hack",
+      "label": "Binance hack",
       "verified": "direct",
       "source": "https://t.me/variational_io/444",
-      "evidence": "Variational, 2026-10-29T21:12:20Z: 'On the possible Binance hack: All user funds on Omni are safe.' The post dates Variational's response; it words the event as possible, and so does the label."
+      "evidence": "Variational, 2026-10-29T21:12:20Z: 'On the possible Binance hack: All user funds on Omni are safe.' The post dates Variational's response and words the event as possible; the label is the owner's wording."
     },
     {
       "key": "public_mainnet",
