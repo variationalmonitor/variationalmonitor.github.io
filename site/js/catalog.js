@@ -437,7 +437,7 @@ export const CATALOG = [
   // Gross revenue by account: the Protocol Treasury's share of each spread, taken from the account's pool, at the share in
   // force (revenue_accounts.json). Months with one share throughout only; no account is named.
   {
-    id: 'ac.rev_per', tab: 'omni/accounts', span: 6, title: 'Gross revenue per paying account, monthly',
+    id: 'ac.rev_per', tab: 'omni/accounts', span: 6, title: 'Implied gross revenue per paying account, monthly',
     info: "Gross revenue, which Variational reports as spreads paid, per account that paid a spread in the month, as the average or the median account's. The Protocol Treasury's share taken from each account's settlement pool, divided by that share. From April 2026, the first full month at one treasury share.",
     source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
     unit: 'usd', agg: 'last', mark: 'bar',
@@ -450,7 +450,7 @@ export const CATALOG = [
     headline: { rule: 'last', label: 'Latest month', delta: 'pct' },
   },
   {
-    id: 'ac.rev_top', tab: 'omni/accounts', span: 6, title: 'Gross revenue from the largest accounts',
+    id: 'ac.rev_top', tab: 'omni/accounts', span: 6, title: 'Implied gross revenue from the largest accounts',
     info: "Share of each month's gross revenue, which Variational reports as spreads paid, that came from the 10, 100 and 1,000 accounts that paid the most. Implied from the share the Protocol Treasury takes from each account's settlement pool. From April 2026, the first full month at one treasury share.",
     source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
     unit: 'pct', agg: 'last', mark: 'line',
@@ -458,7 +458,7 @@ export const CATALOG = [
     headline: { rule: 'last', col: 'half', label: 'Accounts paying half', unit: 'count' },
   },
   {
-    id: 'ac.rev_age', tab: 'omni/accounts', span: 6, title: 'Gross revenue by month first funded',
+    id: 'ac.rev_age', tab: 'omni/accounts', span: 6, title: 'Implied gross revenue by month first funded',
     info: "Each month's gross revenue, which Variational reports as spreads paid, by how many months before it the paying account was first funded. Implied from the share the Protocol Treasury takes from each account's settlement pool. From April 2026, the first full month at one treasury share.",
     source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
     unit: 'pct', agg: 'last', mark: 'bar', stack: true, shares: true,
