@@ -7,7 +7,6 @@ import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, 
 import { Card, applyParams, paramsOf } from './card.js';
 import { MarketsTable, MarketPage } from './markets.js';
 import { LibraryPage } from './research.js';
-import { LiveStrip } from './live.js';
 import { DataPage } from './datasets.js';
 import { Chart, drawCharts } from './chart.js';
 import { fmtDate, fmtDay, fmtTime } from './format.js';
@@ -32,6 +31,27 @@ const filtersOf = page => (page && page.filters) || [];
 const scopeKey = () => filtersOf(pageOf(tab)).map(f => G.f[f.key] || f.options[0][0]).join('.');
 const app = { G, meta: null, events: [], link, onState, open, pageOf, scopeKey, crumb };
 let tab = null, sub = '', cards = [], focus = null, search = null;
+
+// ---------- the live strip's place on Overview: its code (live.js) loads only there, started with the page's files ----------
+class LiveSlot {
+  constructor(a) {
+    this.app = a; this.strip = null;
+    this.entry = { id: 'ov.live', span: 12, form: 'stat', file: 'live' };
+    this.el = h('section', { class: 'card span-12 live', id: 'live', 'aria-label': 'Today' });
+  }
+  async update() {
+    if (!this.strip) {
+      const { LiveStrip } = await import('./live.js');
+      if (this.dead) return;
+      this.strip = new LiveStrip(this.app, this.el);
+    }
+    await this.strip.update();
+    if (this.strip.el.hidden) this.el.hidden = true;
+  }
+  hold() {}
+  flash() {}
+  dispose() { this.dead = true; if (this.strip) this.strip.dispose(); }
+}
 
 // ---------- quick search: the control and the shortcut are here; the box and its index (search.js) load on first use ----------
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
@@ -285,7 +305,7 @@ function build() {
       return c;
     });
     // Overview opens with the live strip, above its four tiles (live.js): it leaves itself out without a base
-    if (tab === HOME) cards.unshift(new LiveStrip(app));
+    if (tab === HOME) cards.unshift(new LiveSlot(app));
   }
   // every card is held back until its row is shown (present)
   cards.forEach(c => c.el.classList.add('is-held'));
@@ -480,4 +500,4 @@ async function start() {
 start();
 
 // expose the catalog size, and what the live strip has read, for QA scripts
-window.__vm = { cards: CATALOG.length, live: () => { const c = cards.find(x => x instanceof LiveStrip); return c ? c.reading() : null; } };
+window.__vm = { cards: CATALOG.length, live: () => { const c = cards.find(x => x instanceof LiveSlot); return c && c.strip ? c.strip.reading() : null; } };

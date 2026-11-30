@@ -118,7 +118,8 @@ function roll(el, text, up) {
 }
 
 export class LiveStrip {
-  constructor(app) {
+  /** `el`: the section the shell already placed on the page (app.js), filled here; a new one when not given. */
+  constructor(app, el) {
     this.app = app; this.entry = ENTRY; this.done = false;
     this.vRev = h('span', { class: 'live-v' }); this.vAcc = h('span', { class: 'live-v' }); this.vTre = h('span', { class: 'live-v' });
     this.lRev = h('span', { class: 'live-l' });
@@ -126,7 +127,8 @@ export class LiveStrip {
     this.tape = h('ol', { class: 'live-rows' });
     this.infoBtn = h('button', { class: 'icon-btn info', type: 'button', 'aria-label': 'About: Today', 'aria-expanded': 'false', onclick: () => this.openInfo() }, icon('info'));
     const fig = (title, v, l, lead) => h('div', { class: 'live-k' }, h('h2', { class: 'live-t' }, lead, h('span', { text: title })), v, l);
-    this.el = h('section', { class: 'card span-12 live', id: 'live', 'aria-label': 'Today' },
+    this.el = el || h('section', { class: 'card span-12 live', id: 'live', 'aria-label': 'Today' });
+    this.el.append(
       h('div', { class: 'live-in' },
         fig('Implied gross revenue today', this.vRev, this.lRev, this.dot),
         fig('Accounts that traded', this.vAcc, h('span', { class: 'live-l', text: 'Last 15 minutes' })),
