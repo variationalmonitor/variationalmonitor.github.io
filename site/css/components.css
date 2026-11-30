@@ -269,6 +269,42 @@ button.lg:active { opacity: 0.7; }
 .panel .plot { flex: none; height: var(--plot-sm); min-height: 0; }
 .panel .legend { margin-top: var(--sp-2); gap: var(--sp-1) var(--sp-3); }
 .panel .nodata { min-height: var(--plot-sm); }
+.panels.is-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* ---------- the points calculator (Token, $VAR) ---------- */
+.calc { display: flex; flex-direction: column; gap: var(--sp-4); }
+.calc-fs { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+.calc-f { display: flex; flex-direction: column; gap: var(--sp-1); flex: 1 1 140px; min-width: 0; }
+.calc-k { font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); color: var(--text-3); }
+.calc-in {
+  height: 36px; width: 100%; padding: 0 var(--sp-3);
+  background: var(--fill); border: 1px solid var(--line-strong); border-radius: var(--r-ctl);
+  font: var(--fw-label) var(--fs-13)/1 var(--sans); letter-spacing: var(--tr-13); font-variant-numeric: var(--nums); color: var(--text);
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+}
+.calc-in::placeholder { color: var(--text-off); }
+.calc-in:hover { border-color: var(--line-hover); }
+.calc-in:focus { outline: none; border-color: var(--brand-line); background: var(--fill-hover); }
+.calc-o { display: flex; flex-direction: column; gap: var(--sp-1); padding-top: var(--sp-3); border-top: 1px solid var(--line); }
+.calc-v { font: var(--fw-figure) var(--fs-28)/var(--lh-28) var(--sans); letter-spacing: var(--tr-28); font-variant-numeric: var(--nums); color: var(--text); white-space: nowrap; }
+.calc-v.is-none { color: var(--text-3); }
+
+/* ---------- unlocks over time (Token, $VAR) ---------- */
+.ul { display: flex; flex-direction: column; gap: var(--sp-3); padding-top: var(--sp-1); }
+.ul-r, .ul-ax { display: grid; grid-template-columns: 148px minmax(0, 1fr); column-gap: var(--sp-4); align-items: center; }
+.ul-l { display: flex; flex-direction: column; min-width: 0; }
+.ul-n { font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); color: var(--text-2); }
+.ul-p { font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); font-variant-numeric: var(--nums); color: var(--text-3); }
+.ul-t { position: relative; height: 32px; border-radius: var(--r-sm); background: var(--fill); }
+.ul-b { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; min-width: 0; padding: 0 var(--sp-2); overflow: hidden; border-radius: var(--r-sm); font: var(--fw-strong) var(--fs-12)/1 var(--sans); white-space: nowrap; }
+.ul-b + .ul-b { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.ul-b:has(+ .ul-b) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.ul-b > span { overflow: hidden; text-overflow: ellipsis; }
+.ul-free { position: absolute; left: var(--sp-2); top: 50%; transform: translateY(-50%); padding: 3px var(--sp-2); border: 1px dashed; border-radius: var(--r-sm); font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--sans); color: var(--text-2); white-space: nowrap; }
+.ul-ticks { position: relative; height: 16px; }
+.ul-tick { position: absolute; top: 0; transform: translateX(-50%); font: var(--fw-text) var(--fs-11)/var(--lh-11) var(--sans); letter-spacing: var(--tr-11); font-variant-numeric: var(--nums); color: var(--text-3); white-space: nowrap; }
+.ul-tick.is-first { transform: none; }
+.ul-tick.is-last { transform: translateX(-100%); }
 
 /* ---------- figures without a plot ---------- */
 .segwrap { flex: none; padding: var(--sp-2) 0 0; }
@@ -461,6 +497,11 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
   .panels, .panels.is-six, .panels.is-five { grid-template-columns: minmax(0, 1fr); }
   .panels.is-five > .panel, .panels.is-five > .panel:nth-child(-n+2), .panels.is-five > .panel:last-child:nth-child(odd) { grid-column: span 1; }
   .panels.is-quad { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4) var(--sp-3); }
+  .panels.is-quad.is-two { grid-template-columns: minmax(0, 1fr); }
+  .ul-r, .ul-ax { grid-template-columns: minmax(0, 1fr); row-gap: var(--sp-1); }
+  .ul-ax > .ul-l { display: none; }
+  .ul-r > .ul-l { flex-direction: row; gap: var(--sp-2); }
+  .ul-tick:nth-child(2), .ul-tick:nth-child(4) { display: none; }   /* launch, two years, four years */
 
   .method { padding: var(--sp-5) var(--sp-4) var(--sp-2); }
   .st .st-l { min-width: 152px; max-width: 152px; white-space: normal; line-height: 16px; }

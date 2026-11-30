@@ -164,6 +164,18 @@ only with tests and a rehearsal against a copy of the `data` branch, and say so 
 - The publish job keeps every distinct copy of Variational's docs: `docs/versions/<sha256>.txt.gz` and one line each
   in `docs/versions.jsonl` with its first-seen time (`pipeline/sources/docs.py`).
 
+## Token, $VAR before launch (30 Nov 2026)
+
+- `pipeline/reports/var.py` writes `var.json` in the reports builder, after `token.json`: the points Variational has
+  announced (retroactive, Week 3 and its Week 3.5 correction, every weekly post; weeks never announced with a figure
+  are listed in `points.unannounced` and not counted), value per point at the Polymarket-implied FDV (FDV x the
+  Genesis Distribution share / points), FDV against gross revenue annualised and Protocol Treasury inflow annualised
+  against FDV, per day of the Polymarket history, and the docs' unlock terms (`docs.unlocks`, read word for word).
+- On the page: three tiles above the three existing cards, then "Value of your points" (`site/js/calc.js`, the home
+  of value per point; the reader's entries never leave the browser), the unlock line (only what the docs date; the
+  Ecosystem Reserve is a label, never on a date) and FDV against revenue as small multiples.
+- The gate requires `var.json` and ties its FDV, weekly points and Genesis share to `token.json`.
+
 ## Active accounts and accounts that traded (30 Nov 2026)
 
 - `ac.active`, `ac.volper` and `ac.cohorts` (and `ov.active`) count settlement pools with any USDC movement, as their

@@ -61,6 +61,13 @@ function plain(a, unit, axis, tight) {
       if (axis) return '$' + (a < 10 && !Number.isInteger(a) ? a.toFixed(2) : group(trim(a.toFixed(2))));
       if (a >= 100) return '$' + group(a.toFixed(0));
       return '$' + a.toFixed(2);
+    case 'price':
+      // a token price or a value per point: as USD from $1, four significant digits below it ($0.6512, $0.004123)
+      if (a >= 1 || a === 0) return plain(a, 'usd', axis, tight);
+      {
+        const s = a.toFixed(Math.min(12, 3 - Math.floor(Math.log10(a))));
+        return '$' + (axis ? trim(s) : s);
+      }
     case 'count':
       if (axis && (a >= 9999.5 || (tight && a >= 1000))) return compact(a, true);
       return group(Number.isInteger(a) || a >= 100 ? a.toFixed(0) : trim(a.toFixed(1)));
@@ -86,7 +93,7 @@ function plain(a, unit, axis, tight) {
 
 /**
  * fmt(value, unit, opts)
- *   unit: usd | count | bps | pct | rate | pp | times | ratio
+ *   unit: usd | price | count | bps | pct | rate | pp | times | ratio
  *   opts.axis: round tick style (trailing zeros dropped)
  *   opts.compact: with axis, abbreviate from 1,000 (an axis that reaches 10,000 uses one style)
  *   opts.sign: always print the sign (deltas)

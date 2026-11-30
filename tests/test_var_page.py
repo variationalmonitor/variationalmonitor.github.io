@@ -1,0 +1,160 @@
+"""pipeline/reports/var.py: the $VAR page's points total, value per point, FDV against revenue and unlock terms.
+No network, no store: posts, token.json, financials and treasury are stubs."""
+import copy
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _pipeline():
+    """pipeline/reports/var.py and pipeline/sources/docs.py, imported from pipeline/ (tools/ has packages of the same
+    names), as test_spreads_share.py does."""
+    own = lambda k: k in ("reports", "sources") or k.startswith(("reports.", "sources."))
+    saved_modules = {k: sys.modules.pop(k) for k in list(sys.modules) if own(k)}
+    saved_path = list(sys.path)
+    sys.path[:] = [str(ROOT / "pipeline")] + [p for p in sys.path if Path(p or ".").resolve() != ROOT / "tools"]
+    try:
+        from reports import var
+        from sources import docs
+    finally:
+        sys.path[:] = saved_path
+        for k in [k for k in sys.modules if own(k)]:
+            del sys.modules[k]
+        sys.modules.update(saved_modules)
+    return var, docs
+
+
+var, docs = _pipeline()
+
+DOCS = """# Points
+
+Something.
+
+# $VAR
+
+**The Variational token ($VAR) will be launched in Q4 2026.**
+
+At TGE, $VAR tokens will be split across the following buckets:
+
+* Genesis Distribution \\[32%]: Tokens airdropped proportionally to points holdings. 100% of these tokens will be unlocked at TGE.
+* Ecosystem Reserve \\[18%]: Tokens reserved by the Variational Foundation for ecosystem growth, allocated at the Foundation's discretion.
+* Team and Investors \\[50%]: Tokens reserved for investors and for the current and future team members building Variational. Tokens are locked for 12 months after TGE, unlocking over a minimum of three years. Team members are also subject to individual vesting.
+
+We intend to use 100% of revenue directed to the treasury to buy and burn the $VAR token.
+
+# Media Kit
+"""
+
+POSTS = [
+    {"time": "2025-12-17T19:43:43Z", "text": "3,000,000 points have been retroactively distributed to existing traders"},
+    {"time": "2026-01-02T09:37:16Z", "text": "These points will be additive to Week 3's existing 150k distribution."},
+    {"time": "2026-01-06T02:17:26Z", "text": "This distribution resulted in 17,849.88 additional points going to users"},
+]
+WEEKLY = [{"date": "2026-01-23", "week": 6, "accounts": 31238, "points": 150000},
+          {"date": "2026-01-30", "week": 7, "accounts": 29454, "points": 150000}]
+TOKEN = {
+    "as_of": "2026-11-30T08:01:27Z",
+    "fdv": {"strikes": [{"label": "$500M", "strike": 500000000, "p": 0.9}, {"label": "$1B", "strike": 1000000000, "p": 0.6},
+                        {"label": "$2B", "strike": 2000000000, "p": 0.15}],
+            "median": 1200000000.0, "history": {"dates": ["2026-11-27", "2026-11-28"], "median": [1100000000.0, 1200000000.0]}},
+    "launch": [], "points": WEEKLY,
+    "allocation": [{"label": "Genesis distribution", "pct": 0.32}, {"label": "Ecosystem reserve", "pct": 0.18},
+                   {"label": "Team and investors", "pct": 0.5}],
+}
+FIN = {"as_of": "2026-11-27T20:00:00Z",
+       "periods": [{"start": "2026-11-13", "end": "2026-11-27", "spreads_paid": 6000000},
+                   {"start": "2026-10-30", "end": "2026-11-13", "spreads_paid": 5000000}][::-1],
+       "annualised": {"spreads_paid": 156000000}}
+DATES = ["2026-10-%02d" % d for d in range(29, 32)] + ["2026-11-%02d" % d for d in range(1, 29)]
+TREASURY = {"as_of": "2026-11-29T00:00:00Z", "dates": DATES, "inflow": [100000.0] * len(DATES)}
+
+
+class Points(unittest.TestCase):
+    def test_announced_total_is_every_post_and_every_week(self):
+        p = var.announced(POSTS, WEEKLY)
+        self.assertEqual(p["total"], 3000000 + 150000 + 17849.88 + 300000)
+        self.assertEqual([r["label"] for r in p["announced"]], ["Retroactive", "Week 3", "Week 3.5"])
+        self.assertEqual(p["weekly"], 300000)
+        self.assertEqual(p["last_week"], 7)
+        self.assertEqual(p["through"], "2026-01-30")
+        self.assertEqual(p["unannounced"], [1, 2, 4, 5])        # distributed, never announced with a figure
+
+    def test_a_missing_post_stops_the_build(self):
+        with self.assertRaises(ValueError):
+            var.announced(POSTS[1:], WEEKLY)
+        with self.assertRaises(ValueError):
+            var.announced(POSTS, [])
+
+
+class Arithmetic(unittest.TestCase):
+    def test_value_per_point(self):
+        self.assertAlmostEqual(var.per_point(1e9, 0.32, 1e7), 32.0)
+        self.assertAlmostEqual(var.per_point(1142299388.69, 0.32, 9917849.88), 36.8564, places=4)
+        for bad in [(None, 0.32, 1e7), (1e9, None, 1e7), (1e9, 0.32, 0), (1e9, 0.32, None)]:
+            self.assertIsNone(var.per_point(*bad))
+
+    def test_trailing_inflow_is_thirty_days_scaled_to_a_year(self):
+        self.assertAlmostEqual(var.trailing_inflow(DATES, TREASURY["inflow"], "2026-11-28"), 100000 * 365)
+        # a day before the thirtieth on file has no figure, and a later day uses the last day on file
+        self.assertIsNone(var.trailing_inflow(DATES, TREASURY["inflow"], "2026-11-26"))
+        self.assertAlmostEqual(var.trailing_inflow(DATES, TREASURY["inflow"], "2026-12-05"), 100000 * 365)
+
+    def test_annual_revenue_is_the_latest_period_known_that_day(self):
+        self.assertEqual(var.annual_revenue(FIN["periods"], "2026-11-20"), (5000000 * 26, "2026-11-13"))
+        self.assertEqual(var.annual_revenue(FIN["periods"], "2026-11-27"), (6000000 * 26, "2026-11-27"))
+        self.assertEqual(var.annual_revenue(FIN["periods"], "2026-11-01"), (None, None))
+
+
+class Build(unittest.TestCase):
+    def build(self, **over):
+        tok = copy.deepcopy(TOKEN)
+        tok.update(over)
+        return var.build(tok, FIN, TREASURY, POSTS, DOCS), tok
+
+    def test_figures_and_history(self):
+        v, tok = self.build()
+        self.assertEqual(var.check(v, tok), [])
+        total = 3000000 + 150000 + 17849.88 + 300000
+        self.assertAlmostEqual(v["per_point"], round(1.2e9 * 0.32 / total, 4))
+        self.assertEqual(v["fdv_revenue"], round(1.2e9 / (6000000 * 26), 2))
+        self.assertEqual(v["inflow_fdv"], round(100000 * 365 / 1.2e9, 4))
+        h = v["history"]
+        self.assertEqual(h["fdv"], tok["fdv"]["history"]["median"])
+        self.assertEqual(h["fdv_revenue"], [round(1.1e9 / (6000000 * 26), 2), round(1.2e9 / (6000000 * 26), 2)])
+        self.assertEqual(v["calc"]["strikes"][1], {"label": "$1B", "fdv": 1000000000, "p": 0.6})
+        self.assertEqual(v["unlock"]["team_lock_months"], 12)
+        self.assertEqual(v["unlock"]["team_min_years"], 3)
+        self.assertEqual(v["unlock"]["genesis_unlocked"], 1.0)
+
+    def test_no_fdv_means_no_value_per_point(self):
+        tok = copy.deepcopy(TOKEN)
+        tok["fdv"]["median"] = None
+        v = var.build(tok, FIN, TREASURY, POSTS, DOCS)
+        self.assertIsNone(v["per_point"])
+        self.assertIsNone(v["fdv_revenue"])
+        self.assertEqual(var.check(v, tok), [])
+
+    def test_check_catches_a_figure_that_does_not_follow(self):
+        v, tok = self.build()
+        bad = copy.deepcopy(v)
+        bad["per_point"] += 1
+        self.assertTrue(var.check(bad, tok))
+        bad = copy.deepcopy(v)
+        bad["fdv"] = 1
+        self.assertTrue(var.check(bad, tok))
+
+    def test_annualised_revenue_must_match_financials(self):
+        fin = copy.deepcopy(FIN)
+        fin["annualised"]["spreads_paid"] = 1
+        with self.assertRaises(ValueError):
+            var.build(copy.deepcopy(TOKEN), fin, TREASURY, POSTS, DOCS)
+
+    def test_unlock_sentences_must_keep_their_shape(self):
+        with self.assertRaises(ValueError):
+            docs.unlocks(DOCS.replace("locked for 12 months after TGE", "locked for a while"))
+
+
+if __name__ == "__main__":
+    unittest.main()
