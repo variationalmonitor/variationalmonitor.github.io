@@ -12,15 +12,15 @@
     {
       "key": "binance_hack",
       "date": "2026-10-29",
-      "label": "Binance hack",
+      "label": "Possible Binance hack",
       "verified": "direct",
       "source": "https://t.me/variational_io/444",
-      "evidence": "Variational, 2026-10-29T21:12:20Z: 'On the possible Binance hack: All user funds on Omni are safe.' The post dates Variational's response; it words the event as possible."
+      "evidence": "Variational, 2026-10-29T21:12:20Z: 'On the possible Binance hack: All user funds on Omni are safe.' The post dates Variational's response; it words the event as possible, and so does the label."
     },
     {
       "key": "public_mainnet",
       "date": "2026-11-11",
-      "label": "Public mainnet",
+      "label": "Public Mainnet",
       "verified": "direct",
       "source": "https://t.me/variational_io/457",
       "evidence": "Variational, 2026-11-11T15:31:45Z: 'The Omni Private Beta has ended. The platform is now live in Public Mainnet.' The linked X post (status 2120538337815736402) was created 2026-11-11T15:25:12Z. That is 12 Nov in Korea; the UTC day is 11 Nov."
