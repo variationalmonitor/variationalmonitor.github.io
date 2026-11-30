@@ -2,7 +2,7 @@
 // page's other modules are still loading, so the first page's files start one step earlier; app.js routes by it.
 
 import { PAGES, HOME, ROUTE_ALIAS, cardsOf, byId, aliasQuery } from './catalog.js';
-import { load } from './data.js';
+import { load, scopeFile } from './data.js';
 
 export const pageOf = id => PAGES.find(p => p.id === id);
 
@@ -44,8 +44,8 @@ export const faces = (list, ...more) => Promise.race([
 const TABLE_FORMS = ['table', 'statement', 'heatmap', 'rows'];
 /** Whether any of these cards sets a table (Geist Mono). */
 export const hasTable = entries => entries.some(e => e && TABLE_FORMS.includes(e.form));
-/** The files a card reads. */
-export const filesOf = e => (e ? [e.file, e.headline && e.headline.denFile].filter(Boolean) : []);
+/** The files a card reads; a scoped card reads its scope's own file. */
+export const filesOf = (e, scope) => (e ? [e.scoped ? scopeFile(e.file, scope) : e.file, e.headline && e.headline.denFile].filter(Boolean) : []);
 
 // Which of a page's cards fill the first screen: the grid's rows laid out by span (as base.css narrows them) with an
 // estimated height per card, down to the bottom of the window. Only the order of loading follows it: those cards'
@@ -69,10 +69,14 @@ export function firstScreen(entries, w = window.innerWidth, h = window.innerHeig
   return out;
 }
 
-// the cards a link to this page shows in the page's default scope, or the scope its filters name
-function shownOf(page, params) {
+// the filter values and the scope key a link to this page names (the page's defaults where it names none)
+function filtersIn(page, params) {
   const f = Object.fromEntries((page.filters || []).map(x => [x.key, params.get(x.key) || x.options[0][0]]));
-  const scope = (page.filters || []).map(x => f[x.key]).join('.');
+  return { f, scope: (page.filters || []).map(x => f[x.key]).join('.') };
+}
+// the cards such a link shows
+function shownOf(page, params) {
+  const { f, scope } = filtersIn(page, params);
   return cardsOf(page.id).filter(e => !e.only || Object.entries(e.only).every(([k, v]) => (k === 'scope' ? scope === v : f[k] === v)));
 }
 
@@ -81,11 +85,11 @@ function shownOf(page, params) {
 export function prefetch({ tab, sub, params }) {
   const page = pageOf(tab);
   let set = FACES.sans;
-  if (page && sub && page.sub === 'market') { load(`market/${sub}`); load('markets_latest'); }
+  if (page && sub && page.sub === 'market') load(`market/${sub}`);
   else if (page && !page.kind) {
-    const lead = firstScreen(shownOf(page, params));
-    if (page.few) load(page.few.file);
-    lead.flatMap(filesOf).forEach(f => load(f));
+    const lead = firstScreen(shownOf(page, params)), { scope } = filtersIn(page, params);
+    if (page.few) load(scopeFile(page.few.file, scope));
+    lead.flatMap(e => filesOf(e, scope)).forEach(f => load(f));
     if (hasTable(lead)) set = set.concat(FACES.mono);
   }
   return faces(set);

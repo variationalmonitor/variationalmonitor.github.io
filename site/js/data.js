@@ -34,6 +34,26 @@ export function load(name) {
 /** A file that has already arrived, without waiting; undefined until then. */
 export const peek = name => ready.get(name);
 
+// A file that holds one block per filter scope (markets_scope.json) is also written one scope per file
+// (markets_scope/<scope>.json, { as_of, sources, notes, scope }), so a page loads only the scope it shows.
+/** The file that holds one scope of `name`. */
+export const scopeFile = (name, key) => `${name}/${key}`;
+const scopeOf = (one, all, key) => (one && one.scope ? { ...one.scope, as_of: one.as_of, sources: one.sources }
+  : all && all.scopes && all.scopes[key] ? { ...all.scopes[key], as_of: all.as_of, sources: all.sources } : null);
+/** One scope of `name` with the file's as_of and sources: its own file, or (a build without one) the whole file's block. */
+export async function loadScope(name, key) {
+  const one = await load(scopeFile(name, key));
+  return scopeOf(one, one && one.scope ? null : await load(name), key);
+}
+/** The same, without waiting: undefined until it has arrived. */
+export function peekScope(name, key) {
+  const one = peek(scopeFile(name, key));
+  if (one === undefined) return undefined;
+  if (one && one.scope) return scopeOf(one, null, key);
+  const all = peek(name);
+  return all === undefined ? undefined : scopeOf(null, all, key);
+}
+
 export function reset() {
   cache.clear();
   ready.clear();

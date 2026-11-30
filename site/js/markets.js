@@ -155,7 +155,9 @@ export class MarketPage {
 
   async update() {
     const seq = ++this.seq, ticker = this.ticker;
-    const [file, latest] = /^[A-Za-z0-9._-]{1,40}$/.test(ticker) ? await Promise.all([load(`market/${ticker}`), load('markets_latest')]) : [null, null];
+    const file = /^[A-Za-z0-9._-]{1,40}$/.test(ticker) ? await load(`market/${ticker}`) : null;
+    // the listing date is in the market's own file; a build from before it was there leaves it to the latest table
+    const latest = file && !('listed' in file) ? await load('markets_latest') : null;
     if (this.dead || seq !== this.seq) return;
     this.el.classList.remove('is-loading');
     // a listing on its first UTC day has no daily date yet, only half-hourly points (read by every card at every range)

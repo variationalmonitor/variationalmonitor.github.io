@@ -3,7 +3,7 @@
 // (`#/omni/markets/<TICKER>`). Deep link: ?range=90d&card=<id>&<control>=<value>.
 
 import { NAV, FOOT, HOME, CATALOG, cardsOf, pageCard, byId, assertResidency } from './catalog.js';
-import { load, peek, lastAt, reset, onFixture, hasFixture } from './data.js';
+import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture } from './data.js';
 import { Card, applyParams, paramsOf } from './card.js';
 import { MarketsTable, MarketPage } from './markets.js';
 import { LibraryPage } from './research.js';
@@ -186,17 +186,20 @@ function fitHead() {
 function stick() { $('head').classList.toggle('is-stuck', tuck > 0 && window.scrollY >= tuck); }
 
 const setFilter = (key, v) => setFilters({ [key]: v });
-function setFilters(set) {
+async function setFilters(set) {
   if (tabOn(set)) return;
   Object.assign(G.f, set);
   normaliseFilters(pageOf(tab));
   closePop();
   Chart.hideAll();
   focus = null;
+  const seq = ++routing;
+  await layoutFile(pageOf(tab));
+  if (seq !== routing) return;
   build();          // the scope decides which cards the page shows
   drawFilters();
   syncUrl();
-  present(++routing, faces(FACES.sans));
+  present(seq, faces(FACES.sans));
 }
 
 // ---------- rail: section, product, page ----------
@@ -229,10 +232,21 @@ function setRail(on) {
 // ---------- pages ----------
 // Whether the current scope lists fewer markets than the page's threshold (read from the page's own file).
 function fewOf(page) {
-  const f = page.few, file = f && peek(f.file);
-  const arr = file && file.scopes && file.scopes[scopeKey()] && file.scopes[scopeKey()][f.col];
+  const f = page.few, sc = f && peekScope(f.file, scopeKey());
+  const arr = sc && sc[f.col];
   const L = Array.isArray(arr) ? lastAt(arr, arr.length - 1) : null;
   return !!L && L.v < f.below;
+}
+// a page whose layout depends on its file (Markets: few markets in the scope) waits for that scope once
+async function layoutFile(page) {
+  if (page && page.few && !sub && peekScope(page.few.file, scopeKey()) === undefined) {
+    try { await loadScope(page.few.file, scopeKey()); } catch { /* the cards show the empty state */ }
+  }
+}
+// once a Markets page is shown, the scopes of its other tabs load, so a tab opens at once
+function warmScopes(page) {
+  if (!page || !page.few || sub) return;
+  (page.tabs || []).forEach(([, set]) => load(scopeFile(page.few.file, filtersOf(page).map(f => set[f.key] || f.options[0][0]).join('.'))));
 }
 let builtFew = false;
 
@@ -281,7 +295,7 @@ function crumb(parts) { const n = $('crumb-n'); if (n) n.replaceChildren(...[].c
 // first and the rest start once those are on screen. A sub-page, a list page and a link to one card are shown whole.
 let routing = 0;
 const frames = n => new Promise(r => { const go = k => (k ? requestAnimationFrame(() => go(k - 1)) : setTimeout(r, 0)); go(n); });
-const inMemory = c => filesOf(c.entry).every(f => peek(f) !== undefined);
+const inMemory = c => filesOf(c.entry, scopeKey()).every(f => peek(f) !== undefined);
 
 async function present(seq, set, whole) {
   const root = document.documentElement, page = pageOf(tab);
@@ -304,6 +318,7 @@ async function present(seq, set, whole) {
   }
   cards.forEach(c => c.el.classList.remove('is-held'));
   root.classList.add('is-done');
+  warmScopes(page);
   return true;
 }
 
@@ -328,11 +343,7 @@ function reveal() {
 async function route(first) {
   const seq = ++routing, root = document.documentElement, at = parse();
   const set = prefetch(at);
-  // a page whose layout depends on its file waits for that file once; after that it is in memory (a sub-page has
-  // a layout of its own)
-  const pre = pageOf(at.tab);
-  if (pre && pre.few && !at.sub && peek(pre.few.file) === undefined) { try { await load(pre.few.file); } catch { /* the cards show the empty state */ } }
-  const { tab: next, sub: key, params, target } = parse();
+  const { tab: next, sub: key, params, target } = at;
   // page filters from the link; a link that names a card or a filter sets them, a bare page link keeps them
   const page = pageOf(next), before = JSON.stringify(G.f);
   filtersOf(page).forEach(f => { const v = params.get(f.key); if (v) G.f[f.key] = v; });
@@ -352,6 +363,7 @@ async function route(first) {
   tab = next; sub = key;
   // arriving on a page with a range shorter than it offers uses the page's shortest range (the URL follows)
   if (tooShort(pageOf(tab), G.range)) G.range = chosen[ctx] = pageOf(tab).minRange;
+  if (changed) { await layoutFile(page); if (seq !== routing) return; }
   closePop();
   setRail(false);
   // a new page is held back whole until its first rows are ready (present)
@@ -389,7 +401,7 @@ async function refresh() {
         await Promise.all(cards.map(c => c.update()));
         const page = pageOf(tab);
         if (page.few && !sub) {
-          try { await load(page.few.file); } catch { /* keep the layout */ }
+          await layoutFile(page);
           if (fewOf(page) !== builtFew) { build(); await present(++routing, faces(FACES.sans)); }
         }
       }

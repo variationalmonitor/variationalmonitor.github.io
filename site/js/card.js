@@ -1,7 +1,7 @@
 // The generic card renderer. A card is: title, ⓘ, view controls, one headline figure,
 // plot, legend. Source and as-of time live in the ⓘ. Everything is driven by the catalog entry.
 
-import { load, frame, windowOf, buckets, aggregate, barGran, sumRange, lastAt, firstIndex, snapshotBlock } from './data.js';
+import { load, loadScope, frame, windowOf, buckets, aggregate, barGran, sumRange, lastAt, firstIndex, snapshotBlock } from './data.js';
 import { fmt, fmtDate, fmtDay, fmtPoint, fmtSpan, fmtMonth, fmtStamp, RANGE_LABEL, RANGE_DAYS, dayNum, isoDay } from './format.js';
 import { Chart, drawCharts, colorOf, ramp, rampAt, theme, lockup, MARK_PATH } from './chart.js';
 import { VENUE_COLOR, CLASSES } from './catalog.js';
@@ -879,13 +879,13 @@ export class Card {
 
   async update() {
     const seq = ++this.seq, e = this.entry, st = this.st;
-    // the shell's meta and events (the reference day, event rules) load beside the card's own file
-    const [raw, extra] = await Promise.all([load(e.file), e.headline && e.headline.denFile ? load(e.headline.denFile) : null, this.app.ready]);
+    // a scoped card reads the block the page filters select (its own file); its title may follow the scope. The
+    // shell's meta and events (the reference day, event rules) load beside it
+    const [raw, extra] = await Promise.all([e.scoped ? loadScope(e.file, this.app.scopeKey()) : load(e.file),
+      e.headline && e.headline.denFile ? load(e.headline.denFile) : null, this.app.ready]);
     if (this.dead || seq !== this.seq) return;
     this.el.classList.remove('is-loading');
-    // a scoped card reads the block the page filters select; its title may follow the scope
-    const sc = e.scoped && raw && raw.scopes ? raw.scopes[this.app.scopeKey()] : null;
-    let file = e.scoped ? (sc ? { ...sc, as_of: raw.as_of, sources: raw.sources } : null) : raw;
+    let file = raw;
     // at 7D a snapshot-native card reads the file's half-hourly block, which carries the same names as the daily one;
     // a file with no daily date yet is read that way at every range, drawn as at 7D
     const snaps = e.intraday ? snapshotBlock(file, this.app.G.range) : null;
@@ -1007,8 +1007,9 @@ export class Card {
         dir === 'flat' ? null : icon(dir), h('span', { text: txt })));
     }
     kids.push(h('span', { class: 'hl-l', text: hd.label }));
-    if (view.type === 'stat') { this.hlEl.replaceChildren(kids[0], h('span', { class: 'hl-sub' }, kids.slice(1))); return; }
-    this.hlEl.replaceChildren(...kids);
+    // a space before the figure, which the flex row does not draw, so a tile's text reads "<title> <figure>"
+    if (view.type === 'stat') { this.hlEl.replaceChildren(' ', kids[0], h('span', { class: 'hl-sub' }, kids.slice(1))); return; }
+    this.hlEl.replaceChildren(' ', ...kids);
   }
 
   renderBody(cfg, view) {
