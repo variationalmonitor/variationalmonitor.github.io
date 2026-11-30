@@ -108,6 +108,20 @@ only with tests and a rehearsal against a copy of the `data` branch, and say so 
 - `qa/accept.json` carries the owner's waivers: the history restated by that fill (remove once deployed) and the
   two Protocol Treasury holdings tiles, which may print the same figure (stays).
 
+## Changes on 30 Nov 2026
+
+- The site can be served from Cloudflare under the owner's own domain, so a flag on the GitHub organisation cannot
+  take the address down. Nothing changes until the repository variables are set: `VM_HOST` unset is GitHub Pages
+  only, `both` deploys to Pages and Cloudflare, `cloudflare` deploys to Cloudflare only and the gate reads
+  `https://<VM_DOMAIN>` (`ci/hosting.py`, `ci/cf_deploy.py`, `hosting/`).
+- The Cloudflare deploy also carries the store's files under `/store/` (`ci/store_copy.py`), and
+  `ci/store_copy.py restore` rebuilds a store folder from the site. A store copy problem is a warning and never
+  holds the site.
+- `watch/` is a Cloudflare Worker that sends the owner a Telegram message when the site's data is stale or cannot
+  be read. `forward/` and `forward.yml` forward the old address once the switch is done.
+- `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are repository secrets. Neither is written in this repository.
+- The collector stays on GitHub.
+
 ## Checks before a push
 
     /usr/bin/python3 -m unittest discover -s tests -p "test_*.py"
