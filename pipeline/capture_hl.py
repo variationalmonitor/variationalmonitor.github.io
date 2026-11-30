@@ -16,6 +16,11 @@ same time, each on its own thread (about a second in all), then one line per mar
 overruns its time leaves its own fields empty and never delays or blocks the others; the run is cut off at
 VENUE_BUDGET_S seconds.
 
+Once those samples are written, a live run (and a refresh) also adds the books it walked to
+<store>/books/YYYY-MM-DD.jsonl.gz (keep_books, pipeline/venue_store.py), so other sizes can be priced later. That
+step prints nothing on success and never changes the samples, the exit code or the summary, which stays the last
+line (ci/capture.py keeps it in the capture log).
+
 One sample
   omni_bps      Omni's quoted full bid-ask at that size over the quote mid. None when the size is not quoted,
                 a side is zero, or the listing has no quotes (omni_status says which).
@@ -52,12 +57,14 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sources import hyperliquid as hl, lighter  # noqa: E402
+import venue_store  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG = os.path.join(ROOT, "pipeline", "config", "venues.json")
 STORE = os.environ.get("VM_STORE") or os.path.join(ROOT, ".cache", "store")
 STAMP = re.compile(r"(\d{8}T\d{4}Z)")
 VENUE_BUDGET_S = 12.0  # hard stop for reading the venues; a venue still running then is recorded as failed
+BOOK_DEPTH_USD = 2000000  # Lighter book sides are kept to here: twice the largest size priced (keep_books)
 
 
 def load_config(path=CONFIG):
@@ -334,6 +341,32 @@ def append(store, snap, samples):
     return path
 
 
+def keep_books(store, snap, src, started, books, extra):
+    """Add the books this reading walked to <store>/books/<day>.jsonl.gz (pipeline/venue_store.py), so any size can be
+    priced again later. Hyperliquid: every book read, whole (20 levels a side; the finest and each coarser aggregation
+    fetched), prices and sizes only. Lighter: each side cut at BOOK_DEPTH_USD of notional from the best, with the
+    number of levels the book had and its source ("ws" or "rest"). On five readings of 30 Nov 2026 a $1M order took
+    at most 117 levels a side of the nine books (HYPE), and the cut kept at most 166. Lighter is null when the venue
+    failed as a whole; a book that cannot be encoded is null. Returns the bytes added."""
+    def encode(book, **kw):
+        try:
+            return venue_store.encode_book(book, **kw) if book else None
+        except Exception:
+            return None
+    line = {"snap": snap, "src": src, "t": iso(started), "depth_usd": BOOK_DEPTH_USD, "hl": {}, "lighter": None}
+    for coin, by_agg in sorted(books.items()):
+        line["hl"][coin] = {agg: encode(book) for agg, book in by_agg.items()}
+    reading = (extra or {}).get("lighter")
+    if isinstance(reading, dict):
+        line["lighter"] = {}
+        for market, book in sorted((reading.get("books") or {}).items()):
+            kept = encode(book, depth_usd=BOOK_DEPTH_USD)
+            if kept is not None:
+                kept["src"] = book.get("src")
+            line["lighter"][str(market)] = kept
+    return venue_store.append_line(venue_store.day_file(store, venue_store.BOOKS, snap), line)
+
+
 def summary(snap, samples, elapsed):
     quoted = [row for row in samples if row["omni_bps"] is not None]
     matched = [row for row in samples if row["matched"]]
@@ -396,7 +429,13 @@ def main():
                     print(json.dumps(row, separators=(",", ":")))
             else:
                 append(args.store, snap, samples)
-            print(summary(snap, samples, time.time() - started))
+            text = summary(snap, samples, time.time() - started)
+            if mode == "live" and not args.dry_run:
+                try:            # after the samples are written, and never their outcome: the summary stays the last line
+                    keep_books(args.store, snap, args.src, started, books, extra)
+                except Exception as error:
+                    print("books not kept for %s: %s: %s" % (snap, type(error).__name__, error))
+            print(text)
         except Exception as error:  # one bad input must not take the capture loop down
             failed += 1
             print("capture failed for %s: %s: %s" % (path, type(error).__name__, error), file=sys.stderr)
