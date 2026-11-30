@@ -123,19 +123,24 @@ html:not(.has-page) .menu-btn { visibility: hidden; }
   position: sticky; top: calc(var(--fx-h) - var(--hd-tuck)); z-index: 40;
   height: var(--hd-h); flex: none;
   padding: var(--sp-4) var(--pad) 0;
-  /* frosted from the start, so the title block reads as its own plane over the page's light */
-  background: rgba(1, 6, 18, 0.28);
+  /* at rest it lies on the page's light with no edge at all: no line, no band */
+  background: transparent;
+}
+/* The stuck surfaces (the title block, the tabs row, the phone bar) carry no line. Once content passes beneath them
+   they take a frosted surface that fades out over 24px below their box, so the page goes under a soft edge rather
+   than a straight one; the lowest of them carries the fade. */
+.head::before, .subhead::before, .mbar::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 0; bottom: -24px; z-index: -1; pointer-events: none;
+  background: rgba(1, 6, 18, 0.8);
   -webkit-backdrop-filter: saturate(140%) blur(16px);
   backdrop-filter: saturate(140%) blur(16px);
-  border-bottom: 1px solid var(--line);
-  transition: background-color var(--t-mid) var(--ease), border-color var(--t-mid) var(--ease);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+  opacity: 0;
+  transition: opacity var(--t-mid) var(--ease);
 }
-.head.is-stuck, .subhead {
-  background: rgba(1, 6, 18, 0.82);
-  -webkit-backdrop-filter: saturate(140%) blur(16px);
-  backdrop-filter: saturate(140%) blur(16px);
-}
-.head.is-stuck { border-bottom-color: var(--line); }
+.head.has-sub::before { bottom: 0; -webkit-mask-image: none; mask-image: none; }
+.head.is-stuck::before, .head.is-stuck + .subhead::before { opacity: 1; }
 .head-in, .page, .foot-in, .subhead-in { width: 100%; max-width: 1240px; margin: 0 auto; }
 .head-in { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: 16px 32px; gap: var(--sp-3) var(--sp-4); align-items: center; }
 .page-title { grid-column: 1; grid-row: 2; display: flex; align-items: baseline; min-width: 0; font: var(--fw-strong) var(--fs-20)/32px var(--sans); letter-spacing: var(--tr-20); white-space: nowrap; }
@@ -185,25 +190,15 @@ html:not(.has-page) .menu-btn { visibility: hidden; }
 .seg.is-range button[aria-pressed="true"] { background: var(--accent-fill); box-shadow: inset 0 0 0 1px rgba(92, 178, 246, 0.45); color: var(--brand-tint); }
 
 /* ---------- the row beneath the title block: the page's tabs (Markets); on a phone it also holds the Range control ---------- */
-.head.has-sub { border-bottom-color: transparent; }
 .subhead {
   position: sticky; top: calc(var(--fx-h) + var(--hd-h) - var(--hd-tuck)); z-index: 39;
   flex: none; padding: 0 var(--pad);
-  background: transparent;
-  -webkit-backdrop-filter: none; backdrop-filter: none;
-  border-bottom: 1px solid var(--line);
-  transition: background-color var(--t-mid) var(--ease);
-}
-.head.is-stuck + .subhead {
-  background: rgba(1, 6, 18, 0.82);
-  -webkit-backdrop-filter: saturate(140%) blur(16px);
-  backdrop-filter: saturate(140%) blur(16px);
 }
 .subhead-in { display: flex; align-items: flex-end; min-height: 40px; }
 .sub-l { display: flex; align-items: flex-end; min-width: 0; }
 /* page tabs (Markets): the hit area reaches 8px past the label on each side; the underline is the label's width */
 .tabs { display: flex; gap: var(--sp-6); }
-.tabs button { position: relative; height: 40px; margin: 0 calc(-1 * var(--sp-2)) -1px; padding: 0 var(--sp-2); font: var(--fw-label) var(--fs-13)/1 var(--sans); letter-spacing: var(--tr-13); color: var(--text-3); white-space: nowrap; transition: color var(--t-fast) var(--ease); }
+.tabs button { position: relative; height: 40px; margin: 0 calc(-1 * var(--sp-2)); padding: 0 var(--sp-2); font: var(--fw-label) var(--fs-13)/1 var(--sans); letter-spacing: var(--tr-13); color: var(--text-3); white-space: nowrap; transition: color var(--t-fast) var(--ease); }
 .tabs button::after { content: ""; position: absolute; left: var(--sp-2); right: var(--sp-2); bottom: 0; height: 2px; border-radius: var(--r-mark) var(--r-mark) 0 0; background: transparent; transition: background-color var(--t-fast) var(--ease); }
 .tabs button:hover { color: var(--text); }
 .tabs button:hover::after { background: var(--line-hover); }
@@ -278,11 +273,13 @@ main { flex: 1; padding: var(--sp-5) var(--pad) var(--sp-8); }
     position: sticky; top: var(--fx-h); z-index: 50;
     display: flex; align-items: center; justify-content: space-between;
     height: var(--row-h); padding: 0 var(--sp-1) 0 var(--pad);
-    background: rgba(1, 6, 18, 0.88);
-    -webkit-backdrop-filter: saturate(140%) blur(16px);
-    backdrop-filter: saturate(140%) blur(16px);
-    border-bottom: 1px solid var(--line);
   }
+  /* on a phone the page's light starts behind the top bar, so the bar has no edge at rest either */
+  body { background: var(--glow) no-repeat, var(--bg); }
+  .shell { background: none; }
+  /* scrolled: the bar and the Range row take the frosted surface; the lower of the two carries the fade */
+  html:has(.subhead:not([hidden])) .mbar::before { bottom: 0; -webkit-mask-image: none; mask-image: none; }
+  html.is-scrolled .mbar::before, html.is-scrolled .subhead::before { opacity: 1; }
   .menu-btn { width: 40px; height: 40px; color: var(--text-2); }
   .rail {
     width: min(84vw, 300px); background: var(--pop); border-right-color: var(--line-strong); box-shadow: var(--hi-pop), var(--shadow);
@@ -293,7 +290,8 @@ main { flex: 1; padding: var(--sp-5) var(--pad) var(--sp-8); }
   .scrim { animation: fade-in var(--t-mid) var(--ease); }
   .shell { margin-left: 0; min-height: calc(100vh - var(--fx-h) - var(--row-h)); }
   /* the title scrolls away with the page; the row beneath it (tabs, then the Range control) sticks under the top bar */
-  .head, .head.is-stuck { position: static; height: auto; padding: var(--sp-4) var(--pad) var(--sp-2); background: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-bottom: 0; }
+  .head, .head.is-stuck { position: static; height: auto; padding: var(--sp-4) var(--pad) var(--sp-2); background: none; }
+  .head::before { display: none; }
   /* one line: the title (it may wrap inside its column) and the short as-of time on its first baseline */
   .head-in { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto; gap: 0 var(--sp-3); align-items: baseline; }
   .page-title, .page-title.is-trail { grid-row: 1; flex-wrap: wrap; white-space: normal; overflow: visible; margin-left: 0; padding-left: 0; line-height: var(--lh-20); }
@@ -301,12 +299,11 @@ main { flex: 1; padding: var(--sp-5) var(--pad) var(--sp-8); }
   .asof, .head.no-range .asof { grid-column: 2; grid-row: 1; }
   .asof .long { display: none; }
   .asof .short { display: inline; }
-  .subhead, .head.is-stuck + .subhead { top: calc(var(--fx-h) + var(--row-h)); padding: 0; background: rgba(1, 6, 18, 0.88); -webkit-backdrop-filter: saturate(140%) blur(16px); backdrop-filter: saturate(140%) blur(16px); }
+  .subhead { top: calc(var(--fx-h) + var(--row-h)); padding: 0; }
   .subhead-in { display: block; min-height: 0; }
   .sub-l { padding: 0 var(--pad); overflow-x: auto; scrollbar-width: none; }
   .sub-l::-webkit-scrollbar { display: none; }
   .sub-l:empty { display: none; }
-  .subhead.is-tabs .sub-l { border-bottom: 1px solid var(--line); }
   .sub-l .tabs { flex: none; }
   .tabs button { margin-bottom: 0; }
   .subhead #range:not(.is-off) { display: flex; margin: var(--sp-2) var(--pad); }

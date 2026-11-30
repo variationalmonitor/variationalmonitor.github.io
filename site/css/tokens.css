@@ -8,8 +8,8 @@
   font-display: swap;
   src: url("../fonts/Inter-latin-var.woff2") format("woff2");
 }
-/* Geist, Vercel's text face (SIL Open Font License 1.1), from the geist npm package 1.9.2: the family Geist Mono
-   belongs to */
+/* Geist, Vercel's text face (SIL Open Font License 1.1, fonts/Geist-LICENSE.txt), from the geist npm package 1.9.2:
+   the family Geist Mono belongs to. Inter stays declared: the share image (qa/og) and the fallbacks still name it. */
 @font-face {
   font-family: "Geist";
   font-style: normal;

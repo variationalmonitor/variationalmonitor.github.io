@@ -183,7 +183,11 @@ function fitHead() {
   stick();
 }
 // once that line is out of sight the time rides beside the Range, so the header always shows the data time
-function stick() { $('head').classList.toggle('is-stuck', tuck > 0 && window.scrollY >= tuck); }
+function stick() {
+  $('head').classList.toggle('is-stuck', tuck > 0 && window.scrollY >= tuck);
+  // any scroll at all: on a phone the top bar and the Range row take their frosted surface
+  document.documentElement.classList.toggle('is-scrolled', window.scrollY > 0);
+}
 
 const setFilter = (key, v) => setFilters({ [key]: v });
 async function setFilters(set) {
