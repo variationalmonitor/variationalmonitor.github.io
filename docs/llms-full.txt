@@ -3323,6 +3323,10 @@ Bug bounty submissions go through ImmuneFi. For other security matters, email <s
 
 # $VAR
 
+{% hint style="info" %}
+The information on this page about the VAR token is provided by and published on behalf of the Variational Foundation or Variational Token Holding Limited, as applicable. The applicable entity is responsible for that information, and MCMC Research Corporation, S.A. is not responsible for the VAR token information on this page.
+{% endhint %}
+
 **The Variational token ($VAR) will be launched in Q4 2026.**
 
 At TGE, $VAR tokens will be split across the following buckets:
