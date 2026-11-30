@@ -367,25 +367,25 @@ export const CATALOG = [
   {
     id: 'sh.t_vol_hl', tab: 'omni/share', span: 3, form: 'stat', title: 'Volume against Hyperliquid',
     info: "Omni's trailing 24-hour volume as a percentage of Hyperliquid's, at the latest hourly reading. Omni's figure is the Omni API's; Hyperliquid's is CoinGecko's, HIP-3 markets included.",
-    source: 'Omni API, CoinGecko', file: 'share',
+    source: 'Omni API, CoinGecko', file: 'share', keys: ['latest.tiles.vol_hyperliquid'],
     headline: { rule: 'value', path: 'latest.tiles.vol_hyperliquid', label: 'Latest 24h', unit: 'pct' },
   },
   {
     id: 'sh.t_vol_bn', tab: 'omni/share', span: 3, form: 'stat', title: 'Volume against Binance',
     info: "Omni's trailing 24-hour volume as a percentage of Binance's, at the latest hourly reading. Omni's figure is the Omni API's; Binance's is CoinGecko's.",
-    source: 'Omni API, CoinGecko', file: 'share',
+    source: 'Omni API, CoinGecko', file: 'share', keys: ['latest.tiles.vol_binance'],
     headline: { rule: 'value', path: 'latest.tiles.vol_binance', label: 'Latest 24h', unit: 'pct' },
   },
   {
     id: 'sh.t_oi_hl', tab: 'omni/share', span: 3, form: 'stat', title: 'Open interest against Hyperliquid',
     info: "Omni's one-sided open interest as a percentage of Hyperliquid's, at the latest hourly reading. Hyperliquid's API counts longs plus shorts; CoinGecko halves it, so each contract counts once, as in Omni's one-sided figure. HIP-3 markets included.",
-    source: 'Omni API, CoinGecko', file: 'share',
+    source: 'Omni API, CoinGecko', file: 'share', keys: ['latest.tiles.oi_hyperliquid'],
     headline: { rule: 'value', path: 'latest.tiles.oi_hyperliquid', label: 'Latest', unit: 'pct' },
   },
   {
     id: 'sh.t_oi_bn', tab: 'omni/share', span: 3, form: 'stat', title: 'Open interest against Binance',
     info: "Omni's one-sided open interest as a percentage of Binance's, at the latest hourly reading. Binance's figure is as Binance reports it to CoinGecko, the same as its own API gives.",
-    source: 'Omni API, CoinGecko', file: 'share',
+    source: 'Omni API, CoinGecko', file: 'share', keys: ['latest.tiles.oi_binance'],
     headline: { rule: 'value', path: 'latest.tiles.oi_binance', label: 'Latest', unit: 'pct' },
   },
   {
