@@ -204,7 +204,7 @@ export const CATALOG = [
   {
     // Variational among other venues: a platform-level chart, so it lives here rather than on a product page
     id: 'mk.peers', tab: 'overview', span: 6, title: "Omni's share of on-chain open interest",
-    info: "Omni's one-sided open interest divided by the sum for Omni and the six largest other on-chain derivatives venues, as reported by DefiLlama. Hyperliquid's figure includes trade[XYZ] and its other HIP-3 markets, counted once. DefiLlama adds them from 26 Jan 2026, where the chart starts.",
+    info: "Omni's one-sided open interest divided by the sum for Omni and the six largest other on-chain derivatives venues, as reported by DefiLlama. Hyperliquid's figure includes its HIP-3 markets, trade[XYZ] among them, counted once. DefiLlama adds them from 26 Jan 2026, where the chart starts.",
     source: 'DefiLlama', file: 'peers_oi', shape: 'peers',
     unit: 'usd', agg: 'last', mark: 'line', dynamic: 'peers', keys: ['variational', 'venues'],
     toggles: ['venues'], // alternate view: venue levels, Omni blue, others grey
@@ -605,7 +605,7 @@ export const CATALOG = [
   },
   {
     id: 'fin.daily', tab: 'financials/results', span: 12, title: 'Gross revenue, daily, implied from treasury inflow',
-    info: "Daily USDC received by the Protocol Treasury, divided by the treasury's share of gross revenue: 10%, then 20% from 25 Mar 2026, when loss refunds ended. Over each reporting period it lands within 5% of the gross revenue Variational reports. Shown from 21 Feb 2026, the first day of the first reported period.",
+    info: "Daily USDC received by the Protocol Treasury, divided by the treasury's share of gross revenue: 10%, then 20% from 25 Mar 2026, when loss refunds ended. Over each reporting period it lands within 5% of the gross revenue Variational reports. Shown from 21 Feb 2026.",
     source: 'Arbitrum, Variational reports', file: 'spreads_daily',
     unit: 'usd', agg: 'sum', mark: 'bar',
     series: [S('implied', 'Gross revenue, implied', 'blue')],
