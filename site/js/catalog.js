@@ -30,13 +30,13 @@ export const NAV = [
             // every market sits in exactly one of the last three tabs (owner, 23 Nov 2026: two independent filter
             // rows were confusing, and so was their place beside the title).
             filters: [
-              { key: 'asset', label: 'Asset', options: [['all', 'All markets'], ['crypto', 'Crypto'], ['tradfi', 'TradFi']] },
+              { key: 'asset', label: 'Asset', options: [['all', 'All Markets'], ['crypto', 'Crypto'], ['tradfi', 'TradFi']] },
               { key: 'inst', label: 'Instrument', options: [['all', 'All'], ['perp', 'Perpetuals'], ['swap', 'Swaps']], off: { swap: { asset: 'crypto' } } },
             ],
             tabs: [
-              ['All markets', { asset: 'all', inst: 'all' }],
-              ['Crypto perpetuals', { asset: 'crypto', inst: 'all' }],
-              ['TradFi perpetuals', { asset: 'tradfi', inst: 'perp' }],
+              ['All Markets', { asset: 'all', inst: 'all' }],
+              ['Crypto Perpetuals', { asset: 'crypto', inst: 'all' }],
+              ['TradFi Perpetuals', { asset: 'tradfi', inst: 'perp' }],
               ['Swaps', { asset: 'tradfi', inst: 'swap' }],
             ],
           },
@@ -49,8 +49,8 @@ export const NAV = [
       { label: 'Pro', product: true, tag: 'Not live' },
     ],
   },
-  { section: 'Financials', pages: [{ id: 'financials/results', label: 'Operating results', minRange: '30d' }, { id: 'financials/treasury', label: 'Protocol Treasury' }] },
-  { section: 'Token', pages: [{ id: 'token/var', label: '$VAR' }, { id: 'token/rewards', label: 'Rewards and points' }] },
+  { section: 'Financials', pages: [{ id: 'financials/results', label: 'Operating Results', minRange: '30d' }, { id: 'financials/treasury', label: 'Protocol Treasury' }] },
+  { section: 'Token', pages: [{ id: 'token/var', label: '$VAR' }, { id: 'token/rewards', label: 'Rewards and Points' }] },
   // one list of pieces; an old link to a piece (`#/research/<slug>`) lands on the list
   { section: 'Research', pages: [{ id: 'research', label: 'Research Library', kind: 'research', range: false }] },
 ];
@@ -173,7 +173,7 @@ export const CATALOG = [
   },
   {
     id: 'ov.revenue', tab: 'overview', span: 6, title: 'Gross revenue', pointer: 'fin.waterfall',
-    info: "The spread traders paid in each two-week reporting period, which Variational reports as spreads paid. Company-reported and unaudited. Where it goes is on Operating results.",
+    info: "The spread traders paid in each two-week reporting period, which Variational reports as spreads paid. Company-reported and unaudited. Where it goes is on Operating Results.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     unit: 'usd', agg: 'sum', mark: 'bar',
     series: [S('spreads_paid', 'Gross revenue', 'blue')],
@@ -181,7 +181,7 @@ export const CATALOG = [
   },
   {
     id: 'ov.profit', tab: 'overview', span: 6, title: 'Net profit', pointer: 'fin.waterfall',
-    info: "Gross revenue minus market-making costs and user rewards in each two-week reporting period. Company-reported and unaudited. The statement is on Operating results.",
+    info: "Gross revenue minus market-making costs and user rewards in each two-week reporting period. Company-reported and unaudited. The statement is on Operating Results.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     unit: 'usd', agg: 'sum', mark: 'bar',
     series: [S('net_profit', 'Net profit', 'blue')],

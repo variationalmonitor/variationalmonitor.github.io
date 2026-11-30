@@ -70,7 +70,7 @@ def at(stamp):
 NOT_READ = "not read: 2W OLP Profit = $2,104,551; Lifetime OLP Profit = $28,596,969"
 INCOMPLETE = record("2026-11-27T17:02:11Z", 470, drop=("olp_pnl", "lifetime_olp_pnl"), warnings=[NOT_READ])
 INCOMPLETE_LINE = ("Incomplete: the report posted 2026-11-27 17:02 UTC (https://t.me/variational_io/470) is not a full "
-                   "update, so Operating results stays on the period ending 2026-11-13. Core lines missing: olp_pnl, "
+                   "update, so Operating Results stays on the period ending 2026-11-13. Core lines missing: olp_pnl, "
                    "lifetime_olp_pnl. Warnings: " + NOT_READ + ".")
 OVERDUE_LINE = ("Overdue: 17 days since the newest full report, posted 2026-11-13 18:51 UTC "
                 "(https://t.me/variational_io/459); the limit is 16 days.")

@@ -90,7 +90,7 @@ def alerts(records, now):
         if r["published_at"] <= last["published_at"] or r.get("full") is True:
             continue
         missing = [f for f in FULL_REPORT_FIELDS if r.get(f) is None]
-        out.append("Incomplete: the report posted %s (%s) is not a full update, so Operating results stays on the "
+        out.append("Incomplete: the report posted %s (%s) is not a full update, so Operating Results stays on the "
                    "period ending %s. Core lines missing: %s. Warnings: %s."
                    % (_stamp(r["published_at"]), r.get("source_url"), last["published_at"][:10],
                       ", ".join(missing) or "none", "; ".join(r.get("warnings") or []) or "none"))

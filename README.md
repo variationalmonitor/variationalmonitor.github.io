@@ -16,10 +16,10 @@ by Ponyo. Independent analytics, not affiliated with Variational.
 | Omni, Accounts | Active accounts, first-time funding, volume per account, and retention by the month an account was first funded |
 | Omni, Deposits | Deposits and withdrawals, settlement pool balances by size, and the largest pools |
 | Omni, OLP | OLP's profit and loss per two-week period, how much of traders' positions offset each other, and the Core OLP Vault balance |
-| Financials, Operating results | Gross revenue through to net profit for every two-week report, margins, and revenue per dollar of volume |
+| Financials, Operating Results | Gross revenue through to net profit for every two-week report, margins, and revenue per dollar of volume |
 | Financials, Protocol Treasury | Holdings and inflow on-chain, beside what Variational reports |
 | Token, $VAR | Polymarket-implied launch date and valuation, and the genesis allocation |
-| Token, Rewards and points | Referral rewards and loss refunds paid on-chain, and accounts receiving points |
+| Token, Rewards and Points | Referral rewards and loss refunds paid on-chain, and accounts receiving points |
 | Research Library | Published research on Variational |
 | Data | Every dataset behind the site as JSON and CSV, with the definitions |
 
