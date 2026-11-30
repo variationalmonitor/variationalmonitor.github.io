@@ -1,0 +1,66 @@
+name: Forward the old address
+
+# Run once by hand at the switch to Cloudflare: deploys forward/index.html (ci/hosting.py forward) to GitHub Pages as
+# index.html and 404.html, so https://variationalmonitor.github.io/<path>?<query>#/<route> goes on to the same path,
+# query and route at https://<VM_DOMAIN>. It refuses to run unless VM_HOST is cloudflare (otherwise the next hourly
+# publish would deploy the site over it) and the new address already serves a build.
+#
+# Going back: set VM_HOST to both (or delete it); the next publish deploys the site to GitHub Pages again.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forward
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read    # to see whether a publish run is still going
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          persist-credentials: false
+      # A publish run that started before VM_HOST became cloudflare may still deploy to Pages after this one.
+      - name: Wait for no publish run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          busy=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow publish.yml --limit 20 --json status \
+                 --jq '[.[] | select(.status != "completed")] | length')
+          if [ "$busy" != "0" ]; then
+            echo "::error::$busy publish run(s) not finished; run this again once they are"; exit 1
+          fi
+      - name: Write the forwarder
+        env:
+          VM_HOST: ${{ vars.VM_HOST }}
+          VM_DOMAIN: ${{ vars.VM_DOMAIN }}
+        run: python3 ci/hosting.py forward --out "$RUNNER_TEMP/forward"
+      - name: Package it
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
+        with:
+          path: ${{ runner.temp }}/forward
+          retention-days: 1
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - name: Deploy to GitHub Pages
+        id: pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
