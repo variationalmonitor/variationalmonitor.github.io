@@ -6,7 +6,7 @@
 // The rail is drawn entirely from this config, so regrouping the site is an edit here and nowhere else.
 //   group: { section?: 'Header', pages: [item] }
 //   item:  a page    { id: 'route/path', label, kind?, sub?, range? }
-//          a product { label, product: true, pages?: [page], tag?: 'Not live' }   a label, not a link; no pages when not live
+//          a product { label, product: true, pages?: [page], tag?: 'Not Live' }   a label, not a link; no pages when not live
 //   kind:  a page that is not a card grid ('research', 'data'); sub: the page kind opened by `#/<id>/<key>`
 //   filters: page-level filter rows, each { key, label, options: [[value, label]], off?: { value: { otherKey: otherValue } } };
 //            they live in the URL (`asset=tradfi&inst=swap`) and the first option is the default
@@ -46,11 +46,11 @@ export const NAV = [
           { id: 'omni/olp', label: 'OLP' },
         ],
       },
-      { label: 'Pro', product: true, tag: 'Not live' },
+      { label: 'Pro', product: true, tag: 'Not Live' },
     ],
   },
   { section: 'Financials', pages: [{ id: 'financials/results', label: 'Operating Results', minRange: '30d' }, { id: 'financials/treasury', label: 'Protocol Treasury' }] },
-  { section: 'Token', pages: [{ id: 'token/var', label: '$VAR' }, { id: 'token/rewards', label: 'Rewards and Points' }] },
+  { section: 'Token', pages: [{ id: 'token/var', label: '$VAR', tag: 'Not Live' }, { id: 'token/rewards', label: 'Rewards and Points' }] },
   // one list of pieces; an old link to a piece (`#/research/<slug>`) lands on the list
   { section: 'Research', pages: [{ id: 'research', label: 'Research Library', kind: 'research', range: false }] },
 ];
