@@ -1208,20 +1208,20 @@ function tick(el, from, to, unit) {
 }
 const SVG = 'http://www.w3.org/2000/svg';
 const svg = (tag, attrs) => { const e = document.createElementNS(SVG, tag); Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v)); return e; };
-/** A faint sparkline along a tile's bottom edge: no axes, the primary blue, a wash that fades to nothing. */
+/** A faint sparkline along a tile's bottom edge, inside its bottom padding: no axes, the primary blue, a faint wash. */
 function sparkline(vals, id) {
   const n = 120, k = Math.max(1, Math.ceil(vals.length / n));
   const pts = vals.filter((_, i) => i % k === 0 || i === vals.length - 1);
-  const lo = Math.min(...pts), hi = Math.max(...pts), W = 100, H = 36, top = 6;
+  const lo = Math.min(...pts), hi = Math.max(...pts), W = 100, H = 14, top = 3;
   const xy = pts.map((v, i) => [(i / (pts.length - 1)) * W, hi === lo ? H / 2 : top + (1 - (v - lo) / (hi - lo)) * (H - top - 1)]);
   const d = xy.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(2)} ${y.toFixed(2)}`).join('');
   const blue = colorOf('blue');
   const root = svg('svg', { class: 'spark', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', 'aria-hidden': 'true', focusable: 'false' });
   const grad = svg('linearGradient', { id, x1: '0', y1: '0', x2: '0', y2: '1' });
-  grad.append(svg('stop', { offset: '0', 'stop-color': blue, 'stop-opacity': '0.16' }), svg('stop', { offset: '1', 'stop-color': blue, 'stop-opacity': '0' }));
+  grad.append(svg('stop', { offset: '0', 'stop-color': blue, 'stop-opacity': '0.10' }), svg('stop', { offset: '1', 'stop-color': blue, 'stop-opacity': '0' }));
   const defs = svg('defs'); defs.append(grad);
   root.append(defs, svg('path', { d: `${d}L${W} ${H}L0 ${H}Z`, fill: `url(#${id})`, stroke: 'none' }),
-    svg('path', { d, fill: 'none', stroke: blue, 'stroke-opacity': '0.55', 'stroke-width': '1.5', 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+    svg('path', { d, fill: 'none', stroke: blue, 'stroke-opacity': '0.5', 'stroke-width': '1.25', 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
   return root;
 }
 

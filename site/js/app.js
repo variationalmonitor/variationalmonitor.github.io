@@ -10,7 +10,7 @@ import { LibraryPage } from './research.js';
 import { DataPage } from './datasets.js';
 import { Chart, drawCharts } from './chart.js';
 import { fmtDate, fmtDay, fmtTime } from './format.js';
-import { h, closePop, navIcon } from './ui.js';
+import { h, closePop } from './ui.js';
 import { parse, prefetch, pageOf, faces, FACES, firstScreen, hasTable, filesOf } from './route.js';
 
 const RANGES = [['7d', '7D'], ['30d', '30D'], ['90d', '90D'], ['180d', '180D'], ['1y', '1Y'], ['all', 'All']];
@@ -208,10 +208,10 @@ function navItem(p) {
   if (p.product) {
     // a product label is not a link; it is strong while one of its pages is open, and dimmed when it has none
     const kids = p.pages || [], cur = kids.some(c => c.id === tab);
-    const label = h('div', { class: 'nav-p' + (kids.length ? '' : ' is-off') + (cur ? ' is-cur' : '') }, navIcon(p.label.toLowerCase()), h('span', { class: 'nav-l', text: p.label }), tag);
+    const label = h('div', { class: 'nav-p' + (kids.length ? '' : ' is-off') + (cur ? ' is-cur' : '') }, h('span', { class: 'nav-l', text: p.label }), tag);
     return kids.length ? [label, h('div', { class: 'nav-g' }, kids.flatMap(navItem))] : [label];
   }
-  return [h('a', { class: 'nav-a', href: `#/${p.id}`, 'aria-current': p.id === tab ? 'page' : null }, navIcon(p.id), h('span', { class: 'nav-l', text: p.label }), tag)];
+  return [h('a', { class: 'nav-a', href: `#/${p.id}`, 'aria-current': p.id === tab ? 'page' : null }, h('span', { class: 'nav-l', text: p.label }), tag)];
 }
 
 function drawNav() {
@@ -219,7 +219,7 @@ function drawNav() {
     g.section ? h('h2', { class: 'nav-h', text: g.section }) : null,
     ...g.pages.flatMap(navItem),
   ]).filter(Boolean));
-  $('foot').replaceChildren(h('a', { class: 'nav-a', href: `#/${FOOT.id}`, 'aria-current': FOOT.id === tab ? 'page' : null }, navIcon(FOOT.id), h('span', { class: 'nav-l', text: FOOT.label })));
+  $('foot').replaceChildren(h('a', { class: 'nav-a', href: `#/${FOOT.id}`, 'aria-current': FOOT.id === tab ? 'page' : null }, h('span', { class: 'nav-l', text: FOOT.label })));
 }
 
 function setRail(on) {

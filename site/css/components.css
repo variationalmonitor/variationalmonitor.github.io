@@ -72,7 +72,7 @@
 /* ---------- headline: the figure leads ---------- */
 .hl { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); margin-top: var(--sp-2); }
 .hl-v {
-  font: var(--fw-figure) var(--fs-32)/var(--lh-32) var(--sans); letter-spacing: var(--tr-32);
+  font: var(--fw-figure) var(--fs-28)/var(--lh-28) var(--sans); letter-spacing: var(--tr-28);
   font-variant-numeric: var(--nums); color: var(--text); white-space: nowrap;
 }
 /* the currency sign and the magnitude step back, so the digits lead */
@@ -265,20 +265,21 @@ button.lg:active { opacity: 0.7; }
 .segbar { display: flex; gap: 2px; width: 100%; height: 28px; }
 .seg-b { display: flex; align-items: center; min-width: 0; padding: 0 var(--sp-2); border-radius: var(--r-sm); font: var(--fw-strong) var(--fs-12)/1 var(--sans); font-variant-numeric: var(--nums); }
 .seg-b:focus-visible { outline-offset: var(--ring-off); }
-/* a stat tile: a card that is one figure. The label on top, the figure beneath it, then the change and the basis on
-   one line; on Overview a faint sparkline of the tile's own series runs along its bottom edge */
-.card.is-stat { padding: var(--sp-5); overflow: hidden; }
+/* a stat tile: a card that is one figure, in main's proportions (110px tall). The label on top, the figure beneath it,
+   then the change and the basis on one line; on Overview a faint line of the tile's own series runs along its bottom
+   edge, inside the bottom padding */
+.card.is-stat { padding: 16px var(--sp-5); overflow: hidden; }
 /* the title takes the room a longer neighbour's needs, so the figures of a row share one baseline */
-.card.is-stat .card-head { flex: 1 0 auto; flex-wrap: nowrap; align-items: flex-start; min-height: 24px; }
-.card.is-stat .card-title { color: var(--text-2); }
-.card.is-stat .card-t { align-items: flex-start; min-height: 24px; padding-right: var(--sp-6); }
-.card.is-stat .card-title { padding-top: 2px; }
-.card.is-stat .card-ctl { position: absolute; top: 18px; right: var(--sp-3); min-height: 0; margin: 0; } /* the ⋯ centred on the 24px title row */
-.card.is-stat > .hl { flex-direction: column; align-items: flex-start; gap: var(--sp-1); margin-top: var(--sp-2); }
-.card.is-stat .hl-v { font-size: var(--fs-40); line-height: var(--lh-40); letter-spacing: var(--tr-40); }
+.card.is-stat .card-head { flex: 1 0 auto; flex-wrap: nowrap; align-items: flex-start; min-height: 18px; }
+.card.is-stat .card-title { color: var(--text-2); line-height: 18px; }
+.card.is-stat .card-t { align-items: flex-start; min-height: 18px; padding-right: var(--sp-6); }
+/* the ⓘ is a 24px target that takes an 18px row */
+.card.is-stat .icon-btn.info { margin: -3px 0; }
+.card.is-stat .card-ctl { position: absolute; top: 11px; right: var(--sp-3); min-height: 0; margin: 0; } /* the ⋯ centred on the title row */
+.card.is-stat > .hl { flex-direction: column; align-items: flex-start; gap: 6px; margin-top: var(--sp-2); }
+.card.is-stat .hl-v { font-size: var(--fs-tile); line-height: 30px; letter-spacing: var(--tr-tile); }
 .hl-sub { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); min-height: 16px; }
 .card.is-stat > .card-body, .card.is-stat > .legend { display: none; }
-.card.has-spark { padding-bottom: calc(var(--spark-h) + var(--sp-3)); }
 .spark { position: absolute; left: 0; bottom: 0; width: 100%; height: var(--spark-h); display: block; pointer-events: none; }
 .spark path { vector-effect: non-scaling-stroke; }
 /* it draws in from the left once, as its tile is first shown */
@@ -426,16 +427,16 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
 
 @media (max-width: 760px) {
   .card { padding: var(--sp-4); }
-  .card.is-stat { padding: var(--sp-4); }
-  .card.has-spark { padding-bottom: calc(var(--spark-h) + var(--sp-3)); }
+  .card.is-stat { padding: 14px var(--sp-4); }
   /* the ⋯ menu rides the title row; the controls take their own row beneath */
   .card-t { padding-right: var(--sp-8); }
   .card-ctl { margin-left: 0; width: 100%; min-height: 0; }
   .card-ctl .more { position: absolute; top: var(--sp-4); right: var(--sp-3); margin: 0; }
-  .card.is-stat .card-ctl .more { top: 14px; right: var(--sp-2); }
+  .card.is-stat .card-ctl .more { top: 11px; right: 11px; height: 24px; }
   .card-ctl:has(> .more:only-child) { display: contents; }
   .card-head { gap: var(--sp-2); }
-  .hl-v, .card.is-stat .hl-v { font-size: var(--fs-28); line-height: var(--lh-28); letter-spacing: var(--tr-28); }
+  .hl-v { font-size: var(--fs-28); line-height: var(--lh-28); letter-spacing: var(--tr-28); }
+  .card.is-stat .hl-v { font-size: var(--fs-28); letter-spacing: var(--tr-28); }
   .tscroll { margin: 0 calc(-1 * var(--sp-4)); }
   .tbl-mk th:first-child, .tbl-mk td:first-child { padding-left: var(--sp-4); }
   .tbl-mk th:last-child, .tbl-mk td:last-child { padding-right: var(--sp-4); }

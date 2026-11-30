@@ -71,10 +71,10 @@ html:not(.has-mark) .lk > span { display: none; }
 .rail > .lockup { height: var(--row-h); flex: none; margin: 0 calc(-1 * var(--sp-3)) var(--sp-2); padding: 0 var(--sp-5); }
 .nav { display: flex; flex-direction: column; padding-bottom: var(--sp-4); }
 .nav-h { margin: var(--sp-6) 0 var(--sp-1); padding: 0 var(--sp-2); font: var(--fw-label) var(--fs-11)/var(--lh-11) var(--sans); letter-spacing: var(--tr-11); color: var(--text-3); }
-/* an item: a 16px icon, then its label; 32px tall, so the list keeps a 4px rhythm */
+/* an item is its label, 32px tall, so the list keeps a 4px rhythm */
 .nav-a, .nav-p {
   position: relative;
-  display: flex; align-items: center; gap: var(--sp-2);
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);
   height: 32px; flex: none; padding: 0 var(--sp-2);
   border-radius: var(--r-ctl);
   font: var(--fw-label) var(--fs-13)/1 var(--sans);
@@ -83,24 +83,21 @@ html:not(.has-mark) .lk > span { display: none; }
   white-space: nowrap;
 }
 .nav-l { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.nav-ic { width: 16px; height: 16px; flex: none; color: var(--text-3); transition: color var(--t-fast) var(--ease); }
-.nav-ic svg { display: block; }
 .nav-a { transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
 a.nav-a:hover { color: var(--text); background: var(--fill); text-decoration: none; }
-a.nav-a:hover .nav-ic { color: var(--text-2); }
 a.nav-a:active { background: var(--fill-hover); }
 .nav-a[aria-current="page"] { color: var(--text); background: var(--fill-hover); }
-.nav-a[aria-current="page"] .nav-ic { color: var(--brand); }
 /* the selected page carries a 2px brand bar on its left edge (on the guide, for a product's page) */
 .nav-a[aria-current="page"]::before { content: ""; position: absolute; left: 0; top: var(--sp-2); bottom: var(--sp-2); width: 2px; border-radius: var(--r-mark); background: var(--brand); }
 .nav-a:focus-visible { outline-offset: calc(-1 * var(--ring-off)); }
 /* a product label is not a link; it turns strong only while one of its pages is open */
 .nav-p.is-cur { color: var(--text); }
-.nav-p.is-off, .nav-p.is-off .nav-ic { color: var(--text-3); }
-/* a product's pages sit in under its icon, beside a hairline guide; each page's icon lines up with the product's label */
-.nav-g { position: relative; display: flex; flex-direction: column; margin: 0 0 0 var(--sp-4); padding-left: var(--sp-2); }
+.nav-p.is-off { color: var(--text-3); }
+/* a product's pages sit in, beside a hairline guide (main's indentation); the selected page's bar rides the guide */
+.nav-g { position: relative; display: flex; flex-direction: column; margin: 0 0 0 14px; padding-left: 7px; }
 .nav-g::before { content: ""; position: absolute; left: 0; top: var(--sp-1); bottom: var(--sp-1); width: 1px; background: var(--line-strong); }
-.nav-g .nav-a[aria-current="page"]::before { left: calc(-1 * var(--sp-2) - 0.5px); }
+.nav-g .nav-a { padding-left: 10px; }
+.nav-g .nav-a[aria-current="page"]::before { left: -8px; }
 .nav-tag { flex: none; font: var(--fw-label) var(--fs-11)/1 var(--sans); letter-spacing: var(--tr-11); color: var(--text-3); }
 .rail-foot { flex: none; display: flex; align-items: center; height: 64px; margin: auto calc(-1 * var(--sp-3)) 0; padding: 0 var(--sp-3); border-top: 1px solid var(--line); }
 .rail-foot .nav-a { flex: 1; }

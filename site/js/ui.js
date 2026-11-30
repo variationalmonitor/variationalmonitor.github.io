@@ -16,7 +16,7 @@ export function h(tag, props, ...kids) {
   return e;
 }
 
-// Icons are static, trusted markup (never data). Glyph sizes by role: 16 for navigation and the ⋯, 14 for the ⓘ,
+// Icons are static, trusted markup (never data). Glyph sizes by role: 16 for the ⋯, 14 for the ⓘ,
 // 12 for small actions, 8 for the chevron and the change triangle.
 const ICONS = {
   info: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor"><circle cx="8" cy="8" r="6.25" stroke-width="1.25"/><path d="M8 7.2v3.6M8 5.1v.2" stroke-width="1.4" stroke-linecap="round"/></svg>',
@@ -31,32 +31,6 @@ const ICONS = {
   prev: '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 2.5 4 6l3.5 3.5"/></svg>',
   next: '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6 4.5 9.5"/></svg>',
 };
-// The rail's icons: 16px, one 1.4px stroke, round ends, drawn on the same 16px grid
-const NAV_PATHS = {
-  overview: '<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="9" width="4.5" height="4.5" rx="1.2"/>',
-  omni: '<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2"/>',
-  pro: '<path d="M8 2.5 13.5 8 8 13.5 2.5 8Z"/>',
-  'omni/markets': '<path d="M5 2.5v11M11 3.5v9"/><rect x="3.5" y="5" width="3" height="5" rx=".8"/><rect x="9.5" y="6.5" width="3" height="4" rx=".8"/>',
-  'omni/execution': '<path d="M9 1.75 3.75 9H8l-1 5.25L12.25 7H8z"/>',
-  'omni/accounts': '<circle cx="8" cy="5.5" r="2.75"/><path d="M2.75 13.5c.6-2.5 2.7-4 5.25-4s4.65 1.5 5.25 4"/>',
-  'omni/deposits': '<path d="M8 2.5v7M5 6.75l3 3 3-3M2.75 10.75v1.5c0 .7.55 1.25 1.25 1.25h8c.7 0 1.25-.55 1.25-1.25v-1.5"/>',
-  'omni/olp': '<rect x="2.5" y="3" width="11" height="10" rx="1.8"/><circle cx="8" cy="8" r="2.25"/><path d="M8 5.75V5M8 11v-.75"/>',
-  'financials/results': '<path d="M2.5 13.5h11M3.5 10.5 6.5 7.5l2.25 2L13 5"/><path d="M10.5 5H13v2.5"/>',
-  'financials/treasury': '<path d="M2.5 6 8 2.75 13.5 6M3.75 6.5v5M6.5 6.5v5M9.5 6.5v5M12.25 6.5v5M2.5 13.25h11"/>',
-  'token/var': '<circle cx="8" cy="8" r="5.75"/><path d="M9.75 6.1c-.35-.6-1-.95-1.75-.95-1 0-1.75.55-1.75 1.35 0 1.9 3.5.95 3.5 2.95 0 .8-.8 1.4-1.75 1.4-.8 0-1.45-.35-1.8-.95M8 4.25v1M8 10.85v.9"/>',
-  'token/rewards': '<path d="m8 2.5 1.65 3.4 3.75.5-2.72 2.62.66 3.7L8 10.95l-3.34 1.77.66-3.7L2.6 6.4l3.75-.5Z"/>',
-  research: '<path d="M8 4.25C6.6 3.3 4.75 2.85 2.75 2.85v9.4c2 0 3.85.45 5.25 1.4 1.4-.95 3.25-1.4 5.25-1.4v-9.4c-2 0-3.85.45-5.25 1.4ZM8 4.25v9.4"/>',
-  data: '<ellipse cx="8" cy="4" rx="5" ry="1.75"/><path d="M3 4v8c0 .97 2.24 1.75 5 1.75s5-.78 5-1.75V4M3 8c0 .97 2.24 1.75 5 1.75S13 8.97 13 8"/>',
-};
-/** The rail icon for a page id or a product (by its label, lower case); none when the page has no icon. */
-export function navIcon(key) {
-  const p = NAV_PATHS[key];
-  if (!p) return null;
-  const s = h('span', { class: 'nav-ic', 'aria-hidden': 'true' });
-  s.innerHTML = `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
-  return s;
-}
-
 export function icon(name, cls) {
   const s = h('span', { class: 'ic' + (cls ? ' ' + cls : ''), 'aria-hidden': 'true' });
   s.innerHTML = ICONS[name];

@@ -43,6 +43,7 @@
   --fs-28: 28px;  --lh-28: 32px;  --tr-28: -0.024em;   /* figures on a phone */
   --fs-32: 32px;  --lh-32: 36px;  --tr-32: -0.026em;   /* a card's figure */
   --fs-40: 40px;  --lh-40: 44px;  --tr-40: -0.03em;    /* a tile's figure */
+  --fs-tile: 28px; --tr-tile: -0.024em;                  /* a tile's figure, in main's 110px tile */
   --fw-text: 400; --fw-label: 500; --fw-strong: 600; --fw-figure: 600;
   /* the figures: tabular lining numerals wherever a number can change */
   --nums: tabular-nums lining-nums;
@@ -133,7 +134,7 @@
   --plot-6: 280px;
   --plot-4: 220px;
   --plot-sm: 180px;
-  --spark-h: 36px; /* a tile's sparkline along its bottom edge */
+  --spark-h: 14px; /* a tile's sparkline, inside its bottom padding */
 }
 
 @media (max-width: 760px) {
