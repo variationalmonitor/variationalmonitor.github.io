@@ -6,7 +6,7 @@
     ci/live.py fetch --out qa/out/previous
                                         download the deployed data files the gate compares history against
 
-The base URL is $SITE_URL (default https://variationalmonitor.github.io). `fetch` writes _status.json:
+The base URL is $SITE_URL (default https://varmonitor.xyz). `fetch` writes _status.json:
   {"state": "ok"}       files downloaded
   {"state": "none"}     no Variational Monitor v2 build is deployed there (first deploy): the gate skips the comparison
   {"state": "error"}    the site could not be read: the gate treats that as a failure, it never skips silently
@@ -21,7 +21,7 @@ import time
 import urllib.error
 import urllib.request
 
-BASE = os.environ.get("SITE_URL", "https://variationalmonitor.github.io").rstrip("/")
+BASE = os.environ.get("SITE_URL", "https://varmonitor.xyz").rstrip("/")
 FILES = ["meta", "events", "volume_daily", "oi_daily", "peers_oi", "markets_latest", "markets_listed", "quote_depth",
          "swap_pairs", "tradfi", "concentration", "execution_venue", "olp_market", "financials", "treasury", "olp_chain",
          "accounts", "pools_snapshot", "tvl", "cohorts", "rewards", "spreads_daily", "token", "research", "market/index"]

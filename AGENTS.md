@@ -5,7 +5,9 @@ description of the site; this file is for whoever changes the code.
 
 ## What is live
 
-- https://variationalmonitor.github.io/ is the second version of the site, live since 23 Nov 2026.
+- https://varmonitor.xyz/ is the site: the second version, live since 23 Nov 2026 and served by Cloudflare under
+  the owner's domain since 30 Nov 2026. The first address, https://variationalmonitor.github.io/, serves the same
+  build until `forward.yml` has been run and forwards to the new one after that.
 - `site/` is the page (plain ES modules, ECharts, cards driven by `site/js/catalog.js`). `pipeline/` builds the data
   files. `qa/gate.py` checks them and the rendered page. `ci/` holds the logic of the jobs.
 - `public/`, `tools/`, `config/` and `data/` belong to the first version. Nothing live reads them. Do not build on them.

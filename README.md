@@ -1,6 +1,6 @@
 # Variational Monitor
 
-[variationalmonitor.github.io](https://variationalmonitor.github.io/) is an independent analytics dashboard for
+[varmonitor.xyz](https://varmonitor.xyz/) is an independent analytics dashboard for
 [Variational](https://variational.io/): its trading venue Omni, its liquidity provider OLP, its reported operating
 results, its Protocol Treasury and its token.
 
