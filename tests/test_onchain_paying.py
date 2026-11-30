@@ -155,7 +155,10 @@ def onchain_fixture(src, out):
                 top_pools=[[1, "0x" + "a" * 40, "0x" + "b" * 40, 100.0, 1.0, "2026-01-20"]])
     refs = dict(head, claims_total_usd=62.0, top_claimants=[[1, "0x" + "c" * 40, "0x" + "d" * 40, 3, 62.0, 1.0]])
     daily = dict(head, columns=A.COLUMNS, rows=rows)
-    for name, doc in (("daily", daily), ("paying", paying), ("pools_snapshot", snap), ("referrals", refs)):
+    # the indexer's any-movement cohorts: [month, pools active, share]; sizes are the first-funded pools of each month
+    cohorts = dict(head, cohorts=[{"cohort": "2026-01", "size": 31, "active": [["2026-01", 31, 1.0], ["2026-02", 20, 0.6452], ["2026-03", 9, 0.2903]]},
+                                  {"cohort": "2026-02", "size": 28, "active": [["2026-02", 28, 1.0], ["2026-03", 12, 0.4286]]}])
+    for name, doc in (("daily", daily), ("paying", paying), ("pools_snapshot", snap), ("referrals", refs), ("cohorts", cohorts)):
         with open(os.path.join(src, name + ".json"), "w") as fh:
             json.dump(doc, fh)
     vol_dates = day_range("2026-01-01", "2026-03-03")
@@ -184,41 +187,46 @@ class SiteFiles(unittest.TestCase):
         with open(os.path.join(self.out, name)) as fh:
             return json.load(fh)
 
-    def test_active_accounts_start_on_the_first_full_day_of_pulls_each_window_when_whole(self):
+    def test_active_accounts_stay_as_they_were_and_traded_accounts_start_when_each_window_is_whole(self):
         built = self.run_chain()
         self.assertEqual(built.returncode, 0, built.stdout)
         ac = self.read("accounts.json")
-        for key, begin in (("active_1d", "2026-01-24"), ("active_7d", "2026-01-30"), ("active_30d", "2026-02-22")):
+        # any USDC movement, every day from the first
+        self.assertEqual((set(ac["active_1d"]), set(ac["active_7d"]), set(ac["active_30d"])), ({500}, {600}, {700}))
+        for key, begin in (("traded_1d", "2026-01-24"), ("traded_7d", "2026-01-30"), ("traded_30d", "2026-02-22")):
             first = next(i for i, v in enumerate(ac[key]) if v is not None)
             self.assertEqual(ac["dates"][first], begin, key)
             self.assertTrue(all(v is not None for v in ac[key][first:]), key)
-        self.assertEqual(ac["monthly"], {"months": ["2026-02"], "volume": [28000.0], "active": [400], "vol_per_active": [70.0]})
+        self.assertEqual(ac["monthly"]["active_30d"], [700, 700])     # January and February, the 30-day count at month end
         co = self.read("cohorts.json")
-        self.assertEqual(co["cohorts"], [{"month": "2026-02", "size": 28, "active": [0.75]}])
-        self.assertEqual(co["as_of"], "2026-03-01T00:00:00Z")
+        self.assertEqual([c["month"] for c in co["cohorts"]], ["2026-01", "2026-02"])
+        self.assertEqual(co["cohorts"][1]["active"], [1.0])
+        tr = self.read("cohorts_traded.json")
+        self.assertEqual(tr["cohorts"], [{"month": "2026-02", "size": 28, "active": [0.75]}])
+        self.assertEqual(tr["as_of"], "2026-03-01T00:00:00Z")
         check = self.run_chain("--check")
         self.assertEqual(check.returncode, 0, check.stdout)
 
     def test_the_check_ties_every_active_figure_to_the_aggregates(self):
         self.assertEqual(self.run_chain().returncode, 0)
         ac = self.read("accounts.json")
-        ac["active_7d"][ac["dates"].index("2026-01-29")] = 5            # a window shown before it is whole
-        ac["monthly"]["active"] = [401]
+        ac["traded_7d"][ac["dates"].index("2026-01-29")] = 5            # a window shown before it is whole
+        ac["traded_1d"][-1] += 1
         with open(os.path.join(self.out, "accounts.json"), "w") as fh:
             json.dump(ac, fh)
-        co = self.read("cohorts.json")
+        co = self.read("cohorts_traded.json")
         co["cohorts"][0]["active"] = [0.8]
-        with open(os.path.join(self.out, "cohorts.json"), "w") as fh:
+        with open(os.path.join(self.out, "cohorts_traded.json"), "w") as fh:
             json.dump(co, fh)
         check = self.run_chain("--check")
         self.assertEqual(check.returncode, 1)
-        for text in ("active_7d must be null before 2026-01-30", "monthly.active differs", "is not the paying count over the size"):
+        for text in ("traded_7d must be null before 2026-01-30", "traded_1d differs from accounts_paid", "is not the paying count over the size"):
             self.assertIn(text, check.stdout)
 
     def test_gate_ties_the_site_files_and_the_aggregates(self):
         self.assertEqual(self.run_chain().returncode, 0)
-        docs = {"accounts": self.read("accounts.json"), "cohorts": self.read("cohorts.json")}
-        name = "accounts that paid a spread: on-chain aggregates tie, and accounts and cohorts tie to them"
+        docs = {"accounts": self.read("accounts.json"), "cohorts_traded": self.read("cohorts_traded.json")}
+        name = "accounts that traded: on-chain aggregates tie, and accounts and cohorts_traded tie to them"
 
         def problems():
             rep = gate.Report()
@@ -233,9 +241,9 @@ class SiteFiles(unittest.TestCase):
             return row[0][3] if row[0][2] == "fail" else []
 
         self.assertEqual(problems(), [])
-        docs["accounts"]["active_1d"][-1] += 1
+        docs["accounts"]["traded_1d"][-1] += 1
         self.assertEqual(len(problems()), 1)
-        docs["accounts"]["active_1d"][-1] -= 1
+        docs["accounts"]["traded_1d"][-1] -= 1
         with open(os.path.join(self.src, "daily.json")) as fh:
             daily = json.load(fh)
         ix = daily["columns"].index("fees_to_treasury_transfer_fee_usd")

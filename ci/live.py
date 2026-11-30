@@ -25,7 +25,7 @@ BASE = os.environ.get("SITE_URL", "https://varmonitor.xyz").rstrip("/")
 FILES = ["meta", "events", "volume_daily", "oi_daily", "peers_oi", "markets_latest", "markets_listed", "quote_depth",
          "swap_pairs", "tradfi", "concentration", "execution_venue", "olp_market", "financials", "treasury", "olp_chain",
          "accounts", "pools_snapshot", "tvl", "cohorts", "rewards", "spreads_daily", "token", "research", "market/index",
-         "revenue_accounts"]
+         "revenue_accounts", "cohorts_traded"]
 ALWAYS = ["BTC-PERP", "ETH-PERP", "SOL-PERP", "HYPE-PERP", "XAU-PERP", "XAU-SWAP", "US500-SWAP"]
 SAMPLE = 12
 

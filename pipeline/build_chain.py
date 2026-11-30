@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """On-chain adapter: data/onchain/*.json (pipeline/onchain) -> site/data/ in the site's data contract.
 
-Writes treasury.json, olp_chain.json, accounts.json, pools_snapshot.json, tvl.json, cohorts.json and
-rewards.json. Python standard library only.
+Writes treasury.json, olp_chain.json, accounts.json, pools_snapshot.json, tvl.json, cohorts.json, cohorts_traded.json
+and rewards.json. Python standard library only.
 
   /usr/bin/python3 pipeline/build_chain.py            rebuild the seven files (safe to re-run)
   /usr/bin/python3 pipeline/build_chain.py --check    validate them against the contract invariants and print
@@ -12,11 +12,11 @@ Coverage is whatever the indexer has folded: only complete UTC days are publishe
 end of the last complete day (pools_snapshot: the block time its balances are taken at). No value is invented:
 a date the indexer has not reached is simply absent.
 
-Active accounts (accounts.json active_*, monthly.active, cohorts.json) are accounts that paid a spread: the Protocol
-Treasury took its share of a spread from the account's pool (data/onchain/paying.json and the accounts_paid columns
-of daily.json). The treasury began pulling at about 02:00 UTC on 23 Jan 2026, so the daily series start on 24 Jan
-2026 (a 7- or 30-day window once it holds that many days, null before), the monthly ones in February 2026, and the
-cohorts with accounts first funded in February 2026. Nothing before is shown on another definition.
+Two counts of accounts. Active (accounts.json active_*, monthly, cohorts.json): a pool with any USDC movement, from
+the first day. Traded (accounts.json traded_*, cohorts_traded.json): the Protocol Treasury took its share of a
+spread from the account's pool (data/onchain/paying.json and the accounts_paid columns of daily.json). The treasury
+began pulling at about 02:00 UTC on 23 Jan 2026, so traded_* start on 24 Jan 2026 (a 7- or 30-day window once it
+holds that many days, null before) and cohorts_traded with accounts first funded in February 2026.
 """
 import argparse
 import calendar
@@ -30,7 +30,8 @@ SRC = os.environ.get("VM_ONCHAIN_DATA") or os.path.join(ROOT, "data", "onchain")
 OUT = os.environ.get("VM_SITE_DATA") or os.path.join(ROOT, "site", "data")
 STORE = os.environ.get("VM_STORE") or os.path.join(ROOT, ".cache", "store")
 TIER_LABELS = ["Under $100", "$100 to $1K", "$1K to $10K", "$10K to $100K", "$100K to $1M", "Over $1M"]
-FILES = ("treasury.json", "olp_chain.json", "accounts.json", "pools_snapshot.json", "tvl.json", "cohorts.json", "rewards.json")
+FILES = ("treasury.json", "olp_chain.json", "accounts.json", "pools_snapshot.json", "tvl.json", "cohorts.json", "cohorts_traded.json",
+         "rewards.json")
 # Reported "2W Protocol Treasury Inflow" against on-chain USDC received by the treasury. Reports are cut during
 # the day they are published (the reported holdings always sit between the on-chain balance at the end of the
 # day before and the end of the report day), so a period is compared over the UTC days start+1..end, where
@@ -170,9 +171,9 @@ def build(args):
         "settlement": settlement,
     })
 
-    # accounts.json. An account is active when it paid a spread: the Protocol Treasury took its share of a spread from
-    # the account's pool (pipeline/onchain/findings.md). The treasury began pulling partway through its first day, so
-    # the series start on the next day, and a 7- or 30-day window once it holds that many days; before, they are null.
+    # accounts.json. traded_*: accounts that paid a spread, the Protocol Treasury took its share of a spread from the
+    # account's pool (pipeline/onchain/findings.md). The treasury began pulling partway through its first day, so the
+    # series start on the next day, and a 7- or 30-day window once it holds that many days; before, they are null.
     paying = load(os.path.join(SRC, "paying.json"))
     if not paying.get("first_day"):
         raise SystemExit("data/onchain/paying.json has no first day of treasury pulls")
@@ -197,13 +198,16 @@ def build(args):
             if total is not None:
                 volume_by_month[day[:7]] = volume_by_month.get(day[:7], 0.0) + total
                 volume_days[day[:7]] = volume_days.get(day[:7], 0) + 1
-    # monthly: accounts that paid a spread in the calendar month, each closed month from the first whole month of pulls
-    payers = {m[0]: m[1] for m in paying["months"]}
+    by_month = {}
+    for r in rows:
+        by_month.setdefault(r["date"][:7], []).append(r)
     months, m_volume, m_active, m_ratio = [], [], [], []
-    for month in sorted(payers):
-        if month < paid_month or month > last_complete_month(dates):
-            continue
-        active = payers[month]
+    for month in sorted(by_month):
+        days = by_month[month]
+        whole = len(days) == month_days(month) or (month == dates[0][:7] and days[-1]["date"][8:] == "%02d" % month_days(month))
+        if not whole:
+            continue  # the month in progress (or not fully indexed) is left out rather than shown partial
+        active = days[-1]["active_pools_30d"]
         volume = round(volume_by_month[month], 2) if volume_days.get(month) == month_days(month) else None
         months.append(month)
         m_active.append(active)
@@ -212,9 +216,12 @@ def build(args):
     write("accounts.json", {
         "as_of": as_of, "dates": dates,
         "first_funded": [r["accounts_first_funded"] for r in rows],
-        "active_1d": paid("accounts_paid", 1),
-        "active_7d": paid("accounts_paid_7d", 7),
-        "active_30d": paid("accounts_paid_30d", 30),
+        "active_1d": [r["active_pools"] for r in rows],
+        "active_7d": [r["active_pools_7d"] for r in rows],
+        "active_30d": [r["active_pools_30d"] for r in rows],
+        "traded_1d": paid("accounts_paid", 1),
+        "traded_7d": paid("accounts_paid_7d", 7),
+        "traded_30d": paid("accounts_paid_30d", 30),
         "deposits": deposits, "withdrawals": withdrawals,
         "net_new": net_new, "net_returning": net_returning,
         "pool_balance": [r["pool_tvl_usd"] for r in rows],
@@ -225,17 +232,17 @@ def build(args):
             "emptied": [r["pools_created_cum"] - r["pools_balance_ge_1usd"] - r["pools_unactivated"] for r in rows],
             "never_funded": [r["pools_unactivated"] for r in rows],
         },
-        "monthly": {"months": months, "volume": m_volume, "active": m_active, "vol_per_active": m_ratio},
+        "monthly": {"months": months, "volume": m_volume, "active_30d": m_active, "vol_per_active": m_ratio},
     })
 
-    # cohorts.json: complete months only; active[k] = share of the cohort that paid a spread k months after funding.
-    # Cohorts start with the first whole month of treasury pulls, so every cell of every row is on the same definition.
+    # cohorts.json: complete months only; active[k] = share of the cohort with any USDC movement k months after funding
     final_month = last_complete_month(dates)
+    src_cohorts = load(os.path.join(SRC, "cohorts.json"))
     cohorts = []
-    for item in paying["cohorts"]:
-        if item["cohort"] < paid_month or item["cohort"] > final_month or not item["size"]:
+    for item in src_cohorts["cohorts"]:
+        if item["cohort"] > final_month or not item["size"]:
             continue
-        counts = dict(item["paying"])
+        counts = {m: n for m, n, _ in item["active"]}
         active, month = [], item["cohort"]
         while month <= final_month:
             active.append(round(counts.get(month, 0) / item["size"], 4))
@@ -244,6 +251,23 @@ def build(args):
     write("cohorts.json", {
         "as_of": end_of_day("%s-%02d" % (final_month, month_days(final_month))) if cohorts else None,
         "cohorts": cohorts,
+    })
+
+    # cohorts_traded.json: the same table on accounts that traded (paid a spread) in each month. Cohorts start with the
+    # first whole month of treasury pulls, so every cell of every row is on that definition.
+    traded = []
+    for item in paying["cohorts"]:
+        if item["cohort"] < paid_month or item["cohort"] > final_month or not item["size"]:
+            continue
+        counts = dict(item["paying"])
+        active, month = [], item["cohort"]
+        while month <= final_month:
+            active.append(round(counts.get(month, 0) / item["size"], 4))
+            month = next_month(month)
+        traded.append({"month": item["cohort"], "size": item["size"], "active": active})
+    write("cohorts_traded.json", {
+        "as_of": end_of_day("%s-%02d" % (final_month, month_days(final_month))) if traded else None,
+        "cohorts": traded,
     })
 
     # rewards.json: USDC paid into users' pools from the referral reward wallet and the loss refund wallet
@@ -382,8 +406,9 @@ def check(args):
                     bad("olp_chain.json", "settlement.%s length" % key)
     doc = docs.get("accounts.json")
     if doc:
-        windows = (("active_1d", "accounts_paid", 1), ("active_7d", "accounts_paid_7d", 7), ("active_30d", "accounts_paid_30d", 30))
-        keys = ["first_funded", "active_1d", "active_7d", "active_30d", "deposits", "withdrawals", "net_new", "net_returning", "pool_balance"]
+        windows = (("traded_1d", "accounts_paid", 1), ("traded_7d", "accounts_paid_7d", 7), ("traded_30d", "accounts_paid_30d", 30))
+        keys = ["first_funded", "active_1d", "active_7d", "active_30d", "traded_1d", "traded_7d", "traded_30d", "deposits", "withdrawals",
+                "net_new", "net_returning", "pool_balance"]
         dates = series_ok("accounts.json", doc, keys, allow_null=[w[0] for w in windows])
         if all(isinstance(doc.get(k), list) and len(doc[k]) == len(dates) for k in keys):
             for i, day in enumerate(dates):
@@ -396,10 +421,16 @@ def check(args):
                 bad("accounts.json", "deposits and withdrawals must be positive numbers")
             if any(v <= 0 for v in doc["pool_balance"]):
                 bad("accounts.json", "non-positive pool balance")
-            # accounts that paid a spread: null exactly until each window is whole, then the source's count on every date
+            for i in range(len(dates)):
+                if not (doc["active_1d"][i] <= doc["active_7d"][i] <= doc["active_30d"][i]):
+                    bad("accounts.json", "active_1d <= active_7d <= active_30d broken on %s" % dates[i])
+                    break
+            if any(v == 0 for v in doc["active_1d"]):
+                bad("accounts.json", "a day with zero active pools (check for missing data)")
+            # accounts that traded: null exactly until each window is whole, then the source's count on every date
             start = shift_day(paying["first_day"], 1) if paying and paying.get("first_day") else None
             if start is None:
-                bad("accounts.json", "active accounts have no paying.json first day to start from")
+                bad("accounts.json", "traded accounts have no paying.json first day to start from")
             else:
                 for key, col, span in windows:
                     begin = shift_day(start, span - 1)
@@ -409,12 +440,15 @@ def check(args):
                     elif want is not None and (len(want) != len(dates) or doc[key] != want):
                         bad("accounts.json", "%s differs from %s in data/onchain/daily.json" % (key, col))
             for i in range(len(dates)):
-                a, b, c = doc["active_1d"][i], doc["active_7d"][i], doc["active_30d"][i]
+                a, b, c = doc["traded_1d"][i], doc["traded_7d"][i], doc["traded_30d"][i]
                 if None not in (a, b, c) and not (a <= b <= c):
-                    bad("accounts.json", "active_1d <= active_7d <= active_30d broken on %s" % dates[i])
+                    bad("accounts.json", "traded_1d <= traded_7d <= traded_30d broken on %s" % dates[i])
                     break
-            if any(v == 0 for v in doc["active_1d"]):
-                bad("accounts.json", "a day with no account paying a spread (check for missing data)")
+                if a is not None and not a <= doc["active_1d"][i]:
+                    bad("accounts.json", "more accounts traded than were active on %s" % dates[i])
+                    break
+            if any(v == 0 for v in doc["traded_1d"]):
+                bad("accounts.json", "a day with no account trading (check for missing data)")
         states = doc.get("states") or {}
         if not all(isinstance(states.get(k), list) and len(states[k]) == len(dates) for k in ("holding", "emptied", "never_funded")):
             bad("accounts.json", "states.holding / emptied / never_funded missing or not the length of dates")
@@ -436,17 +470,13 @@ def check(args):
                     break
         monthly = doc.get("monthly", {})
         n = len(monthly.get("months", []))
-        for key in ("volume", "active", "vol_per_active"):
+        for key in ("volume", "active_30d", "vol_per_active"):
             if len(monthly.get(key, [])) != n:
                 bad("accounts.json", "monthly.%s length" % key)
         for volume, ratio in zip(monthly.get("volume", []), monthly.get("vol_per_active", [])):
             if (volume is None) != (ratio is None) or volume == 0:
                 bad("accounts.json", "monthly volume and vol_per_active must be null together and never 0")
                 break
-        if paying:
-            payers = {m[0]: m[1] for m in paying.get("months", [])}
-            if any(payers.get(month) != active for month, active in zip(monthly.get("months", []), monthly.get("active", []))):
-                bad("accounts.json", "monthly.active differs from the payers of data/onchain/paying.json")
     doc = docs.get("pools_snapshot.json")
     if doc:
         tiers = doc.get("tiers", [])
@@ -494,55 +524,59 @@ def check(args):
                 if source and day in source and abs(rest - source[day]["referral_pool_balance_usd"]) > 0.011:
                     bad("tvl.json", "total on %s is not pools + vault + treasury + referral reward pool" % day)
                     break
-    doc = docs.get("cohorts.json")
-    if doc:
+    for name, first_at_one in (("cohorts.json", True), ("cohorts_traded.json", False)):
+        doc = docs.get(name)
+        if not doc:
+            continue
         cohorts = doc.get("cohorts")
         if not isinstance(cohorts, list) or not cohorts:
-            bad("cohorts.json", "no cohorts")
-        else:
-            months = [c.get("month") for c in cohorts]
-            last = doc["as_of"][:7] if isinstance(doc.get("as_of"), str) else None
-            if months != sorted(set(months)):
-                bad("cohorts.json", "months are not strictly ascending")
-            if last and doc["as_of"][7:] != "-01T00:00:00Z":
-                bad("cohorts.json", "as_of must be the end of a complete month")
+            bad(name, "no cohorts")
+            continue
+        months = [c.get("month") for c in cohorts]
+        last = doc["as_of"][:7] if isinstance(doc.get("as_of"), str) else None
+        if months != sorted(set(months)):
+            bad(name, "months are not strictly ascending")
+        if last and doc["as_of"][7:] != "-01T00:00:00Z":
+            bad(name, "as_of must be the end of a complete month")
+        for c in cohorts:
+            active = c.get("active") or []
+            span = 0
+            month = c["month"]
+            while last and next_month(month) <= last:
+                span += 1
+                month = next_month(month)
+            if not c.get("size") or c["size"] <= 0:
+                bad(name, "%s has no accounts" % c["month"])
+            elif first_at_one and (not active or active[0] != 1 or any(v is None or not 0 <= v <= 1 for v in active)):
+                bad(name, "%s: active must be shares in 0..1 starting at 1 in the funding month" % c["month"])
+            elif not first_at_one and (not active or any(v is None or not 0 <= v <= 1 for v in active)):
+                bad(name, "%s: active must be shares in 0..1 from the funding month on" % c["month"])
+            elif len(active) != span:
+                bad(name, "%s: active must cover every complete month since funding (%d, has %d)" % (c["month"], span, len(active)))
+        # cohorts_traded: every share is the cohort's accounts that paid a spread in that month over its size (paying.json)
+        if not first_at_one and paying and paying.get("first_day") and last:
+            src = {item["cohort"]: item for item in paying.get("cohorts", [])}
+            start = shift_day(paying["first_day"], 1)
+            first = start[:7] if start[8:] == "01" else next_month(start[:7])
+            if months != [m for m in sorted(src) if first <= m < last and src[m]["size"]]:
+                bad(name, "cohorts must be every month first funded from %s, the first whole month of treasury pulls" % first)
             for c in cohorts:
-                active = c.get("active") or []
-                span = 0
-                month = c["month"]
-                while last and next_month(month) <= last:
-                    span += 1
-                    month = next_month(month)
-                if not c.get("size") or c["size"] <= 0:
-                    bad("cohorts.json", "%s has no accounts" % c["month"])
-                elif not active or any(v is None or not 0 <= v <= 1 for v in active):
-                    bad("cohorts.json", "%s: active must be shares in 0..1 from the funding month on" % c["month"])
-                elif len(active) != span:
-                    bad("cohorts.json", "%s: active must cover every complete month since funding (%d, has %d)" % (c["month"], span, len(active)))
-            # every share is the cohort's accounts that paid a spread in that month over its size (data/onchain/paying.json)
-            if paying and paying.get("first_day") and last:
-                src = {item["cohort"]: item for item in paying.get("cohorts", [])}
-                start = shift_day(paying["first_day"], 1)
-                first = start[:7] if start[8:] == "01" else next_month(start[:7])
-                if months != [m for m in sorted(src) if first <= m < last and src[m]["size"]]:
-                    bad("cohorts.json", "cohorts must be every month first funded from %s, the first whole month of treasury pulls" % first)
-                for c in cohorts:
-                    item, month = src.get(c["month"]), c["month"]
-                    counts = dict(item["paying"]) if item else {}
-                    for k, v in enumerate(c.get("active") or []):
-                        if item is None or item["size"] != c["size"] or abs(counts.get(month, 0) / c["size"] - v) > 0.00005:
-                            bad("cohorts.json", "%s month %d: %s is not the paying count over the size in paying.json" % (c["month"], k, v))
-                            break
-                        month = next_month(month)
-            acc = docs.get("accounts.json")
-            if acc and months == sorted(set(months)):
-                by_month = {}
-                for day, n in zip(acc.get("dates", []), acc.get("first_funded", [])):
-                    by_month[day[:7]] = by_month.get(day[:7], 0) + n
-                for c in cohorts:
-                    if by_month.get(c["month"]) != c.get("size"):
-                        bad("cohorts.json", "%s size %s != accounts first funded that month (%s)" % (c["month"], c.get("size"), by_month.get(c["month"])))
+                item, month = src.get(c["month"]), c["month"]
+                counts = dict(item["paying"]) if item else {}
+                for k, v in enumerate(c.get("active") or []):
+                    if item is None or item["size"] != c["size"] or abs(counts.get(month, 0) / c["size"] - v) > 0.00005:
+                        bad(name, "%s month %d: %s is not the paying count over the size in paying.json" % (c["month"], k, v))
                         break
+                    month = next_month(month)
+        acc = docs.get("accounts.json")
+        if acc and months == sorted(set(months)):
+            by_month = {}
+            for day, n in zip(acc.get("dates", []), acc.get("first_funded", [])):
+                by_month[day[:7]] = by_month.get(day[:7], 0) + n
+            for c in cohorts:
+                if by_month.get(c["month"]) != c.get("size"):
+                    bad(name, "%s size %s != accounts first funded that month (%s)" % (c["month"], c.get("size"), by_month.get(c["month"])))
+                    break
     doc = docs.get("rewards.json")
     if doc:
         dates = series_ok("rewards.json", doc, ["referral", "loss_refund"])

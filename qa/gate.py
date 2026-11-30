@@ -108,13 +108,14 @@ REQUIRED = {
     "treasury": ["as_of", "dates", "balance", "inflow", "outflow", "reported"],
     "olp_market": ["as_of", "dates", "net_long", "matched_share"],
     "olp_chain": ["as_of", "dates", "vault_balance", "settlement"],
-    "accounts": ["as_of", "dates", "first_funded", "active_1d", "active_7d", "active_30d", "deposits", "withdrawals",
-                 "net_new", "net_returning", "pool_balance", "monthly", "states"],
+    "accounts": ["as_of", "dates", "first_funded", "active_1d", "active_7d", "active_30d", "traded_1d", "traded_7d", "traded_30d",
+                 "deposits", "withdrawals", "net_new", "net_returning", "pool_balance", "monthly", "states"],
     "pools_snapshot": ["as_of", "total_balance", "tiers", "top_share", "top"],
     "token": ["as_of", "fdv", "launch", "points", "allocation"],
     "research": ["as_of", "pieces"],
     "tvl": ["as_of", "dates", "total"],
     "cohorts": ["as_of", "cohorts"],
+    "cohorts_traded": ["as_of", "cohorts"],
     "revenue_accounts": ["as_of", "monthly", "left_out"],
     "rewards": ["as_of", "dates", "referral", "loss_refund", "claimants", "top10_share"],
     "markets_scope": ["as_of", "scopes"],
@@ -160,8 +161,8 @@ HISTORY = {
     "rewards": {"series": ["referral", "loss_refund"], "rel": 1e-6, "abs": 1.0, "recent": 0, "recent_rel": 0.0},
     "treasury": {"series": ["balance", "inflow", "outflow"], "rel": 1e-6, "abs": 1.0, "recent": 0, "recent_rel": 0.0},
     "olp_chain": {"series": ["vault_balance"], "rel": 1e-6, "abs": 1.0, "recent": 0, "recent_rel": 0.0},
-    "accounts": {"series": ["first_funded", "active_1d", "active_7d", "active_30d", "deposits", "withdrawals", "net_new",
-                            "net_returning", "pool_balance", "states.*"], "rel": 1e-6, "abs": 1.0, "recent": 0, "recent_rel": 0.0},
+    "accounts": {"series": ["first_funded", "active_1d", "active_7d", "active_30d", "traded_1d", "traded_7d", "traded_30d", "deposits",
+                            "withdrawals", "net_new", "net_returning", "pool_balance", "states.*"], "rel": 1e-6, "abs": 1.0, "recent": 0, "recent_rel": 0.0},
 }
 MARKET_HISTORY = {"series": ["vol24h", "oi_long", "oi_short", "funding_ann", "fin_long_ann", "fin_short_ann", "ba1k_bps",
                              "ba100k_bps", "ba1m_bps", "turnover", "long_share"], "rel": 0.0, "abs": 0.011, "recent": 0, "recent_rel": 0.0}
@@ -746,26 +747,28 @@ def check_identities(rep, docs):
         for i, day in enumerate(ac.get("dates", [])):
             if abs((ac["net_new"][i] + ac["net_returning"][i]) - (ac["deposits"][i] - ac["withdrawals"][i])) > 0.011:
                 bad.append("%s: net_new + net_returning != deposits - withdrawals" % day)
-            # the windows open one after another (1, 7, then 30 days of treasury pulls): null until then, never after
-            w = [ac["active_1d"][i], ac["active_7d"][i], ac["active_30d"][i]]
-            if None not in w and not w[0] <= w[1] <= w[2]:
+            if not ac["active_1d"][i] <= ac["active_7d"][i] <= ac["active_30d"][i]:
                 bad.append("%s: active 1d <= 7d <= 30d broken" % day)
+            # the traded windows open one after another (1, 7, then 30 days of treasury pulls): null until then, never after
+            w = [ac["traded_1d"][i], ac["traded_7d"][i], ac["traded_30d"][i]]
+            if None not in w and not w[0] <= w[1] <= w[2]:
+                bad.append("%s: traded 1d <= 7d <= 30d broken" % day)
             if any(w[k - 1] is None and w[k] is not None for k in (1, 2)):
-                bad.append("%s: a longer window has a value where a shorter one is null" % day)
-            if i and any(ac[k][i] is None and ac[k][i - 1] is not None for k in ("active_1d", "active_7d", "active_30d")):
-                bad.append("%s: an active window turns null after it has started" % day)
+                bad.append("%s: a longer traded window has a value where a shorter one is null" % day)
+            if i and any(ac[k][i] is None and ac[k][i - 1] is not None for k in ("traded_1d", "traded_7d", "traded_30d")):
+                bad.append("%s: a traded window turns null after it has started" % day)
+            if any(t is not None and t > a for t, a in zip(w, (ac["active_1d"][i], ac["active_7d"][i], ac["active_30d"][i]))):
+                bad.append("%s: more accounts traded than were active in a window" % day)
             if ac["deposits"][i] < 0 or ac["withdrawals"][i] < 0:
                 bad.append("%s: deposits and withdrawals are stored positive" % day)
         m = ac.get("monthly") or {}
-        for month, v, a, r in zip(m.get("months", []), m.get("volume", []), m.get("active", []), m.get("vol_per_active", [])):
+        for month, v, a, r in zip(m.get("months", []), m.get("volume", []), m.get("active_30d", []), m.get("vol_per_active", [])):
             want = round(v / a, 2) if (v is not None and a) else None
             if (r is None) != (want is None) or (r is not None and abs(r - want) > 0.011):
-                bad.append("monthly %s: vol_per_active %s != volume / active = %s" % (month, r, want))
-        if len(m.get("active", [])) != len(m.get("months", [])):
-            bad.append("monthly.active is not as long as monthly.months")
+                bad.append("monthly %s: vol_per_active %s != volume / active_30d = %s" % (month, r, want))
     except (KeyError, IndexError, TypeError) as exc:
         bad.append("accounts.json is not shaped as the contract says (%s)" % exc)
-    rep.check("identities", "accounts: flow legs, active windows, monthly ratio", bad)
+    rep.check("identities", "accounts: flow legs, active and traded windows, monthly ratio", bad)
 
     ps = docs.get("pools_snapshot") or {}
     bad = []
@@ -1363,8 +1366,10 @@ def check_v2(rep, docs):
             bad.append("the ten largest claimants' shares sum to %.4f, top10_share is %s" % (sum(c["share"] for c in cl[:10]), rw["top10_share"]))
         results.append(("rewards: positive flows, claimants ordered, top ten share ties", bad, "%d claimants" % len(cl)))
 
-    co = docs.get("cohorts")
-    if isinstance(co, dict):
+    for name in ("cohorts", "cohorts_traded"):
+        co = docs.get(name)
+        if not isinstance(co, dict):
+            continue
         bad = []
         rows = co.get("cohorts") or []
         if [r.get("month") for r in rows] != sorted({r.get("month") for r in rows}):
@@ -1372,7 +1377,7 @@ def check_v2(rep, docs):
         for r in rows:
             if not isinstance(r.get("size"), int) or r["size"] < 0 or any(v is not None and not 0 <= v <= 1 for v in r.get("active", [])):
                 bad.append("cohort %s: size must be a count and active shares must lie in 0..1" % r.get("month"))
-        results.append(("cohorts: months ascending, shares in 0..1", bad, "%d cohorts" % len(rows)))
+        results.append(("%s: months ascending, shares in 0..1" % name, bad, "%d cohorts" % len(rows)))
 
     rows = (docs.get("markets_latest") or {}).get("rows", [])
     if rows and ("turnover" in rows[0] or "long_share" in rows[0]):
@@ -1403,7 +1408,7 @@ def check_paying(rep, docs):
 
     In <VM_ONCHAIN_DATA>: every day's pool -> treasury pulls are its spread pulls plus its $0.10 fee sweeps; each closed
     month of paying.json sums its days' spread pulls, its largest-account sums nest, and its cohorts' revenue adds up
-    to the month. Then accounts.json (active windows, monthly.active) and cohorts.json against those figures."""
+    to the month. Then accounts.json (traded windows) and cohorts_traded.json against those figures."""
     try:
         daily = strict_load(os.path.join(ONCHAIN_DATA, "daily.json"))
         paying = strict_load(os.path.join(ONCHAIN_DATA, "paying.json"))
@@ -1461,9 +1466,9 @@ def check_paying(rep, docs):
             bad.append("cohort %s: more paying accounts than its size, or a month before funding" % c["cohort"])
 
     # the site files
-    ac, co = docs.get("accounts") or {}, docs.get("cohorts") or {}
+    ac, co = docs.get("accounts") or {}, docs.get("cohorts_traded") or {}
     start = (dt.date.fromisoformat(first) + dt.timedelta(days=1)).isoformat() if first else None
-    for key, col, span in (("active_1d", "accounts_paid", 1), ("active_7d", "accounts_paid_7d", 7), ("active_30d", "accounts_paid_30d", 30)):
+    for key, col, span in (("traded_1d", "accounts_paid", 1), ("traded_7d", "accounts_paid_7d", 7), ("traded_30d", "accounts_paid_30d", 30)):
         begin = (dt.date.fromisoformat(start) + dt.timedelta(days=span - 1)).isoformat() if start else "9999"
         for day, v in zip(ac.get("dates", []), ac.get(key, [])):
             want = by_day[day][col] if day in by_day and day >= begin else None
@@ -1471,23 +1476,19 @@ def check_paying(rep, docs):
                 bad.append("accounts %s %s: %s, the aggregates give %s (null before %s)" % (key, day, v, want, begin))
                 break
     first_month = (start[:7] if start[8:] == "01" else month_after(start[:7])) if start else "9999"
-    mo = ac.get("monthly") or {}
-    for month, active in zip(mo.get("months", []), mo.get("active", [])):
-        if month < first_month or month not in closed or closed[month][1] != active:
-            bad.append("accounts monthly %s: active %s, paying.json has %s (months from %s)" % (month, active, closed.get(month, [None, None])[1], first_month))
     src = {c["cohort"]: c for c in paying.get("cohorts", [])}
     for row in co.get("cohorts", []):
         c = src.get(row.get("month"))
         if row.get("month", "") < first_month or c is None or c["size"] != row.get("size"):
-            bad.append("cohorts %s: not a cohort of paying.json from %s, or a different size" % (row.get("month"), first_month))
+            bad.append("cohorts_traded %s: not a cohort of paying.json from %s, or a different size" % (row.get("month"), first_month))
             continue
         counts, month = dict(c["paying"]), row["month"]
         for k, v in enumerate(row.get("active") or []):
             if v is None or abs(v - counts.get(month, 0) / c["size"]) > 0.00005:
-                bad.append("cohorts %s month %d: %s, paying.json gives %.4f" % (row["month"], k, v, counts.get(month, 0) / c["size"]))
+                bad.append("cohorts_traded %s month %d: %s, paying.json gives %.4f" % (row["month"], k, v, counts.get(month, 0) / c["size"]))
                 break
             month = month_after(month)
-    rep.check("ties", "accounts that paid a spread: on-chain aggregates tie, and accounts and cohorts tie to them", bad,
+    rep.check("ties", "accounts that traded: on-chain aggregates tie, and accounts and cohorts_traded tie to them", bad,
               "%d closed months, first day %s" % (len(closed), first))
 
 
@@ -2093,10 +2094,11 @@ def check_freshness(rep, docs, now):
         else:
             ages.append(now - parse_time(as_of))
     # cohorts hold complete months only: their as_of is the end of the last complete month
-    co = (docs.get("cohorts") or {}).get("as_of")
     month_start = now.strftime("%Y-%m-01T00:00:00Z")
-    if not is_time(co) or (co < month_start and now - parse_time(month_start) > dt.timedelta(hours=MAX_ONCHAIN_AGE_H)):
-        bad.append("cohorts.json ends at %s; the month that closed on %s is missing" % (co, month_start[:10]))
+    for name in ("cohorts", "cohorts_traded"):
+        co = (docs.get(name) or {}).get("as_of")
+        if not is_time(co) or (co < month_start and now - parse_time(month_start) > dt.timedelta(hours=MAX_ONCHAIN_AGE_H)):
+            bad.append("%s.json ends at %s; the month that closed on %s is missing" % (name, co, month_start[:10]))
     rep.check("freshness", "on-chain files under %d hours old" % MAX_ONCHAIN_AGE_H, bad,
               "oldest is %s old" % fmt_age(max(ages)) if ages and not bad else None)
 
