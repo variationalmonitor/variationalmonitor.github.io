@@ -545,7 +545,7 @@ export const CATALOG = [
   },
   {
     id: 'fin.t_rewards', tab: 'financials/results', span: 3, form: 'stat', title: 'Rewards',
-    info: "Sum of Variational's biweekly updates whose period ends inside the selected range. Company-reported and unaudited. Referral rewards and, until March 2026, loss refunds paid to users.",
+    info: "Sum of Variational's biweekly updates whose period ends inside the selected range. Company-reported and unaudited. Gross revenue set aside for referral rewards and, until 24 Mar 2026, loss refunds. The referral part tracks the USDC moved into the referral reward pool, not what users claimed.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     headline: { rule: 'periodSum', col: 'rewards', label: '{range} total', unit: 'usd', delta: 'pct' },
   },
