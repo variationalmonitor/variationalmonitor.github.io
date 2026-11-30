@@ -737,6 +737,26 @@ export const CATALOG = [
   },
 
   // ------------------------------------------------------------------ Token · $VAR
+  // Before the token trades: three tiles from var.json, the Polymarket and allocation cards, then the calculator, the
+  // unlocks and FDV against revenue.
+  {
+    id: 'var.t_points', tab: 'token/var', span: 4, form: 'stat', title: 'Points distributed',
+    info: "Points Variational has announced since the program opened on 17 Dec 2025: 3,000,000 retroactive, then weekly distributions. Weeks 1, 2, 4 and 5 were never announced with a figure, and referral points, boosts and campaign points are not published in total, so none of these are counted.",
+    source: 'Variational announcements', file: 'var',
+    figure: { path: 'points.total', unit: 'count', label: 'To week {n}', n: 'points.last_week' },
+  },
+  {
+    id: 'var.t_fdvrev', tab: 'token/var', span: 4, form: 'stat', title: 'FDV to gross revenue',
+    info: "Polymarket-implied FDV one day after launch, divided by gross revenue annualised: the latest two-week period times 26. Variational reports gross revenue as spreads paid.",
+    source: 'Polymarket, Variational reports', file: 'var',
+    figure: { path: 'fdv_revenue', unit: 'times', label: 'Polymarket-implied FDV' },
+  },
+  {
+    id: 'var.t_inflow', tab: 'token/var', span: 4, form: 'stat', title: 'Treasury inflow to FDV',
+    info: "USDC the Protocol Treasury received over the last 30 days, scaled to a year, as a share of Polymarket-implied FDV. Variational's docs say it intends to use 100% of revenue directed to the treasury to buy and burn $VAR.",
+    source: 'Arbitrum, Polymarket', file: 'var',
+    figure: { path: 'inflow_fdv', unit: 'pct', label: 'Last 30 days' },
+  },
   {
     id: 'var.fdv', tab: 'token/var', span: 6, rows: 2, title: 'FDV one day after launch, Polymarket-implied',
     info: 'Polymarket prices for "Variational FDV above X one day after launch", read as probabilities. The median is the valuation at 50%, interpolated on a log scale between the two nearest strikes.',
@@ -763,6 +783,30 @@ export const CATALOG = [
     info: "From Variational's $VAR documentation. Genesis distribution is unlocked at launch; team and investor tokens are locked for 12 months, then vest over at least three years.",
     source: 'Variational docs', file: 'token', keys: ['allocation'],
     colors: ['blue', 'teal', 'grey'],
+  },
+  {
+    // the reader's entries stay in the browser
+    id: 'var.calc', tab: 'token/var', span: 6, form: 'calc', title: 'Value of your points',
+    info: "Value per point is FDV times the Genesis Distribution's 32% share of supply, divided by points. Points default to those Variational has announced. Unannounced weeks, referral points, boosts and campaign points add to the real total, so the true value per point is likely lower.",
+    source: 'Polymarket, Variational announcements, Variational docs', file: 'var',
+    controls: [
+      { key: 'fdv', label: 'FDV', choices: 'fdv', options: [{ v: 'custom', label: 'Custom' }] },
+      { key: 'pts', label: 'Points', choices: 'points', options: [{ v: 'custom', label: 'Custom' }] },
+    ],
+  },
+  {
+    id: 'var.unlock', tab: 'token/var', span: 6, form: 'unlock', title: '$VAR supply unlocks',
+    info: "From Variational's $VAR docs. The Genesis Distribution is fully unlocked at launch. Team and investor tokens are locked for 12 months, then unlock over at least three years; the docs give no other dates. The Ecosystem Reserve is used at the Foundation's discretion, with no schedule.",
+    source: 'Variational docs', file: 'var', keys: ['unlock'],
+  },
+  {
+    id: 'var.multiples', tab: 'token/var', span: 12, form: 'multiples', title: 'FDV against revenue, Polymarket-implied',
+    info: "Each day's Polymarket-implied FDV against the revenue known that day: gross revenue of the latest two-week period times 26, and Protocol Treasury inflow over the 30 days to that day, scaled to a year.",
+    source: 'Polymarket, Variational reports, Arbitrum', file: 'var', shape: 'sub:history',
+    panels: [
+      { key: 'rev', title: 'FDV to gross revenue', unit: 'times', agg: 'last', mark: 'line', series: [S('fdv_revenue', 'FDV to gross revenue', 'blue')] },
+      { key: 'inflow', title: 'Treasury inflow to FDV', unit: 'pct', agg: 'last', mark: 'line', series: [S('inflow_fdv', 'Treasury inflow to FDV', 'teal')] },
+    ],
   },
 
   // ------------------------------------------------------------------ Token · Rewards and points
@@ -838,6 +882,7 @@ export const DATASETS = {
   financials: "Variational's two-week operating results, as reported.",
   spreads_daily: 'Gross revenue per day, implied from Protocol Treasury inflow.',
   token: 'Polymarket-implied FDV and launch dates, weekly points and the supply allocation.',
+  var: 'Points announced, value per point and FDV against revenue at the Polymarket-implied FDV, per day, and the $VAR unlock terms.',
   research: 'Research pieces, with publisher, date and where each is published.',
 };
 

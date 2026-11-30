@@ -7,6 +7,7 @@ import { Chart, drawCharts, colorOf, ramp, rampAt, theme, lockup, MARK_PATH } fr
 import { VENUE_COLOR, CLASSES } from './catalog.js';
 import { h, icon, infoPop, menu, toast, download, copyText, toCsv } from './ui.js';
 import { renderTable } from './table.js';
+import { parseAmount, perPoint, balanceValue, fdvChoices, pointsChoices } from './calc.js';
 
 const pick = (obj, path) => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
 const hasValue = v => (Array.isArray(v) ? v.some(x => x != null) : v != null);
@@ -35,7 +36,8 @@ const states = new Map();
 export function stateOf(entry) {
   if (!states.has(entry.id)) {
     const st = { share: false, cum: false, venues: false, table: false, iso: null, page: 0, events: entry.span === 12 };
-    (entry.controls || []).forEach(c => { st[c.key] = c.default || c.options[0].v; });
+    // a control whose choices come from the files starts at its first choice, known once they arrive
+    (entry.controls || []).forEach(c => { st[c.key] = c.choices ? null : c.default || c.options[0].v; });
     Object.assign(st, entry.defaults || {});
     states.set(entry.id, st);
   }
@@ -43,13 +45,13 @@ export function stateOf(entry) {
 }
 export function applyParams(entry, params) {
   const st = stateOf(entry);
-  (entry.controls || []).forEach(c => { const v = params.get(c.key); if (v && (c.options.some(o => o.v === v) || (c.periods && /^\d{4}-\d{2}-\d{2}$/.test(v)))) st[c.key] = v; });
+  (entry.controls || []).forEach(c => { const v = params.get(c.key); if (v && (c.options.some(o => o.v === v) || (c.periods && /^\d{4}-\d{2}-\d{2}$/.test(v)) || (c.choices && /^[a-z0-9]{1,24}$/.test(v)))) st[c.key] = v; });
   (entry.toggles || []).forEach(k => { if (params.has(k)) st[k] = params.get(k) === '1'; });
   st.iso = null;
 }
 export function paramsOf(entry) {
   const st = stateOf(entry), out = [], d = entry.defaults || {};
-  (entry.controls || []).forEach(c => { if (st[c.key] !== (c.default || c.options[0].v)) out.push([c.key, st[c.key]]); });
+  (entry.controls || []).forEach(c => { if (st[c.key] != null && st[c.key] !== (c.choices ? null : c.default || c.options[0].v)) out.push([c.key, st[c.key]]); });
   (entry.toggles || []).forEach(k => { if (!!st[k] !== !!d[k]) out.push([k, st[k] ? '1' : '0']); });
   return out;
 }
@@ -580,7 +582,8 @@ function buildStat(cfg, file) {
   const n = f.of ? pick(file, f.of) : null;
   if (f.of && n == null) return null;
   const when = f.date ? pick(file, f.date) : null;
-  const label = (f.label || '').replace('{date}', when ? fmtDate(String(when).slice(0, 10)) : '');
+  const count = f.n ? pick(file, f.n) : null; // a number the label names (`To week {n}`)
+  const label = (f.label || '').replace('{date}', when ? fmtDate(String(when).slice(0, 10)) : '').replace('{n}', count == null ? '' : String(count));
   return {
     type: 'stat', legend: [], fit: true,
     headline: { value: v, text: f.of ? `${fmt(v, 'count')} of ${fmt(n, 'count')}` : null, unit: f.unit, label, delta: null },
@@ -720,7 +723,53 @@ function buildStatement(cfg, file, st, app) {
   };
 }
 
-const BUILD = { time: buildTime, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement };
+// The points calculator (Token, $VAR): value per point at the FDV and points total chosen, and of the reader's balance.
+// The FDV and points choices come from the files (calc.js); Custom takes the reader's own figure. The reader's entries
+// live in the card's state for the session and never leave the browser.
+function buildCalc(cfg, file) {
+  if (!file || !file.points || !(file.genesis_share > 0)) return null;
+  const f = fdvChoices(file).find(o => o.v === cfg.fdv), p = pointsChoices(file).find(o => o.v === cfg.pts);
+  return {
+    type: 'calc', fit: true, legend: [], share: file.genesis_share,
+    fdv: f && f.fdv != null ? f.fdv : null, points: p && p.points != null ? p.points : null,
+    customFdv: !f || f.v === 'custom', customPoints: !p || p.v === 'custom',
+  };
+}
+export function calcFigures(view, st) {
+  const fdv = view.customFdv ? parseAmount(st.fdvIn) : view.fdv;
+  const points = view.customPoints ? parseAmount(st.ptsIn) : view.points;
+  const pp = perPoint(fdv, view.share, points);
+  return { pp, value: balanceValue(parseAmount(st.balance), pp) };
+}
+
+// Unlocks as far as the docs fix them: one row per allocation on a four-year line from launch. What is unlocked at
+// launch spans it; a lock runs to its last month and what follows fades, with no end the docs do not give; what is
+// at someone's discretion is a label and is never placed on a date. The line counts years from launch.
+const UNLOCK_MONTHS = 48;
+function buildUnlock(cfg, file) {
+  const u = file && file.unlock;
+  if (!u || !Array.isArray(u.rows) || !u.rows.length) return null;
+  const colors = ['blue', 'teal', 'grey'], lock = u.team_lock_months, years = u.team_min_years;
+  const rows = u.rows.map((r, i) => {
+    const k = String(r.label).toLowerCase(), color = colors[i] || 'grey';
+    if (k.startsWith('genesis')) return { label: String(r.label), pct: r.pct, color, segs: u.genesis_unlocked === 1 ? [{ a: 0, b: UNLOCK_MONTHS, text: 'Unlocked at launch' }] : [], note: u.genesis_unlocked === 1 ? 'Unlocked at launch' : null };
+    if (k.startsWith('ecosystem')) return { label: String(r.label), pct: r.pct, color, segs: [], free: "At the Foundation's discretion", note: "At the Foundation's discretion" };
+    if (k.startsWith('team') && lock > 0) return { label: String(r.label), pct: r.pct, color, segs: [{ a: 0, b: lock, text: 'Locked' }, { a: lock, b: UNLOCK_MONTHS, text: `Unlocking over at least ${years} years`, fade: true }],
+      note: `Locked ${lock} months, then unlocking over at least ${years} years` };
+    return { label: String(r.label), pct: r.pct, color, segs: [], free: 'No schedule published', note: 'No schedule published' };
+  });
+  const ticks = [0, 12, 24, 36, 48].map(m => ({ m, label: m ? `${m / 12} year${m > 12 ? 's' : ''}` : 'Launch' }));
+  return {
+    type: 'unlock', fit: true, legend: [], rows, ticks,
+    table: () => ({
+      cols: [{ label: 'Allocation' }, { label: 'Share of supply', num: true }, { label: 'Unlock' }],
+      rows: rows.map(r => [r.label, fmt(r.pct, 'pct'), r.note || '']),
+      raw: [['allocation', 'share', 'unlock']].concat(rows.map(r => [r.label, r.pct, r.note || ''])),
+    }),
+  };
+}
+
+const BUILD = { time: buildTime, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
 
 // ---------- headline figures ----------
 function change(v, p, kind) {
@@ -907,8 +956,11 @@ export class Card {
     this.cumLock = !!(e.cumulative && st.cum && has(e.cumulative.col));
     this.cumOff = !!(e.cumulative && !has(e.cumulative.col));
     // a Period control lists the latest two weeks, the selected range, then each report date (latest first)
-    const dyn = (e.controls || []).some(c => c.periods)
-      ? { ...e, controls: e.controls.map(c => (c.periods ? { ...c, options: c.options.concat([...(file.periods || [])].reverse().map(p => ({ v: p.end, label: fmtDate(p.end) }))) } : c)) }
+    // a control whose choices come from the files (the calculator's FDVs and points totals): the first is the default
+    const choicesOf = c => (c.choices === 'fdv' ? fdvChoices(file) : pointsChoices(file)).map(o => ({ v: o.v, label: o.label }));
+    const dyn = (e.controls || []).some(c => c.periods || c.choices)
+      ? { ...e, controls: e.controls.map(c => (c.periods ? { ...c, options: c.options.concat([...(file.periods || [])].reverse().map(p => ({ v: p.end, label: fmtDate(p.end) }))) }
+        : c.choices ? (o => ({ ...c, options: o, default: o[0].v }))(choicesOf(c)) : c)) }
       : e;
     const res = resolve(dyn, st, has);
     let cfg = res.cfg;
@@ -925,6 +977,7 @@ export class Card {
     this.el.hidden = false;
     this.el.classList.toggle('is-stat', view.type === 'stat');   // a bare figure is a tile: title, value, label
     this.el.classList.toggle('is-fit', !!view.fit);              // content height; never stretched to match a neighbour
+    if (view.type === 'calc') { const f = calcFigures(view, st); view.headline = { value: f.pp, text: f.pp == null ? '—' : null, unit: 'price', label: 'Per point', delta: null }; }
     this.headline = view.headline !== undefined ? view.headline : headlineOf(e, cfg, file, app, { cumulative: this.cumLock, extra });
     const hd = e.headline;
     if (hd && hd.noCum && st.cum && (e.toggles || []).includes('cum') && !view.scattered) this.headline = null;
@@ -981,7 +1034,7 @@ export class Card {
 
   openMenu(anchor) {
     const v = this.view, st = this.st;
-    const plotted = ['time', 'hbar', 'dots', 'waterfall', 'segmented', 'multiples'].includes(v.type);
+    const plotted = ['time', 'hbar', 'dots', 'waterfall', 'segmented', 'multiples', 'unlock'].includes(v.type);
     const items = [];
     if (plotted && v.table) items.push({ label: st.table ? 'View as chart' : 'View as table', value: 'table' });
     if (v.table) items.push({ label: 'Download CSV', value: 'csv' });
@@ -1036,13 +1089,13 @@ export class Card {
   renderBody(cfg, view) {
     const st = this.st;
     const chartForm = ['time', 'hbar', 'dots', 'waterfall'].includes(view.type);
-    const asTable = st.table && view.table && ['time', 'hbar', 'dots', 'waterfall', 'segmented', 'multiples'].includes(view.type);
+    const asTable = st.table && view.table && ['time', 'hbar', 'dots', 'waterfall', 'segmented', 'multiples', 'unlock'].includes(view.type);
     this.bodyEl.hidden = view.type === 'stat' || view.type === 'figure';
     if (!chartForm || asTable) this.dropCharts();
     if (asTable) {
       const t = view.table();
       const cols = t.cols.map((c, i) => ({ label: c.label, num: c.num, cell: r => r[i] }));
-      this.bodyEl.replaceChildren(h('div', { class: 'tview', tabindex: '0', style: view.plotH || view.type === 'segmented' ? { height: 'auto', minHeight: '0', flex: '0 0 auto' } : null }, renderTable({ cols, rows: t.rows, caption: this.title() })));
+      this.bodyEl.replaceChildren(h('div', { class: 'tview', tabindex: '0', style: view.plotH || view.type === 'segmented' || view.type === 'unlock' ? { height: 'auto', minHeight: '0', flex: '0 0 auto' } : null }, renderTable({ cols, rows: t.rows, caption: this.title() })));
       return;
     }
     if (chartForm) {
@@ -1068,7 +1121,7 @@ export class Card {
         const key = h('span', { class: 'lg-key line' }); key.style.background = colorOf(p.color);
         return { p, plot, node: h('div', { class: 'panel' }, h('h3', { class: 'panel-title' }, key, h('span', { text: p.title })), plot) };
       });
-      this.bodyEl.replaceChildren(h('div', { class: 'panels is-quad' }, made.map(x => x.node)));
+      this.bodyEl.replaceChildren(h('div', { class: 'panels is-quad' + (made.length === 2 ? ' is-two' : '') }, made.map(x => x.node)));
       this.charts = made.map(x => {
         const c = new Chart(x.plot, { small: true, label: `${this.title()}, ${x.p.title}. Use the arrow keys to read values.`, onHover: (i, src) => this.linkHover(i, src) });
         c.title = x.p.title;
@@ -1083,6 +1136,10 @@ export class Card {
             s.pct >= 0.06 ? h('span', { text: fmt(s.pct, 'pct', { axis: true }) }) : null);
         }));
       this.bodyEl.replaceChildren(h('div', { class: 'segwrap' }, bar));
+    } else if (view.type === 'calc') {
+      this.renderCalc(view);
+    } else if (view.type === 'unlock') {
+      this.bodyEl.replaceChildren(unlockChart(view));
     } else if (view.type === 'heatmap') {
       this.bodyEl.replaceChildren(heatTable(view, this.title()));
     } else if (view.type === 'statement') {
@@ -1092,6 +1149,30 @@ export class Card {
     } else {
       this.bodyEl.replaceChildren();
     }
+  }
+
+  // The calculator's body: the reader's points (and an FDV or a points total of their own when Custom is chosen), then
+  // what the points are worth. Typing changes the figures in place; nothing else on the card moves.
+  renderCalc(view) {
+    const st = this.st;
+    const out = h('span', { class: 'calc-v' });
+    const show = () => {
+      const f = calcFigures(view, st);
+      out.replaceChildren(...figure(f.value == null ? '—' : fmt(f.value, 'usd')));
+      out.classList.toggle('is-none', f.value == null);
+      const was = this.headline;
+      this.headline = { value: f.pp, text: f.pp == null ? '—' : null, unit: 'price', label: 'Per point', delta: null };
+      if (!was || was.value !== f.pp) this.renderHeadline(view);
+    };
+    const field = (label, key, hint) => h('label', { class: 'calc-f' }, h('span', { class: 'calc-k', text: label }),
+      h('input', { class: 'calc-in', type: 'text', inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false', placeholder: hint, value: st[key] || '',
+        'data-calc': key, oninput: ev => { st[key] = ev.target.value; show(); } }));
+    const fields = [field('Your points', 'balance', 'Points')];
+    if (view.customFdv) fields.push(field('FDV, USD', 'fdvIn', 'FDV'));
+    if (view.customPoints) fields.push(field('Points counted', 'ptsIn', 'Points'));
+    this.bodyEl.replaceChildren(h('div', { class: 'calc' }, h('div', { class: 'calc-fs' }, fields),
+      h('div', { class: 'calc-o' }, h('span', { class: 'calc-k', text: 'Your points are worth' }), out)));
+    show();
   }
 
   renderRows(cfg, view) {
@@ -1228,6 +1309,22 @@ function address(v) {
   const short = s.length > 14 ? `${s.slice(0, 6)}…${s.slice(-4)}` : s;
   if (!/^0x[0-9a-fA-F]{40}$/.test(s)) return h('span', { class: 'addr', text: short || '—' });
   return h('a', { class: 'addr', href: `https://arbiscan.io/address/${s}`, target: '_blank', rel: 'noopener noreferrer', title: s, text: short });
+}
+
+// The unlock line: a label column (allocation and share) and a track per row over four years, then the axis.
+function unlockChart(view) {
+  const pctOf = m => `${(m / UNLOCK_MONTHS) * 100}%`;
+  const rows = view.rows.map(r => {
+    const c = colorOf(r.color);
+    const track = h('div', { class: 'ul-t' }, r.segs.map(sg => h('div', {
+      class: 'ul-b' + (sg.fade ? ' is-fade' : ''), title: `${r.label}, ${sg.text}`,
+      style: { left: pctOf(sg.a), width: pctOf(sg.b - sg.a), background: sg.fade ? `linear-gradient(90deg, ${c}, ${c}00)` : c, color: sg.fade ? 'var(--text)' : ink(c) },
+    }, h('span', { text: sg.text }))), r.free ? h('span', { class: 'ul-free', style: { borderColor: c }, text: r.free }) : null);
+    return h('div', { class: 'ul-r' }, h('div', { class: 'ul-l' }, h('span', { class: 'ul-n', text: r.label }), h('span', { class: 'ul-p', text: fmt(r.pct, 'pct', { axis: true }) })), track);
+  });
+  const axis = h('div', { class: 'ul-ax', 'aria-hidden': 'true' }, h('div', { class: 'ul-l' }), h('div', { class: 'ul-ticks' },
+    view.ticks.map((t, i) => h('span', { class: 'ul-tick' + (i === 0 ? ' is-first' : i === view.ticks.length - 1 ? ' is-last' : ''), style: { left: pctOf(t.m) }, text: t.label }))));
+  return h('div', { class: 'ul', role: 'img', 'aria-label': view.rows.map(r => `${r.label} ${fmt(r.pct, 'pct')}: ${r.note || ''}`).join('. ') }, rows, axis);
 }
 
 function statementTable(view, caption) {
