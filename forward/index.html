@@ -1,0 +1,22 @@
+<!doctype html>
+<!--
+  The old address's forwarder. .github/workflows/forward.yml fills in the new address (ci/hosting.py forward) and
+  deploys this one file to GitHub Pages as index.html and 404.html, so every path of the old address lands here and
+  goes on to the same path, query and #/... route at the new address. Without JavaScript it goes to the front page.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Variational Monitor</title>
+<link rel="canonical" href="__SITE_URL__/">
+<script>location.replace("__SITE_URL__" + location.pathname + location.search + location.hash);</script>
+<noscript><meta http-equiv="refresh" content="0; url=__SITE_URL__/"></noscript>
+<style>html{background:#010612;color:#c9d1e0;font:16px/1.5 system-ui,sans-serif}body{margin:40px 16px}a{color:inherit}</style>
+</head>
+<body>
+<p>Variational Monitor is at <a href="__SITE_URL__/">__SITE_URL__</a></p>
+</body>
+</html>
