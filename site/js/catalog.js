@@ -469,11 +469,6 @@ export const CATALOG = [
     info: "Of the accounts first funded in each month, the share with any USDC movement in each later month.",
     source: 'Arbitrum', file: 'cohorts', keys: ['cohorts'],
   },
-  {
-    id: 'ac.cohorts_traded', tab: 'omni/accounts', span: 12, form: 'heatmap', title: 'Accounts still trading, by month first funded',
-    info: "Of the accounts first funded in each month, the share that traded in that month and each one after. An account traded in a month when the Protocol Treasury took its share of a spread from its settlement pool. From February 2026, the first full month of these pulls.",
-    source: 'Arbitrum', file: 'cohorts_traded', keys: ['cohorts'],
-  },
 
   // ------------------------------------------------------------------ Products · Omni · Deposits
   {
