@@ -8,6 +8,15 @@
   font-display: swap;
   src: url("../fonts/Inter-latin-var.woff2") format("woff2");
 }
+/* Geist, Vercel's text face (SIL Open Font License 1.1), from the geist npm package 1.9.2: the family Geist Mono
+   belongs to */
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../fonts/Geist-Variable.woff2") format("woff2");
+}
 @font-face {
   font-family: "Geist Mono";
   font-style: normal;
@@ -28,23 +37,27 @@
   color-scheme: dark;
 
   /* ---------- faces: the text face is this one token ---------- */
-  --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --sans: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
   --wordmark: "Zalando Sans Expanded", "Inter", system-ui, sans-serif;
 
   /* ---------- type scale: eight steps, each with its weight, leading and tracking ----------
      Tracking follows the face's own size curve (tighter as it grows); the figures carry a little more, since
      the shipped Inter has no display optical size to tighten them itself. */
+  /* Geist's own curve: it sets wider than Inter at text sizes, so the small steps take no negative tracking; its
+     figures take a little more pull than Inter's at display sizes, less than Vercel's headings (digits touch beyond
+     -0.035em) */
   --fs-11: 11px;  --lh-11: 16px;  --tr-11: 0.01em;     /* axis ticks, qualifiers, section labels */
-  --fs-12: 12px;  --lh-12: 16px;  --tr-12: 0.005em;    /* secondary text, legends, deltas, controls */
-  --fs-13: 13px;  --lh-13: 20px;  --tr-13: -0.003em;   /* body, card titles, navigation, tables */
-  --fs-15: 15px;  --lh-15: 20px;  --tr-15: -0.009em;   /* methodology heads */
-  --fs-20: 20px;  --lh-20: 28px;  --tr-20: -0.017em;   /* page title */
-  --fs-28: 28px;  --lh-28: 32px;  --tr-28: -0.024em;   /* figures on a phone */
-  --fs-32: 32px;  --lh-32: 36px;  --tr-32: -0.026em;   /* a card's figure */
-  --fs-40: 40px;  --lh-40: 44px;  --tr-40: -0.03em;    /* a tile's figure */
-  --fs-tile: 28px; --tr-tile: -0.024em;                  /* a tile's figure, in main's 110px tile */
-  --fw-text: 400; --fw-label: 500; --fw-strong: 600; --fw-figure: 600;
+  --fs-12: 12px;  --lh-12: 16px;  --tr-12: 0;          /* secondary text, legends, deltas, controls */
+  --fs-13: 13px;  --lh-13: 20px;  --tr-13: 0;          /* body, card titles, navigation, tables */
+  --fs-15: 15px;  --lh-15: 20px;  --tr-15: -0.01em;    /* methodology heads */
+  --fs-20: 20px;  --lh-20: 28px;  --tr-20: -0.02em;    /* page title */
+  --fs-28: 28px;  --lh-28: 32px;  --tr-28: -0.025em;   /* figures: cards and tiles */
+  --fs-32: 32px;  --lh-32: 36px;  --tr-32: -0.03em;
+  --fs-40: 40px;  --lh-40: 44px;  --tr-40: -0.035em;
+  --fs-tile: 28px; --tr-tile: -0.025em;                  /* a tile's figure, in main's 110px tile */
+  /* Geist's 600 sets heavier than Inter's: its figures take 560 for the same colour on the page */
+  --fw-text: 400; --fw-label: 500; --fw-strong: 600; --fw-figure: 560;
   /* the figures: tabular lining numerals wherever a number can change */
   --nums: tabular-nums lining-nums;
 
