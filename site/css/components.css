@@ -332,6 +332,7 @@ a.addr:hover { color: var(--brand); text-decoration: none; }
 .hm th:first-child { position: sticky; left: 0; z-index: 1; background: var(--card-solid); }
 .hm tbody th { font-family: var(--sans); font-size: var(--fs-13); letter-spacing: var(--tr-13); color: var(--text-2); }
 .hm .hm-c { padding: 2px 1px; text-align: center; min-width: 40px; }
+.hm tr > .hm-c:last-child { padding-right: var(--sp-5); }
 .hm thead .hm-c { padding: 0 1px; }
 .hm td.num { padding-right: var(--sp-3); }
 .hm-v { display: block; height: 32px; border-radius: var(--r-sm); font: var(--fw-label) var(--fs-11)/32px var(--mono); font-variant-numeric: var(--nums); }
