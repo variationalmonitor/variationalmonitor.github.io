@@ -204,9 +204,12 @@ only with tests and a rehearsal against a copy of the `data` branch, and say so 
   the pipeline's figures at the same block. `tests/live-replay.test.mjs` and `tests/test_live.py` replay 26 Nov 2026
   (`tests/fixtures/live_2026-11-26.json.gz`, recorded by `tests/fixtures/record_live_day.py` from the committed seed).
 - `qa/render.mjs` answers the strip's endpoints itself (a node at the base block); the checks never reach the network.
-- Omni against Hyperliquid (`pipeline/build_venues.py` -> `venues.json`): 24-hour volume of each pair in
-  `pipeline/config/hl_pairs.json` at every panel reading, from the store only. Open interest is not compared:
-  Hyperliquid's docs define neither the basis nor the unit of `openInterest`.
+- Omni against Hyperliquid (`pipeline/build_venues.py` -> `venues.json`): 24-hour volume and one-sided open interest of
+  each pair in `pipeline/config/hl_pairs.json` at every panel reading, from the store only. Hyperliquid's
+  `openInterest x markPx` counts both sides and is halved (evidence in the config's `oi_basis`). Two reviewed pairs
+  are not the same instrument (US100 against XYZ100, oil on different rolls); `match` and `differs` say so.
+- The strip's figures are whole dollars (a live counter); its tape lists pulls of $10 of gross revenue or more
+  (`TAPE_MIN` in `live.js`, `TAPE_MIN_USD` in `livebase.py`).
 - Markets gains a market map (also on Overview as a pointer) and the venues cards, after the table; every plotted card
   has a camera button; Cmd K / Ctrl K opens quick search (`site/js/search.js`).
 

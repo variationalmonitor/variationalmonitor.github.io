@@ -995,6 +995,9 @@ export class Card {
     const by = e.titleBy && Object.values(this.app.G.f).find(v => e.titleBy[v]);
     this.titleEl.textContent = by ? e.titleBy[by] : e.title;
     if (!file) { this.file = null; this.empty(); return; }
+    // a title that names what the file says (`titleFrom`: the largest shared market's ticker)
+    const named = e.titleFrom && pick(file, e.titleFrom.path);
+    if (named) this.titleEl.textContent = e.titleFrom.format.replace('{}', String(named));
     this.file = file;
     const has = (path, min) => (path === 'fee'
       ? Object.values(file.range || {}).some(r => Object.values(r).some(m => Object.values(m).some(s => s && Object.keys(s).some(k => k.endsWith('_fee') && s[k] != null))))

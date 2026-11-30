@@ -87,9 +87,8 @@ function plain(a, unit, axis, tight) {
     case 'times':
       return (axis ? trim(a.toFixed(2)) : a.toFixed(1)) + '×';
     case 'mult':
-      // a ratio of two venues' figures: three significant digits, however small
-      if (axis) return trim(a.toFixed(3)) + '×';
-      return (a >= 100 ? a.toFixed(0) : a >= 10 ? a.toFixed(1) : a >= 1 ? a.toFixed(2) : a.toPrecision(3)) + '×';
+      // a ratio of two venues' figures, as a multiple with two decimals (0.17×, 1.18×)
+      return (axis ? trim(a.toFixed(2)) : a.toFixed(2)) + '×';
     default:
       return group(trim(a.toFixed(2)));
   }
