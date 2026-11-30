@@ -371,7 +371,9 @@ async function shiftsOf(browser, base, route, width, held) {
 async function shiftSweep(base, routes) {
   const problems = [], rows = [];
   let browser;
-  try { browser = await (await import('playwright')).chromium.launch({ channel: 'chrome', headless: true }); }
+  // with the scrollbars a desktop browser draws (Playwright hides them by default), so a scrollbar that comes or goes
+  // while the page loads shows as the shift it is
+  try { browser = await (await import('playwright')).chromium.launch({ channel: 'chrome', headless: true, ignoreDefaultArgs: ['--hide-scrollbars'] }); }
   catch (e) { return { problems: [`installed Chrome could not be launched for the layout-shift check: ${String(e.message).split('\n')[0]}`], note: null }; }
   const version = browser.version();
   try {
