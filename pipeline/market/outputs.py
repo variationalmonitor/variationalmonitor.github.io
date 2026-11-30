@@ -183,8 +183,9 @@ def listed_json(m):
             "total": m["total"], "src": m["src"], "perp": m["perp"], "swap": m["swap"]}
 
 
-def peers_json(dl, peers, oi, dl_as_of):
-    first = min(dl["variational"])
+def peers_json(dl, peers, oi, dl_as_of, start=None):
+    """`start`: the first date shown (sources/defillama.PEERS_FROM), when the venue figures first follow the rule."""
+    first = max(min(dl["variational"]), start or "")
     last = max(dl["variational"])
     idx = {d: i for i, d in enumerate(oi["dates"])}
     dates = [d for d in oi["dates"] if first <= d <= last]

@@ -200,8 +200,8 @@ def main(argv):
 
     listed = history.build_listed(reports, days, outputs.swaps_launch_date())
     window, peers, runners_up = defillama.peer_venues(dl)
-    log("peers_oi: DefiLlama category %s only (dropped: %s); 30-day average %s to %s"
-        % (defillama.KEEP_CATEGORY, ", ".join(dl["dropped_categories"]), window[0], window[-1]))
+    log("peers_oi: DefiLlama category %s only (dropped: %s); 30-day average %s to %s; shown from %s"
+        % (defillama.KEEP_CATEGORY, ", ".join(dl["dropped_categories"]), window[0], window[-1], defillama.PEERS_FROM))
     for v in peers:
         log("  kept   %-14s %8.1fM  = %s" % (v["name"], v["avg"] / 1e6, " + ".join(v["members"])))
     for v in runners_up:
@@ -220,7 +220,7 @@ def main(argv):
     concentration = outputs.concentration_json(days)
     events = outputs.events_list()
     dl_as_of = defillama.as_of(dl)
-    peers_out = outputs.peers_json(dl, peers, oi, dl_as_of)
+    peers_out = outputs.peers_json(dl, peers, oi, dl_as_of, defillama.PEERS_FROM)
     split_start = next((d for d, g in zip(volume["dates"], volume["group"]["crypto_majors"]) if g is not None), None)
     meta = outputs.meta_json(latest["as_of"], dl_as_of, split_start)
 

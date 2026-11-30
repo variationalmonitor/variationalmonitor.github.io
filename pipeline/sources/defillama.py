@@ -18,10 +18,23 @@ D is DefiLlama's last reading during UTC day D (21 Nov 2026: $1,241.9M; the API 
 the 24 hours to 21 Nov 23:47 UTC). Replace the export with `store_volume_export` (command line:
 `python3 -I pipeline/sources/defillama.py import-volume <csv> --exported YYYY-MM-DD`).
 
-Peer venues. The overview's daily breakdown already leaves out front ends that re-report another
-venue's positions (category `Interface`, e.g. trade[XYZ] on Hyperliquid). From what remains this
-module keeps DefiLlama category `Derivatives` only, which removes `Prediction Market`, `Options`,
-`Interest Rate Derivatives`, `Synthetics` and `Trading App`. Entries that share a DefiLlama parent
+Peer venues. The rule: every perpetuals venue once, with all of its markets. DefiLlama's Hyperliquid
+figure (`Hyperliquid Perps`, adapter open-interest/hyperliquid-perp-oi.ts) is the main perp dex plus
+every HIP-3 dex, trade[XYZ] among them, all halved by DefiLlama's one-sided convention. Checked
+30 Nov 2026: $5.30B stamped 30 Nov, against ($6.23B main + $4.36B HIP-3) / 2 = $5.29B from the
+Hyperliquid API's metaAndAssetCtxs per dex at 04:30 UTC; the main dex alone halved is $3.12B. DefiLlama
+also lists the larger HIP-3 dexs on their own, unhalved, under category `Interface` (trade[XYZ] $4.23B,
+entropy.io, Paragon, Kinetiq Markets) and leaves them out of the overview's daily breakdown. Adding
+them would count those positions a second time, so they stay out. The HIP-3 dexs entered
+DefiLlama's Hyperliquid figure on 26 Jan 2026 (adapter commit 3b23b8a, "add hip3 oi to hl"): through
+January up to 25 Jan it is half of Hyperliquid's own stats chart (d2v1fiwobg9w6.cloudfront.net/
+open_interest, main dex only) within 4% a day; from 26 Jan it sits above that by about half of
+trade[XYZ]. Before that day trade[XYZ]'s positions are in no venue's figure, so the peers series
+starts on PEERS_FROM.
+
+From the breakdown this module keeps DefiLlama category `Derivatives` only, which removes `Prediction
+Market`, `Options`, `Interest Rate Derivatives`, `Synthetics` and `Trading App` (no perpetuals venue
+among them; Kalshi and Derive V3 Options are the largest). Entries that share a DefiLlama parent
 (Lighter Perps and Lighter Robinhood Perps; GMX EVM and GMX Solana) are one venue: their
 chain-separate figures are added and the venue takes the parent's name.
 """
@@ -41,6 +54,7 @@ SLUG = "variational"
 UA = "Mozilla/5.0 (compatible; stats-builder/1.0)"
 KEEP_CATEGORY = "Derivatives"
 BREAKDOWN_FROM = "2025-12-01"
+PEERS_FROM = "2026-01-26"   # first day DefiLlama's Hyperliquid figure includes its HIP-3 dexs (see above)
 VOLUME_EXPORT = "perp_volume_export.csv"
 VOLUME_NOTE = "perp_volume_export.json"
 VOLUME_PAGE = "https://defillama.com/protocol/variational"

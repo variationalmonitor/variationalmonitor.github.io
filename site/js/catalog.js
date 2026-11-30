@@ -204,7 +204,7 @@ export const CATALOG = [
   {
     // Variational among other venues: a platform-level chart, so it lives here rather than on a product page
     id: 'mk.peers', tab: 'overview', span: 6, title: "Omni's share of on-chain open interest",
-    info: "Omni's one-sided open interest divided by the sum for Omni and the six largest other on-chain derivatives venues, as reported by DefiLlama.",
+    info: "Omni's one-sided open interest divided by the sum for Omni and the six largest other on-chain derivatives venues, as reported by DefiLlama. Hyperliquid's figure includes trade[XYZ] and its other HIP-3 markets, counted once. DefiLlama adds them from 26 Jan 2026, where the chart starts.",
     source: 'DefiLlama', file: 'peers_oi', shape: 'peers',
     unit: 'usd', agg: 'last', mark: 'line', dynamic: 'peers', keys: ['variational', 'venues'],
     toggles: ['venues'], // alternate view: venue levels, Omni blue, others grey

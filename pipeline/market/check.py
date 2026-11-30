@@ -273,6 +273,9 @@ def _run(k):
     k.as_of("peers_oi", p)
     n = len(p["dates"])
     k.dates("peers_oi", p["dates"], contiguous=True)
+    k.ok(bool(p["dates"]) and p["dates"][0] >= defillama.PEERS_FROM,
+         "peers_oi: starts %s, before %s when Hyperliquid's figure first holds its HIP-3 dexs"
+         % (p["dates"][0] if p["dates"] else None, defillama.PEERS_FROM))
     k.ok(len(p["venues"]) == 6, "peers_oi: %d venues, expected 6" % len(p["venues"]))
     k.same_len("peers_oi", n, dict({"variational": p["variational"]}, **{v_["name"]: v_["values"] for v_ in p["venues"]}))
     k.ok(len({v_["name"] for v_ in p["venues"]}) == len(p["venues"]), "peers_oi: duplicate venue names")

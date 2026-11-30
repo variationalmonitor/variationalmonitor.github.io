@@ -69,6 +69,7 @@ OTHER_VENUES_STALE_H = 48          # a venue with no matched sample for this lon
 INFLOW_TOLERANCE, INFLOW_TOLERANCE_TOTAL = 0.05, 0.01      # on-chain treasury inflow against the reported two-week inflow
 TOP_GROUPS = ["crypto_majors", "other_crypto", "tradfi"]   # contract v3.1: the three groups of the Markets page
 SPREADS_START = "2026-04-17"                               # spreads_daily is published from this day only
+PEERS_START = "2026-01-26"                                 # peers_oi: first day DefiLlama's Hyperliquid holds its HIP-3 dexs
 SPREADS_TOLERANCE, SPREADS_TOLERANCE_TOTAL = 0.05, 0.015   # implied spreads against reported spreads paid: per period, overall
 LIFETIME_PRINT_TOLERANCE = 500                             # a stated lifetime OLP figure against the previous one plus the period's PnL
 PERIODS_PER_YEAR = 26
@@ -977,6 +978,9 @@ def check_ties(rep, docs):
     venues = peers.get("venues", [])
     if len(venues) != 6 or any(len(v.get("values", [])) != len(peers.get("dates", [])) for v in venues):
         bad.append("peers_oi needs six venues aligned with dates")
+    # DefiLlama's Hyperliquid figure holds its HIP-3 dexs (trade[XYZ] among them) from this day only
+    if peers.get("dates") and peers["dates"][0] < PEERS_START:
+        bad.append("peers_oi starts %s, before %s" % (peers["dates"][0], PEERS_START))
     rep.check("ties", "peers_oi variational against oi_daily", bad)
 
     bad = []
