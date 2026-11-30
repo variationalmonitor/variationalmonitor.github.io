@@ -86,6 +86,9 @@ function plain(a, unit, axis, tight) {
       return a.toFixed(2);
     case 'times':
       return (axis ? trim(a.toFixed(2)) : a.toFixed(1)) + '×';
+    case 'mult':
+      // a ratio of two venues' figures: three significant digits, however small
+      return (a >= 100 ? a.toFixed(0) : a >= 10 ? a.toFixed(1) : a >= 1 ? a.toFixed(2) : a.toPrecision(3)) + '×';
     default:
       return group(trim(a.toFixed(2)));
   }
@@ -93,7 +96,7 @@ function plain(a, unit, axis, tight) {
 
 /**
  * fmt(value, unit, opts)
- *   unit: usd | price | count | bps | pct | rate | pp | times | ratio
+ *   unit: usd | price | count | bps | pct | rate | pp | times | mult | ratio
  *   opts.axis: round tick style (trailing zeros dropped)
  *   opts.compact: with axis, abbreviate from 1,000 (an axis that reaches 10,000 uses one style)
  *   opts.sign: always print the sign (deltas)

@@ -7,7 +7,7 @@
 
 live.json   {as_of, day, block, block_ts, day_first_block, share, spread_pulls, pulls, gross_revenue, treasury,
              window_s, traded, tape}: the current UTC day's spread pulls in micro-USDC from its first block through
-             `block` (pipeline/onchain/live.py), the treasury share in force (as spreads_daily.json takes it), the
+             `block` (pipeline/onchain/livebase.py), the treasury share in force (as spreads_daily.json takes it), the
              Protocol Treasury's USDC at `block`, how many accounts had a spread pull in the 15 minutes before it, and
              the latest spread pulls ([block, block time, pool without 0x, micro], newest first).
 live_state.json {as_of, block, window, fee_due}: what the browser needs to carry on exactly after `block`, loaded
@@ -81,7 +81,7 @@ def write(name, doc):
 
 
 def build():
-    import live
+    import livebase as live
     today = time.strftime("%Y-%m-%d", time.gmtime())
     yesterday = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 86400))
     dirs = [d for d in state_dirs() if last_day(d) == yesterday]

@@ -4,7 +4,7 @@
 import { load, loadScope, frame, windowOf, buckets, aggregate, barGran, sumRange, lastAt, firstIndex, snapshotBlock } from './data.js';
 import { fmt, fmtDate, fmtDay, fmtPoint, fmtSpan, fmtMonth, fmtStamp, RANGE_LABEL, RANGE_DAYS, dayNum, isoDay } from './format.js';
 import { Chart, drawCharts, colorOf, ramp, rampAt, theme, lockup, MARK_PATH } from './chart.js';
-import { VENUE_COLOR, CLASSES } from './catalog.js';
+import { VENUE_COLOR, CLASSES, TYPES } from './catalog.js';
 import { h, icon, infoPop, menu, toast, download, copyText, toCsv } from './ui.js';
 import { renderTable } from './table.js';
 import { parseAmount, perPoint, balanceValue, fdvChoices, pointsChoices } from './calc.js';
@@ -17,6 +17,8 @@ const RANGE_KEY = { '7d': '7D', '30d': '30D', '90d': '90D', '180d': '180D', '1y'
 const TOGGLES = { share: 'Share', cum: 'Cumulative', venues: 'Venues' };
 // headline rules that add up the selected range
 const RANGE_SUMS = ['sum', 'sumStack', 'net'];
+// the forms drawn as a plot: they offer the table view, the PNG and the camera button
+const PLOTTED = ['time', 'hbar', 'dots', 'waterfall', 'segmented', 'multiples', 'unlock', 'treemap'];
 const refOf = app => ((app.meta && app.meta.data_as_of) || new Date().toISOString()).slice(0, 10);
 
 /** Report periods that end inside the selected range, and the same number of periods before them. */
@@ -489,7 +491,7 @@ function timeTable({ gran, unit, series, total, x }) {
 // ---------- category forms ----------
 // Ordered buckets as horizontal bars with the value at the tip (pool tiers, FDV strikes, launch dates).
 function buildHbar(cfg, file) {
-  const list = (pick(file, cfg.list) || []).slice(0, 12);
+  const list = (pick(file, cfg.list) || []).slice(0, cfg.limit || 12);
   if (!list.length) return null;
   const cats = list.map(r => `${cfg.prefix || ''}${r.label}`);
   const values = list.map(r => r[cfg.field]);
@@ -497,8 +499,8 @@ function buildHbar(cfg, file) {
   const model = {
     type: 'hbar', cats, values, unit: cfg.unit, name: cfg.name,
     colors: cfg.oneHue ? list.map(() => colorOf('blue')) : ramp(list.length), // date buckets are one series, one hue
-    max: cfg.unit === 'pct' ? 1 : undefined, extra: other ? [other] : [],
-    plotH: list.length * (list.length > 7 ? 30 : 40) + 12, fit: list.length < 5, legend: [],
+    max: cfg.unit === 'pct' ? 1 : undefined, extra: other ? [other] : [], ref: cfg.ref,
+    plotH: list.length * (list.length > 7 ? 30 : 40) + 12 + (cfg.ref != null ? 14 : 0), fit: list.length < 5 || cfg.ref != null, legend: [],
   };
   model.table = () => {
     const cols = [{ label: cfg.category || 'Bucket' }, { label: cfg.name, num: true }].concat(other ? [{ label: other.label, num: true }] : []);
@@ -770,7 +772,49 @@ function buildUnlock(cfg, file) {
   };
 }
 
-const BUILD = { time: buildTime, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
+// The market map: every listed market of the selection as a rectangle sized by 24-hour volume or one-sided open
+// interest, grouped and coloured by asset class (CLASSES). A card that follows the page's tabs reads the Markets
+// filters as the markets table does; a click opens the market's page.
+const oiOf = r => (r.oi !== undefined ? r.oi : r.oi_long == null && r.oi_short == null ? null : (r.oi_long || 0) + (r.oi_short || 0));
+const longOf = r => { if (r.long_share !== undefined) return r.long_share; const t = oiOf(r); return t ? (r.oi_long || 0) / t : null; };
+function buildTreemap(cfg, file, st, app) {
+  const f = (cfg.follows && app.G.f) || {};
+  const inScope = r => (f.asset === 'crypto' ? r.cls === 'crypto' : f.asset === 'tradfi' ? r.cls !== 'crypto' : true)
+    && (f.inst === 'perp' ? r.type === 'perp' : f.inst === 'swap' ? r.type === 'swap' : true);
+  const size = cfg.size === 'oi' ? oiOf : r => r.vol24h;
+  const rows = (file.rows || []).filter(r => inScope(r) && size(r) > 0);
+  if (!rows.length) return null;
+  const seen = new Set();
+  const groups = CLASSES.filter(([k]) => !seen.has(k) && seen.add(k)).map(([k, label, color]) => ({
+    name: label, color: colorOf(color),
+    items: rows.filter(r => r.cls === k).map(r => ({
+      name: String(r.ticker).replace(/-PERP$/, ''), ticker: String(r.ticker), title: `${r.ticker}, ${r.name || ''}`.replace(/, $/, ''), value: size(r), color: colorOf(color),
+      vol: r.vol24h, oi: oiOf(r), long: longOf(r),
+    })).sort((a, b) => b.value - a.value),
+  })).filter(g => g.items.length);
+  // a class the table does not name (a new one) is drawn grey, never left out
+  const named = new Set(CLASSES.map(c => c[0]));
+  const rest = rows.filter(r => !named.has(r.cls));
+  if (rest.length) groups.push({ name: 'Other', color: colorOf('grey'), items: rest.map(r => ({ name: String(r.ticker).replace(/-PERP$/, ''), ticker: String(r.ticker), title: String(r.ticker), value: size(r), color: colorOf('grey'), vol: r.vol24h, oi: oiOf(r), long: longOf(r) })) });
+  const phone = window.matchMedia('(max-width: 760px)').matches;
+  const model = {
+    type: 'treemap', unit: 'usd', groups, fit: true, plotH: phone ? 360 : 460,
+    tip: it => [[fmt(it.vol, 'usd'), 'Volume, 24h'], [fmt(it.oi, 'usd'), 'Open interest'], [fmt(it.long, 'pct'), 'Long share']],
+    onPick: it => app.open(cfg.opens || cfg.tab, it.ticker),
+    legend: groups.map((g, i) => ({ id: 'g' + i, label: g.name, color: g.color, key: 'rect', fixed: true })),
+  };
+  model.table = () => {
+    const all = groups.flatMap(g => g.items.map(it => ({ ...it, cls: g.name }))).sort((a, b) => b.value - a.value);
+    return {
+      cols: [{ label: 'Market' }, { label: 'Class' }, { label: 'Volume, 24h', num: true }, { label: 'Open interest', num: true }, { label: 'Long share', num: true }],
+      rows: all.map(it => [it.ticker, it.cls, fmt(it.vol, 'usd'), fmt(it.oi, 'usd'), fmt(it.long, 'pct')]),
+      raw: [['ticker', 'class', 'volume_24h_usd', 'oi_usd', 'long_share']].concat(all.map(it => [it.ticker, it.cls, it.vol, it.oi, it.long])),
+    };
+  };
+  return model;
+}
+
+const BUILD = { treemap: buildTreemap, time: buildTime, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
 
 // ---------- headline figures ----------
 function change(v, p, kind) {
@@ -966,6 +1010,8 @@ export class Card {
     const res = resolve(dyn, st, has);
     let cfg = res.cfg;
     if (cfg.snapshotUntil && !(file.launch || []).some(l => (l.history || []).filter(v => v != null).length >= cfg.snapshotUntil)) cfg = { ...cfg, ...cfg.snapshot };
+    // a card that is a cross-section until its file holds enough days of history (`cross`: { path, min, set })
+    if (cfg.cross && ((pick(file, cfg.cross.path) || []).length < cfg.cross.min)) cfg = { ...cfg, ...cfg.cross.set };
     if (cfg.dynamic && !cfg.series) cfg = { ...cfg, series: dynamicSeries(cfg, file) };
     this.cfg = cfg;
     const view = (BUILD[cfg.form || 'time'] || buildTime)(cfg, file, this.cumOff ? { ...st, cum: false } : st, app);
@@ -1026,6 +1072,8 @@ export class Card {
     tog('cum', !this.cumOff && !(view && view.scattered));
     tog('venues', true);
     if (view) {
+      // the camera: what Download PNG in the menu does, one press away, on every card drawn as a plot
+      if (PLOTTED.includes(view.type) && !st.table) out.push(h('button', { class: 'icon-btn cam', type: 'button', 'aria-label': `Download PNG: ${this.title()}`, title: 'Download PNG', onclick: () => exportPng(this) }, icon('camera')));
       const more = h('button', { class: 'icon-btn more', type: 'button', 'aria-label': `More: ${this.title()}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, icon('more'));
       more.addEventListener('click', () => this.openMenu(more));
       out.push(more);
@@ -1035,7 +1083,7 @@ export class Card {
 
   openMenu(anchor) {
     const v = this.view, st = this.st;
-    const plotted = ['time', 'hbar', 'dots', 'waterfall', 'segmented', 'multiples', 'unlock'].includes(v.type);
+    const plotted = PLOTTED.includes(v.type);
     const items = [];
     if (plotted && v.table) items.push({ label: st.table ? 'View as chart' : 'View as table', value: 'table' });
     if (v.table) items.push({ label: 'Download CSV', value: 'csv' });
@@ -1089,8 +1137,8 @@ export class Card {
 
   renderBody(cfg, view) {
     const st = this.st;
-    const chartForm = ['time', 'hbar', 'dots', 'waterfall'].includes(view.type);
-    const asTable = st.table && view.table && ['time', 'hbar', 'dots', 'waterfall', 'segmented', 'multiples', 'unlock'].includes(view.type);
+    const chartForm = ['time', 'hbar', 'dots', 'waterfall', 'treemap'].includes(view.type);
+    const asTable = st.table && view.table && PLOTTED.includes(view.type);
     this.bodyEl.hidden = view.type === 'stat' || view.type === 'figure';
     if (!chartForm || asTable) this.dropCharts();
     if (asTable) {
@@ -1189,7 +1237,7 @@ export class Card {
         if (c.kind === 'address') return address(v);
         if (c.kind === 'date') return v ? fmtDate(String(v).slice(0, 10)) : '—';
         if (c.kind === 'bare') return bare(v);
-        if (c.kind === 'text') return v == null ? '—' : String(v);
+        if (c.kind === 'text') return Array.isArray(v) ? v.join(', ') : v == null ? '—' : String(v);
         return fmt(v, c.unit);
       },
     }));

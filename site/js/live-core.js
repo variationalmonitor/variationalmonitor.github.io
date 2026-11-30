@@ -1,6 +1,6 @@
 // The live strip's reading of Arbitrum, without the page: addresses, the logs it asks for, how a log is read, and the
 // rule that tells a spread pull from a fee sweep. live.js drives it in the browser; tests/live-replay.test.mjs replays
-// a sealed day through it. The rule is step 5b of pipeline/onchain/aggregate.py, and pipeline/onchain/live.py writes
+// a sealed day through it. The rule is step 5b of pipeline/onchain/aggregate.py, and pipeline/onchain/livebase.py writes
 // the base it carries on from; tests/test_live.py ties the addresses here to pipeline/onchain/common.py.
 
 export const USDC = '0xaf88d065e77c8cc2239327c5edb3a432268e5831';

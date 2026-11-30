@@ -89,7 +89,8 @@ export function prefetch({ tab, sub, params }) {
   const page = pageOf(tab);
   let set = FACES.sans;
   if (page && sub && page.sub === 'market') load(`market/${sub}`);
-  else if (page && !page.kind) {
+  else if (tab === HOME) load('live');   // the live strip's base, above Overview's tiles (live.js)
+  if (page && !sub && !page.kind) {
     const lead = firstScreen(shownOf(page, params)), { scope } = filtersIn(page, params);
     if (page.few) load(scopeFile(page.few.file, scope));
     lead.flatMap(e => filesOf(e, scope)).forEach(f => load(f));

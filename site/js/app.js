@@ -7,6 +7,8 @@ import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, 
 import { Card, applyParams, paramsOf } from './card.js';
 import { MarketsTable, MarketPage } from './markets.js';
 import { LibraryPage } from './research.js';
+import { LiveStrip } from './live.js';
+import { Search } from './search.js';
 import { DataPage } from './datasets.js';
 import { Chart, drawCharts } from './chart.js';
 import { fmtDate, fmtDay, fmtTime } from './format.js';
@@ -30,7 +32,7 @@ const rangeDefault = (page, key) => (key && page.subRange ? page.subRange : '90d
 const filtersOf = page => (page && page.filters) || [];
 const scopeKey = () => filtersOf(pageOf(tab)).map(f => G.f[f.key] || f.options[0][0]).join('.');
 const app = { G, meta: null, events: [], link, onState, open, pageOf, scopeKey, crumb };
-let tab = null, sub = '', cards = [], focus = null;
+let tab = null, sub = '', cards = [], focus = null, search = null;
 
 const $ = id => document.getElementById(id);
 const phone = () => window.matchMedia('(max-width: 760px)').matches;
@@ -223,7 +225,8 @@ function drawNav() {
     g.section ? h('h2', { class: 'nav-h', text: g.section }) : null,
     ...g.pages.flatMap(navItem),
   ]).filter(Boolean));
-  $('foot').replaceChildren(h('a', { class: 'nav-a', href: `#/${FOOT.id}`, 'aria-current': FOOT.id === tab ? 'page' : null }, h('span', { class: 'nav-l', text: FOOT.label })));
+  $('foot').replaceChildren(h('a', { class: 'nav-a', href: `#/${FOOT.id}`, 'aria-current': FOOT.id === tab ? 'page' : null }, h('span', { class: 'nav-l', text: FOOT.label })),
+    search ? search.button('in-rail') : null);
 }
 
 function setRail(on) {
@@ -273,6 +276,8 @@ function build() {
       if (e.pointer) point(c, e);
       return c;
     });
+    // Overview opens with the live strip, above its four tiles (live.js): it leaves itself out without a base
+    if (tab === HOME) cards.unshift(new LiveStrip(app));
   }
   // every card is held back until its row is shown (present)
   cards.forEach(c => c.el.classList.add('is-held'));
@@ -426,6 +431,9 @@ function fixtureBar() {
 
 async function start() {
   assertResidency();
+  // quick search: Cmd K or Ctrl K, the rail's foot, and the phone's top bar beside the menu button
+  search = new Search();
+  $('menu').before(search.button('in-bar'));
   onFixture(fixtureBar);
   // meta and events load beside the first page's files; a card waits for them before it draws
   app.ready = loadMeta();

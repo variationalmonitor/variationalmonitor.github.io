@@ -1,4 +1,4 @@
-"""The live strip's base (pipeline/onchain/live.py, pipeline/build_live.py) and its tie to the browser's reading.
+"""The live strip's base (pipeline/onchain/livebase.py, pipeline/build_live.py) and its tie to the browser's reading.
 
     /usr/bin/python3 -m unittest tests.test_live
 """
@@ -15,7 +15,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "pipeline", "onchain"))
 import aggregate  # noqa: E402
 import common as C  # noqa: E402
-import live  # noqa: E402
+import livebase as live  # noqa: E402
 
 FIXTURE = os.path.join(ROOT, "tests", "fixtures", "live_2026-11-26.json.gz")
 CORE = os.path.join(ROOT, "site", "js", "live-core.js")

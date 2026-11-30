@@ -24,7 +24,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.join(ROOT, "pipeline", "onchain"))
 import aggregate  # noqa: E402
 import common as C  # noqa: E402
-import live  # noqa: E402
+import livebase as live  # noqa: E402
 
 
 def main():

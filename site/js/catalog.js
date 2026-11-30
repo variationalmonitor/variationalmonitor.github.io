@@ -237,6 +237,11 @@ export const CATALOG = [
     series: [S('vault_balance', 'Core OLP Vault', 'blue')],
     headline: { rule: 'last', col: 'vault_balance', label: 'Latest', delta: 'pct' },
   },
+  {
+    id: 'ov.map', tab: 'overview', span: 12, form: 'treemap', title: 'Market map', pointer: 'mk.map', opens: 'omni/markets',
+    info: "Every listed market, sized by 24-hour volume in the latest Omni API snapshot and coloured by asset class. Click a market to open it.",
+    source: 'Omni API', file: 'markets_latest', keys: ['rows'],
+  },
 
   // ------------------------------------------------------------------ Products · Omni · Markets
   // Every card on this page reads the scope chosen by the two filter rows (`markets_scope.scopes[<asset>.<inst>]`)
@@ -329,6 +334,40 @@ export const CATALOG = [
     id: 'mk.table', tab: 'omni/markets', span: 12, form: 'table', title: 'Markets, latest',
     info: "Latest Omni API snapshot. Open interest is traders' long plus short. Volume to open interest is 24-hour volume divided by open interest. Funding is the last applied rate, annualised; swap financing shows the rate longs pay and shorts receive. Slippage is half of Omni's indicative quoted bid-ask at $100,000 notional, in basis points from mid.",
     source: 'Omni API', file: 'markets_latest', keys: ['rows'],
+  },
+  // The market map, in every tab (it follows the tab's selection), then Omni against Hyperliquid on the same market,
+  // in All Markets only. All appended after the table, so nothing above moves.
+  {
+    id: 'mk.map', tab: 'omni/markets', span: 12, form: 'treemap', follows: true, title: 'Market map',
+    info: "Every listed market in the selection, sized by 24-hour volume or one-sided open interest in the latest Omni API snapshot and coloured by asset class. Click a market to open it.",
+    source: 'Omni API', file: 'markets_latest', keys: ['rows', 'map'],
+    controls: [{ key: 'size', label: 'Size', default: 'vol', options: [{ v: 'vol', label: 'Volume' }, { v: 'oi', label: 'Open interest' }] }],
+  },
+  {
+    id: 'vs.won', tab: 'omni/markets', span: 12, form: 'stat', only: { scope: 'all.all' }, title: 'Markets where Omni out-traded Hyperliquid, 24h',
+    info: "Markets where Omni's 24-hour volume was above Hyperliquid's on the same underlying, at the latest half-hourly reading. Hyperliquid's side adds up every Hyperliquid market on that underlying.",
+    source: 'Omni API, Hyperliquid API', file: 'venues', keys: ['won'],
+    figure: { path: 'won', of: 'of', label: 'Latest reading' },
+  },
+  {
+    // a cross-section of the latest reading until the file holds 14 days, then the five largest markets over time
+    id: 'vs.volume', tab: 'omni/markets', span: 12, only: { scope: 'all.all' }, title: 'Volume ratio, Omni to Hyperliquid',
+    info: "Omni's 24-hour volume divided by Hyperliquid's on the same underlying at the same half-hourly reading, for the markets Omni trades most. 1.0× is parity. Hyperliquid's side adds up every Hyperliquid market on that underlying.",
+    source: 'Omni API, Hyperliquid API', file: 'venues', keys: ['top', 'daily'],
+    unit: 'mult', agg: 'last', mark: 'line', dynamic: 'tickers', tickers: 'daily', valueName: 'Ratio',
+    cross: { path: 'dates', min: 14, set: { form: 'hbar', list: 'top', field: 'ratio', limit: 20, oneHue: true, ref: 1, category: 'Market', name: 'Omni to Hyperliquid' } },
+  },
+  {
+    id: 'vs.table', tab: 'omni/markets', span: 12, form: 'rows', only: { scope: 'all.all' }, title: 'Omni and Hyperliquid, same market',
+    info: "Every pair at the latest half-hourly reading: Omni's 24-hour volume, Hyperliquid's on the same underlying summed over its markets, and the ratio. A pair is kept only where both venues document the same underlying.",
+    source: 'Omni API, Hyperliquid API', file: 'venues', keys: ['rows'], list: 'rows', pageSize: 10,
+    columns: [
+      { label: 'Market', field: 'ticker', kind: 'text' },
+      { label: 'Hyperliquid', field: 'hl', kind: 'text' },
+      { label: 'Omni volume', field: 'omni_vol', unit: 'usd', num: true },
+      { label: 'Hyperliquid volume', field: 'hl_vol', unit: 'usd', num: true },
+      { label: 'Ratio', field: 'ratio', unit: 'mult', num: true },
+    ],
   },
   {
     // the market page, `#/<page>/<TICKER>`: not a card on the grid, opened from a row of the table
@@ -938,6 +977,7 @@ export const DATASETS = {
   peers_oi: 'One-sided open interest for Omni and the six largest other on-chain venues, per day.',
   markets_latest: 'Every listing in the latest Omni API snapshot.',
   share: "Omni against Binance, OKX, Bybit and the largest perp DEXs: each venue's latest volume and open interest, and Omni's daily ratios to them.",
+  venues: 'Omni and Hyperliquid on the same underlying at each half-hourly reading: 24-hour volume and their ratio.',
   markets_scope: 'Volume, open interest, long and short, listings, funding and slippage per day, for each asset and instrument scope. From 17 Oct to 22 Nov 2026 read from the copies of the Omni API kept by github.com/cryptgaku/fr-relay.',
   tradfi: 'TradFi share of volume and open interest, by asset class and by instrument, and TradFi listings.',
   swap_pairs: 'Bid-ask and carry for each underlying listed as both a perpetual and a swap.',
