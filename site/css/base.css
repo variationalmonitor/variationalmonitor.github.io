@@ -69,7 +69,7 @@ html:not(.has-mark) .lk > span { display: none; }
   scrollbar-width: none;
 }
 .rail::-webkit-scrollbar { display: none; }
-.rail > .lockup { height: var(--row-h); flex: none; margin: 0 calc(-1 * var(--sp-3)) var(--sp-2); padding: 0 var(--sp-5); }
+.rail > .lockup { height: var(--row-h); flex: none; margin: 0 -12px 10px; padding: 0 20px; } /* as on main */
 .nav { display: flex; flex-direction: column; padding-bottom: var(--sp-4); }
 .nav-h { margin: var(--sp-6) 0 var(--sp-1); padding: 0 var(--sp-2); font: var(--fw-label) var(--fs-11)/var(--lh-11) var(--sans); letter-spacing: var(--tr-11); color: var(--text-3); }
 /* an item is its label, 32px tall, so the list keeps a 4px rhythm */
