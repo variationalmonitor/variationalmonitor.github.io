@@ -245,13 +245,27 @@ def main(argv):
     # the Markets page's series per filter scope, from the files above and our snapshots
     out["markets_scope.json"] = scope.build(out["volume_daily.json"], out["oi_daily.json"], out["tradfi.json"],
                                             out["spread_majors.json"], days, classifier, seen, outputs.swaps_launch_date(), intra)
+    # The Markets page draws one scope at a time: each scope is also written on its own, the same block with the
+    # file's as_of, sources and notes, so the page loads a quarter of the bytes (markets_scope.json stays whole).
+    ms = out["markets_scope.json"]
+    for key, block in ms["scopes"].items():
+        out["markets_scope/%s.json" % key] = {"as_of": ms["as_of"], "sources": ms["sources"], "notes": ms["notes"], "scope": block}
+    # A market page names its listing date from its own file rather than from the whole latest table; a listing not
+    # in that table (closed) has none, as before.
+    listed_at = {r["ticker"]: r["listed"] for r in latest["rows"]}
     for tk, f in files.items():
+        f["listed"] = listed_at.get(tk)
         out["market/%s.json" % tk] = f
     mdir = os.path.join(OUT, "market")
     os.makedirs(mdir, exist_ok=True)
     stale = [f for f in os.listdir(mdir) if f.endswith(".json") and "market/" + f not in out]
     for f in stale:
         os.remove(os.path.join(mdir, f))
+    sdir = os.path.join(OUT, "markets_scope")
+    if os.path.isdir(sdir):
+        for f in os.listdir(sdir):
+            if f.endswith(".json") and "markets_scope/" + f not in out:
+                os.remove(os.path.join(sdir, f))
     size = sum(write_json(os.path.join(OUT, name), obj) for name, obj in out.items())
     old = os.path.join(OUT, "execution_pairs.json")      # replaced by swap_pairs.json
     if os.path.exists(old):

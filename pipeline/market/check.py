@@ -409,6 +409,8 @@ def _run(k):
             continue
         f = read_json(p_)
         k.ok("fixture" not in f and f["ticker"] == t, "market/%s: ticker or fixture" % t)
+        want_listed = latest_row[t]["listed"] if t in latest_row else None
+        k.ok(f.get("listed", "absent") == want_listed, "market/%s: listed %s, markets_latest gives %s" % (t, f.get("listed", "absent"), want_listed))
         k.ok(f["type"] in ("perp", "swap") and f["group"] in GROUPS + ["unclassified"] and f["cls"] in CLASSES,
              "market/%s: type, group or cls" % t)
         n = len(f["dates"])
@@ -732,6 +734,14 @@ def _run(k):
     k.ok(ms_["sources"] == ["own"], "markets_scope: sources %s" % ms_["sources"])
     want_scopes = ["all.all", "all.perp", "all.swap", "crypto.all", "crypto.perp", "tradfi.all", "tradfi.perp", "tradfi.swap"]
     sc = ms_["scopes"]
+    # each scope on its own (markets_scope/<scope>.json): the same block, as_of, sources and notes, and no other file
+    sdir = os.path.join(OUT, "markets_scope")
+    own = sorted(f[:-5] for f in os.listdir(sdir) if f.endswith(".json")) if os.path.isdir(sdir) else []
+    k.ok(own == sorted(sc), "markets_scope/: files %s, the scopes are %s" % (own, sorted(sc)))
+    for name in own:
+        one = read_json(os.path.join(sdir, name + ".json"))
+        k.ok(one == {"as_of": ms_["as_of"], "sources": ms_["sources"], "notes": ms_["notes"], "scope": sc.get(name)},
+             "markets_scope/%s.json differs from its scope in markets_scope.json" % name)
     if k.ok(list(sc) == want_scopes, "markets_scope: scopes %s" % list(sc)):
         k.ok(sc["crypto.all"] == sc["crypto.perp"], "markets_scope: crypto.all and crypto.perp differ")
         k.ok(sc["all.swap"] == sc["tradfi.swap"], "markets_scope: all.swap and tradfi.swap differ")

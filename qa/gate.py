@@ -903,7 +903,22 @@ def check_ties(rep, docs):
     not_filed = sorted(t for t in latest_rows if t not in markets)
     if not_filed:
         bad.append("listed now but without a market file: %s" % ", ".join(not_filed[:8]))
+    # a market page reads its listing date from its own file: the latest table's, none for a listing not in it
+    off = sorted(t for t, m in markets.items() if m.get("listed", "absent") != (latest_rows[t].get("listed") if t in latest_rows else None))
+    if off:
+        bad.append("market files whose listed date is not the latest table's: %s" % ", ".join(off[:8]))
     rep.check("ties", "market/<TICKER> files match the index and the latest table", bad, "%d listings" % len(markets))
+
+    # the Markets page reads one scope at a time: markets_scope/<scope>.json is that scope of markets_scope.json
+    whole, bad = docs.get("markets_scope") or {}, []
+    scopes = whole.get("scopes") or {}
+    parts = {n[len("markets_scope/"):]: d for n, d in docs.items() if n.startswith("markets_scope/")}
+    if sorted(parts) != sorted(scopes):
+        bad.append("markets_scope/ holds %s, markets_scope.json has the scopes %s" % (sorted(parts), sorted(scopes)))
+    for key, d in sorted(parts.items()):
+        if d != {"as_of": whole.get("as_of"), "sources": whole.get("sources"), "notes": whole.get("notes"), "scope": scopes.get(key)}:
+            bad.append("markets_scope/%s.json is not that scope of markets_scope.json" % key)
+    rep.check("ties", "markets_scope/<scope> files are the scopes of markets_scope.json", bad, "%d scopes" % len(parts))
 
     # per-date sums over the listings
     by_date = {}
