@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Omni against Hyperliquid, same market, same reading: site/data/venues.json. Python standard library only.
+
+  /usr/bin/python3 pipeline/build_venues.py            rebuild venues.json from the store (no network)
+  /usr/bin/python3 pipeline/build_venues.py --check    validate it against its sources
+
+Reads, for every reading the collector has saved Hyperliquid's panel at (<store>/panel/<day>.jsonl.gz, from 30 Nov
+2026 06:30 UTC), the raw Omni snapshot that reading names, and compares each pair of pipeline/config/hl_pairs.json:
+Omni's volume_24h against Hyperliquid's dayNtlVlm (the sum over the pair's Hyperliquid markets), as a ratio.
+
+Open interest is not compared. Hyperliquid's docs do not define openInterest: neither whether it is one side of the
+book or long plus short, nor its unit (checked 30 Nov 2026, every page of hyperliquid.gitbook.io); the comparison
+needs the two venues on one basis, so it waits until that is established.
+
+A pair is left out of a reading when a market of it is missing there, or when the two mark prices differ by more than
+the config's tolerance (a market that changed under the same ticker). venues.json:
+  {as_of, sources, reading, rows, won, of, readings, first_reading, dates, won_daily, of_daily, top, daily}
+  rows      the latest reading: [{ticker, name, cls, hl, omni_vol, hl_vol, ratio}], Omni's largest first
+  won, of   markets where Omni's 24-hour volume was above Hyperliquid's, of the pairs read at the latest reading
+  top       the 20 largest by Omni volume, as {label, ratio}: the cross-section the page draws while history is short
+  dates     UTC days with a reading at 00:00; won_daily / of_daily the same count at that reading, and daily
+            {tickers, series: {ticker: [ratio]}} the ratio at that reading for the five largest markets now
+"""
+import argparse
+import glob
+import gzip
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+STORE = os.environ.get("VM_STORE") or os.path.join(ROOT, ".cache", "store")
+OUT = os.environ.get("VM_SITE_DATA") or os.path.join(ROOT, "site", "data")
+SNAPSHOT_DIRS = [p for p in os.environ.get("VM_SNAPSHOTS", "").split(os.pathsep) if p] or [
+    os.path.join(ROOT, ".cache", "snapshots_seed"), os.path.join(ROOT, ".cache", "snapshots"), os.path.join(STORE, "snapshots")]
+PAIRS = os.path.join(HERE, "config", "hl_pairs.json")
+TOP_N = 20
+SERIES_N = 5
+
+
+def stamp_iso(snap):
+    """'20261130T0630Z' -> '2026-11-30T06:30:00Z'."""
+    return "%s-%s-%sT%s:%s:00Z" % (snap[:4], snap[4:6], snap[6:8], snap[9:11], snap[11:13])
+
+
+def panel_lines(store):
+    out = []
+    for path in sorted(glob.glob(os.path.join(store, "panel", "*.jsonl.gz"))):
+        with gzip.open(path, "rt", encoding="utf-8") as fh:
+            out += [json.loads(line) for line in fh if line.strip()]
+    return sorted(out, key=lambda l: l["snap"])
+
+
+def snapshot(snap):
+    for d in SNAPSHOT_DIRS:
+        path = os.path.join(d, snap + ".json.gz")
+        if os.path.exists(path):
+            with gzip.open(path, "rt", encoding="utf-8") as fh:
+                return json.load(fh)
+    return None
+
+
+def num(v):
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if x == x and x not in (float("inf"), float("-inf")) else None
+
+
+def hl_row(line, name):
+    """(dayNtlVlm, markPx) of one Hyperliquid market at a reading, or None."""
+    dex = name.split(":", 1)[0] if ":" in name else ""
+    part = (line.get("hl") or {}).get(dex) or {}
+    fields, row = part.get("fields") or [], (part.get("rows") or {}).get(name)
+    if not row or "dayNtlVlm" not in fields or "markPx" not in fields:
+        return None
+    return num(row[fields.index("dayNtlVlm")]), num(row[fields.index("markPx")])
+
+
+def compare(line, listings, pairs, tolerance):
+    """{ticker: (omni_vol, hl_vol)} for the pairs read whole at one reading, prices within tolerance."""
+    out = {}
+    for p in pairs:
+        it = listings.get(p["omni"])
+        if not it:
+            continue
+        ov, op = num(it.get("volume_24h")), num(it.get("mark_price"))
+        parts = [hl_row(line, name) for name in p["hl"]]
+        if ov is None or not op or any(x is None or x[0] is None or not x[1] for x in parts):
+            continue
+        if any(abs(x[1] / op - 1) > tolerance for x in parts):
+            continue
+        out[p["omni"]] = (ov, sum(x[0] for x in parts))
+    return out
+
+
+def build(store=None):
+    store = store or STORE
+    with open(PAIRS) as fh:
+        cfg = json.load(fh)
+    pairs, tol = cfg["pairs"], cfg["price_tolerance"]
+    latest = {}
+    try:
+        with open(os.path.join(OUT, "markets_latest.json")) as fh:
+            latest = {r["ticker"]: r for r in json.load(fh)["rows"]}
+    except (OSError, ValueError, KeyError):
+        pass
+    readings = []
+    for line in panel_lines(store):
+        snap = snapshot(line["snap"])
+        if not snap:
+            continue
+        listings = {it.get("ticker"): it for it in snap.get("listings") or []}
+        got = compare(line, listings, pairs, tol)
+        if got:
+            readings.append((line["snap"], got, listings))
+    if not readings:
+        return None, "no reading with Hyperliquid's panel and its Omni snapshot"
+    snap, got, listings = readings[-1]
+    by = {p["omni"]: p for p in pairs}
+    rows = []
+    for t, (ov, hv) in got.items():
+        meta = latest.get(t) or {}
+        rows.append({"ticker": t, "name": meta.get("name") or listings[t].get("name"), "cls": meta.get("cls"), "hl": by[t]["hl"],
+                     "omni_vol": round(ov, 2), "hl_vol": round(hv, 2), "ratio": round(ov / hv, 6) if hv > 0 else None})
+    rows.sort(key=lambda r: (-r["omni_vol"], r["ticker"]))
+    won = sum(1 for r in rows if r["hl_vol"] is not None and r["omni_vol"] > r["hl_vol"])
+    # daily: the 00:00 reading of each UTC day
+    days = [(s, g) for s, g, _ in readings if s[9:13] == "0000"]
+    names = [r["ticker"] for r in rows if r["ratio"] is not None][:SERIES_N]
+    doc = {
+        "as_of": stamp_iso(snap), "sources": ["Omni API", "Hyperliquid API"], "reading": snap,
+        "rows": rows, "won": won, "of": len(rows), "readings": len(readings), "first_reading": readings[0][0],
+        "top": [{"label": r["ticker"].rsplit("-", 1)[0] if r["ticker"].endswith("-PERP") else r["ticker"], "ratio": r["ratio"]}
+                for r in rows if r["ratio"] is not None][:TOP_N],
+        "dates": ["%s-%s-%s" % (s[:4], s[4:6], s[6:8]) for s, _ in days],
+        "won_daily": [sum(1 for ov, hv in g.values() if ov > hv) for _, g in days],
+        "of_daily": [len(g) for _, g in days],
+        "daily": {"tickers": names, "series": {t: [round(g[t][0] / g[t][1], 6) if t in g and g[t][1] > 0 else None for _, g in days] for t in names}},
+    }
+    return doc, None
+
+
+def write(doc):
+    os.makedirs(OUT, exist_ok=True)
+    path = os.path.join(OUT, "venues.json")
+    with open(path + ".tmp", "w") as fh:
+        json.dump(doc, fh, separators=(",", ":"))
+        fh.write("\n")
+    os.replace(path + ".tmp", path)
+
+
+def check():
+    path = os.path.join(OUT, "venues.json")
+    if not os.path.exists(path):
+        print("venues: no venues.json (no panel reading yet); nothing to check")
+        return 0
+    with open(path) as fh:
+        doc = json.load(fh)
+    want, why = build()
+    bad = []
+    if want is None:
+        bad.append("venues.json exists but its sources give none: %s" % why)
+    elif doc != want:
+        diff = [k for k in want if doc.get(k) != want[k]] + [k for k in doc if k not in want]
+        bad.append("venues.json differs from a rebuild from the store in %s" % ", ".join(diff))
+    else:
+        for r in doc["rows"]:
+            if r["ratio"] is not None and abs(r["ratio"] - r["omni_vol"] / r["hl_vol"]) > 1e-5 * max(1, r["ratio"]):
+                bad.append("%s: ratio is not omni_vol / hl_vol" % r["ticker"])
+        if doc["won"] != sum(1 for r in doc["rows"] if r["omni_vol"] > r["hl_vol"]) or doc["of"] != len(doc["rows"]):
+            bad.append("won / of do not count the rows")
+        if any(len(v) != len(doc["dates"]) for v in [doc["won_daily"], doc["of_daily"]] + list(doc["daily"]["series"].values())):
+            bad.append("a daily series is not as long as dates")
+    for b in bad:
+        print("FAIL " + b)
+    if not bad:
+        print("venues: %d pairs at %s, Omni ahead on %d; %d readings since %s" % (doc["of"], doc["as_of"], doc["won"], doc["readings"], doc["first_reading"]))
+    return 1 if bad else 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--offline", action="store_true", help="accepted for build.py; this builder reads only the store")
+    ap.add_argument("--check", action="store_true")
+    args = ap.parse_args()
+    if args.check:
+        return check()
+    doc, why = build()
+    if doc is None:
+        path = os.path.join(OUT, "venues.json")
+        if os.path.exists(path):
+            os.remove(path)
+        print("venues: not built (%s)" % why)
+        return 0
+    write(doc)
+    print("venues: %d pairs at %s, Omni ahead on %d; %d readings since %s" % (doc["of"], doc["as_of"], doc["won"], doc["readings"], doc["first_reading"]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

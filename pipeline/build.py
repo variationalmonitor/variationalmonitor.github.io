@@ -1,7 +1,8 @@
 #!/usr/bin/python3
 """Run every builder in contract order. Python standard library only.
 
-    /usr/bin/python3 pipeline/build.py              market, execution, chain, reports, live. Reports reads
+    /usr/bin/python3 pipeline/build.py              market, venues, execution, chain, reports, live. Venues
+                                                    compares Omni with Hyperliquid at the panel's readings. Reports reads
                                                     treasury.json from the chain builder (on-chain inflow per period,
                                                     spreads_daily.json) and writes the research list from its configs;
                                                     live reads today's treasury pulls from Arbitrum (the live strip's
@@ -29,6 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # name, script, takes --offline
 STEPS = [
     ("market", "build_market.py", True),
+    ("venues", "build_venues.py", True),
     ("execution", "build_execution.py", False),
     ("chain", "build_chain.py", False),
     ("reports", "build_reports.py", True),

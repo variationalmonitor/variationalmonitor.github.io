@@ -1,0 +1,4142 @@
+{
+ "_doc": "Omni markets and the same market on Hyperliquid, for pipeline/build_venues.py. A pair is kept only where the underlying is verifiably the same: the reviewed pairs of pipeline/config/venues.json whose underlying is 'same'; an Omni crypto perpetual and the market of the same symbol on Hyperliquid's main dex (k is a thousand units), whose mark prices agree within 2% at every reading; an Omni TradFi perpetual and each Hyperliquid builder-dex market whose deployer's own docs name the same security, with prices within 2%. An Omni market with several such Hyperliquid markets is compared with their sum. Price evidence: Hyperliquid's markPx against Omni's mark_price at the same readings (panel/<day>.jsonl.gz and the snapshot it names). Docs read 30 Nov 2026 at about 12:00 UTC. Deployers: xyz is trade[XYZ]; para is Paragon (perpDexs deployer 0x8888888c...6ed3, as Paragon's docs list); io is Entropy (its docs name the dex io but list deployer 0xd5d18d5f..., which the API shows as a sub-deployer of 0x320c8988...; the oracle updater matches). left_out lists the doubtful ones and why.",
+ "checked": "2026-11-30",
+ "price_tolerance": 0.02,
+ "readings": [
+  "20261130T0600Z",
+  "20261130T0900Z"
+ ],
+ "pairs": [
+  {
+   "omni": "US500-SWAP",
+   "hl": [
+    "xyz:SP500"
+   ],
+   "evidence": {
+    "source": "pipeline/config/venues.json (reviewed 2026-11-22)",
+    "hl": "S&P 500 Index, licensed to trade[XYZ] by S&P Dow Jones Indices; external price derived from spot index and futures",
+    "url": "https://docs.trade.xyz/perpetuals/markets/equity-indices/us",
+    "omni": "Swap on US 500: CME E-mini S&P 500 futures (CME.ES), front month discounted to a spot-equivalent value (docs.variational.io/omni/trading/swaps, Instrument Reference)",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00027,
+     "max_abs_dev": 0.00037
+    }
+   }
+  },
+  {
+   "omni": "XAU-SWAP",
+   "hl": [
+    "xyz:GOLD"
+   ],
+   "evidence": {
+    "source": "pipeline/config/venues.json (reviewed 2026-11-22)",
+    "hl": "USD spot price of one troy ounce of gold (XAU/USD)",
+    "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+    "omni": "Swap on Gold Spot: spot gold (XAU/USD)",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00023,
+     "max_abs_dev": 0.00156
+    }
+   }
+  },
+  {
+   "omni": "XAG-SWAP",
+   "hl": [
+    "xyz:SILVER"
+   ],
+   "evidence": {
+    "source": "pipeline/config/venues.json (reviewed 2026-11-22)",
+    "hl": "USD spot price of one troy ounce of silver (XAG/USD)",
+    "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+    "omni": "Swap on Silver Spot: spot silver (XAG/USD)",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00015,
+     "max_abs_dev": 0.00338
+    }
+   }
+  },
+  {
+   "omni": "BTC-PERP",
+   "hl": [
+    "BTC"
+   ],
+   "evidence": {
+    "source": "pipeline/config/venues.json (reviewed 2026-11-22)",
+    "hl": "BTC perpetual (validator-operated)",
+    "url": null,
+    "omni": "Bitcoin perpetual",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00092,
+     "max_abs_dev": 0.00123
+    }
+   }
+  },
+  {
+   "omni": "ETH-PERP",
+   "hl": [
+    "ETH"
+   ],
+   "evidence": {
+    "source": "pipeline/config/venues.json (reviewed 2026-11-22)",
+    "hl": "ETH perpetual (validator-operated)",
+    "url": null,
+    "omni": "Ethereum perpetual",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00113,
+     "max_abs_dev": 0.00158
+    }
+   }
+  },
+  {
+   "omni": "SOL-PERP",
+   "hl": [
+    "SOL"
+   ],
+   "evidence": {
+    "source": "pipeline/config/venues.json (reviewed 2026-11-22)",
+    "hl": "SOL perpetual (validator-operated)",
+    "url": null,
+    "omni": "Solana perpetual",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00125,
+     "max_abs_dev": 0.00146
+    }
+   }
+  },
+  {
+   "omni": "HYPE-PERP",
+   "hl": [
+    "HYPE"
+   ],
+   "evidence": {
+    "source": "pipeline/config/venues.json (reviewed 2026-11-22)",
+    "hl": "HYPE perpetual (validator-operated)",
+    "url": null,
+    "omni": "Hyperliquid perpetual",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00093,
+     "max_abs_dev": 0.00245
+    }
+   }
+  },
+  {
+   "omni": "0G-PERP",
+   "hl": [
+    "0G"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00098,
+     "max_abs_dev": 0.00197
+    }
+   }
+  },
+  {
+   "omni": "1000BONK-PERP",
+   "hl": [
+    "kBONK"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00163,
+     "max_abs_dev": 0.00269
+    }
+   }
+  },
+  {
+   "omni": "1000FLOKI-PERP",
+   "hl": [
+    "kFLOKI"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00191,
+     "max_abs_dev": 0.00277
+    }
+   }
+  },
+  {
+   "omni": "1000PEPE-PERP",
+   "hl": [
+    "kPEPE"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00148,
+     "max_abs_dev": 0.00399
+    }
+   }
+  },
+  {
+   "omni": "2Z-PERP",
+   "hl": [
+    "2Z"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00129,
+     "max_abs_dev": 0.0029
+    }
+   }
+  },
+  {
+   "omni": "AAVE-PERP",
+   "hl": [
+    "AAVE"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00137,
+     "max_abs_dev": 0.00223
+    }
+   }
+  },
+  {
+   "omni": "ACE-PERP",
+   "hl": [
+    "ACE"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00322,
+     "max_abs_dev": 0.00716
+    }
+   }
+  },
+  {
+   "omni": "ADA-PERP",
+   "hl": [
+    "ADA"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00171,
+     "max_abs_dev": 0.00237
+    }
+   }
+  },
+  {
+   "omni": "AERO-PERP",
+   "hl": [
+    "AERO"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00142,
+     "max_abs_dev": 0.00203
+    }
+   }
+  },
+  {
+   "omni": "AIXBT-PERP",
+   "hl": [
+    "AIXBT"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00138,
+     "max_abs_dev": 0.00207
+    }
+   }
+  },
+  {
+   "omni": "ALGO-PERP",
+   "hl": [
+    "ALGO"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00132,
+     "max_abs_dev": 0.00281
+    }
+   }
+  },
+  {
+   "omni": "ALT-PERP",
+   "hl": [
+    "ALT"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00085,
+     "max_abs_dev": 0.00175
+    }
+   }
+  },
+  {
+   "omni": "ANIME-PERP",
+   "hl": [
+    "ANIME"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00068,
+     "max_abs_dev": 0.00125
+    }
+   }
+  },
+  {
+   "omni": "APE-PERP",
+   "hl": [
+    "APE"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00158,
+     "max_abs_dev": 0.00252
+    }
+   }
+  },
+  {
+   "omni": "APEX-PERP",
+   "hl": [
+    "APEX"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00059,
+     "max_abs_dev": 0.00366
+    }
+   }
+  },
+  {
+   "omni": "APT-PERP",
+   "hl": [
+    "APT"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00132,
+     "max_abs_dev": 0.003
+    }
+   }
+  },
+  {
+   "omni": "AR-PERP",
+   "hl": [
+    "AR"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00189,
+     "max_abs_dev": 0.00211
+    }
+   }
+  },
+  {
+   "omni": "ARB-PERP",
+   "hl": [
+    "ARB"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00188,
+     "max_abs_dev": 0.00229
+    }
+   }
+  },
+  {
+   "omni": "ASTER-PERP",
+   "hl": [
+    "ASTER"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00119,
+     "max_abs_dev": 0.002
+    }
+   }
+  },
+  {
+   "omni": "ATOM-PERP",
+   "hl": [
+    "ATOM"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00143,
+     "max_abs_dev": 0.00267
+    }
+   }
+  },
+  {
+   "omni": "AVAX-PERP",
+   "hl": [
+    "AVAX"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00152,
+     "max_abs_dev": 0.00175
+    }
+   }
+  },
+  {
+   "omni": "AVNT-PERP",
+   "hl": [
+    "AVNT"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.0016,
+     "max_abs_dev": 0.00208
+    }
+   }
+  },
+  {
+   "omni": "AXS-PERP",
+   "hl": [
+    "AXS"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00056,
+     "max_abs_dev": 0.00145
+    }
+   }
+  },
+  {
+   "omni": "AZTEC-PERP",
+   "hl": [
+    "AZTEC"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00176,
+     "max_abs_dev": 0.00233
+    }
+   }
+  },
+  {
+   "omni": "BCH-PERP",
+   "hl": [
+    "BCH"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00133,
+     "max_abs_dev": 0.00151
+    }
+   }
+  },
+  {
+   "omni": "BERA-PERP",
+   "hl": [
+    "BERA"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00108,
+     "max_abs_dev": 0.00244
+    }
+   }
+  },
+  {
+   "omni": "BIGTIME-PERP",
+   "hl": [
+    "BIGTIME"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00092,
+     "max_abs_dev": 0.00327
+    }
+   }
+  },
+  {
+   "omni": "BIO-PERP",
+   "hl": [
+    "BIO"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00101,
+     "max_abs_dev": 0.00163
+    }
+   }
+  },
+  {
+   "omni": "BNB-PERP",
+   "hl": [
+    "BNB"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00134,
+     "max_abs_dev": 0.00154
+    }
+   }
+  },
+  {
+   "omni": "BOME-PERP",
+   "hl": [
+    "BOME"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00107,
+     "max_abs_dev": 0.00186
+    }
+   }
+  },
+  {
+   "omni": "BRETT-PERP",
+   "hl": [
+    "BRETT"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00151,
+     "max_abs_dev": 0.00164
+    }
+   }
+  },
+  {
+   "omni": "CAKE-PERP",
+   "hl": [
+    "CAKE"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00114,
+     "max_abs_dev": 0.00191
+    }
+   }
+  },
+  {
+   "omni": "CASHCAT-PERP",
+   "hl": [
+    "CASHCAT"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00554,
+     "max_abs_dev": 0.01568
+    }
+   }
+  },
+  {
+   "omni": "CC-PERP",
+   "hl": [
+    "CC"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00093,
+     "max_abs_dev": 0.00174
+    }
+   }
+  },
+  {
+   "omni": "CELO-PERP",
+   "hl": [
+    "CELO"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00243,
+     "max_abs_dev": 0.00304
+    }
+   }
+  },
+  {
+   "omni": "CFX-PERP",
+   "hl": [
+    "CFX"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00091,
+     "max_abs_dev": 0.00168
+    }
+   }
+  },
+  {
+   "omni": "CHIP-PERP",
+   "hl": [
+    "CHIP"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00104,
+     "max_abs_dev": 0.00144
+    }
+   }
+  },
+  {
+   "omni": "COMP-PERP",
+   "hl": [
+    "COMP"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00181,
+     "max_abs_dev": 0.00221
+    }
+   }
+  },
+  {
+   "omni": "CRV-PERP",
+   "hl": [
+    "CRV"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00187,
+     "max_abs_dev": 0.00225
+    }
+   }
+  },
+  {
+   "omni": "DASH-PERP",
+   "hl": [
+    "DASH"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00133,
+     "max_abs_dev": 0.0018
+    }
+   }
+  },
+  {
+   "omni": "DOGE-PERP",
+   "hl": [
+    "DOGE"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00153,
+     "max_abs_dev": 0.00195
+    }
+   }
+  },
+  {
+   "omni": "DOT-PERP",
+   "hl": [
+    "DOT"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00123,
+     "max_abs_dev": 0.00228
+    }
+   }
+  },
+  {
+   "omni": "DYM-PERP",
+   "hl": [
+    "DYM"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.0,
+     "max_abs_dev": 0.00326
+    }
+   }
+  },
+  {
+   "omni": "EIGEN-PERP",
+   "hl": [
+    "EIGEN"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00147,
+     "max_abs_dev": 0.00248
+    }
+   }
+  },
+  {
+   "omni": "ENA-PERP",
+   "hl": [
+    "ENA"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00219,
+     "max_abs_dev": 0.00271
+    }
+   }
+  },
+  {
+   "omni": "ENS-PERP",
+   "hl": [
+    "ENS"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.0018,
+     "max_abs_dev": 0.00227
+    }
+   }
+  },
+  {
+   "omni": "ETC-PERP",
+   "hl": [
+    "ETC"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00131,
+     "max_abs_dev": 0.00181
+    }
+   }
+  },
+  {
+   "omni": "ETHFI-PERP",
+   "hl": [
+    "ETHFI"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00134,
+     "max_abs_dev": 0.00205
+    }
+   }
+  },
+  {
+   "omni": "FARTCOIN-PERP",
+   "hl": [
+    "FARTCOIN"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00192,
+     "max_abs_dev": 0.0025
+    }
+   }
+  },
+  {
+   "omni": "FET-PERP",
+   "hl": [
+    "FET"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00282,
+     "max_abs_dev": 0.00366
+    }
+   }
+  },
+  {
+   "omni": "FIL-PERP",
+   "hl": [
+    "FIL"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00155,
+     "max_abs_dev": 0.00235
+    }
+   }
+  },
+  {
+   "omni": "FOGO-PERP",
+   "hl": [
+    "FOGO"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00333,
+     "max_abs_dev": 0.00555
+    }
+   }
+  },
+  {
+   "omni": "GALA-PERP",
+   "hl": [
+    "GALA"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00138,
+     "max_abs_dev": 0.00314
+    }
+   }
+  },
+  {
+   "omni": "GAS-PERP",
+   "hl": [
+    "GAS"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00162,
+     "max_abs_dev": 0.00204
+    }
+   }
+  },
+  {
+   "omni": "GMT-PERP",
+   "hl": [
+    "GMT"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00078,
+     "max_abs_dev": 0.00121
+    }
+   }
+  },
+  {
+   "omni": "GMX-PERP",
+   "hl": [
+    "GMX"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": -1e-05,
+     "max_abs_dev": 0.00283
+    }
+   }
+  },
+  {
+   "omni": "GOAT-PERP",
+   "hl": [
+    "GOAT"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00374,
+     "max_abs_dev": 0.00436
+    }
+   }
+  },
+  {
+   "omni": "GRASS-PERP",
+   "hl": [
+    "GRASS"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00303,
+     "max_abs_dev": 0.00418
+    }
+   }
+  },
+  {
+   "omni": "HBAR-PERP",
+   "hl": [
+    "HBAR"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.0015,
+     "max_abs_dev": 0.00183
+    }
+   }
+  },
+  {
+   "omni": "HEMI-PERP",
+   "hl": [
+    "HEMI"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00154,
+     "max_abs_dev": 0.00271
+    }
+   }
+  },
+  {
+   "omni": "HMSTR-PERP",
+   "hl": [
+    "HMSTR"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00232,
+     "max_abs_dev": 0.00411
+    }
+   }
+  },
+  {
+   "omni": "HYPER-PERP",
+   "hl": [
+    "HYPER"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00053,
+     "max_abs_dev": 0.00172
+    }
+   }
+  },
+  {
+   "omni": "ICP-PERP",
+   "hl": [
+    "ICP"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00144,
+     "max_abs_dev": 0.00184
+    }
+   }
+  },
+  {
+   "omni": "IMX-PERP",
+   "hl": [
+    "IMX"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.003,
+     "max_abs_dev": 0.00329
+    }
+   }
+  },
+  {
+   "omni": "INIT-PERP",
+   "hl": [
+    "INIT"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": -0.00213,
+     "max_abs_dev": 0.00284
+    }
+   }
+  },
+  {
+   "omni": "INJ-PERP",
+   "hl": [
+    "INJ"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00198,
+     "max_abs_dev": 0.00238
+    }
+   }
+  },
+  {
+   "omni": "IO-PERP",
+   "hl": [
+    "IO"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00149,
+     "max_abs_dev": 0.00262
+    }
+   }
+  },
+  {
+   "omni": "IOTA-PERP",
+   "hl": [
+    "IOTA"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": -0.00049,
+     "max_abs_dev": 0.00142
+    }
+   }
+  },
+  {
+   "omni": "JTO-PERP",
+   "hl": [
+    "JTO"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00159,
+     "max_abs_dev": 0.00308
+    }
+   }
+  },
+  {
+   "omni": "JUP-PERP",
+   "hl": [
+    "JUP"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00173,
+     "max_abs_dev": 0.00263
+    }
+   }
+  },
+  {
+   "omni": "KAITO-PERP",
+   "hl": [
+    "KAITO"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00217,
+     "max_abs_dev": 0.0038
+    }
+   }
+  },
+  {
+   "omni": "KAS-PERP",
+   "hl": [
+    "KAS"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00117,
+     "max_abs_dev": 0.00174
+    }
+   }
+  },
+  {
+   "omni": "LDO-PERP",
+   "hl": [
+    "LDO"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00127,
+     "max_abs_dev": 0.00285
+    }
+   }
+  },
+  {
+   "omni": "LINEA-PERP",
+   "hl": [
+    "LINEA"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00032,
+     "max_abs_dev": 0.00351
+    }
+   }
+  },
+  {
+   "omni": "LINK-PERP",
+   "hl": [
+    "LINK"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00112,
+     "max_abs_dev": 0.00158
+    }
+   }
+  },
+  {
+   "omni": "LTC-PERP",
+   "hl": [
+    "LTC"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00163,
+     "max_abs_dev": 0.00212
+    }
+   }
+  },
+  {
+   "omni": "MANTA-PERP",
+   "hl": [
+    "MANTA"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00068,
+     "max_abs_dev": 0.0022
+    }
+   }
+  },
+  {
+   "omni": "ME-PERP",
+   "hl": [
+    "ME"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": -0.00188,
+     "max_abs_dev": 0.00471
+    }
+   }
+  },
+  {
+   "omni": "MEGA-PERP",
+   "hl": [
+    "MEGA"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00271,
+     "max_abs_dev": 0.00377
+    }
+   }
+  },
+  {
+   "omni": "MELANIA-PERP",
+   "hl": [
+    "MELANIA"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00289,
+     "max_abs_dev": 0.00355
+    }
+   }
+  },
+  {
+   "omni": "MERL-PERP",
+   "hl": [
+    "MERL"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": -0.00068,
+     "max_abs_dev": 0.00266
+    }
+   }
+  },
+  {
+   "omni": "MINA-PERP",
+   "hl": [
+    "MINA"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": -0.00041,
+     "max_abs_dev": 0.00115
+    }
+   }
+  },
+  {
+   "omni": "MNT-PERP",
+   "hl": [
+    "MNT"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00231,
+     "max_abs_dev": 0.00313
+    }
+   }
+  },
+  {
+   "omni": "MON-PERP",
+   "hl": [
+    "MON"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00209,
+     "max_abs_dev": 0.00317
+    }
+   }
+  },
+  {
+   "omni": "MOODENG-PERP",
+   "hl": [
+    "MOODENG"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00154,
+     "max_abs_dev": 0.00233
+    }
+   }
+  },
+  {
+   "omni": "MORPHO-PERP",
+   "hl": [
+    "MORPHO"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00053,
+     "max_abs_dev": 0.00132
+    }
+   }
+  },
+  {
+   "omni": "MOVE-PERP",
+   "hl": [
+    "MOVE"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": -0.00037,
+     "max_abs_dev": 0.00201
+    }
+   }
+  },
+  {
+   "omni": "NEAR-PERP",
+   "hl": [
+    "NEAR"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00282,
+     "max_abs_dev": 0.00418
+    }
+   }
+  },
+  {
+   "omni": "NEO-PERP",
+   "hl": [
+    "NEO"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00131,
+     "max_abs_dev": 0.00211
+    }
+   }
+  },
+  {
+   "omni": "NIL-PERP",
+   "hl": [
+    "NIL"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00039,
+     "max_abs_dev": 0.00069
+    }
+   }
+  },
+  {
+   "omni": "NOT-PERP",
+   "hl": [
+    "NOT"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": -0.00033,
+     "max_abs_dev": 0.00326
+    }
+   }
+  },
+  {
+   "omni": "NXPC-PERP",
+   "hl": [
+    "NXPC"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00361,
+     "max_abs_dev": 0.00546
+    }
+   }
+  },
+  {
+   "omni": "ONDO-PERP",
+   "hl": [
+    "ONDO"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00129,
+     "max_abs_dev": 0.00157
+    }
+   }
+  },
+  {
+   "omni": "OP-PERP",
+   "hl": [
+    "OP"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00159,
+     "max_abs_dev": 0.00384
+    }
+   }
+  },
+  {
+   "omni": "ORDI-PERP",
+   "hl": [
+    "ORDI"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00121,
+     "max_abs_dev": 0.00172
+    }
+   }
+  },
+  {
+   "omni": "PAXG-PERP",
+   "hl": [
+    "PAXG"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00081,
+     "max_abs_dev": 0.0017
+    }
+   }
+  },
+  {
+   "omni": "PENDLE-PERP",
+   "hl": [
+    "PENDLE"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00071,
+     "max_abs_dev": 0.00186
+    }
+   }
+  },
+  {
+   "omni": "PENGU-PERP",
+   "hl": [
+    "PENGU"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00195,
+     "max_abs_dev": 0.00321
+    }
+   }
+  },
+  {
+   "omni": "PEOPLE-PERP",
+   "hl": [
+    "PEOPLE"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00122,
+     "max_abs_dev": 0.00255
+    }
+   }
+  },
+  {
+   "omni": "PNUT-PERP",
+   "hl": [
+    "PNUT"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00131,
+     "max_abs_dev": 0.00232
+    }
+   }
+  },
+  {
+   "omni": "POL-PERP",
+   "hl": [
+    "POL"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00133,
+     "max_abs_dev": 0.00177
+    }
+   }
+  },
+  {
+   "omni": "POLYX-PERP",
+   "hl": [
+    "POLYX"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00038,
+     "max_abs_dev": 0.00086
+    }
+   }
+  },
+  {
+   "omni": "PONS-PERP",
+   "hl": [
+    "PONS"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.0015,
+     "max_abs_dev": 0.00359
+    }
+   }
+  },
+  {
+   "omni": "POPCAT-PERP",
+   "hl": [
+    "POPCAT"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00258,
+     "max_abs_dev": 0.00309
+    }
+   }
+  },
+  {
+   "omni": "PROVE-PERP",
+   "hl": [
+    "PROVE"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00016,
+     "max_abs_dev": 0.00211
+    }
+   }
+  },
+  {
+   "omni": "PYTH-PERP",
+   "hl": [
+    "PYTH"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00158,
+     "max_abs_dev": 0.00197
+    }
+   }
+  },
+  {
+   "omni": "RENDER-PERP",
+   "hl": [
+    "RENDER"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00131,
+     "max_abs_dev": 0.00201
+    }
+   }
+  },
+  {
+   "omni": "REZ-PERP",
+   "hl": [
+    "REZ"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00014,
+     "max_abs_dev": 0.00135
+    }
+   }
+  },
+  {
+   "omni": "RSR-PERP",
+   "hl": [
+    "RSR"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 7e-05,
+     "max_abs_dev": 0.00101
+    }
+   }
+  },
+  {
+   "omni": "RUNE-PERP",
+   "hl": [
+    "RUNE"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00195,
+     "max_abs_dev": 0.00359
+    }
+   }
+  },
+  {
+   "omni": "S-PERP",
+   "hl": [
+    "S"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00149,
+     "max_abs_dev": 0.0022
+    }
+   }
+  },
+  {
+   "omni": "SAGA-PERP",
+   "hl": [
+    "SAGA"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00039,
+     "max_abs_dev": 0.00184
+    }
+   }
+  },
+  {
+   "omni": "SAND-PERP",
+   "hl": [
+    "SAND"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00118,
+     "max_abs_dev": 0.00382
+    }
+   }
+  },
+  {
+   "omni": "SEI-PERP",
+   "hl": [
+    "SEI"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00159,
+     "max_abs_dev": 0.00172
+    }
+   }
+  },
+  {
+   "omni": "SKY-PERP",
+   "hl": [
+    "SKY"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00062,
+     "max_abs_dev": 0.00438
+    }
+   }
+  },
+  {
+   "omni": "SNX-PERP",
+   "hl": [
+    "SNX"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00326,
+     "max_abs_dev": 0.00489
+    }
+   }
+  },
+  {
+   "omni": "SPX-PERP",
+   "hl": [
+    "SPX"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00153,
+     "max_abs_dev": 0.00259
+    }
+   }
+  },
+  {
+   "omni": "STABLE-PERP",
+   "hl": [
+    "STABLE"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00171,
+     "max_abs_dev": 0.00217
+    }
+   }
+  },
+  {
+   "omni": "STBL-PERP",
+   "hl": [
+    "STBL"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": -0.00013,
+     "max_abs_dev": 0.00056
+    }
+   }
+  },
+  {
+   "omni": "STRK-PERP",
+   "hl": [
+    "STRK"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00294,
+     "max_abs_dev": 0.0032
+    }
+   }
+  },
+  {
+   "omni": "STX-PERP",
+   "hl": [
+    "STX"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00252,
+     "max_abs_dev": 0.00333
+    }
+   }
+  },
+  {
+   "omni": "SUI-PERP",
+   "hl": [
+    "SUI"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00158,
+     "max_abs_dev": 0.0019
+    }
+   }
+  },
+  {
+   "omni": "SUPER-PERP",
+   "hl": [
+    "SUPER"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00061,
+     "max_abs_dev": 0.0016
+    }
+   }
+  },
+  {
+   "omni": "SUSHI-PERP",
+   "hl": [
+    "SUSHI"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00175,
+     "max_abs_dev": 0.00266
+    }
+   }
+  },
+  {
+   "omni": "SYRUP-PERP",
+   "hl": [
+    "SYRUP"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00281,
+     "max_abs_dev": 0.00473
+    }
+   }
+  },
+  {
+   "omni": "TAO-PERP",
+   "hl": [
+    "TAO"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00128,
+     "max_abs_dev": 0.00219
+    }
+   }
+  },
+  {
+   "omni": "TIA-PERP",
+   "hl": [
+    "TIA"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00136,
+     "max_abs_dev": 0.00248
+    }
+   }
+  },
+  {
+   "omni": "TNSR-PERP",
+   "hl": [
+    "TNSR"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.001,
+     "max_abs_dev": 0.002
+    }
+   }
+  },
+  {
+   "omni": "TRB-PERP",
+   "hl": [
+    "TRB"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 1e-05,
+     "max_abs_dev": 0.00104
+    }
+   }
+  },
+  {
+   "omni": "TRUMP-PERP",
+   "hl": [
+    "TRUMP"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00165,
+     "max_abs_dev": 0.00348
+    }
+   }
+  },
+  {
+   "omni": "TRX-PERP",
+   "hl": [
+    "TRX"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00128,
+     "max_abs_dev": 0.00164
+    }
+   }
+  },
+  {
+   "omni": "UMA-PERP",
+   "hl": [
+    "UMA"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.0011,
+     "max_abs_dev": 0.00545
+    }
+   }
+  },
+  {
+   "omni": "UNI-PERP",
+   "hl": [
+    "UNI"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00198,
+     "max_abs_dev": 0.00255
+    }
+   }
+  },
+  {
+   "omni": "USELESS-PERP",
+   "hl": [
+    "USELESS"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00279,
+     "max_abs_dev": 0.00493
+    }
+   }
+  },
+  {
+   "omni": "USUAL-PERP",
+   "hl": [
+    "USUAL"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": -0.00121,
+     "max_abs_dev": 0.00326
+    }
+   }
+  },
+  {
+   "omni": "VIRTUAL-PERP",
+   "hl": [
+    "VIRTUAL"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00151,
+     "max_abs_dev": 0.00249
+    }
+   }
+  },
+  {
+   "omni": "VVV-PERP",
+   "hl": [
+    "VVV"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00157,
+     "max_abs_dev": 0.00373
+    }
+   }
+  },
+  {
+   "omni": "W-PERP",
+   "hl": [
+    "W"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00188,
+     "max_abs_dev": 0.00328
+    }
+   }
+  },
+  {
+   "omni": "WCT-PERP",
+   "hl": [
+    "WCT"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00031,
+     "max_abs_dev": 0.00328
+    }
+   }
+  },
+  {
+   "omni": "WIF-PERP",
+   "hl": [
+    "WIF"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00195,
+     "max_abs_dev": 0.00259
+    }
+   }
+  },
+  {
+   "omni": "WLD-PERP",
+   "hl": [
+    "WLD"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00179,
+     "max_abs_dev": 0.00218
+    }
+   }
+  },
+  {
+   "omni": "WLFI-PERP",
+   "hl": [
+    "WLFI"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": -0.00059,
+     "max_abs_dev": 0.00375
+    }
+   }
+  },
+  {
+   "omni": "XLM-PERP",
+   "hl": [
+    "XLM"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.0011,
+     "max_abs_dev": 0.00171
+    }
+   }
+  },
+  {
+   "omni": "XMR-PERP",
+   "hl": [
+    "XMR"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00022,
+     "max_abs_dev": 0.01094
+    }
+   }
+  },
+  {
+   "omni": "XPL-PERP",
+   "hl": [
+    "XPL"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00119,
+     "max_abs_dev": 0.00182
+    }
+   }
+  },
+  {
+   "omni": "XRP-PERP",
+   "hl": [
+    "XRP"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00118,
+     "max_abs_dev": 0.00144
+    }
+   }
+  },
+  {
+   "omni": "YGG-PERP",
+   "hl": [
+    "YGG"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00064,
+     "max_abs_dev": 0.00244
+    }
+   }
+  },
+  {
+   "omni": "ZEC-PERP",
+   "hl": [
+    "ZEC"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00122,
+     "max_abs_dev": 0.003
+    }
+   }
+  },
+  {
+   "omni": "ZEN-PERP",
+   "hl": [
+    "ZEN"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.001,
+     "max_abs_dev": 0.00126
+    }
+   }
+  },
+  {
+   "omni": "ZETA-PERP",
+   "hl": [
+    "ZETA"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00028,
+     "max_abs_dev": 0.00088
+    }
+   }
+  },
+  {
+   "omni": "ZK-PERP",
+   "hl": [
+    "ZK"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00148,
+     "max_abs_dev": 0.00179
+    }
+   }
+  },
+  {
+   "omni": "ZORA-PERP",
+   "hl": [
+    "ZORA"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00201,
+     "max_abs_dev": 0.00453
+    }
+   }
+  },
+  {
+   "omni": "ZRO-PERP",
+   "hl": [
+    "ZRO"
+   ],
+   "evidence": {
+    "source": "same symbol on the main dex",
+    "price": {
+     "readings": 7,
+     "median_dev": 0.00305,
+     "max_abs_dev": 0.00547
+    }
+   }
+  },
+  {
+   "omni": "AAOI-PERP",
+   "hl": [
+    "xyz:AAOI",
+    "para:AAOI"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Applied Optoelectronics, Inc.",
+    "markets": [
+     {
+      "market": "xyz:AAOI",
+      "hl": "Applied Optoelectronics, Inc. common stock (Nasdaq: AAOI)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.0003,
+       "max_abs_dev": 0.00219
+      }
+     },
+     {
+      "market": "para:AAOI",
+      "hl": "Applied Optoelectronics, Inc.",
+      "url": "https://docs.paragon.trade/resources/specifications",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00045,
+       "max_abs_dev": 0.00243
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "AAPL-PERP",
+   "hl": [
+    "xyz:AAPL",
+    "io:AAPL"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Apple Inc.",
+    "markets": [
+     {
+      "market": "xyz:AAPL",
+      "hl": "Apple Inc. common stock (Nasdaq: AAPL)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00157,
+       "max_abs_dev": 0.00174
+      }
+     },
+     {
+      "market": "io:AAPL",
+      "hl": "Apple Inc.",
+      "url": "https://docs.entropy.io/asset-directory/equity-assets",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00138,
+       "max_abs_dev": 0.0016
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "AMAT-PERP",
+   "hl": [
+    "xyz:AMAT"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Applied Materials, Inc.",
+    "markets": [
+     {
+      "market": "xyz:AMAT",
+      "hl": "Applied Materials, Inc. common stock (Nasdaq: AMAT)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00036,
+       "max_abs_dev": 0.00256
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "AMD-PERP",
+   "hl": [
+    "xyz:AMD"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Advanced Micro Devices, Inc.",
+    "markets": [
+     {
+      "market": "xyz:AMD",
+      "hl": "Advanced Micro Devices, Inc. common stock (Nasdaq: AMD)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00021,
+       "max_abs_dev": 0.00166
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "AMZN-PERP",
+   "hl": [
+    "xyz:AMZN"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Amazon.com, Inc.",
+    "markets": [
+     {
+      "market": "xyz:AMZN",
+      "hl": "Amazon.com, Inc. common stock (Nasdaq: AMZN)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00172,
+       "max_abs_dev": 0.00191
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "ARM-PERP",
+   "hl": [
+    "xyz:ARM"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Arm Holdings plc American Depositary Shares",
+    "markets": [
+     {
+      "market": "xyz:ARM",
+      "hl": "Arm Holdings plc ADS, one ordinary share (Nasdaq: ARM)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00073,
+       "max_abs_dev": 0.00329
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "ASML-PERP",
+   "hl": [
+    "xyz:ASML"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "ASML Holding N.V.",
+    "markets": [
+     {
+      "market": "xyz:ASML",
+      "hl": "ASML Holding N.V. New York Registry Share (Nasdaq: ASML)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.00017,
+       "max_abs_dev": 0.00101
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "AVGO-PERP",
+   "hl": [
+    "xyz:AVGO",
+    "para:AVGO"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Broadcom Inc.",
+    "markets": [
+     {
+      "market": "xyz:AVGO",
+      "hl": "Broadcom Inc. common stock (Nasdaq: AVGO)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00083,
+       "max_abs_dev": 0.00199
+      }
+     },
+     {
+      "market": "para:AVGO",
+      "hl": "Broadcom",
+      "url": "https://docs.paragon.trade/resources/specifications",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00111,
+       "max_abs_dev": 0.00123
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "BABA-PERP",
+   "hl": [
+    "xyz:BABA"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Alibaba Group Holding Limited",
+    "markets": [
+     {
+      "market": "xyz:BABA",
+      "hl": "Alibaba Group ADS, eight ordinary shares (NYSE: BABA)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": 1e-05,
+       "max_abs_dev": 0.00124
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "BE-PERP",
+   "hl": [
+    "xyz:BE"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Bloom Energy Corporation",
+    "markets": [
+     {
+      "market": "xyz:BE",
+      "hl": "Bloom Energy Corporation Class A (NYSE: BE)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.0001,
+       "max_abs_dev": 0.0018
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "BMNR-PERP",
+   "hl": [
+    "xyz:BMNR"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Bitmine Immersion Technologies, Inc.",
+    "markets": [
+     {
+      "market": "xyz:BMNR",
+      "hl": "BitMine Immersion Technologies common stock (NYSE: BMNR)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.00044,
+       "max_abs_dev": 0.00122
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "BOT-PERP",
+   "hl": [
+    "xyz:BOT"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "RoboStrategy, Inc. Common Stock",
+    "markets": [
+     {
+      "market": "xyz:BOT",
+      "hl": "RoboStrategy, Inc. common stock (Nasdaq: BOT)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.00133,
+       "max_abs_dev": 0.00314
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "BX-PERP",
+   "hl": [
+    "xyz:BX"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Blackstone Inc.",
+    "markets": [
+     {
+      "market": "xyz:BX",
+      "hl": "Blackstone Inc. common stock (NYSE: BX)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00092,
+       "max_abs_dev": 0.0013
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "CBRS-PERP",
+   "hl": [
+    "xyz:CBRS"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Cerebras Systems Inc.",
+    "markets": [
+     {
+      "market": "xyz:CBRS",
+      "hl": "Cerebras Systems Inc. Class A (Nasdaq: CBRS), pre-IPO market converted on listing",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/pre-ipo-specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00019,
+       "max_abs_dev": 0.00275
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "CIEN-PERP",
+   "hl": [
+    "para:CIEN"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Ciena Corporation",
+    "markets": [
+     {
+      "market": "para:CIEN",
+      "hl": "Ciena Corporation",
+      "url": "https://docs.paragon.trade/resources/specifications",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.00175,
+       "max_abs_dev": 0.00301
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "COIN-PERP",
+   "hl": [
+    "xyz:COIN"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Coinbase Global, Inc.",
+    "markets": [
+     {
+      "market": "xyz:COIN",
+      "hl": "Coinbase Global Class A (Nasdaq: COIN)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00029,
+       "max_abs_dev": 0.00086
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "COST-PERP",
+   "hl": [
+    "xyz:COST"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Costco Wholesale Corporation",
+    "markets": [
+     {
+      "market": "xyz:COST",
+      "hl": "Costco Wholesale common stock (Nasdaq: COST)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.00121,
+       "max_abs_dev": 0.0014
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "CRCL-PERP",
+   "hl": [
+    "xyz:CRCL",
+    "io:CRCL"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Circle Internet Group",
+    "markets": [
+     {
+      "market": "xyz:CRCL",
+      "hl": "Circle Internet Group Class A (NYSE: CRCL)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00022,
+       "max_abs_dev": 0.00142
+      }
+     },
+     {
+      "market": "io:CRCL",
+      "hl": "Circle Internet Group Inc",
+      "url": "https://docs.entropy.io/asset-directory/equity-assets",
+      "price": {
+       "readings": 7,
+       "median_dev": -6e-05,
+       "max_abs_dev": 0.00078
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "CRDO-PERP",
+   "hl": [
+    "para:CRDO"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Credo Technology Group Holding Ltd",
+    "markets": [
+     {
+      "market": "para:CRDO",
+      "hl": "Credo Technology Group Holding Ltd.",
+      "url": "https://docs.paragon.trade/resources/specifications",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.00027,
+       "max_abs_dev": 0.00524
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "CRWD-PERP",
+   "hl": [
+    "xyz:CRWD",
+    "para:CRWD"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "CrowdStrike Holdings, Inc.",
+    "markets": [
+     {
+      "market": "xyz:CRWD",
+      "hl": "CrowdStrike Holdings Class A (Nasdaq: CRWD)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": 4e-05,
+       "max_abs_dev": 0.00084
+      }
+     },
+     {
+      "market": "para:CRWD",
+      "hl": "CrowdStrike Holdings, Inc.",
+      "url": "https://docs.paragon.trade/resources/specifications",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00088,
+       "max_abs_dev": 0.00123
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "CRWV-PERP",
+   "hl": [
+    "xyz:CRWV"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "CoreWeave, Inc. Class A Common Stock",
+    "markets": [
+     {
+      "market": "xyz:CRWV",
+      "hl": "CoreWeave Class A (Nasdaq: CRWV)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.00027,
+       "max_abs_dev": 0.00208
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "DELL-PERP",
+   "hl": [
+    "xyz:DELL"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Dell Technologies Inc.",
+    "markets": [
+     {
+      "market": "xyz:DELL",
+      "hl": "Dell Technologies Class C (NYSE: DELL)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00077,
+       "max_abs_dev": 0.00209
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "DKNG-PERP",
+   "hl": [
+    "xyz:DKNG"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "DraftKings Inc.",
+    "markets": [
+     {
+      "market": "xyz:DKNG",
+      "hl": "DraftKings Class A (Nasdaq: DKNG)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.0005,
+       "max_abs_dev": 0.00125
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "DRAM-PERP",
+   "hl": [
+    "xyz:DRAM",
+    "io:DRAM"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Roundhill Memory ETF",
+    "markets": [
+     {
+      "market": "xyz:DRAM",
+      "hl": "Roundhill Memory ETF (Cboe BZX: DRAM)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00023,
+       "max_abs_dev": 0.00275
+      }
+     },
+     {
+      "market": "io:DRAM",
+      "hl": "Roundhill Memory ETF",
+      "url": "https://docs.entropy.io/asset-directory/index-assets",
+      "price": {
+       "readings": 7,
+       "median_dev": 2e-05,
+       "max_abs_dev": 0.0017
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "EBAY-PERP",
+   "hl": [
+    "xyz:EBAY"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "eBay Inc.",
+    "markets": [
+     {
+      "market": "xyz:EBAY",
+      "hl": "eBay Inc. common stock (Nasdaq: EBAY)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.00045,
+       "max_abs_dev": 0.00101
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "EWJ-PERP",
+   "hl": [
+    "xyz:EWJ"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "iShares MSCI Japan ETF",
+    "markets": [
+     {
+      "market": "xyz:EWJ",
+      "hl": "iShares MSCI Japan ETF (NYSE Arca: EWJ)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.00044,
+       "max_abs_dev": 0.00179
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "EWT-PERP",
+   "hl": [
+    "xyz:EWT"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "iShares MSCI Taiwan ETF",
+    "markets": [
+     {
+      "market": "xyz:EWT",
+      "hl": "iShares MSCI Taiwan ETF (NYSE Arca: EWT)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.00056,
+       "max_abs_dev": 0.00105
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "EWY-PERP",
+   "hl": [
+    "xyz:EWY",
+    "io:EWY"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "iShares MSCI South Korea ETF",
+    "markets": [
+     {
+      "market": "xyz:EWY",
+      "hl": "iShares MSCI South Korea ETF (NYSE Arca: EWY)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00034,
+       "max_abs_dev": 0.0045
+      }
+     },
+     {
+      "market": "io:EWY",
+      "hl": "iShares MSCI South Korea ETF",
+      "url": "https://docs.entropy.io/asset-directory/index-assets",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00088,
+       "max_abs_dev": 0.00284
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "EWZ-PERP",
+   "hl": [
+    "xyz:EWZ"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "iShares MSCI Brazil ETF",
+    "markets": [
+     {
+      "market": "xyz:EWZ",
+      "hl": "iShares MSCI Brazil ETF (NYSE Arca: EWZ)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00097,
+       "max_abs_dev": 0.0018
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "GLW-PERP",
+   "hl": [
+    "xyz:GLW",
+    "para:GLW"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Corning Inc",
+    "markets": [
+     {
+      "market": "xyz:GLW",
+      "hl": "Corning Incorporated common stock (NYSE: GLW)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00041,
+       "max_abs_dev": 0.00213
+      }
+     },
+     {
+      "market": "para:GLW",
+      "hl": "Corning Incorporated",
+      "url": "https://docs.paragon.trade/resources/specifications",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00111,
+       "max_abs_dev": 0.00204
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "GME-PERP",
+   "hl": [
+    "xyz:GME"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "GameStop Corp.",
+    "markets": [
+     {
+      "market": "xyz:GME",
+      "hl": "GameStop Class A (NYSE: GME)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.0002,
+       "max_abs_dev": 0.0007
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "GOOGL-PERP",
+   "hl": [
+    "xyz:GOOGL"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Alphabet Inc.",
+    "markets": [
+     {
+      "market": "xyz:GOOGL",
+      "hl": "Alphabet Inc. Class A (Nasdaq: GOOGL)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.0004,
+       "max_abs_dev": 0.00151
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "GPRO-PERP",
+   "hl": [
+    "io:GPRO"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "GoPro, Inc.",
+    "markets": [
+     {
+      "market": "io:GPRO",
+      "hl": "GoPro Inc",
+      "url": "https://docs.entropy.io/asset-directory/equity-assets",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00027,
+       "max_abs_dev": 0.00096
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "HIMS-PERP",
+   "hl": [
+    "xyz:HIMS"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Hims & Hers Health, Inc.",
+    "markets": [
+     {
+      "market": "xyz:HIMS",
+      "hl": "Hims & Hers Health Class A (NYSE: HIMS)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.00062,
+       "max_abs_dev": 0.0015
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "HOOD-PERP",
+   "hl": [
+    "xyz:HOOD"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Robinhood Markets, Inc.",
+    "markets": [
+     {
+      "market": "xyz:HOOD",
+      "hl": "Robinhood Markets Class A (Nasdaq: HOOD)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -3e-05,
+       "max_abs_dev": 0.00096
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "IBM-PERP",
+   "hl": [
+    "xyz:IBM"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "International Business Machines Corporation",
+    "markets": [
+     {
+      "market": "xyz:IBM",
+      "hl": "IBM common stock (NYSE: IBM)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00055,
+       "max_abs_dev": 0.00105
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "INTC-PERP",
+   "hl": [
+    "xyz:INTC",
+    "io:INTC"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Intel Corporation",
+    "markets": [
+     {
+      "market": "xyz:INTC",
+      "hl": "Intel common stock (Nasdaq: INTC)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00024,
+       "max_abs_dev": 0.00141
+      }
+     },
+     {
+      "market": "io:INTC",
+      "hl": "Intel Corporation",
+      "url": "https://docs.entropy.io/asset-directory/equity-assets",
+      "price": {
+       "readings": 7,
+       "median_dev": -2e-05,
+       "max_abs_dev": 0.00155
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "IONQ-PERP",
+   "hl": [
+    "io:IONQ"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "IonQ, Inc.",
+    "markets": [
+     {
+      "market": "io:IONQ",
+      "hl": "IONQ Inc",
+      "url": "https://docs.entropy.io/asset-directory/equity-assets",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00065,
+       "max_abs_dev": 0.00114
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "IREN-PERP",
+   "hl": [
+    "xyz:IREN",
+    "para:IREN"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "IREN Limited",
+    "markets": [
+     {
+      "market": "xyz:IREN",
+      "hl": "IREN Limited ordinary share (Nasdaq: IREN)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00074,
+       "max_abs_dev": 0.00499
+      }
+     },
+     {
+      "market": "para:IREN",
+      "hl": "IREN Limited",
+      "url": "https://docs.paragon.trade/resources/specifications",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00035,
+       "max_abs_dev": 0.00503
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "LITE-PERP",
+   "hl": [
+    "xyz:LITE"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Lumentum Holdings Inc.",
+    "markets": [
+     {
+      "market": "xyz:LITE",
+      "hl": "Lumentum Holdings common stock (Nasdaq: LITE)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -1e-05,
+       "max_abs_dev": 0.00392
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "LLY-PERP",
+   "hl": [
+    "xyz:LLY"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Eli Lilly and Company",
+    "markets": [
+     {
+      "market": "xyz:LLY",
+      "hl": "Eli Lilly common stock (NYSE: LLY)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.00049,
+       "max_abs_dev": 0.00085
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "META-PERP",
+   "hl": [
+    "xyz:META",
+    "io:META"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Meta Platforms, Inc.",
+    "markets": [
+     {
+      "market": "xyz:META",
+      "hl": "Meta Platforms Class A (Nasdaq: META)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00026,
+       "max_abs_dev": 0.00094
+      }
+     },
+     {
+      "market": "io:META",
+      "hl": "Meta Platforms, Inc.",
+      "url": "https://docs.entropy.io/asset-directory/equity-assets",
+      "price": {
+       "readings": 7,
+       "median_dev": -2e-05,
+       "max_abs_dev": 0.00053
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "MRNA-PERP",
+   "hl": [
+    "xyz:MRNA"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Moderna, Inc.",
+    "markets": [
+     {
+      "market": "xyz:MRNA",
+      "hl": "Moderna common stock (Nasdaq: MRNA)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00053,
+       "max_abs_dev": 0.00245
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "MRVL-PERP",
+   "hl": [
+    "xyz:MRVL"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Marvell Technology, Inc.",
+    "markets": [
+     {
+      "market": "xyz:MRVL",
+      "hl": "Marvell Technology common stock (Nasdaq: MRVL)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": 3e-05,
+       "max_abs_dev": 0.003
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "MSFT-PERP",
+   "hl": [
+    "xyz:MSFT"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Microsoft Corporation",
+    "markets": [
+     {
+      "market": "xyz:MSFT",
+      "hl": "Microsoft common stock (Nasdaq: MSFT)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00085,
+       "max_abs_dev": 0.00141
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "MSTR-PERP",
+   "hl": [
+    "xyz:MSTR"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Strategy Inc",
+    "markets": [
+     {
+      "market": "xyz:MSTR",
+      "hl": "Strategy Inc Class A (Nasdaq: MSTR)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00073,
+       "max_abs_dev": 0.00169
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "MU-PERP",
+   "hl": [
+    "xyz:MU",
+    "io:MU"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Micron Technology, Inc.",
+    "markets": [
+     {
+      "market": "xyz:MU",
+      "hl": "Micron Technology common stock (Nasdaq: MU)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00046,
+       "max_abs_dev": 0.00301
+      }
+     },
+     {
+      "market": "io:MU",
+      "hl": "Micron Technology Inc.",
+      "url": "https://docs.entropy.io/asset-directory/equity-assets",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00085,
+       "max_abs_dev": 0.00269
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "NBIS-PERP",
+   "hl": [
+    "xyz:NBIS",
+    "io:NBIS"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Nebius Group N.V.",
+    "markets": [
+     {
+      "market": "xyz:NBIS",
+      "hl": "Nebius Group N.V. Class A ordinary share (Nasdaq: NBIS)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -5e-05,
+       "max_abs_dev": 0.00205
+      }
+     },
+     {
+      "market": "io:NBIS",
+      "hl": "Nebius Group NV",
+      "url": "https://docs.entropy.io/asset-directory/equity-assets",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.00053,
+       "max_abs_dev": 0.00116
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "NFLX-PERP",
+   "hl": [
+    "xyz:NFLX"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Netflix, Inc.",
+    "markets": [
+     {
+      "market": "xyz:NFLX",
+      "hl": "Netflix common stock (Nasdaq: NFLX)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00065,
+       "max_abs_dev": 0.00096
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "NOK-PERP",
+   "hl": [
+    "xyz:NOK"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Nokia Oyj",
+    "markets": [
+     {
+      "market": "xyz:NOK",
+      "hl": "Nokia ADS, one share (NYSE: NOK)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00088,
+       "max_abs_dev": 0.00304
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "NOW-PERP",
+   "hl": [
+    "xyz:NOW"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "ServiceNow, Inc.",
+    "markets": [
+     {
+      "market": "xyz:NOW",
+      "hl": "ServiceNow common stock (NYSE: NOW)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00033,
+       "max_abs_dev": 0.00102
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "NVDA-PERP",
+   "hl": [
+    "xyz:NVDA",
+    "io:NVDA"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "NVIDIA Corporation",
+    "markets": [
+     {
+      "market": "xyz:NVDA",
+      "hl": "NVIDIA common stock (Nasdaq: NVDA)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00034,
+       "max_abs_dev": 0.00094
+      }
+     },
+     {
+      "market": "io:NVDA",
+      "hl": "NVIDIA Corporation",
+      "url": "https://docs.entropy.io/asset-directory/equity-assets",
+      "price": {
+       "readings": 7,
+       "median_dev": 6e-05,
+       "max_abs_dev": 0.00041
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "ORCL-PERP",
+   "hl": [
+    "xyz:ORCL"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Oracle Corporation",
+    "markets": [
+     {
+      "market": "xyz:ORCL",
+      "hl": "Oracle common stock (NYSE: ORCL)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00032,
+       "max_abs_dev": 0.00092
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "PLTR-PERP",
+   "hl": [
+    "xyz:PLTR"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Palantir Technologies Inc.",
+    "markets": [
+     {
+      "market": "xyz:PLTR",
+      "hl": "Palantir Class A (Nasdaq: PLTR)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00081,
+       "max_abs_dev": 0.00123
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "QCOM-PERP",
+   "hl": [
+    "xyz:QCOM"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "QUALCOMM Incorporated",
+    "markets": [
+     {
+      "market": "xyz:QCOM",
+      "hl": "QUALCOMM common stock (Nasdaq: QCOM)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00098,
+       "max_abs_dev": 0.0021
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "RDDT-PERP",
+   "hl": [
+    "xyz:RDDT",
+    "para:RDDT"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Reddit, Inc.",
+    "markets": [
+     {
+      "market": "xyz:RDDT",
+      "hl": "Reddit Class A (NYSE: RDDT)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.00011,
+       "max_abs_dev": 0.00106
+      }
+     },
+     {
+      "market": "para:RDDT",
+      "hl": "Reddit, Inc.",
+      "url": "https://docs.paragon.trade/resources/specifications",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00177,
+       "max_abs_dev": 0.00255
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "RIVN-PERP",
+   "hl": [
+    "xyz:RIVN"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Rivian Automotive, Inc.",
+    "markets": [
+     {
+      "market": "xyz:RIVN",
+      "hl": "Rivian Class A (Nasdaq: RIVN)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00057,
+       "max_abs_dev": 0.00138
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "RKLB-PERP",
+   "hl": [
+    "xyz:RKLB"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Rocket Lab USA, Inc.",
+    "markets": [
+     {
+      "market": "xyz:RKLB",
+      "hl": "Rocket Lab Corporation common stock (Nasdaq: RKLB)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -7e-05,
+       "max_abs_dev": 0.00093
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "SHAZ-PERP",
+   "hl": [
+    "xyz:SHAZ"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "SharonAI Holdings, Inc. Class A Common Stock",
+    "markets": [
+     {
+      "market": "xyz:SHAZ",
+      "hl": "SharonAI Holdings Inc. Class A (Nasdaq: SHAZ)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.00117,
+       "max_abs_dev": 0.00227
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "SKHY-PERP",
+   "hl": [
+    "xyz:SKHY"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "SK hynix Inc.",
+    "markets": [
+     {
+      "market": "xyz:SKHY",
+      "hl": "SK hynix ADS, one-tenth of one common share (Nasdaq: SKHY), pre-IPO market converted on listing",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/pre-ipo-specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.00069,
+       "max_abs_dev": 0.00536
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "SMCI-PERP",
+   "hl": [
+    "para:SMCI"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Super Micro Computer, Inc.",
+    "markets": [
+     {
+      "market": "para:SMCI",
+      "hl": "Super Micro Computer, Inc.",
+      "url": "https://docs.paragon.trade/resources/specifications",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00037,
+       "max_abs_dev": 0.00093
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "SNDK-PERP",
+   "hl": [
+    "xyz:SNDK",
+    "io:SNDK"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Sandisk Corporation",
+    "markets": [
+     {
+      "market": "xyz:SNDK",
+      "hl": "Sandisk Corporation common stock (Nasdaq: SNDK)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00065,
+       "max_abs_dev": 0.0033
+      }
+     },
+     {
+      "market": "io:SNDK",
+      "hl": "SanDisk Corporation",
+      "url": "https://docs.entropy.io/asset-directory/equity-assets",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00079,
+       "max_abs_dev": 0.00385
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "SOFI-PERP",
+   "hl": [
+    "para:SOFI"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "SoFi Technologies, Inc.",
+    "markets": [
+     {
+      "market": "para:SOFI",
+      "hl": "SoFi Technologies, Inc.",
+      "url": "https://docs.paragon.trade/resources/specifications",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.00022,
+       "max_abs_dev": 0.00141
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "SOXL-PERP",
+   "hl": [
+    "xyz:SOXL"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Direxion Daily Semiconductor Bull 3X ETF",
+    "markets": [
+     {
+      "market": "xyz:SOXL",
+      "hl": "Direxion Daily Semiconductor Bull 3X Shares (NYSE Arca: SOXL)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -3e-05,
+       "max_abs_dev": 0.00458
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "TER-PERP",
+   "hl": [
+    "para:TER"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Teradyne, Inc.",
+    "markets": [
+     {
+      "market": "para:TER",
+      "hl": "Teradyne, Inc.",
+      "url": "https://docs.paragon.trade/resources/specifications",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00089,
+       "max_abs_dev": 0.00271
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "TSLA-PERP",
+   "hl": [
+    "xyz:TSLA"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Tesla, Inc.",
+    "markets": [
+     {
+      "market": "xyz:TSLA",
+      "hl": "Tesla common stock (Nasdaq: TSLA)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00023,
+       "max_abs_dev": 0.00118
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "TSM-PERP",
+   "hl": [
+    "xyz:TSM"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Taiwan Semiconductor Manufacturing Company Limited",
+    "markets": [
+     {
+      "market": "xyz:TSM",
+      "hl": "TSMC ADS, five common shares (NYSE: TSM)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00019,
+       "max_abs_dev": 0.00219
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "TTWO-PERP",
+   "hl": [
+    "xyz:TTWO",
+    "para:TTWO"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Take-Two Interactive Software, Inc.",
+    "markets": [
+     {
+      "market": "xyz:TTWO",
+      "hl": "Take-Two Interactive common stock (Nasdaq: TTWO)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.00033,
+       "max_abs_dev": 0.00073
+      }
+     },
+     {
+      "market": "para:TTWO",
+      "hl": "Take-Two Interactive Software, Inc.",
+      "url": "https://docs.paragon.trade/resources/specifications",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.0005,
+       "max_abs_dev": 0.00099
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "URNM-PERP",
+   "hl": [
+    "xyz:URNM"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Sprott Uranium Miners ETF",
+    "markets": [
+     {
+      "market": "xyz:URNM",
+      "hl": "Sprott Uranium Miners ETF (NYSE Arca: URNM)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.00053,
+       "max_abs_dev": 0.00087
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "USAR-PERP",
+   "hl": [
+    "xyz:USAR"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "USA Rare Earth Inc",
+    "markets": [
+     {
+      "market": "xyz:USAR",
+      "hl": "USA Rare Earth, Inc. Class A (Nasdaq: USAR)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00119,
+       "max_abs_dev": 0.00273
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "XBI-PERP",
+   "hl": [
+    "xyz:XBI"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "State Street SPDR S&P Biotech ETF",
+    "markets": [
+     {
+      "market": "xyz:XBI",
+      "hl": "SPDR S&P Biotech ETF (NYSE Arca: XBI)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": 0.00068,
+       "max_abs_dev": 0.00119
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "XLE-PERP",
+   "hl": [
+    "xyz:XLE"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "State Street Energy Select Sector SPDR ETF",
+    "markets": [
+     {
+      "market": "xyz:XLE",
+      "hl": "Energy Select Sector SPDR ETF (NYSE Arca: XLE)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00099,
+       "max_abs_dev": 0.00213
+      }
+     }
+    ]
+   }
+  },
+  {
+   "omni": "ZM-PERP",
+   "hl": [
+    "xyz:ZM"
+   ],
+   "evidence": {
+    "source": "each Hyperliquid deployer's own docs; Omni's listing name",
+    "omni": "Zoom Communications, Inc.",
+    "markets": [
+     {
+      "market": "xyz:ZM",
+      "hl": "Zoom Communications Class A (Nasdaq: ZM)",
+      "url": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",
+      "price": {
+       "readings": 7,
+       "median_dev": -0.00085,
+       "max_abs_dev": 0.00131
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "left_out": [
+  {
+   "omni": "US100-SWAP",
+   "hl": "xyz:XYZ100",
+   "reason": "reviewed as proxy in pipeline/config/venues.json: Omni references Nasdaq-100 futures. trade[XYZ] publishes its own XYZ100 index with the Nasdaq-100's description and does not name the Nasdaq-100, so identity on"
+  },
+  {
+   "omni": "USOIL-SWAP",
+   "hl": "xyz:CL",
+   "reason": "reviewed as same_commodity_different_roll in pipeline/config/venues.json: Same commodity and the same futures curve, but the two blends hold different contract weights on most days, so the two prices differ by the curve spread between"
+  },
+  {
+   "omni": "BLUR-PERP",
+   "hl": "BLUR",
+   "reason": "mark prices differ by up to 0.04435 at the same readings"
+  },
+  {
+   "omni": "ANT-PERP",
+   "hl": "xyz:ANT",
+   "reason": "pre-IPO on both venues (trade[XYZ] status Live, a valuation-based mark until listing); how each venue marks it is not shown to be the same"
+  },
+  {
+   "omni": "SPCX-PERP",
+   "hl": "xyz:SPCX",
+   "reason": "Omni names it SPAC and New Issue ETF; trade[XYZ]'s docs say Space Exploration Technologies Corp. Class A (Nasdaq: SPCX)"
+  },
+  {
+   "omni": "STRC-PERP",
+   "hl": "xyz:STRC",
+   "reason": "Omni names it Strategy Inc; trade[XYZ]'s docs say Strategy's Variable Rate Series A Perpetual Stretch Preferred (Nasdaq: STRC)"
+  },
+  {
+   "omni": "KSTR-PERP",
+   "hl": "xyz:KSTR",
+   "reason": "Omni names it KraneShares SSE STAR Market 50 Index ETF; trade[XYZ]'s docs say KraneShares China Technology & Semiconductor STAR 50 Index ETF"
+  },
+  {
+   "omni": "SOXS-PERP",
+   "hl": "xyz:SOXS",
+   "reason": "not in trade[XYZ]'s specification index or anywhere else in its docs"
+  },
+  {
+   "omni": "GOOGL-PERP",
+   "hl": "io:GOOGL",
+   "reason": "io:GOOGL is not in Entropy's docs (xyz:GOOGL is paired)"
+  },
+  {
+   "omni": "XAU-PERP",
+   "hl": "xyz:GOLD",
+   "reason": "Omni's gold perpetual is not in the reviewed pairs (its swap is); Omni's docs do not state the perpetual's reference"
+  },
+  {
+   "omni": "XAG-PERP",
+   "hl": "xyz:SILVER",
+   "reason": "Omni's silver perpetual is not in the reviewed pairs (its swap is); Omni's docs do not state the perpetual's reference"
+  },
+  {
+   "omni": "CL-PERP",
+   "hl": "xyz:CL",
+   "reason": "futures-based on both venues, each on its own roll schedule (the reviewed swap pair is the same commodity on a different roll)"
+  },
+  {
+   "omni": "COPPER-PERP",
+   "hl": "xyz:COPPER",
+   "reason": "futures-based on both venues, each on its own roll schedule; Omni rolls only through a subset of contract months"
+  },
+  {
+   "omni": "NATGAS-PERP",
+   "hl": "xyz:NATGAS",
+   "reason": "futures-based on both venues, each on its own roll schedule"
+  },
+  {
+   "omni": "DRV-PERP",
+   "hl": "para:DRV",
+   "reason": "the Derive token, a crypto asset; crypto is paired only on Hyperliquid's main dex"
+  }
+ ]
+}

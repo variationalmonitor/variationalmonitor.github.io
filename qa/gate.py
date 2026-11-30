@@ -79,7 +79,7 @@ LIFETIME_PRINT_TOLERANCE = 500                             # a stated lifetime O
 PERIODS_PER_YEAR = 26
 DOLLAR_LINES = ["spreads_paid", "net_revenue", "net_profit", "treasury_inflow", "olp_pnl"]
 RANGE_KEYS = ["7D", "30D", "90D", "180D", "1Y", "All"]
-BUILDERS = ["market", "execution", "chain", "reports", "live"]
+BUILDERS = ["market", "venues", "execution", "chain", "reports", "live"]
 BANNED = ["revolutionary", "game-changing", "notably", "comprehensive", "robust", "landscape", "delve"]
 
 INTRADAY_DAYS = 7                 # the intraday series: one point per snapshot over the trailing seven days
