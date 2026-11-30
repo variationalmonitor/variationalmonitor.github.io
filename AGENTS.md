@@ -141,6 +141,16 @@ only with tests and a rehearsal against a copy of the `data` branch, and say so 
 - New data files: `markets_scope/<scope>.json`, each scope of `markets_scope.json` on its own (the Markets page loads
   only the one it shows), and `listed` in every `market/<TICKER>.json`. The market builder's check and the gate tie
   both to their source files.
+- The collector keeps what the other venues showed at each reading, which nothing else holds: `books/<day>.jsonl.gz`,
+  the Hyperliquid and Lighter books each reading walked, exact, Lighter sides cut at $2M (`keep_books` in
+  `pipeline/capture_hl.py`, format in `pipeline/venue_store.py`), and `panel/<day>.jsonl.gz`, open interest and mark
+  price of every market Omni also lists, on Hyperliquid's main dex, its other perp dexes and Lighter
+  (`pipeline/capture_panel.py`). Both are written after the cost samples and never change them, the snapshot or the
+  capture log line; a venue that fails, overruns or answers nonsense is named in the line. About 14 KB a reading,
+  0.66 MB a day gzipped. The panel waits at most 6 s (`BUDGET_S`) and runs while the refresh waits; the books phase
+  keeps its 12 s (`VENUE_BUDGET_S`). No page reads either yet.
+- The publish job keeps every distinct copy of Variational's docs: `docs/versions/<sha256>.txt.gz` and one line each
+  in `docs/versions.jsonl` with its first-seen time (`pipeline/sources/docs.py`).
 
 ## Checks before a push
 
