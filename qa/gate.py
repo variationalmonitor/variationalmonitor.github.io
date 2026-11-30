@@ -24,7 +24,8 @@ Blocking
                tradfi against the group and class splits, dual-sided open interest, every venue of
                execution_venue against the sample store, on-chain treasury inflow against the reported
                two-week inflow, volume_daily's DefiLlama days against the stored export (with DefiLlama's
-               residual against each reported two-week total), research.json against its configs
+               residual against each reported two-week total), research.json against its configs, share.json
+               (Market Share) against volume_daily, oi_daily, peers_oi, the raw snapshot and the stored CoinGecko copies
   freshness    newest snapshot under 90 minutes old, on-chain under 26 hours, reports parsed; the intraday window
                (markets_scope.json, scope all.all) ends within 90 minutes of the data time and, once capture has
                run seven days, spans at least 6.5 days: a window cut short by missing raw snapshots fails
@@ -35,7 +36,8 @@ Warnings: word budgets, banned words, colons in titles, non-monotone Polymarket 
           a reported two-week period where DefiLlama's daily volume is more than 7% off the reported total,
           a venue without a matched sample in 48 hours (a venue that refuses the runner's location is expected),
           a report post newer than the newest full report that is not full, or no full report for over 16 days
-          (ci/report_alert.py; the publish job also keeps a report-alert issue from it).
+          (ci/report_alert.py; the publish job also keeps a report-alert issue from it), CoinGecko copies past their
+          age for Market Share, or CoinGecko's figures off the basis checked on 30 Nov 2026 (venue panel, Omni's own).
 
 Paths: VM_SITE_DATA, VM_STORE, VM_SNAPSHOTS, VM_ONCHAIN_DATA (see ci/env.sh), with the local layout as default.
 """
@@ -121,7 +123,17 @@ REQUIRED = {
     "markets_scope": ["as_of", "scopes"],
     "tradfi": ["as_of", "dates", "share_volume", "share_oi", "volume_cls", "oi_cls", "volume_inst", "oi_inst", "approx", "listed"],
     "concentration": ["as_of", "dates", "top10_share", "approx"],
+    "share": ["as_of", "sources", "venues", "latest", "dates", "volume_7d", "oi"],
 }
+# Market Share (share.json, 30 Nov 2026): Omni against other venues. The other venues' figures are CoinGecko's, read by
+# the publish job into <store>/coingecko/; a stale copy is a warning past these ages, never a block.
+SHARE_READING_MAX_AGE_H = 3        # the latest CoinGecko reading the page shows
+SHARE_VOLUME_MAX_AGE_H = 50        # the charted venues' daily volume (fetched once a UTC day)
+SHARE_PAIR_MIN = 40                # a reading pairs with the newest Omni snapshot at most this many minutes before it
+# CoinGecko's basis, checked 30 Nov 2026, guarded against the venue panel the collector saves at the same reading
+# (Omni-listed markets only, so the full venue sits a little above the panel): Hyperliquid half of its API figure
+# (all perp dexes), Lighter its API figure, and Omni's own entry within this of the site's own reading.
+SHARE_BASIS = {"hyperliquid": (0.97, 1.25), "lighter": (0.97, 1.40), "omni": 0.10}
 RESEARCH_KEYS = ["slug", "title", "author", "publisher", "date", "url", "status"]        # research.json: one entry per piece
 RESEARCH_CONFIG_KEYS = {"title", "author", "publisher", "published_at", "scheduled_for", "url"}
 VOLUME_SOURCES = ["omni", "defillama", "report_avg"]
@@ -155,6 +167,9 @@ HISTORY = {
     "tradfi": {"series": ["share_volume", "share_oi", "volume_cls.*", "oi_cls.*", "volume_inst.*", "oi_inst.*"], "rel": 0.005, "abs": 1.0,
                "recent": 3, "recent_rel": 0.35},
     "concentration": {"series": ["top10_share"], "rel": 0.0, "abs": 0.00011, "recent": 0, "recent_rel": 0.0},
+    # ratios to other venues: the last ten days move with Omni's provisional days, CoinGecko's three unfrozen days and
+    # the current day's latest reading; settled days follow volume_daily and peers_oi
+    "share": {"series": ["volume_7d.*", "oi.*"], "rel": 0.02, "abs": 0.0002, "recent": 10, "recent_rel": 0.5},
     "tvl": {"series": ["total"], "rel": 1e-6, "abs": 1.0, "recent": 0, "recent_rel": 0.0},
     # days after the newest report use its treasury share until the next report states its own: those are recomputed
     "spreads_daily": {"series": ["implied", "share"], "rel": 1e-6, "abs": 1.0, "recent": 16, "recent_rel": 1.0},
@@ -548,6 +563,14 @@ def check_schema(rep, docs, now):
     for path in ("share_volume", "share_oi"):
         each("tradfi", path, 4, 0, 1)
     each("concentration", "top10_share", 4, 0, 1)
+    # share.json: ratios to other venues may exceed 1 (a venue smaller than Omni)
+    for path in expand(docs.get("share") or {}, ["volume_7d.*", "oi.*"]):
+        each("share", path, 4, 0)
+    for r in ((docs.get("share") or {}).get("latest") or {}).get("rows", []):
+        for key, places in (("volume_24h", 2), ("oi", 2), ("vol_pct", 4), ("oi_pct", 4)):
+            if not decimals_ok(r.get(key), places) or (r.get(key) is not None and r[key] < 0):
+                problems.append("share.json latest %s: %s %r" % (r.get("key"), key, r.get(key)))
+                break
     for path in ("per_account", "median"):
         each("revenue_accounts", "monthly." + path, 2, 0)
     for path in ("top10", "top100", "top1000", "age_12", "age_6_11", "age_3_5", "age_1_2", "age_0"):
@@ -2067,6 +2090,207 @@ def check_defillama_volume(rep, docs):
 
 # ---------------------------------------------------------------- E. freshness
 
+def share_store():
+    """The stored CoinGecko copies Market Share is built from: (readings by fetched_at, daily volume cache, config)."""
+    readings = {}
+    for path in sorted(glob.glob(os.path.join(STORE, "coingecko", "derivatives", "*.json.gz"))):
+        try:
+            with gzip.open(path, "rt", encoding="utf-8") as fh:
+                d = json.load(fh)
+            readings[d["fetched_at"]] = {"px": float(d["btc_usd"]["usd"]) if (d.get("btc_usd") or {}).get("usd") else None,
+                                         "venues": {e["id"]: e for e in d.get("exchanges") or []}}
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    try:
+        cache = strict_load(os.path.join(STORE, "coingecko", "venue_volume.json"))
+    except (OSError, ValueError):
+        cache = {"btc_usd": {"points": {}}, "venues": {}}
+    cfg = strict_load(os.path.join(ROOT, "pipeline", "config", "share.json"))
+    return readings, cache, cfg
+
+
+def share_btc(reading, ids, field):
+    vals = [(reading["venues"].get(i) or {}).get(field) for i in ids]
+    return None if any(v is None or v == "" for v in vals) else sum(float(v) for v in vals)
+
+
+def share_ratio(a, b):
+    return None if a is None or not b else round(a / b, 4)
+
+
+def share_daily(cache, ids):
+    """{UTC day: USD}: a point stamped 00:00 of day D is day D-1; an id whose first point comes after another id's
+    first point counts as zero before it; a null point is no point."""
+    series = [{s: v for s, v in ((cache["venues"].get(i) or {}).get("points") or {}).items() if v is not None} for i in ids]
+    if not series or not all(series):
+        return {}
+    starts = [min(s) for s in series]
+    px, out = cache["btc_usd"]["points"], {}
+    for stamp in sorted(set().union(*series)):
+        if stamp not in px:
+            continue
+        parts = []
+        for s, a in zip(series, starts):
+            if stamp in s:
+                parts.append(float(s[stamp]))
+            elif not (stamp < a and a > min(starts)):
+                parts = None
+                break
+        if parts is not None:
+            out[(dt.date.fromisoformat(stamp) - dt.timedelta(days=1)).isoformat()] = sum(parts) * float(px[stamp])
+    return out
+
+
+def check_share(rep, docs, now):
+    """share.json recomputed from the site's own files, the raw Omni snapshot and the stored CoinGecko copies."""
+    name = "share: Omni's figures from the site's own files and snapshot, other venues' from the stored CoinGecko copies"
+    s = docs.get("share")
+    if not isinstance(s, dict):
+        return
+    readings, cache, cfg = share_store()
+    vol, oi, peers = docs.get("volume_daily") or {}, docs.get("oi_daily") or {}, docs.get("peers_oi") or {}
+    bad, soft = [], []
+    charted = [v for v in cfg["venues"] if v.get("chart")]
+    dates = s.get("dates") or []
+    if [v.get("key") for v in s.get("venues") or []] != [v["key"] for v in cfg["venues"]]:
+        bad.append("venues %s, config/share.json %s" % ([v.get("key") for v in s.get("venues") or []], [v["key"] for v in cfg["venues"]]))
+    codes = [(vol.get("sources") or []).index(x) for x in ("omni", "defillama") if x in (vol.get("sources") or [])]
+    omni_vol = {d: t for d, t, c in zip(vol.get("dates", []), vol.get("total", []), vol.get("src", [])) if t is not None and c in codes}
+    oi_at = {d: t for d, t in zip(oi.get("dates", []), oi.get("total", [])) if t is not None}
+    ends = {}
+    for at in sorted(readings):
+        t = parse_time(at)
+        if readings[at]["px"] and t.hour == 0:
+            ends.setdefault((t.date() - dt.timedelta(days=1)).isoformat(), readings[at])
+    lt = s.get("latest")
+    for v in charted:
+        k = v["key"]
+        vd = share_daily(cache, v["cg"])
+        got_v, got_o = (s.get("volume_7d") or {}).get(k), (s.get("oi") or {}).get(k)
+        if not isinstance(got_v, list) or not isinstance(got_o, list) or len(got_v) != len(dates) or len(got_o) != len(dates):
+            bad.append("%s: series missing or not aligned with dates" % k)
+            continue
+        pv = next((p["values"] for p in peers.get("venues", []) if p.get("name") == v.get("defillama")), None)
+        pidx = {d: i for i, d in enumerate(peers.get("dates", []))}
+        for i, d in enumerate(dates):
+            win = [(dt.date.fromisoformat(d) - dt.timedelta(days=j)).isoformat() for j in range(7)]
+            want = share_ratio(sum(omni_vol[w] for w in win), sum(vd[w] for w in win)) \
+                if all(w in omni_vol for w in win) and all(w in vd for w in win) else None
+            if got_v[i] != want and not (got_v[i] is not None and want is not None and abs(got_v[i] - want) <= 1.0001e-4):
+                bad.append("volume_7d.%s %s: %s, recomputed %s" % (k, d, got_v[i], want))
+            if v["kind"] == "dex":
+                j = pidx.get(d)
+                want = share_ratio(peers["variational"][j], pv[j]) if j is not None and pv else None
+            elif d in ends and d in oi_at and share_btc(ends[d], v["cg"], "open_interest_btc"):
+                want = share_ratio(oi_at[d], round(share_btc(ends[d], v["cg"], "open_interest_btc") * ends[d]["px"], 2))
+            elif lt and d == lt["at"][:10] and parse_time(lt["at"]).hour != 0:
+                want = next((r["oi_pct"] for r in lt.get("rows", []) if r.get("key") == k), None)
+            else:
+                want = None
+            if got_o[i] != want and not (got_o[i] is not None and want is not None and abs(got_o[i] - want) <= 1.0001e-4):
+                bad.append("oi.%s %s: %s, recomputed %s" % (k, d, got_o[i], want))
+    if lt:
+        rows = lt.get("rows") or []
+        rd = readings.get(lt.get("at"))
+        oat = lt.get("omni_at")
+        if not rd or rd["px"] != lt.get("btc_usd"):
+            bad.append("latest: no stored reading %s with BTC price %s" % (lt.get("at"), lt.get("btc_usd")))
+        if not (is_time(oat) and is_time(lt.get("at")) and dt.timedelta(0) <= parse_time(lt["at"]) - parse_time(oat) <= dt.timedelta(minutes=SHARE_PAIR_MIN)):
+            bad.append("latest: reading %s is not within %d minutes after the Omni snapshot %s" % (lt.get("at"), SHARE_PAIR_MIN, oat))
+        omni = [r for r in rows if r.get("omni")]
+        path = find_snapshot(parse_time(oat).strftime("%Y%m%dT%H%MZ")) if is_time(oat) else None
+        raw = None
+        if len(omni) != 1:
+            bad.append("latest: %d Omni rows" % len(omni))
+        elif path is None:
+            bad.append("latest: no raw snapshot for %s" % oat)
+        else:
+            with gzip.open(path, "rt", encoding="utf-8") as fh:
+                raw = json.load(fh)
+            o_vol = float(raw["total_volume_24h"])
+            o_oi = sum(float((l.get("open_interest") or {}).get("long_open_interest") or 0) + float((l.get("open_interest") or {}).get("short_open_interest") or 0)
+                       for l in raw["listings"])
+            if not close(omni[0]["volume_24h"], o_vol, 1.0) or not close(omni[0]["oi"], o_oi, 1.0):
+                bad.append("latest: Omni %s / %s, raw snapshot %s / %.2f" % (omni[0]["volume_24h"], omni[0]["oi"], raw["total_volume_24h"], o_oi))
+        by = {v["key"]: v for v in cfg["venues"]}
+        if [r.get("volume_24h") for r in rows] != sorted((r.get("volume_24h") or 0 for r in rows), reverse=True):
+            bad.append("latest: rows are not ranked by 24h volume")
+        for r in rows:
+            if r.get("omni") or not rd or len(omni) != 1:
+                continue
+            v = by.get(r.get("key"))
+            vb, ob = (share_btc(rd, v["cg"], "trade_volume_24h_btc"), share_btc(rd, v["cg"], "open_interest_btc")) if v else (None, None)
+            if vb is None or ob is None or not close(r["volume_24h"], vb * rd["px"]) or not close(r["oi"], ob * rd["px"]):
+                bad.append("latest %s: %s / %s against the stored reading" % (r.get("key"), r.get("volume_24h"), r.get("oi")))
+            for f, num_, den in (("vol_pct", omni[0]["volume_24h"], r.get("volume_24h")), ("oi_pct", omni[0]["oi"], r.get("oi"))):
+                if r.get(f) is None or abs(r[f] - share_ratio(num_, den)) > 1.0001e-4:
+                    bad.append("latest %s: %s %s, recomputed %s" % (r.get("key"), f, r.get(f), share_ratio(num_, den)))
+        pct = {r.get("key"): r for r in rows}
+        for t_, (key, f) in {"vol_hyperliquid": ("hyperliquid", "vol_pct"), "vol_binance": ("binance", "vol_pct"),
+                             "oi_hyperliquid": ("hyperliquid", "oi_pct"), "oi_binance": ("binance", "oi_pct")}.items():
+            if (lt.get("tiles") or {}).get(t_) != (pct.get(key) or {}).get(f):
+                bad.append("latest: tile %s is %s, the row says %s" % (t_, (lt.get("tiles") or {}).get(t_), (pct.get(key) or {}).get(f)))
+        # basis guard: CoinGecko against the venue panel saved at the same reading, and Omni's own entry against the site
+        if rd and raw is not None:
+            soft += share_basis(rd, raw, oat, cfg)
+        if is_time(lt.get("at")) and now - parse_time(lt["at"]) > dt.timedelta(hours=SHARE_READING_MAX_AGE_H):
+            soft.append("the latest CoinGecko reading is %s old (%s; limit %d hours): the venues fetch is failing" % (fmt_age(now - parse_time(lt["at"])), lt["at"], SHARE_READING_MAX_AGE_H))
+    else:
+        soft.append("no CoinGecko reading pairs with an Omni snapshot: the tiles and the table are empty")
+    for v in charted:
+        for i in v["cg"]:
+            f = (cache["venues"].get(i) or {}).get("fetched_at")
+            if not is_time(f) or now - parse_time(f) > dt.timedelta(hours=SHARE_VOLUME_MAX_AGE_H):
+                soft.append("CoinGecko daily volume for %s fetched %s (limit %d hours)" % (i, f, SHARE_VOLUME_MAX_AGE_H))
+    rep.check("ties", name, bad, "%d dates, %d charted venues, latest reading %s" % (len(dates), len(charted), (lt or {}).get("at")))
+    if soft:
+        rep.check("freshness", "Market Share: CoinGecko copies current, its basis as checked on 30 Nov 2026", soft, warn=True)
+
+
+def share_basis(rd, raw, oat, cfg):
+    """Warnings when CoinGecko's figures stop matching the basis checked on 30 Nov 2026."""
+    out = []
+    px = rd["px"]
+    stamp = parse_time(oat).strftime("%Y%m%dT%H%MZ")
+    line = None
+    try:
+        with gzip.open(os.path.join(STORE, "panel", oat[:10] + ".jsonl.gz"), "rt", encoding="utf-8") as fh:
+            for l in fh:
+                d = json.loads(l)
+                if d.get("snap") == stamp:
+                    line = d
+    except (OSError, ValueError):
+        line = None
+    by = {v["key"]: v for v in cfg["venues"]}
+
+    def panel_sum(blocks, oi_f, px_f):
+        tot = 0.0
+        for b in blocks:
+            f = b.get("fields") or []
+            if oi_f not in f or px_f not in f:
+                continue
+            i, j = f.index(oi_f), f.index(px_f)
+            tot += sum(float(r[i]) * float(r[j]) for r in (b.get("rows") or {}).values() if r[i] is not None and r[j] is not None)
+        return tot
+    if line:
+        hl = panel_sum((line.get("hl") or {}).values(), "openInterest", "markPx") / 2
+        lg = panel_sum([(line.get("lighter") or {}).get("orderBookDetails") or {}], "open_interest", "mark_price")
+        for key, base, label in (("hyperliquid", hl, "half of the panel's Hyperliquid (every perp dex)"), ("lighter", lg, "the panel's Lighter")):
+            ids = by[key]["cg"][:1]        # the panel reads Lighter's main venue, not Robinhood Chain
+            cg = share_btc(rd, ids, "open_interest_btc")
+            lo, hi = SHARE_BASIS[key]
+            if cg is None or not base or not lo <= cg * px / base <= hi:
+                out.append("CoinGecko's %s open interest %s against %s %.0f: outside %.2f to %.2f of it"
+                           % (key, "n/a" if cg is None else "%.0f" % (cg * px), label, base, lo, hi))
+    o = rd["venues"].get(cfg.get("omni_cg", "variational-omni")) or {}
+    o_oi = sum(float((l.get("open_interest") or {}).get("long_open_interest") or 0) + float((l.get("open_interest") or {}).get("short_open_interest") or 0) for l in raw["listings"])
+    for f, own, label in (("open_interest_btc", o_oi, "one-sided open interest"), ("trade_volume_24h_btc", float(raw["total_volume_24h"]), "24h volume")):
+        if o.get(f) in (None, "") or not own or abs(float(o[f]) * px / own - 1) > SHARE_BASIS["omni"]:
+            out.append("CoinGecko's Omni %s %s against the site's own %.0f: more than %d%% apart (never used on the page)"
+                       % (label, "n/a" if o.get(f) in (None, "") else "%.0f" % (float(o[f]) * px), own, SHARE_BASIS["omni"] * 100))
+    return out
+
+
 def load_report_alert():
     """ci/report_alert.py: the one definition of the incomplete and overdue report conditions."""
     spec = importlib.util.spec_from_file_location("report_alert", os.path.join(ROOT, "ci", "report_alert.py"))
@@ -2442,6 +2666,7 @@ def main():
         ("freshness", lambda: check_intraday(rep, docs)),
         ("ties", lambda: check_research(rep, docs)),
         ("ties", lambda: check_defillama_volume(rep, docs)),
+        ("ties", lambda: check_share(rep, docs, now)),
         ("freshness", lambda: check_freshness(rep, docs, now)),
         ("history", lambda: check_history(rep, docs, args.previous, accept, now)),
         ("copy", lambda: check_copy(rep, docs)),
