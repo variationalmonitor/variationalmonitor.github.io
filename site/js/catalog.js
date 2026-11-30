@@ -454,7 +454,7 @@ export const CATALOG = [
     info: "Share of each month's gross revenue, which Variational reports as spreads paid, that came from the 10, 100 and 1,000 accounts that paid the most. Implied from the share the Protocol Treasury takes from each account's settlement pool. From April 2026, the first full month at one treasury share.",
     source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
     unit: 'pct', agg: 'last', mark: 'line',
-    series: [S('top10', 'Largest 10', 'blue'), S('top100', 'Largest 100', 'teal'), S('top1000', 'Largest 1,000', 'violet')],
+    series: [S('top10', 'Largest 10', 'blue'), S('top100', 'Largest 100', 'teal'), S('top1000', 'Largest 1,000', 'sky')],
     headline: { rule: 'last', col: 'half', label: 'Accounts paying half', unit: 'count' },
   },
   {
@@ -462,7 +462,7 @@ export const CATALOG = [
     info: "Each month's gross revenue, which Variational reports as spreads paid, by how many months before it the paying account was first funded. Implied from the share the Protocol Treasury takes from each account's settlement pool. From April 2026, the first full month at one treasury share.",
     source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
     unit: 'pct', agg: 'last', mark: 'bar', stack: true, shares: true,
-    series: [S('age_12', '12 or more months before', 'violet'), S('age_6_11', '6 to 11 months before', 'pink'), S('age_3_5', '3 to 5 months before', 'honey'),
+    series: [S('age_12', '12 or more months before', 'sky'), S('age_6_11', '6 to 11 months before', 'coral'), S('age_3_5', '3 to 5 months before', 'amber'),
       S('age_1_2', '1 to 2 months before', 'teal'), S('age_0', 'Same month', 'blue')],
   },
   {

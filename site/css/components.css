@@ -75,8 +75,7 @@
   font: var(--fw-figure) var(--fs-28)/var(--lh-28) var(--sans); letter-spacing: var(--tr-28);
   font-variant-numeric: var(--nums); color: var(--text); white-space: nowrap;
 }
-/* the currency sign and the magnitude step back, so the digits lead */
-.hl-u { color: var(--text-2); }
+/* a figure is one colour; a unit that is a word (bps, pp) is set smaller in the same tone */
 .hl-u.is-word { font-size: 0.625em; font-weight: var(--fw-label); letter-spacing: 0; }
 .hl-d { display: inline-flex; align-items: center; gap: var(--sp-1); font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); font-variant-numeric: var(--nums); }
 .hl-d.up { color: var(--up); }

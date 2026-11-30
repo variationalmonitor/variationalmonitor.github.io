@@ -1175,15 +1175,12 @@ const lum = c => [1, 3, 5].map(i => lin(parseInt(c.slice(i, i + 2), 16) / 255)).
 const ink = c => (lum(c) > 0.183 ? '#010612' : '#fff');
 
 // ---------- the figure ----------
-// The currency sign and the magnitude step back into the secondary tone so the digits lead; the text is unchanged.
-const FIG = /^([\u2212+]?)(\$?)(\d[\d,]*(?:\.\d+)?)([KMBT%\u00d7]|\u00a0bps|\u00a0pp)?$/;
+// A figure is one colour: sign, digits and suffix alike. A unit that is a word (bps, pp) is set smaller, in the same
+// tone, so it reads as a unit rather than a second word of the figure; the text is unchanged.
+const FIG = /^(.*?\d)(\u00a0(?:bps|pp))$/;
 export function figure(text) {
   const m = FIG.exec(text);
-  if (!m) return [text];
-  const [, sign, cur, digits, suf] = m;
-  // a unit that is a word (bps, pp) is set smaller, so it reads as a unit rather than a second word of the figure
-  const word = suf && suf.length > 1;
-  return [sign || null, cur ? h('span', { class: 'hl-u', text: cur }) : null, digits, suf ? h('span', { class: word ? 'hl-u is-word' : 'hl-u', text: suf }) : null].filter(Boolean);
+  return m ? [m[1], h('span', { class: 'hl-u is-word', text: m[2] })] : [text];
 }
 const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const onScreen = el => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < window.innerHeight && !el.closest('.is-held, [hidden]'); };
