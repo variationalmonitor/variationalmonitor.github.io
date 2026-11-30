@@ -69,6 +69,8 @@ function plain(a, unit, axis, tight) {
     case 'pct':
     case 'rate': {
       const p = a * 100;
+      // a thousand percent and more: whole percent with a thousands separator (1,245%, not 1245.1%)
+      if (!axis && p >= 999.95) return group(p.toFixed(0)) + '%';
       return (axis ? trim(p.toFixed(2)) : p.toFixed(1)) + '%';
     }
     case 'pp':
