@@ -4,7 +4,8 @@
 The orphan branch `data` is the pipeline's store (VM_STORE is a checkout of it). Two jobs write to it and
 never touch the same file:
 
-  capture   snapshots/<stamp>.json.gz, exec/<day>.jsonl, capture/<day>.log        every 30 minutes
+  capture   snapshots/<stamp>.json.gz, exec/<day>.jsonl, capture/<day>.log,       every 30 minutes
+            books/<day>.jsonl.gz, panel/<day>.jsonl.gz
             (raw snapshots are kept, see RETENTION_DAYS; the builders read the last seven days for the
             intraday series)
   publish   everything else (platform.jsonl, days/, source caches, reports.json, onchain/)
@@ -20,6 +21,8 @@ it fetches the new tip, resets to it and writes its own changed files again on t
 because each job owns its files, and it works in a depth-1 checkout and across a history rewrite, where
 `git pull --rebase` does not. A .jsonl file that changed on both sides is merged line by line; a snapshot that
 reached the branch first (two captures of one boundary) is kept, and the rest of this job's changes still go out.
+A venue day file (books/, panel/, .jsonl.gz) is not merged: this job's copy wins, which after two captures of one
+boundary drops the other capture's line for it and keeps this one's.
 
 Growth control
   --daily-if-new days/   platform.jsonl and listings_seen.json are rewritten by every build but committed only

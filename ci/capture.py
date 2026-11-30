@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """The capture job: one Omni stats snapshot per half hour, then the matched Hyperliquid books, then a commit to
-the data branch. Python standard library, curl and git only.
+the data branch. Python standard library, curl and git only. After the books (pipeline/capture_hl.py, which also
+keeps them in books/), the other venues' per-market panel is read on its own threads while the refresh waits
+(start_panel, finish_panel, pipeline/capture_panel.py, panel/); neither changes a byte of what the tick wrote before.
 
     ci/capture.py tick --store .store          one capture now (fetch, validate, save, capture_hl, commit, push)
     ci/capture.py loop --store .store          capture on every :00 and :30 UTC for a bit over five hours, then return
@@ -271,6 +273,39 @@ def refresh(store, url, raw, fetched_at, stamp, fetch=fetch_stats, clock=time.ti
     return text + "matched after %d/%d%s" % (after[1], after[0], tail)
 
 
+def start_panel(store, raw, stamp):
+    """Start reading the other venues' per-market panel (pipeline/capture_panel.py) on its own threads, right after
+    the books were sampled. None when it cannot start. Never raises, and adds nothing to the capture log entry: what
+    the tick wrote before this existed stays byte for byte the same."""
+    try:
+        sys.path.insert(0, os.path.join(ROOT, "pipeline"))
+        import capture_hl                   # noqa: E402  (load_config: the markets venues.json maps)
+        import capture_panel                # noqa: E402
+        return capture_panel.start(store, raw, stamp, capture_hl.load_config())
+    except Exception as exc:
+        log("  venues: panel not started: %s: %s" % (type(exc).__name__, str(exc)[:200]))
+        return None
+
+
+def finish_panel(panel, store, stamp):
+    """Wait for the panel within its budget (capture_panel.BUDGET_S from its start; the refresh usually outlasts
+    it), write its line, and log one line saying what the panel and the books (pipeline/capture_hl.py keep_books)
+    kept for this reading. Never raises."""
+    try:
+        text = panel.finish() if panel is not None else "panel: not started"
+    except Exception as exc:
+        text = "panel failed, tick goes on: %s: %s" % (type(exc).__name__, str(exc)[:200])
+    try:
+        sys.path.insert(0, os.path.join(ROOT, "pipeline"))
+        import venue_store                  # noqa: E402
+        kept = [line.get("src") for line in venue_store.read_lines(venue_store.day_file(store, venue_store.BOOKS, stamp))
+                if line.get("snap") == stamp]
+        books = "books: %s" % (", ".join(kept) or "NONE kept")
+    except Exception as exc:
+        books = "books: could not be read: %s: %s" % (type(exc).__name__, str(exc)[:200])
+    log("  venues: %s; %s" % (text, books))
+
+
 def tick(store, url=STATS_URL, push=True, skip_hl=False, budget_s=FETCH_BUDGET_S):
     """One capture. Returns True when a snapshot was saved."""
     raw, info = fetch_stats(url, budget_s)
@@ -302,6 +337,7 @@ def tick(store, url=STATS_URL, push=True, skip_hl=False, budget_s=FETCH_BUDGET_S
                     entry["hl_ok"] = proc.returncode == 0
                 except subprocess.TimeoutExpired:
                     entry.update(hl="timed out", hl_ok=False)
+                panel = start_panel(store, raw, stamp)     # the venues' panel, read while the refresh waits
                 try:                        # a stale Omni copy: one more sampling against a fresh one, never fatal
                     text = refresh(store, url, raw, fetched_at, stamp)
                 except Exception as exc:
@@ -309,6 +345,7 @@ def tick(store, url=STATS_URL, push=True, skip_hl=False, budget_s=FETCH_BUDGET_S
                 if text:
                     log("  " + text)
                     entry["refresh"] = text
+                finish_panel(panel, store, stamp)
     log("tick %s %s" % (stamp or "FAILED", json.dumps({k: v for k, v in entry.items() if k not in ("t", "stamp")}, sort_keys=True)))
     write_log(store, entry)
     if os.path.isdir(os.path.join(store, ".git")):
