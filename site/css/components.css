@@ -42,6 +42,8 @@
 .card:hover .icon-btn.more, .card:focus-within .icon-btn.more { color: var(--text-2); }
 
 .card-ctl { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; min-height: 26px; }
+/* a header whose only control is the ⋯ keeps it on the title row: a long title wraps beside it instead */
+.card-head:has(> .card-ctl > .more:only-child) { flex-wrap: nowrap; }
 .ctl {
   height: 26px; padding: 0 8px;
   display: inline-flex; align-items: center; gap: 6px;

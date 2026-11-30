@@ -426,7 +426,7 @@ export const CATALOG = [
     source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
     unit: 'pct', agg: 'last', mark: 'line',
     series: [S('top10', 'Largest 10', 'blue'), S('top100', 'Largest 100', 'teal'), S('top1000', 'Largest 1,000', 'violet')],
-    headline: { rule: 'last', col: 'half', label: 'Accounts paying half', unit: 'count', delta: 'pct' },
+    headline: { rule: 'last', col: 'half', label: 'Accounts paying half', unit: 'count' },
   },
   {
     id: 'ac.rev_age', tab: 'omni/accounts', span: 4, title: 'Gross revenue by month first funded',
@@ -444,7 +444,7 @@ export const CATALOG = [
     controls: [{
       key: 'measure', label: 'Measure', default: 'mean', options: [
         { v: 'mean', label: 'Average', set: { series: [S('per_account', 'Average', 'blue')] } },
-        { v: 'median', label: 'Median', needs: 'median', set: { series: [S('median', 'Median', 'blue')] } },
+        { v: 'median', label: 'Median', needs: 'monthly.median', set: { series: [S('median', 'Median', 'blue')] } },
       ],
     }],
     headline: { rule: 'last', label: 'Latest month', delta: 'pct' },
