@@ -4,7 +4,7 @@
 import { load, loadScope, frame, windowOf, buckets, aggregate, barGran, sumRange, lastAt, firstIndex, snapshotBlock } from './data.js';
 import { fmt, fmtDate, fmtDay, fmtPoint, fmtSpan, fmtMonth, fmtStamp, RANGE_LABEL, RANGE_DAYS, dayNum, isoDay } from './format.js';
 import { Chart, drawCharts, colorOf, ramp, rampAt, theme, lockup, MARK_PATH } from './chart.js';
-import { VENUE_COLOR, CLASSES, TYPES } from './catalog.js';
+import { VENUE_COLOR, CLASSES } from './catalog.js';
 import { h, icon, infoPop, menu, toast, download, copyText, toCsv } from './ui.js';
 import { renderTable } from './table.js';
 import { parseAmount, perPoint, balanceValue, fdvChoices, pointsChoices } from './calc.js';
@@ -774,49 +774,7 @@ function buildUnlock(cfg, file) {
   };
 }
 
-// The market map: every listed market of the selection as a rectangle sized by 24-hour volume or one-sided open
-// interest, grouped and coloured by asset class (CLASSES). A card that follows the page's tabs reads the Markets
-// filters as the markets table does; a click opens the market's page.
-const oiOf = r => (r.oi !== undefined ? r.oi : r.oi_long == null && r.oi_short == null ? null : (r.oi_long || 0) + (r.oi_short || 0));
-const longOf = r => { if (r.long_share !== undefined) return r.long_share; const t = oiOf(r); return t ? (r.oi_long || 0) / t : null; };
-function buildTreemap(cfg, file, st, app) {
-  const f = (cfg.follows && app.G.f) || {};
-  const inScope = r => (f.asset === 'crypto' ? r.cls === 'crypto' : f.asset === 'tradfi' ? r.cls !== 'crypto' : true)
-    && (f.inst === 'perp' ? r.type === 'perp' : f.inst === 'swap' ? r.type === 'swap' : true);
-  const size = cfg.size === 'oi' ? oiOf : r => r.vol24h;
-  const rows = (file.rows || []).filter(r => inScope(r) && size(r) > 0);
-  if (!rows.length) return null;
-  const seen = new Set();
-  const groups = CLASSES.filter(([k]) => !seen.has(k) && seen.add(k)).map(([k, label, color]) => ({
-    name: label, color: colorOf(color),
-    items: rows.filter(r => r.cls === k).map(r => ({
-      name: String(r.ticker).replace(/-PERP$/, ''), ticker: String(r.ticker), title: `${r.ticker}, ${r.name || ''}`.replace(/, $/, ''), value: size(r), color: colorOf(color),
-      vol: r.vol24h, oi: oiOf(r), long: longOf(r),
-    })).sort((a, b) => b.value - a.value),
-  })).filter(g => g.items.length);
-  // a class the table does not name (a new one) is drawn grey, never left out
-  const named = new Set(CLASSES.map(c => c[0]));
-  const rest = rows.filter(r => !named.has(r.cls));
-  if (rest.length) groups.push({ name: 'Other', color: colorOf('grey'), items: rest.map(r => ({ name: String(r.ticker).replace(/-PERP$/, ''), ticker: String(r.ticker), title: String(r.ticker), value: size(r), color: colorOf('grey'), vol: r.vol24h, oi: oiOf(r), long: longOf(r) })) });
-  const phone = window.matchMedia('(max-width: 760px)').matches;
-  const model = {
-    type: 'treemap', unit: 'usd', groups, fit: true, plotH: phone ? 360 : 460,
-    tip: it => [[fmt(it.vol, 'usd'), 'Volume, 24h'], [fmt(it.oi, 'usd'), 'Open interest'], [fmt(it.long, 'pct'), 'Long share']],
-    onPick: it => app.open(cfg.opens || cfg.tab, it.ticker),
-    legend: groups.map((g, i) => ({ id: 'g' + i, label: g.name, color: g.color, key: 'rect', fixed: true })),
-  };
-  model.table = () => {
-    const all = groups.flatMap(g => g.items.map(it => ({ ...it, cls: g.name }))).sort((a, b) => b.value - a.value);
-    return {
-      cols: [{ label: 'Market' }, { label: 'Class' }, { label: 'Volume, 24h', num: true }, { label: 'Open interest', num: true }, { label: 'Long share', num: true }],
-      rows: all.map(it => [it.ticker, it.cls, fmt(it.vol, 'usd'), fmt(it.oi, 'usd'), fmt(it.long, 'pct')]),
-      raw: [['ticker', 'class', 'volume_24h_usd', 'oi_usd', 'long_share']].concat(all.map(it => [it.ticker, it.cls, it.vol, it.oi, it.long])),
-    };
-  };
-  return model;
-}
-
-const BUILD = { treemap: buildTreemap, time: buildTime, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
+const BUILD = { time: buildTime, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
 
 // ---------- headline figures ----------
 function change(v, p, kind) {
@@ -976,6 +934,9 @@ export class Card {
   }
 
   async update() {
+    // A card marked `lazy` (below the first screen, heavy to read or draw) keeps its place at its expected height and
+    // reads its file only when it comes within a screen of the window: it counts as drawn, so the page shows without it.
+    if (this.entry.lazy && !this.woken) { this.sleep(); return; }
     const seq = ++this.seq, e = this.entry, st = this.st;
     // a scoped card reads the block the page filters select (its own file); its title may follow the scope. The
     // shell's meta and events (the reference day, event rules) load beside it
@@ -1019,6 +980,9 @@ export class Card {
     if (cfg.cross && ((pick(file, cfg.cross.path) || []).length < cfg.cross.min)) cfg = { ...cfg, ...cfg.cross.set };
     if (cfg.dynamic && !cfg.series) cfg = { ...cfg, series: dynamicSeries(cfg, file) };
     this.cfg = cfg;
+    // the market map's code loads with the first map drawn (treemap.js)
+    if (cfg.form === 'treemap' && !BUILD.treemap) BUILD.treemap = (await import('./treemap.js')).buildTreemap;
+    if (this.dead || seq !== this.seq) return;
     const view = (BUILD[cfg.form || 'time'] || buildTime)(cfg, file, this.cumOff ? { ...st, cum: false } : st, app);
     this.view = view;
     // sampled days are drawn as they are (buildTime), so the file's running total does not stand in for them either
@@ -1043,6 +1007,20 @@ export class Card {
     if (view.type === 'stat') this.renderSpark(file);
     this.renderBody(cfg, view);
     this.renderLegend(view);
+  }
+
+  sleep() {
+    if (this.lazyIo || typeof IntersectionObserver !== 'function') { if (!this.lazyIo) { this.woken = true; this.update(); } return; }
+    const [wide, narrow] = this.entry.lazyH || [480, 400];
+    this.el.classList.add('is-lazy');
+    this.el.style.minHeight = `${window.matchMedia('(max-width: 760px)').matches ? narrow : wide}px`;
+    this.lazyIo = new IntersectionObserver(list => {
+      if (!list.some(x => x.isIntersecting) || this.dead) return;
+      this.lazyIo.disconnect();
+      this.woken = true;
+      this.update().then(() => { this.el.classList.remove('is-lazy'); this.el.style.minHeight = ''; }).catch(err => console.error(err));
+    }, { rootMargin: '100% 0px' });
+    this.lazyIo.observe(this.el);
   }
 
   empty(keepControls) {
@@ -1303,6 +1281,7 @@ export class Card {
 
   dispose() {
     this.dead = true;
+    if (this.lazyIo) this.lazyIo.disconnect();
     this.dropCharts();
   }
 }

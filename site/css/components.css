@@ -537,59 +537,6 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
   .page:has(> [data-card="tf.share"][hidden]) > [data-card="mk.concentration"] { grid-column: span 12; }
 }
 
-/* ---------- the live strip (Overview, above the tiles; js/live.js) ----------
-   One card of a fixed height at each width, so nothing below it moves while it reads the chain: three figures, then
-   the latest pulls. A figure is one colour; a digit that changes rolls to its new value. */
-.card.live { height: 138px; padding: 16px var(--sp-5); overflow: hidden; }
-.live-in { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(232px, 1.35fr); gap: var(--sp-4) var(--sp-6); height: 100%; }
-.live-k { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
-.live-t { display: flex; align-items: center; min-height: 18px; font: var(--fw-label) var(--fs-13)/18px var(--sans); letter-spacing: var(--tr-13); color: var(--text-2); white-space: nowrap; }
-.live-v { display: block; height: 30px; margin-top: 2px; font: var(--fw-figure) var(--fs-tile)/30px var(--sans); letter-spacing: var(--tr-tile); font-variant-numeric: var(--nums); color: var(--text); white-space: nowrap; }
-.live-l { display: block; min-height: 16px; font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); font-variant-numeric: var(--nums); color: var(--text-3); white-space: nowrap; }
-.card.live > .icon-btn.info { position: absolute; top: 11px; right: var(--sp-3); }
-.card.live:hover > .icon-btn.info, .card.live:focus-within > .icon-btn.info { color: var(--text-2); }
-/* the dot: at rest while the chain is not being read, a quiet pulse while it is */
-.live-dot { position: relative; flex: none; width: 6px; height: 6px; margin-right: var(--sp-2); border-radius: 50%; background: var(--text-off); transition: background-color var(--t-mid) var(--ease); }
-.live-dot.is-live { background: var(--up); }
-.live-dot.is-live::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 1px solid var(--up); opacity: 0; animation: live-pulse 2.4s var(--ease) infinite; }
-@keyframes live-pulse { 0% { opacity: 0.6; transform: scale(0.6); } 70%, 100% { opacity: 0; transform: scale(1.6); } }
-/* a rolling digit: the old and the new stacked in a one-line window, moved by a transform (no layout change) */
-.rd { position: relative; display: inline-block; height: 30px; overflow: hidden; vertical-align: top; }
-.rd-w { visibility: hidden; }
-.rd-c { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; transition: transform var(--t-slow) var(--ease); }
-.rd-c > span { display: block; height: 30px; }
-.rd-c.is-on { transform: translateY(-30px); }
-.rd-c.is-down { transform: translateY(-30px); }
-.rd-c.is-down.is-on { transform: translateY(0); }
-.live-rows { display: flex; flex-direction: column; margin: 2px 0 0; padding: 0; list-style: none; width: 100%; }
-.live-r { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; column-gap: var(--sp-3); height: 20px; font: var(--fw-text) var(--fs-12)/20px var(--mono); font-variant-numeric: var(--nums); color: var(--text-2); }
-.live-a { color: var(--text-3); white-space: nowrap; }
-.live-r .addr { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.live-x { color: var(--text); text-align: right; white-space: nowrap; }
-@media (max-width: 1000px) {
-  /* three figures over the latest pulls; a title may take two lines */
-  .card.live { height: 236px; }
-  .live-in { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto auto; row-gap: var(--sp-4); }
-  .live-t { align-items: flex-start; min-height: 36px; white-space: normal; }
-  .live-dot { margin-top: 6px; }
-  .live-tape { grid-column: 1 / -1; }
-  .live-tape .live-t { min-height: 18px; }
-  .live-r:nth-child(n+4) { display: none; }
-  .live-in > .live-k:nth-child(3) { padding-right: var(--sp-6); }
-}
-@media (max-width: 760px) {
-  /* a phone: today's gross revenue across the top, the two other figures beneath it, then the latest pulls */
-  .card.live { height: 318px; padding: 14px var(--sp-4); }
-  .live-in { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto auto auto; gap: 14px var(--sp-3); }
-  .live-in > .live-k:first-child { grid-column: 1 / -1; padding-right: var(--sp-8); }
-  .live-in > .live-k:first-child .live-t { min-height: 18px; }
-  .live-in > .live-k:nth-child(3) { padding-right: 0; }
-  .live-v { font-size: 24px; letter-spacing: var(--tr-28); }
-  .live-l { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-  .card.live > .icon-btn.info { top: 9px; right: 9px; }
-}
-@media (prefers-reduced-motion: reduce) { .live-dot.is-live::after { display: none; } }
-
 /* ---------- quick search (js/search.js): a text control, then a box and a list; no icons ---------- */
 .qs-btn {
   display: inline-flex; align-items: center; justify-content: space-between; gap: var(--sp-2); flex: none;
@@ -600,34 +547,12 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
 }
 .qs-btn:hover { color: var(--text); background: var(--fill-hover); }
 .qs-btn:active { background: var(--fill-press); }
-.qs-esc { cursor: pointer; }
-.qs-k, .qs-esc { padding: 1px var(--sp-1); border: 1px solid var(--line-strong); border-radius: var(--r-sm); font: var(--fw-label) var(--fs-11)/14px var(--sans); color: var(--text-3); }
+.qs-k { padding: 1px var(--sp-1); border: 1px solid var(--line-strong); border-radius: var(--r-sm); font: var(--fw-label) var(--fs-11)/14px var(--sans); color: var(--text-3); }
 .rail-foot .qs-btn { width: 104px; margin-left: var(--sp-2); }
+/* a card that waits to be read (card.js `lazy`) keeps its place, quiet */
+.card.is-lazy > .card-body, .card.is-lazy > .legend, .card.is-lazy > .hl { visibility: hidden; }
 .mbar .qs-btn { display: none; }
-.qs { position: fixed; inset: 0; z-index: 85; }
-.qs-scrim { position: absolute; inset: 0; background: rgba(1, 6, 18, 0.72); animation: fade-in var(--t-mid) var(--ease); }
-.qs-box {
-  position: relative; width: min(560px, calc(100vw - 32px)); margin: 12vh auto 0; max-height: 64vh; display: flex; flex-direction: column;
-  background: var(--pop); border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--hi-pop), var(--shadow);
-  animation: pop-in var(--t-fast) var(--ease); overflow: hidden;
-}
-.qs-top { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--line-strong); }
-.qs-in { flex: 1; min-width: 0; height: 32px; padding: 0; background: none; border: 0; font: var(--fw-text) var(--fs-15)/var(--lh-15) var(--sans); color: var(--text); }
-.qs-in:focus { outline: none; }
-.qs-in::placeholder { color: var(--text-3); }
-.qs-in::-webkit-search-cancel-button { -webkit-appearance: none; }
-.qs-list { overflow-y: auto; padding: var(--sp-1) var(--sp-2) var(--sp-2); }
-.qs-g { padding: var(--sp-3) var(--sp-2) var(--sp-1); font: var(--fw-label) var(--fs-11)/var(--lh-11) var(--sans); letter-spacing: var(--tr-11); color: var(--text-3); }
-.qs-i { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-4); min-height: 36px; padding: var(--sp-2); border-radius: var(--r-sm); color: var(--text-2); }
-.qs-i:hover { text-decoration: none; color: var(--text-2); }
-.qs-i.is-on { background: var(--fill-hover); color: var(--text); }
-.qs-t { font: var(--fw-label) var(--fs-13)/var(--lh-13) var(--sans); letter-spacing: var(--tr-13); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.qs-h { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); color: var(--text-3); }
-.qs-none { padding: var(--sp-6) var(--sp-2); text-align: center; font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); color: var(--text-3); }
-html.qs-open body { overflow: hidden; }
 @media (max-width: 760px) {
   .mbar .qs-btn { display: inline-flex; width: 72px; justify-content: center; margin-left: auto; margin-right: var(--sp-1); }
   .mbar .qs-btn .qs-k, .rail-foot .qs-btn { display: none; }
-  .qs-box { margin-top: var(--sp-2); max-height: calc(100vh - 80px); }
-  .qs-in { font-size: 16px; }
 }

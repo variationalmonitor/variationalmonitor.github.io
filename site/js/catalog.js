@@ -238,7 +238,7 @@ export const CATALOG = [
     headline: { rule: 'last', col: 'vault_balance', label: 'Latest', delta: 'pct' },
   },
   {
-    id: 'ov.map', tab: 'overview', span: 12, form: 'treemap', title: 'Market map', pointer: 'mk.map', opens: 'omni/markets',
+    id: 'ov.map', tab: 'overview', span: 12, form: 'treemap', lazy: true, lazyH: [580, 500], title: 'Market map', pointer: 'mk.map', opens: 'omni/markets',
     info: "Every listed market, sized by 24-hour volume in the latest Omni API snapshot and coloured by asset class. Click a market to open it.",
     source: 'Omni API', file: 'markets_latest', keys: ['rows'],
   },
@@ -336,50 +336,51 @@ export const CATALOG = [
     source: 'Omni API', file: 'markets_latest', keys: ['rows'],
   },
   // The market map, in every tab (it follows the tab's selection), then Omni against Hyperliquid on the same market,
-  // in All Markets only. All appended after the table, so nothing above moves.
+  // in All Markets only. All appended after the table, so nothing above moves, and `lazy`: each reads its file only
+  // when it comes near the window (card.js), so the page's first screen never waits for them.
   {
-    id: 'mk.map', tab: 'omni/markets', span: 12, form: 'treemap', follows: true, title: 'Market map',
+    id: 'mk.map', tab: 'omni/markets', span: 12, form: 'treemap', lazy: true, lazyH: [580, 500], follows: true, title: 'Market map',
     info: "Every listed market in the selection, sized by 24-hour volume or one-sided open interest in the latest Omni API snapshot and coloured by asset class. Click a market to open it.",
     source: 'Omni API', file: 'markets_latest', keys: ['rows', 'map'],
     controls: [{ key: 'size', label: 'Size', default: 'vol', options: [{ v: 'vol', label: 'Volume' }, { v: 'oi', label: 'Open interest' }] }],
   },
   {
-    id: 'vs.won', tab: 'omni/markets', span: 4, form: 'stat', only: { scope: 'all.all' }, title: 'Markets where Omni out-traded Hyperliquid, 24h',
+    id: 'vs.won', tab: 'omni/markets', span: 4, form: 'stat', lazy: true, lazyH: [110, 110], only: { scope: 'all.all' }, title: 'Markets where Omni out-traded Hyperliquid, 24h',
     info: "Markets where Omni's 24-hour volume was above Hyperliquid's on the same underlying, at the latest half-hourly reading. Hyperliquid's side adds up every Hyperliquid market on that underlying.",
     source: 'Omni API, Hyperliquid API', file: 'venues', keys: ['won'],
     figure: { path: 'won', of: 'of', label: 'Latest reading' },
   },
   {
     // titled by the market: Omni's largest shared market at the latest reading
-    id: 'vs.lead', tab: 'omni/markets', span: 4, form: 'stat', only: { scope: 'all.all' }, title: 'Largest shared market, volume against Hyperliquid',
+    id: 'vs.lead', tab: 'omni/markets', span: 4, form: 'stat', lazy: true, lazyH: [110, 110], only: { scope: 'all.all' }, title: 'Largest shared market, volume against Hyperliquid',
     titleFrom: { path: 'lead.label', format: '{} volume against Hyperliquid' },
     info: "Omni's 24-hour volume in its largest market that Hyperliquid also lists, divided by Hyperliquid's on the same underlying, at the latest half-hourly reading.",
     source: 'Omni API, Hyperliquid API', file: 'venues', keys: ['lead'],
     figure: { path: 'lead.ratio', unit: 'mult', label: 'Latest reading' },
   },
   {
-    id: 'vs.share', tab: 'omni/markets', span: 4, form: 'stat', only: { scope: 'all.all' }, title: 'Omni volume against Hyperliquid, shared markets',
+    id: 'vs.share', tab: 'omni/markets', span: 4, form: 'stat', lazy: true, lazyH: [110, 110], only: { scope: 'all.all' }, title: 'Omni volume against Hyperliquid, shared markets',
     info: "Omni's 24-hour volume in every market it shares with Hyperliquid, as a share of Hyperliquid's volume in the same markets, at the latest half-hourly reading.",
     source: 'Omni API, Hyperliquid API', file: 'venues', keys: ['share'],
     figure: { path: 'share', unit: 'pct', label: 'Latest reading' },
   },
   {
     // a cross-section of the latest reading until the file holds 14 days, then the five largest markets over time
-    id: 'vs.volume', tab: 'omni/markets', span: 12, only: { scope: 'all.all' }, title: '24h volume against Hyperliquid, by market',
+    id: 'vs.volume', tab: 'omni/markets', span: 12, lazy: true, lazyH: [710, 740], only: { scope: 'all.all' }, title: '24h volume against Hyperliquid, by market',
     info: "Omni's 24-hour volume over Hyperliquid's on the same underlying, same half-hourly reading, Omni's 20 largest shared markets; 1.0× is parity. US100 meets trade[XYZ]'s XYZ100, an index its docs do not name as the Nasdaq-100. Oil: both follow WTI futures, each blending its own contract months.",
     source: 'Omni API, Hyperliquid API', file: 'venues', keys: ['top', 'history'], shape: 'sub:history',
     unit: 'mult', agg: 'last', mark: 'line', dynamic: 'tickers', tickers: 'history', valueName: 'Multiple',
     cross: { path: 'history.dates', min: 14, set: { form: 'hbar', list: 'top', field: 'ratio', limit: 20, oneHue: true, ref: 1, category: 'Market', name: 'Omni against Hyperliquid' } },
   },
   {
-    id: 'vs.oi', tab: 'omni/markets', span: 12, only: { scope: 'all.all' }, title: 'One-sided open interest against Hyperliquid, by market',
+    id: 'vs.oi', tab: 'omni/markets', span: 12, lazy: true, lazyH: [710, 740], only: { scope: 'all.all' }, title: 'One-sided open interest against Hyperliquid, by market',
     info: "Omni's open interest, traders' long plus short, over Hyperliquid's halved (its figure counts both sides), same underlying and half-hourly reading, for Omni's 20 largest; 1.0× is parity. US100 meets trade[XYZ]'s XYZ100, not named as the Nasdaq-100; oil blends different WTI contract months.",
     source: 'Omni API, Hyperliquid API', file: 'venues', keys: ['top_oi', 'history_oi'], shape: 'sub:history_oi',
     unit: 'mult', agg: 'last', mark: 'line', dynamic: 'tickers', tickers: 'history_oi', valueName: 'Multiple',
     cross: { path: 'history_oi.dates', min: 14, set: { form: 'hbar', list: 'top_oi', field: 'ratio', limit: 20, oneHue: true, ref: 1, category: 'Market', name: 'Omni against Hyperliquid' } },
   },
   {
-    id: 'vs.table', tab: 'omni/markets', span: 12, form: 'rows', only: { scope: 'all.all' }, title: 'Omni and Hyperliquid, same market',
+    id: 'vs.table', tab: 'omni/markets', span: 12, form: 'rows', lazy: true, lazyH: [560, 560], only: { scope: 'all.all' }, title: 'Omni and Hyperliquid, same market',
     info: "Every pair at the latest half-hourly reading: 24-hour volume and one-sided open interest on each venue, Hyperliquid's summed over its markets on the underlying, and Omni's as a multiple of it.",
     source: 'Omni API, Hyperliquid API', file: 'venues', keys: ['rows'], list: 'rows', pageSize: 10,
     columns: [

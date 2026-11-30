@@ -1,12 +1,12 @@
 // Quick search: Cmd K or Ctrl K anywhere, or the Search control (the rail's foot; the top bar on a phone). Finds pages,
-// cards by title and every listed market, and jumps there. Text only, no icons: a box, a list, a key hint.
+// cards by title and every listed market, and jumps there. Text only, no icons: a box, a list, a key hint. The shell
+// (app.js) draws the control and owns the shortcut; this module loads the first time either is used.
 
 import { PAGES, CATALOG } from './catalog.js';
 import { load } from './data.js';
 import { h } from './ui.js';
+import { stylesheet } from './route.js';
 
-const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
-export const KEY_HINT = MAC ? '⌘K' : 'Ctrl K';
 const PER_GROUP = 6;
 
 const norm = s => String(s || '').toLowerCase();
@@ -34,6 +34,9 @@ async function marketsIndex() {
   return (file && Array.isArray(file.rows) ? file.rows : []).map(r => ({ group: 'Markets', text: String(r.ticker), hint: String(r.name || ''), href: `#/${page ? page.id : 'omni/markets'}/${encodeURIComponent(r.ticker)}`, alt: r.name }));
 }
 
+// its stylesheet, once, before the box is first shown
+const styled = () => stylesheet('css/search.css');
+
 export class Search {
   constructor() {
     this.input = h('input', { class: 'qs-in', type: 'search', placeholder: 'Search pages, cards and markets', 'aria-label': 'Search', autocomplete: 'off', spellcheck: 'false', 'aria-controls': 'qs-list' });
@@ -45,21 +48,13 @@ export class Search {
     this.items = []; this.active = 0;
     this.input.addEventListener('input', () => { this.active = 0; this.draw(); });
     this.input.addEventListener('keydown', e => this.key(e));
-    document.addEventListener('keydown', e => {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && norm(e.key) === 'k') { e.preventDefault(); this.toggle(); }
-    });
-  }
-
-  /** The visible Search control, text and its key hint. */
-  button(cls) {
-    return h('button', { class: `qs-btn ${cls || ''}`, type: 'button', 'aria-haspopup': 'dialog', 'aria-keyshortcuts': MAC ? 'Meta+K' : 'Control+K', onclick: () => this.open() },
-      h('span', { text: 'Search' }), h('kbd', { class: 'qs-k', text: KEY_HINT }));
   }
 
   toggle() { if (this.el.hidden) this.open(); else this.close(); }
 
   async open() {
     if (!this.el.hidden) return;
+    await styled();
     this.back = document.activeElement;
     this.el.hidden = false;
     document.documentElement.classList.add('qs-open');

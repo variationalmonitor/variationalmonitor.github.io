@@ -12,20 +12,84 @@
 import { load } from './data.js';
 import { fmt, fmtStamp, fmtDay } from './format.js';
 import { h, icon, infoPop } from './ui.js';
-import {
-  TREASURY, Pulls, readTransfer, transferFilter, poolEventFilter, balanceData, chargesOf, verifierCall, readVerified, VERIFY_MAX, USDC,
-} from './live-core.js';
+
+// The chain reader (live-read.js, with live-core.js) loads only when the strip starts reading: once the page has
+// finished showing and its charts have drawn (html.is-ready), the browser has been idle, and three quiet seconds have
+// passed, so nothing of it competes with the first screen, the chart library or the cards drawn after it.
+const SETTLE_MS = 3000;
+let reader = null;
+const loadReader = () => reader || (reader = import('./live-read.js').then(m => { m.install(LiveStrip.prototype); return m; }));
+const ready = () => new Promise(resolve => {
+  const root = document.documentElement;
+  if (root.classList.contains('is-ready')) { resolve(); return; }
+  const mo = new MutationObserver(() => { if (root.classList.contains('is-ready')) { mo.disconnect(); resolve(); } });
+  mo.observe(root, { attributes: true, attributeFilter: ['class'] });
+});
+// The strip's style, on Overview only: set as a style element by this module (no request of its own, nothing added to
+// the stylesheets every page waits for), before the strip is shown. A fixed height at each width: nothing below it moves
+// while it reads the chain. A figure is one colour; a digit that changes rolls to its new value; the tape is set in the
+// text face with tabular figures, so the first screen needs no second face; an address is a full 24px row tall.
+const CSS = `
+.card.live { height: 154px; padding: 16px var(--sp-5); overflow: hidden; }
+.live-in { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(232px, 1.35fr); gap: var(--sp-4) var(--sp-6); height: 100%; }
+.live-k { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+.live-t { display: flex; align-items: center; min-height: 18px; font: var(--fw-label) var(--fs-13)/18px var(--sans); letter-spacing: var(--tr-13); color: var(--text-2); white-space: nowrap; }
+.live-v { display: block; height: 30px; margin-top: 2px; font: var(--fw-figure) var(--fs-tile)/30px var(--sans); letter-spacing: var(--tr-tile); font-variant-numeric: var(--nums); color: var(--text); white-space: nowrap; }
+.live-l { display: block; min-height: 16px; font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); font-variant-numeric: var(--nums); color: var(--text-3); white-space: nowrap; }
+.card.live > .icon-btn.info { position: absolute; top: 11px; right: var(--sp-3); }
+.card.live:hover > .icon-btn.info, .card.live:focus-within > .icon-btn.info { color: var(--text-2); }
+.live-dot { position: relative; flex: none; width: 6px; height: 6px; margin-right: var(--sp-2); border-radius: 50%; background: var(--text-off); transition: background-color var(--t-mid) var(--ease); }
+.live-dot.is-live { background: var(--up); }
+.live-dot.is-live::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 1px solid var(--up); opacity: 0; animation: live-pulse 2.4s var(--ease) infinite; }
+@keyframes live-pulse { 0% { opacity: 0.6; transform: scale(0.6); } 70%, 100% { opacity: 0; transform: scale(1.6); } }
+.rd { position: relative; display: inline-block; height: 30px; overflow: hidden; vertical-align: top; }
+.rd-w { visibility: hidden; }
+.rd-c { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; transition: transform var(--t-slow) var(--ease); }
+.rd-c > span { display: block; height: 30px; }
+.rd-c.is-on { transform: translateY(-30px); }
+.rd-c.is-down { transform: translateY(-30px); }
+.rd-c.is-down.is-on { transform: translateY(0); }
+.live-rows { display: flex; flex-direction: column; margin: 2px 0 0; padding: 0; list-style: none; width: 100%; }
+.live-r { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; column-gap: var(--sp-3); height: 24px; font: var(--fw-text) var(--fs-12)/24px var(--sans); font-variant-numeric: var(--nums); color: var(--text-2); }
+.live-a { color: var(--text-3); white-space: nowrap; }
+.live-r .addr { font: inherit; display: block; height: 24px; line-height: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-x { color: var(--text); text-align: right; white-space: nowrap; }
+@media (max-width: 1000px) {
+  .card.live { height: 248px; }
+  .live-in { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto auto; row-gap: var(--sp-4); }
+  .live-t { align-items: flex-start; min-height: 36px; white-space: normal; }
+  .live-dot { margin-top: 6px; }
+  .live-tape { grid-column: 1 / -1; }
+  .live-tape .live-t { min-height: 18px; }
+  .live-r:nth-child(n+4) { display: none; }
+  .live-in > .live-k:nth-child(3) { padding-right: var(--sp-6); }
+}
+@media (max-width: 760px) {
+  .card.live { height: 330px; padding: 14px var(--sp-4); }
+  .live-in { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto auto auto; gap: 14px var(--sp-3); }
+  .live-in > .live-k:first-child { grid-column: 1 / -1; padding-right: var(--sp-8); }
+  .live-in > .live-k:first-child .live-t { min-height: 18px; }
+  .live-in > .live-k:nth-child(3) { padding-right: 0; }
+  .live-v { font-size: 24px; letter-spacing: var(--tr-28); }
+  .live-l { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .card.live > .icon-btn.info { top: 9px; right: 9px; }
+}
+@media (prefers-reduced-motion: reduce) { .live-dot.is-live::after { display: none; } }
+`;
+let styledOnce = false;
+const styled = () => {
+  if (!styledOnce) { styledOnce = true; document.head.append(h('style', { id: 'live-style' }, CSS)); }
+  return Promise.resolve();
+};
+const idle = () => new Promise(resolve => (window.requestIdleCallback ? requestIdleCallback(() => resolve(), { timeout: 4000 }) : setTimeout(resolve, 300)));
 
 // Public endpoints that answer a browser (CORS) with batched JSON-RPC, checked 30 Nov 2026. Tenderly's logs carry
 // their block's time; Arbitrum's own do not, so with it the strip asks for the few block times it needs.
 export const RPCS = ['https://arbitrum.gateway.tenderly.co', 'https://arb1.arbitrum.io/rpc'];
-const POLL_MS = 12000;
-const STEP = 3000;          // blocks per request while catching up (about 12 minutes, at most a few thousand logs)
-const CATCH_UP_S = 3 * 3600; // a base older than this is shown as it is: the strip does not read hours of blocks
-const TAPE = 4;
+export const TAPE = 4;
 // The tape lists pulls of at least this much gross revenue, in USD: on the recorded day (26 Nov 2026) about three a
 // minute, against some 120 pulls a minute in all. Pulls arrive in batches, so rows of one batch share a time.
-const TAPE_MIN = 10;
+export const TAPE_MIN = 10;
 // The strip's figures in whole dollars (or with cents on the tape): a live counter moves with every batch, so here the
 // site's three significant digits give way to every digit
 const group = s => s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
@@ -33,30 +97,8 @@ const dollars = x => '$' + group(String(Math.round(x)));
 const cents = x => { const c = Math.round(x * 100); return '$' + group(String(Math.floor(c / 100))) + '.' + String(c % 100).padStart(2, '0'); };
 const ENTRY = { id: 'ov.live', span: 12, form: 'stat', file: 'live' };
 
-const hexOf = n => '0x' + n.toString(16);
 const short = a => `${a.slice(0, 6)}…${a.slice(-4)}`;
 const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-// ---------- JSON-RPC over the public endpoints ----------
-let sticky = 0;
-async function rpc(calls) {
-  const body = JSON.stringify(calls.map(([method, params], i) => ({ jsonrpc: '2.0', id: i + 1, method, params })));
-  let last = null;
-  for (let k = 0; k < RPCS.length; k++) {
-    const at = (sticky + k) % RPCS.length;
-    try {
-      const res = await fetch(RPCS[at], { method: 'POST', headers: { 'content-type': 'application/json' }, body, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const out = await res.json();
-      const list = Array.isArray(out) ? out : [out];
-      const byId = new Map(list.map(r => [r.id, r]));
-      const results = calls.map((_, i) => { const r = byId.get(i + 1); if (!r || r.error || !('result' in r)) throw new Error((r && r.error && r.error.message) || 'no answer'); return r.result; });
-      sticky = at;
-      return results;
-    } catch (e) { last = e; }
-  }
-  throw last || new Error('no endpoint');
-}
 
 // ---------- digits that roll ----------
 /** Set a figure's text; a digit that changed rolls to its new value (up when the figure grows). */
@@ -86,28 +128,30 @@ export class LiveStrip {
     const fig = (title, v, l, lead) => h('div', { class: 'live-k' }, h('h2', { class: 'live-t' }, lead, h('span', { text: title })), v, l);
     this.el = h('section', { class: 'card span-12 live', id: 'live', 'aria-label': 'Today' },
       h('div', { class: 'live-in' },
-        fig('Gross revenue today', this.vRev, this.lRev, this.dot),
+        fig('Implied gross revenue today', this.vRev, this.lRev, this.dot),
         fig('Accounts that traded', this.vAcc, h('span', { class: 'live-l', text: 'Last 15 minutes' })),
         fig('Protocol Treasury balance', this.vTre, h('span', { class: 'live-l', text: 'On-chain' })),
-        h('div', { class: 'live-k live-tape' }, h('h2', { class: 'live-t' }, h('span', { text: 'Latest gross revenue' })), this.tape)),
+        h('div', { class: 'live-k live-tape' }, h('h2', { class: 'live-t' }, h('span', { text: 'Latest implied gross revenue' })), this.tape)),
       this.infoBtn);
     this.onVis = () => { if (!document.hidden) this.wake(); };
     document.addEventListener('visibilitychange', this.onVis);
   }
 
   openInfo() {
-    infoPop(this.infoBtn, ['Read from Arbitrum in your browser, about every 12 seconds. Gross revenue is each Protocol Treasury pull from an account\'s settlement pool divided by the treasury\'s share, fee sweeps excluded, over the UTC day. Accounts that traded had such a pull in the last 15 minutes. The latest pulls listed are those of $10 or more.'],
+    infoPop(this.infoBtn, ['Read from Arbitrum in your browser, about every 12 seconds. Implied gross revenue is each Protocol Treasury pull from an account\'s settlement pool divided by the treasury\'s share, fee sweeps excluded, over the UTC day. Accounts that traded had such a pull in the last 15 minutes. The latest pulls listed are those of $10 or more.'],
       [['Source', 'Arbitrum'], ['As of', this.headTs ? fmtStamp(new Date(this.headTs * 1000).toISOString().slice(0, 19) + 'Z') : '']]);
   }
 
   // ---------- the base ----------
   async update() {
     if (!this.started) {
-      const base = await load('live');
+      const [base] = await Promise.all([load('live'), styled()]);
       if (!this.init(base)) { this.el.hidden = true; this.done = true; return; }
       this.render();
-      // the reading starts once the page is up
-      setTimeout(() => this.wake(), 600);
+      // the base is on screen from the page's own file; the chain is read once the page has finished showing and the
+      // browser is idle
+      ready().then(idle).then(() => new Promise(r => setTimeout(r, SETTLE_MS))).then(idle).then(loadReader)
+        .then(() => { this.armed = true; this.wake(); }).catch(() => { /* no reader: the base stays */ });
     }
     this.done = true;
   }
@@ -159,163 +203,15 @@ export class LiveStrip {
 
   // ---------- reading the chain ----------
   wake() {
-    if (this.dead || !this.started || document.hidden) return;
+    if (this.dead || !this.armed || document.hidden) return;
     clearTimeout(this.timer);
-    if (!this.running) this.loop();
-  }
-
-  async loop() {
-    this.running = true;
-    let wait = POLL_MS;
-    try {
-      const more = await this.step();
-      this.live(true);
-      wait = more ? 50 : POLL_MS;
-      this.fails = 0;
-    } catch {
-      this.fails = (this.fails || 0) + 1;
-      this.live(false);
-      wait = Math.min(120000, POLL_MS * 2 ** Math.min(this.fails, 4));
-    }
-    this.running = false;
-    if (this.dead) return;
-    this.drawTape();
-    if (!document.hidden) this.timer = setTimeout(() => this.loop(), wait);
+    if (!this.running) this.loop();   // loop() and the rest of the reading come from live-read.js
   }
 
   live(on) { this.dot.classList.toggle('is-live', on); }
 
-  /** One read: the head, then the next blocks up to it (STEP at most). True when more blocks are waiting. */
-  async step() {
-    const [head] = await rpc([['eth_getBlockByNumber', ['latest', false]]]);
-    const n = Number(BigInt(head.number)), ts = Number(BigInt(head.timestamp));
-    if (ts - this.headTs > CATCH_UP_S) {
-      const next = await this.fresh();
-      if (!(next && next.block > this.block && ts - next.block_ts <= CATCH_UP_S && this.init(next))) throw new Error('too far behind');
-    }
-    if (n <= this.block) { this.headTs = Math.max(this.headTs, ts); this.headAt = performance.now(); return false; }
-    const from = this.block + 1;
-    let to = Math.min(n, from + STEP - 1);
-    // a UTC day starts inside the range: read to the block before it first
-    const day = new Date(ts * 1000).toISOString().slice(0, 10);
-    if (day !== this.day && !this.midnight) this.midnight = await this.firstBlockOf(day, from, n);
-    if (this.midnight && from < this.midnight && to >= this.midnight) to = this.midnight - 1;
-    const [logs, bal] = await rpc([['eth_getLogs', [transferFilter(from, to)]], ['eth_call', [{ to: USDC, data: balanceData(TREASURY) }, hexOf(to)]]]);
-    const xs = logs.map(readTransfer).filter(Boolean).sort((a, b) => a.block - b.block || a.lidx - b.lidx);
-    await this.verify(xs.map(x => x.src));
-    // the base's state: when a pull could be a fee sweep, or while the window still reaches back before the base
-    if (xs.some(x => x.amount > 0 && x.amount % 100000 === 0 && this.isPool(x.src)) || ts - 900 < this.baseTs) await this.loadState();
-    if (this.midnight && from >= this.midnight && this.day !== day) { this.day = day; this.spread = 0; this.midnight = null; }
-    const pulls = this.pulls;
-    const spreads = [];
-    for (const x of xs) if (await pulls.classify(x) === 'spread') spreads.push(x);
-    for (const x of spreads) { this.spread += x.amount; if (x.ts) this.times.set(x.block, x.ts); }
-    const big = spreads.filter(x => x.amount / 1e6 / this.share >= TAPE_MIN);
-    if (big.length) {
-      this.tapeRows = big.slice(-TAPE).reverse().map(x => ({ block: x.block, ts: null, pool: x.src, amount: x.amount })).concat(this.tapeRows).slice(0, TAPE);
-    }
-    for (const x of spreads) this.lastPull.set(x.src, x.block);
-    this.block = to;
-    this.treasury = Number(BigInt(bal));
-    // block times: the tape's, and the window's edge
-    const blockTs = to === n ? ts : null;
-    if (blockTs) { this.headTs = ts; this.headAt = performance.now(); }
-    await this.stamp(this.tapeRows.filter(r => r.ts == null).map(r => r.block));
-    this.tapeRows.forEach(r => { if (r.ts == null) r.ts = this.times.get(r.block); });
-    if (!blockTs) { const t = await this.timeOf(to); this.headTs = t; this.headAt = performance.now(); }
-    await this.countWindow();
-    this.render();
-    return to < n;
-  }
-
-  get pulls() {
-    if (!this._pulls) {
-      this._pulls = new Pulls({
-        due: this.due || new Map(), base: this.base, isPool: p => this.pools.has(p),
-        charges: async (pool, from, to) => chargesOf((await rpc([['eth_getLogs', [poolEventFilter(pool, from, to)]]]))[0]),
-      });
-    }
-    return this._pulls;
-  }
-
-  get pools() { if (!this._pools) this._pools = new Set(this.tapeRows.map(r => r.pool)); return this._pools; }
-  get notPools() { if (!this._not) this._not = new Set(); return this._not; }
-  get lastPull() { if (!this._last) this._last = new Map(); return this._last; }
-  isPool(p) { return this.pools.has(p); }
-
-  /** Ask the chain which of these sources are registered pools (those not yet known either way). */
-  async verify(srcs) {
-    const ask = [...new Set(srcs)].filter(p => !this.pools.has(p) && !this.notPools.has(p));
-    for (let i = 0; i < ask.length; i += VERIFY_MAX) {
-      const part = ask.slice(i, i + VERIFY_MAX);
-      const [out] = await rpc([['eth_call', [verifierCall(part), 'latest']]]);
-      const yes = new Set(readVerified(part, out));
-      part.forEach(p => (yes.has(p) ? this.pools : this.notPools).add(p));
-    }
-  }
-
-  /** The fees due and the window's accounts at the base block (live_state.json): once, before they are needed. */
-  async loadState() {
-    if (this.state) return;
-    let st = null;
-    try { const res = await fetch('data/live_state.json', { cache: 'no-cache' }); st = res.ok ? await res.json() : null; } catch { st = null; }
-    if (!st || st.block !== this.base || !st.fee_due || !Array.isArray(st.window)) throw new Error('no base state');
-    this.state = st;
-    this.due = new Map(Object.entries(st.fee_due).map(([p, n]) => ['0x' + p, n]));
-    this.pools; Object.keys(st.fee_due).forEach(p => this._pools.add('0x' + p));
-    st.window.forEach(([p, t]) => { this._pools.add('0x' + p); if (!this.lastPull.has('0x' + p)) this.lastPull.set('0x' + p, -t); });
-    if (this._pulls) this._pulls.due = this.due;
-  }
-
-  // ---------- block times ----------
-  async timeOf(block) {
-    if (!this.times.has(block)) {
-      const [b] = await rpc([['eth_getBlockByNumber', [hexOf(block), false]]]);
-      this.times.set(block, Number(BigInt(b.timestamp)));
-    }
-    return this.times.get(block);
-  }
-
-  async stamp(blocks) {
-    const need = [...new Set(blocks)].filter(b => !this.times.has(b));
-    if (!need.length) return;
-    const got = await rpc(need.map(b => ['eth_getBlockByNumber', [hexOf(b), false]]));
-    need.forEach((b, i) => this.times.set(b, Number(BigInt(got[i].timestamp))));
-  }
-
-  /** The first block of a UTC day in [lo, hi], by halving (the day starts somewhere in the range). */
-  async firstBlockOf(day, lo, hi) {
-    const at = Date.parse(day + 'T00:00:00Z') / 1000;
-    if (await this.timeOf(lo) >= at) return lo;
-    while (hi - lo > 1) {
-      const mid = Math.floor((lo + hi) / 2);
-      if (await this.timeOf(mid) >= at) hi = mid; else lo = mid;
-    }
-    return hi;
-  }
-
-  /** Accounts whose last spread pull is within 15 minutes of the newest block read. A pool from the base's window
-   *  holds its pull time negated; one read here holds its block, timed when the window's edge reaches it. */
-  async countWindow() {
-    const edge = this.headTs - 900;
-    const blocks = [...new Set([...this.lastPull.values()].filter(v => v > 0))].sort((a, b) => a - b);
-    // blocks only grow with time: find the first one inside the window, timing as few as needed
-    let lo = 0, hi = blocks.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (await this.timeOf(blocks[mid]) >= edge) hi = mid; else lo = mid + 1;
-    }
-    const first = lo < blocks.length ? blocks[lo] : Infinity;
-    let n = 0;
-    for (const [p, v] of this.lastPull) {
-      if (v < 0 ? -v >= edge : v >= first) n++;
-      else if (v < 0 || v < first) this.lastPull.delete(p);
-    }
-    this.count = n;
-  }
-
   /** What the strip has read, for QA scripts (window.__vm.live). */
-  reading() { return this.last ? { ...this.last, endpoint: RPCS[sticky] } : null; }
+  reading() { return this.last ? { ...this.last, endpoint: this.endpoint ? this.endpoint() : null } : null; }
 
   hold() {}
   flash() {}
