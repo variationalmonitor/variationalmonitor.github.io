@@ -23,6 +23,14 @@ const POLL_MS = 12000;
 const STEP = 3000;          // blocks per request while catching up (about 12 minutes, at most a few thousand logs)
 const CATCH_UP_S = 3 * 3600; // a base older than this is shown as it is: the strip does not read hours of blocks
 const TAPE = 4;
+// The tape lists pulls of at least this much gross revenue, in USD: on the recorded day (26 Nov 2026) about three a
+// minute, against some 120 pulls a minute in all. Pulls arrive in batches, so rows of one batch share a time.
+const TAPE_MIN = 10;
+// The strip's figures in whole dollars (or with cents on the tape): a live counter moves with every batch, so here the
+// site's three significant digits give way to every digit
+const group = s => s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+const dollars = x => '$' + group(String(Math.round(x)));
+const cents = x => { const c = Math.round(x * 100); return '$' + group(String(Math.floor(c / 100))) + '.' + String(c % 100).padStart(2, '0'); };
 const ENTRY = { id: 'ov.live', span: 12, form: 'stat', file: 'live' };
 
 const hexOf = n => '0x' + n.toString(16);
@@ -88,7 +96,7 @@ export class LiveStrip {
   }
 
   openInfo() {
-    infoPop(this.infoBtn, ['Read from Arbitrum in your browser, about every 12 seconds. Gross revenue is each Protocol Treasury pull from an account\'s settlement pool divided by the treasury\'s share, fee sweeps excluded, over the UTC day. Accounts that traded had such a pull in the last 15 minutes.'],
+    infoPop(this.infoBtn, ['Read from Arbitrum in your browser, about every 12 seconds. Gross revenue is each Protocol Treasury pull from an account\'s settlement pool divided by the treasury\'s share, fee sweeps excluded, over the UTC day. Accounts that traded had such a pull in the last 15 minutes. The latest pulls listed are those of $10 or more.'],
       [['Source', 'Arbitrum'], ['As of', this.headTs ? fmtStamp(new Date(this.headTs * 1000).toISOString().slice(0, 19) + 'Z') : '']]);
   }
 
@@ -125,10 +133,10 @@ export class LiveStrip {
   render() {
     // what is on screen now, read whole at the end of a step (reading())
     this.last = { day: this.day, base: this.base, block: this.block, spread: this.spread, count: this.count, treasury: this.treasury, head_ts: this.headTs };
-    roll(this.vRev, fmt(this.spread / 1e6 / this.share, 'usd'), true);
+    roll(this.vRev, dollars(this.spread / 1e6 / this.share), true);
     roll(this.vAcc, fmt(this.count, 'count'), this.count >= (this.shownCount ?? 0));
     this.shownCount = this.count;
-    roll(this.vTre, fmt(this.treasury / 1e6, 'usd'), this.treasury >= (this.shownTre ?? 0));
+    roll(this.vTre, dollars(this.treasury / 1e6), this.treasury >= (this.shownTre ?? 0));
     this.shownTre = this.treasury;
     this.lRev.textContent = `So far, ${fmtDay(this.day)} UTC`;
     this.drawTape();
@@ -141,7 +149,7 @@ export class LiveStrip {
       return h('li', { class: 'live-r' },
         h('span', { class: 'live-a', text: ago < 60 ? `${ago}s ago` : `${Math.floor(ago / 60)}m ago` }),
         h('a', { class: 'addr', href: `https://arbiscan.io/address/${r.pool}`, target: '_blank', rel: 'noopener noreferrer', title: r.pool, text: short(r.pool) }),
-        h('span', { class: 'live-x', text: fmt(r.amount / 1e6 / this.share, 'usd') }));
+        h('span', { class: 'live-x', text: cents(r.amount / 1e6 / this.share) }));
     });
     this.tape.replaceChildren(...rows);
   }
@@ -202,10 +210,11 @@ export class LiveStrip {
     const spreads = [];
     for (const x of xs) if (await pulls.classify(x) === 'spread') spreads.push(x);
     for (const x of spreads) { this.spread += x.amount; if (x.ts) this.times.set(x.block, x.ts); }
-    if (spreads.length) {
-      this.tapeRows = spreads.slice(-TAPE).reverse().map(x => ({ block: x.block, ts: null, pool: x.src, amount: x.amount })).concat(this.tapeRows).slice(0, TAPE);
-      for (const x of spreads) this.lastPull.set(x.src, x.block);
+    const big = spreads.filter(x => x.amount / 1e6 / this.share >= TAPE_MIN);
+    if (big.length) {
+      this.tapeRows = big.slice(-TAPE).reverse().map(x => ({ block: x.block, ts: null, pool: x.src, amount: x.amount })).concat(this.tapeRows).slice(0, TAPE);
     }
+    for (const x of spreads) this.lastPull.set(x.src, x.block);
     this.block = to;
     this.treasury = Number(BigInt(bal));
     // block times: the tape's, and the window's edge

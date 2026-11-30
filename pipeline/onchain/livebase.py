@@ -28,6 +28,7 @@ import common as C  # noqa: E402
 TRANSFER_FEE = 100_000            # $0.10 in micro-USDC
 WINDOW_S = 15 * 60                # accounts that traded: the last 15 minutes
 TAPE = 8                          # latest spread pulls kept for the tape
+TAPE_MIN_USD = 10                 # of gross revenue: the tape lists pulls this size or larger (26 Nov 2026: 3.1 a minute)
 SYSTEM = set(C.SYSTEM)
 # fee receivers of step 5b: every system address but the vault, the oracle and the referral reward pool
 TARGETS = [a for a in C.SYSTEM if a not in (C.VAULT, C.ORACLE, C.REFERRAL_POOL)]
@@ -214,7 +215,10 @@ def base(state_dir, share, now=None, log=print, top=None):
         if times[block] < top_ts - WINDOW_S and i >= TAPE:
             break
     window = sorted([[pool[2:], times[b]] for pool, b in last.items() if b in times and times[b] >= top_ts - WINDOW_S], key=lambda x: (-x[1], x[0]))
-    tape = [[b, times[b], pool[2:], amount] for b, _, pool, amount in sorted(spreads, reverse=True)[:TAPE] if b in times]
+    big = [x for x in sorted(spreads, reverse=True) if x[3] >= TAPE_MIN_USD * share * 1e6][:TAPE]
+    for b in {x[0] for x in big} - set(times):
+        times[b] = stamped.get(b) or block_time(b)
+    tape = [[b, times[b], pool[2:], amount] for b, _, pool, amount in big]
     treasury = balance_of(C.TREASURY, top)
     stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(top_ts))
     live = {

@@ -39,6 +39,8 @@ class SameAddressesAsTheIndexer(unittest.TestCase):
         self.assertIn("export const SYSTEM = [VAULT, TREASURY, ORACLE, ROUTER_SETTLE, ROUTER_ONBOARD, OWNER, ...PROVIDERS];", js)
         self.assertEqual(C.SYSTEM, [C.VAULT, C.TREASURY, C.ORACLE, C.ROUTER_SETTLE, C.ROUTER_ONBOARD, C.OWNER] + C.PROVIDERS)
         self.assertEqual(live.TRANSFER_FEE, aggregate.TRANSFER_FEE)
+        core = open(os.path.join(ROOT, "site", "js", "live.js")).read()
+        self.assertIn("const TAPE_MIN = %d;" % live.TAPE_MIN_USD, core)   # the tape's threshold, the same on both sides
         self.assertNotIn(C.VAULT, live.TARGETS)
         self.assertNotIn(C.REFERRAL_POOL, live.TARGETS)
         self.assertEqual(live.TARGETS[0], C.TREASURY)
@@ -120,7 +122,7 @@ class TheCheck(unittest.TestCase):
         return {"as_of": "2026-11-30T12:02:21Z", "day": "2026-11-30", "block": 528837799, "block_ts": 1796040141,
                 "day_first_block": 528691193, "share": 0.2, "spread_pulls": 38161465287, "pulls": 109816, "gross_revenue": 190807.33,
                 "treasury": 14593234629472, "window_s": 900, "traded": 2,
-                "tape": [[528837600, 1796040085, P[2:], 31230], [528837600, 1796040085, Q[2:], 1190]]}
+                "tape": [[528837600, 1796040085, P[2:], 3123000], [528837500, 1796040060, Q[2:], 2000000]]}
 
     def state(self):
         return {"as_of": "2026-11-30T12:02:21Z", "block": 528837799, "window": [[P[2:], 1796040085], [Q[2:], 1796039500]], "fee_due": {P[2:]: 1}}
@@ -147,6 +149,9 @@ class TheCheck(unittest.TestCase):
         st = self.state()
         st["block"] -= 1
         self.assertEqual(self.check(self.base(), st).returncode, 1)     # not at the base block
+        small = self.base()
+        small["tape"][1][3] = 1999999                                   # $9.99 of gross revenue at a 20% share
+        self.assertEqual(self.check(small, self.state()).returncode, 1)
         self.assertEqual(self.check(self.base(), None).returncode, 1)
 
 

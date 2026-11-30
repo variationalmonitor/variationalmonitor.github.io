@@ -9,7 +9,8 @@ live.json   {as_of, day, block, block_ts, day_first_block, share, spread_pulls, 
              window_s, traded, tape}: the current UTC day's spread pulls in micro-USDC from its first block through
              `block` (pipeline/onchain/livebase.py), the treasury share in force (as spreads_daily.json takes it), the
              Protocol Treasury's USDC at `block`, how many accounts had a spread pull in the 15 minutes before it, and
-             the latest spread pulls ([block, block time, pool without 0x, micro], newest first).
+             the latest spread pulls of $10 of gross revenue or more ([block, block time, pool without 0x, micro],
+             newest first).
 live_state.json {as_of, block, window, fee_due}: what the browser needs to carry on exactly after `block`, loaded
              after the strip's first frame: the accounts of that window ([pool without 0x, block time of its last spread
              pull]) and the $0.10 transfer fees charged and not yet swept, per pool (to tell a sweep from a spread pull).
@@ -135,8 +136,8 @@ def check():
             bad.append("gross_revenue is not spread_pulls / share")
         if b["pulls"] < len(b["tape"]) or b["spread_pulls"] < sum(x[3] for x in b["tape"]):
             bad.append("the tape holds more than the day")
-        if any(not (b["day_first_block"] <= blk <= b["block"]) or x <= 0 for blk, _, _, x in b["tape"]):
-            bad.append("a tape entry is outside the day or not positive")
+        if any(not (b["day_first_block"] <= blk <= b["block"]) or x < 10 * b["share"] * 1e6 for blk, _, _, x in b["tape"]):
+            bad.append("a tape entry is outside the day or below $10 of gross revenue")
     if f is None or f.get("block") != b.get("block") or not isinstance(f.get("fee_due"), dict) \
             or any(not isinstance(n, int) or n <= 0 for n in f["fee_due"].values()) or not isinstance(f.get("window"), list):
         bad.append("live_state.json is missing or not at the base block")
