@@ -37,7 +37,10 @@ description of the site; this file is for whoever changes the code.
 6. Never write a token, key, account id or email address into the repository.
 7. History of volume and open interest before 17 Oct 2026 comes from DefiLlama. From that day it is sealed from
    copies of the Omni stats API: a public relay's until 22 Nov 2026 (`pipeline/sources/relay.py`), the collector's
-   after. CoinGecko is for token market data once the token trades.
+   after. CoinGecko is for token market data once the token trades. On Market Share it is also the source of the other
+   venues' volume and open interest (owner, 30 Nov 2026), never of Omni's own figures, which stay on the site's series
+   (`volume_daily.json`, `oi_daily.json`, `peers_oi.json`, the Omni snapshots) because CoinGecko left Omni's TradFi
+   markets out on 44 days in 2026.
 
 ## Rules for anything a reader sees
 
@@ -149,6 +152,15 @@ only with tests and a rehearsal against a copy of the `data` branch, and say so 
   capture log line; a venue that fails, overruns or answers nonsense is named in the line. About 14 KB a reading,
   0.66 MB a day gzipped. The panel waits at most 6 s (`BUDGET_S`) and runs while the refresh waits; the books phase
   keeps its 12 s (`VENUE_BUDGET_S`). No page reads either yet.
+- Market Share (`omni/share`, `share.json`, `pipeline/market/share.py`): Omni's volume and open interest as a
+  percentage of Binance, OKX, Bybit and the perp DEXs, never a share of a total market. The market builder takes one
+  CoinGecko venues reading per publish (`coingecko/derivatives/<stamp>.json.gz`, every venue's entry without its
+  descriptive text, with the BTC price) and the charted venues' daily volume once a UTC day
+  (`coingecko/venue_volume.json`); a failed fetch keeps the last copies and is a gate warning past 3 and 50 hours.
+  Venues and their CoinGecko ids are in `pipeline/config/share.json`, with the open-interest basis checked for each.
+  A volume chart point stamped day D is UTC day D-1. The gate recomputes every ratio from the site's files, the raw
+  snapshot and those copies, and warns when CoinGecko's Hyperliquid or Lighter figure leaves the basis measured against
+  the collector's venue panel.
 - The publish job keeps every distinct copy of Variational's docs: `docs/versions/<sha256>.txt.gz` and one line each
   in `docs/versions.jsonl` with its first-seen time (`pipeline/sources/docs.py`).
 
