@@ -102,6 +102,9 @@ a.nav-a:hover { color: var(--text); background: rgba(255, 255, 255, 0.035); text
    that takes room does so before anything shows. */
 html:not(.is-shown) .shell, .page > .is-held, html:not(.is-done) .foot { visibility: hidden; }
 html:not(.is-done) main { min-height: calc(100vh + 1px); }
+/* the phone bar's menu button sits at the right edge, which a scrollbar coming or going moves: it shows once the
+   first page has its final height (html.has-page) */
+html:not(.has-page) .menu-btn { visibility: hidden; }
 /* One block, stuck to the top: the as-of time top right; beneath it the title, with the Range control at the right
    end of its line. Once the page scrolls, the as-of line slides under the top edge (--hd-tuck) and the time
    rides beside the Range (.is-stuck, set by the shell). */

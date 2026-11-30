@@ -37,7 +37,7 @@ export class DataPage {
       h('h2', { class: 'card-title', text: 'Datasets' }),
       h('div', { class: 'ds-list', role: 'table', 'aria-label': 'Datasets' },
         this.names.map(name => {
-          const asof = h('span', { class: 'ds-a', role: 'cell' });
+          const asof = h('span', { class: 'ds-a is-file', role: 'cell' });
           const csv = h('button', { class: 'ds-b', type: 'button', text: 'CSV', disabled: true, 'aria-label': `${name}, CSV` });
           const json = h('a', { class: 'ds-b', href: `data/${name}.json`, download: `${name}.json`, text: 'JSON', 'aria-label': `${name}, JSON` });
           const row = h('div', { class: 'ds-row', role: 'row' },
@@ -62,7 +62,14 @@ export class DataPage {
     this.el = h('div', { class: 'span-12 stack' }, sets, defs);
   }
 
-  async update() {
+  // The rows come from the catalog, so the page shows at once. Each file's as-of time and CSV fill in once it has
+  // loaded (the time's line is held open meanwhile), and the files start once the page is on screen.
+  update() {
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (!this.dead) this.fill(); }));
+    return Promise.resolve();
+  }
+
+  async fill() {
     await Promise.all(this.names.map(async name => {
       const file = await load(name), r = this.rows.get(name);
       if (this.dead) return;

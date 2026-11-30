@@ -344,6 +344,8 @@ a.addr:hover { color: var(--brand); text-decoration: none; }
 .ds-n { font: 500 13px/18px var(--sans); color: var(--text); }
 .ds-d { font: 400 13px/18px var(--sans); color: var(--text-2); }
 .ds-a { font: 400 11px/16px var(--sans); font-variant-numeric: tabular-nums; color: var(--text-3); text-align: right; white-space: nowrap; }
+/* a dataset's as-of time fills in after the page shows: its line is there from the start (a phone gives it a row) */
+.ds-a.is-file { min-height: 16px; }
 .ds-g { display: flex; justify-content: flex-end; gap: 6px; }
 .ds-b {
   display: inline-flex; align-items: center; height: 24px; padding: 0 8px;

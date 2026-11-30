@@ -309,16 +309,18 @@ async function present(seq, set, whole) {
   if (!await ready()) return false;
   root.classList.add('is-shown');
   if (grid) reveal(); else cards.forEach(c => c.el.classList.remove('is-held'));
+  // the foot, and the page's own height: with nothing left to draw, in the same frame as the cards, so a scrollbar
+  // that a short page no longer needs goes before anything is seen
+  const finish = () => { cards.forEach(c => c.el.classList.remove('is-held')); root.classList.add('is-done', 'has-page'); warmScopes(page); };
+  if (!late.length) finish();
   if (late.length || app.onShown) {
     await frames(2);
     if (app.onShown) { app.onShown(); app.onShown = null; }
     if (late.length && hasTable(late.map(c => c.entry))) faces(FACES.mono);
     await Promise.all(late.map(c => draw(c).then(async () => { if (await ready()) reveal(); })));
     if (seq !== routing) return false;
+    if (late.length) finish();
   }
-  cards.forEach(c => c.el.classList.remove('is-held'));
-  root.classList.add('is-done');
-  warmScopes(page);
   return true;
 }
 
