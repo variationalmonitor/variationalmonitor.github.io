@@ -192,6 +192,14 @@ def rest_book(market_id, timeout=2.5):
         return None
 
 
+def order_book_details(timeout=2.5):
+    """GET /orderBookDetails?filter=perp as the API returns it, or None on any failure."""
+    try:
+        return _get(REST + "/orderBookDetails?filter=perp", timeout)[0]
+    except Exception:
+        return None
+
+
 def markets(timeout=2.5):
     """{market_id: {"symbol", "status", "market_type", "taker_fee"}} from /orderBooks, or None when it fails."""
     try:

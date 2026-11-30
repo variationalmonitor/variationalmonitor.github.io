@@ -81,6 +81,24 @@ def fetch_universe(dex, timeout=4.0):
         return None
 
 
+def perp_dexs(timeout=2.5, tries=2):
+    """Names of the builder-deployed perp dexes from {"type": "perpDexs"} (its null first entry is the main dex,
+    which is left out), or None when the call fails or the answer is not that list."""
+    doc = post({"type": "perpDexs"}, timeout=timeout, tries=tries)
+    try:
+        return [entry["name"] for entry in doc if entry is not None]
+    except Exception:
+        return None
+
+
+def meta_and_asset_ctxs(dex="", timeout=2.5, tries=2):
+    """[meta, asset contexts] of one perp dex ("" is the main dex) exactly as the API returns it, or None."""
+    body = {"type": "metaAndAssetCtxs"}
+    if dex:
+        body["dex"] = dex
+    return post(body, timeout=timeout, tries=tries)
+
+
 def valid_book(book, coin=None):
     try:
         bids, asks = book["levels"]
