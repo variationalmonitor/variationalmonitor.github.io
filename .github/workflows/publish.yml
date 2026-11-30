@@ -1,6 +1,11 @@
 name: Publish
 
-# Builds the site data from the `data` branch, runs the gate, and deploys site/ to GitHub Pages.
+# Builds the site data from the `data` branch, runs the gate, and deploys site/ to GitHub Pages, to Cloudflare, or both.
+#
+# Where it deploys: the repository variable VM_HOST (ci/hosting.py). Unset: GitHub Pages only, as before. `both`: GitHub
+# Pages and Cloudflare, the gate still reads the Pages site. `cloudflare`: Cloudflare only, the gate reads
+# https://<VM_DOMAIN>. The Cloudflare deploy (ci/cf_deploy.py) takes the same folder the Pages package holds and adds
+# the store's files under store/; a failed Cloudflare deploy turns the run red, a store copy problem is a warning.
 #
 # When it runs
 #   - every hour, dispatched by the capture loop right after the :00 snapshot is committed (reason=hourly)
@@ -47,14 +52,38 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A bad VM_HOST or VM_DOMAIN stops the run here, before anything is built, saved or deployed.
+  hosting:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      pages: ${{ steps.route.outputs.pages }}
+      cloudflare: ${{ steps.route.outputs.cloudflare }}
+      domain: ${{ steps.route.outputs.domain }}
+      site_url: ${{ steps.route.outputs.site_url }}
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          sparse-checkout: ci
+      - name: Read where to deploy
+        id: route
+        env:
+          VM_HOST: ${{ vars.VM_HOST }}
+          VM_DOMAIN: ${{ vars.VM_DOMAIN }}
+        run: python3 ci/hosting.py route
+
   build:
+    needs: hosting
     runs-on: ubuntu-latest
     timeout-minutes: 75
     outputs:
       deploy: ${{ steps.verdict.outputs.deploy }}
     env:
       GH_TOKEN: ${{ github.token }}
-      SITE_URL: https://variationalmonitor.github.io
+      SITE_URL: ${{ needs.hosting.outputs.site_url }}
     steps:
       - name: Check out the code
         uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
@@ -174,8 +203,8 @@ jobs:
           retention-days: 1
 
   deploy:
-    needs: build
-    if: needs.build.outputs.deploy == '1'
+    needs: [hosting, build]
+    if: needs.build.outputs.deploy == '1' && needs.hosting.outputs.pages == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
@@ -188,3 +217,53 @@ jobs:
       - name: Deploy to GitHub Pages
         id: pages
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  # The same folder the Pages package holds, plus the store's files under store/ (ci/cf_deploy.py, hosting/).
+  cloudflare:
+    needs: [hosting, build]
+    if: needs.build.outputs.deploy == '1' && needs.hosting.outputs.cloudflare == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: hosting/package-lock.json
+      - name: Get the folder packaged for Pages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/pages
+      - name: Unpack it
+        run: |
+          mkdir -p "$RUNNER_TEMP/site"
+          tar -xf "$RUNNER_TEMP/pages/artifact.tar" -C "$RUNNER_TEMP/site"
+      - name: Install the pinned wrangler
+        run: npm ci --prefix hosting --no-audit --no-fund
+      # The store copy is best effort: a slow or failed checkout means a deploy without it, never a held site.
+      - name: Check out the data branch for the store copy
+        id: store
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          ref: data
+          path: .store
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Deploy to Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: >-
+          python3 ci/cf_deploy.py --site "$RUNNER_TEMP/site" --domain "${{ needs.hosting.outputs.domain }}"
+          --store "${{ steps.store.outcome == 'success' && '.store' || '' }}"
+          --message "publish run ${{ github.run_id }}"
