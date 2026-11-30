@@ -192,7 +192,7 @@ only with tests and a rehearsal against a copy of the `data` branch, and say so 
   `paying.json` at the treasury share `spreads_daily.json` uses. A month is shown only when one share holds on every
   day (from April 2026); the others are in `left_out` with the reason. No account address is in it.
 
-## Additions (branch `additions`, 30 Nov 2026, not yet on main)
+## Additions (branch `additions`, 30 Nov 2026)
 
 - Live strip on Overview (`site/js/live.js`, `live-core.js`). The browser reads Arbitrum itself from two public
   endpoints named in `RPCS` and in the page's CSP (Tenderly's gateway, then arb1.arbitrum.io; both answer CORS). It
@@ -210,8 +210,9 @@ only with tests and a rehearsal against a copy of the `data` branch, and say so 
   are not the same instrument (US100 against XYZ100, oil on different rolls); `match` and `differs` say so.
 - The strip's figures are whole dollars (a live counter); its tape lists pulls of $10 of gross revenue or more
   (`TAPE_MIN` in `live.js`, `TAPE_MIN_USD` in `livebase.py`).
-- Markets gains a market map (also on Overview as a pointer) and the venues cards, after the table; every plotted card
-  has a camera button; Cmd K / Ctrl K opens quick search (`site/js/search.js`).
+- Markets gains a market map (also on Overview as a pointer), after the table; Market Share gains the venues cards,
+  after its ranked table; both lazy (`lazy` in the catalog). Every plotted card has a camera button; Cmd K / Ctrl K
+  opens quick search (`site/js/search.js`).
 
 ## Checks before a push
 

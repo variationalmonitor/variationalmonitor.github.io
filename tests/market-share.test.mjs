@@ -6,7 +6,8 @@ import { NAV, PAGES, CATALOG, cardsOf, assertResidency } from '../site/js/catalo
 import { frame } from '../site/js/data.js';
 
 const omni = NAV.flatMap(g => g.pages).find(p => p.product && p.label === 'Omni');
-const cards = cardsOf('omni/share');
+// the page's own cards (share.json); beneath them the Hyperliquid by-market cards (venues.json, the additions branch)
+const cards = cardsOf('omni/share').filter(c => c.file === 'share');
 
 test('Market Share is the Omni page after Markets, and nothing before it moved', () => {
   const ids = omni.pages.map(p => p.id);
@@ -33,6 +34,10 @@ test('four tiles, four charts and the ranked table, in the copy rules', () => {
     assert.ok(!c.headline || c.form === 'stat', `${c.id}: a chart carries no headline`);
   }
   assert.deepEqual(assertResidency(), []);
+  // after the ranked table: the Hyperliquid by-market cards, in their order, all read only when near the window
+  const all = cardsOf('omni/share').map(c => c.id);
+  assert.deepEqual(all.slice(all.indexOf('sh.table') + 1), ['vs.won', 'vs.lead', 'vs.share', 'vs.volume', 'vs.oi', 'vs.table']);
+  assert.ok(cardsOf('omni/share').filter(c => c.file === 'venues').every(c => c.lazy && !c.only));
 });
 
 test('the series resolve on a share.json, and exchanges with one day draw as a cross-section', () => {
