@@ -57,7 +57,13 @@ COLUMNS = [
     "treasury_balance_usd", "treasury_inflow_usd", "treasury_outflow_usd",
     "referral_pool_balance_usd", "referral_claims_usd", "referral_claims_count", "referral_unique_claimants",
     "loss_refunds_usd", "loss_refunds_count", "unclassified_usd",
+    # state version 2: the Protocol Treasury's pulls, split into its share of spreads and the $0.10 transfer fees
+    "accounts_paid", "accounts_paid_7d", "accounts_paid_30d",
+    "fees_to_treasury_spread_usd", "fees_to_treasury_transfer_fee_usd",
 ]
+STATE_VERSION = 2
+TRANSFER_FEE = 100_000  # $0.10 in micro-USDC, charged on every deposit and withdrawal and swept about 12 hours later
+TOP_N = (10, 100, 1000)
 
 
 def usd(micro):
@@ -97,15 +103,28 @@ class State:
         self.fee_other = {}  # system id -> micro collected from pools (non treasury/referral/legacy)
         self.payout_other = {}
         self.rows = []
+        # version 2: treasury pulls per pool. A spread pull is the treasury's share of a spread the account paid.
+        self.last_paid = array.array("h")  # day index of the pool's last spread pull, -1 = never
+        self.fee_due = array.array("i")    # $0.10 transfer fees charged to the pool and not yet swept
+        self.paid_seen = array.array("h")  # last month index counted for the paying-cohort matrix
+        self.mo_pull = array.array("q")    # micro-USDC of spread pulls in month mo_idx
+        self.mo_idx = -1
+        self.hist_paid = {}  # day index -> pools whose last spread pull is that day
+        self.pcohort = {}  # cohort month (first user deposit) -> {month -> pools with a spread pull}
+        self.rev_cohort = {}  # month -> {cohort month, -1 = no user deposit yet -> micro of spread pulls}
+        self.months = {}  # closed month -> [payers, total, top10, top100, top1000, accounts that paid half, median] (micro)
 
-    PER_POOL = (("bal", "q"), ("first_dep", "h"), ("ever_in", "b"), ("first_in", "h"), ("last_any", "h"), ("last_user", "h"), ("cohort_seen", "h"))
+    PER_POOL = (("bal", "q"), ("first_dep", "h"), ("ever_in", "b"), ("first_in", "h"), ("last_any", "h"), ("last_user", "h"), ("cohort_seen", "h"),
+                ("last_paid", "h"), ("fee_due", "i"), ("paid_seen", "h"), ("mo_pull", "q"))
 
     def save(self, path, extra):
         blob = {name: base64.b64encode(getattr(self, name).tobytes()).decode() for name, _ in self.PER_POOL}
-        doc = {"version": 1, "day": self.day, "arrays": blob, "sys_bal": self.sys_bal,
+        doc = {"version": STATE_VERSION, "day": self.day, "arrays": blob, "sys_bal": self.sys_bal,
                "hist_any": self.hist_any, "hist_user": self.hist_user, "cohort": self.cohort,
                "cohort_size": self.cohort_size, "claims": self.claims, "dep_hist": self.dep_hist,
                "totals": self.totals, "fee_other": self.fee_other, "payout_other": self.payout_other,
+               "mo_idx": self.mo_idx, "hist_paid": self.hist_paid, "pcohort": self.pcohort,
+               "rev_cohort": self.rev_cohort, "months": self.months,
                "rows": self.rows, "extra": extra}
         tmp = path + ".tmp"
         with gzip.open(tmp, "wt", compresslevel=6) as handle:
@@ -116,6 +135,9 @@ class State:
     def load(cls, path):
         with gzip.open(path, "rt") as handle:
             doc = json.load(handle)
+        if doc.get("version") != STATE_VERSION:
+            raise StateVersionError("%s is a version %s state; this aggregator reads version %d (treasury pulls per pool)"
+                                    % (path, doc.get("version"), STATE_VERSION))
         st = cls()
         st.day = doc["day"]
         for name, code in cls.PER_POOL:
@@ -123,17 +145,56 @@ class State:
             arr.frombytes(base64.b64decode(doc["arrays"][name]))
             setattr(st, name, arr)
         st.sys_bal = doc["sys_bal"]
-        for name in ("hist_any", "hist_user", "cohort_size", "claims", "dep_hist", "fee_other", "payout_other"):
+        for name in ("hist_any", "hist_user", "cohort_size", "claims", "dep_hist", "fee_other", "payout_other", "hist_paid", "months"):
             setattr(st, name, {int(k): v for k, v in doc[name].items()})
         st.cohort = {int(k): {int(m): n for m, n in v.items()} for k, v in doc["cohort"].items()}
+        st.pcohort = {int(k): {int(m): n for m, n in v.items()} for k, v in doc["pcohort"].items()}
+        st.rev_cohort = {int(k): {int(c): n for c, n in v.items()} for k, v in doc["rev_cohort"].items()}
+        st.mo_idx = doc["mo_idx"]
         st.totals = doc["totals"]
         st.rows = doc["rows"]
         return st, doc.get("extra", {})
 
 
+class StateVersionError(Exception):
+    """A saved state from before the treasury pulls were carried per pool (main exits with status 5)."""
+
+
+def state_version(path):
+    """The version of a saved aggregator state, or None when it cannot be read."""
+    try:
+        with gzip.open(path, "rt") as handle:
+            head = handle.read(64)
+        return json.loads(head[:head.index(',"day"')] + "}")["version"] if head.startswith('{"version":') else None
+    except (OSError, ValueError, KeyError, EOFError):
+        return None
+
+
+def close_month(st):
+    """Fold the finished month's spread pulls per pool into st.months and start the next month at zero."""
+    vals = sorted((v for v in st.mo_pull if v > 0), reverse=True)
+    if vals:
+        total = sum(vals)
+        acc, half = 0, 0
+        for n, v in enumerate(vals, 1):
+            acc += v
+            if 2 * acc >= total:
+                half = n
+                break
+        mid = len(vals) // 2
+        median = vals[mid] if len(vals) % 2 else (vals[mid - 1] + vals[mid]) // 2
+        st.months[st.mo_idx] = [len(vals), total] + [sum(vals[:n]) for n in TOP_N] + [half, median]
+    st.mo_pull = array.array("q", bytes(8 * len(st.mo_pull)))
+
+
 def fold_day(db, st, didx, day, lo, hi, idx_of, partial):
     """Fold blocks [lo, hi] (UTC day `day`) into the state and return the daily row."""
     T = st.totals
+    cur_month = month_index(day)
+    if st.mo_idx != cur_month:  # every day of the previous month is folded: close it
+        if st.mo_idx >= 0:
+            close_month(st)
+        st.mo_idx = cur_month
     # 1. pools created today
     created = db.execute("SELECT id FROM pools WHERE block BETWEEN ? AND ? ORDER BY block, lidx", (lo, hi)).fetchall()
     for (pid,) in created:
@@ -145,6 +206,10 @@ def fold_day(db, st, didx, day, lo, hi, idx_of, partial):
         st.last_any.append(-1)
         st.last_user.append(-1)
         st.cohort_seen.append(-1)
+        st.last_paid.append(-1)
+        st.fee_due.append(0)
+        st.paid_seen.append(-1)
+        st.mo_pull.append(0)
 
     delta, inflow = {}, set()
     dep, wd = {}, {}
@@ -317,7 +382,6 @@ def fold_day(db, st, didx, day, lo, hi, idx_of, partial):
     new_accounts = 0
     flow_new = flow_ret = 0
     first_dep = st.first_dep
-    cur_month = month_index(day)
     for p in dep:
         if first_dep[p] < 0:
             first_dep[p] = didx
@@ -352,6 +416,51 @@ def fold_day(db, st, didx, day, lo, hi, idx_of, partial):
         if fd >= 0 and seen[p] != cur_month:
             seen[p] = cur_month
             row = st.cohort.setdefault(month_index(st.day_names[fd]), {})
+            row[cur_month] = row.get(cur_month, 0) + 1
+
+    # 5b. Protocol Treasury pulls (findings.md). The treasury takes its share of each spread from the pool, in batches of
+    # up to 100 pulls about once a minute. It also sweeps the $0.10 fee charged on every deposit and withdrawal, about
+    # 12 hours later and as a pull of its own: a pull of exactly k x $0.10 from a pool with at least k fees not yet
+    # swept is that sweep. Before March 2026 the legacy fee wallet and another provider swept the fees, so a sweep to
+    # any fee receiver settles them. Every other pool -> treasury transfer is a spread pull.
+    seq = []
+    for block, lidx, kind, pid, p1 in db.execute(
+            "SELECT block, lidx, kind, pool, p1 FROM ev WHERE block BETWEEN ? AND ? AND kind IN (1, 2)", (lo, hi)):
+        if p1 > NSYS or (kind == 1 and p1 == R_ONBOARD):
+            seq.append((block, lidx, 0, idx_of[pid], 0, 0))
+    for block, lidx, f, t, amt in db.execute(
+            "SELECT block, lidx, f, t, amt FROM xfer WHERE block BETWEEN ? AND ? AND t<=? AND t NOT IN (?, ?, ?)",
+            (lo, hi, NSYS, VAULT, ORACLE, REFERRAL)):
+        fp = idx_of.get(f)
+        if fp is not None:
+            seq.append((block, lidx, 1, fp, t, amt))
+    seq.sort()
+    fee_due, paid, swept = st.fee_due, {}, 0
+    for _, _, kind, p, t, amt in seq:
+        if kind == 0:
+            fee_due[p] += 1
+            continue
+        k = amt // TRANSFER_FEE if amt % TRANSFER_FEE == 0 else 0
+        if k and k <= fee_due[p]:
+            fee_due[p] -= k
+            if t == TREASURY:
+                swept += amt
+        elif t == TREASURY:
+            paid[p] = paid.get(p, 0) + amt
+    spread = sum(paid.values())
+    if spread + swept != m["fee_tre"]:
+        raise SystemExit("%s: treasury pulls %d + fee sweeps %d do not sum to pool -> treasury transfers %d" % (day, spread, swept, m["fee_tre"]))
+    touch(paid, st.last_paid, st.hist_paid)
+    mo, seen_paid = st.mo_pull, st.paid_seen
+    by_cohort = st.rev_cohort.setdefault(cur_month, {}) if paid else None
+    for p, amt in paid.items():
+        mo[p] += amt
+        fd = first_dep[p]
+        cm = month_index(st.day_names[fd]) if fd >= 0 else -1
+        by_cohort[cm] = by_cohort.get(cm, 0) + amt
+        if fd >= 0 and seen_paid[p] != cur_month:
+            seen_paid[p] = cur_month
+            row = st.pcohort.setdefault(cm, {})
             row[cur_month] = row.get(cur_month, 0) + 1
 
     def rolling(hist, span):
@@ -399,6 +508,8 @@ def fold_day(db, st, didx, day, lo, hi, idx_of, partial):
         "referral_pool_balance_usd": usd(st.sys_bal[REFERRAL]), "referral_claims_usd": usd(m["claim"]),
         "referral_claims_count": m["claim_n"], "referral_unique_claimants": len(claimants),
         "loss_refunds_usd": usd(m["pay_leg"]), "loss_refunds_count": m["pay_leg_n"], "unclassified_usd": usd(m["unclassified"]),
+        "accounts_paid": len(paid), "accounts_paid_7d": rolling(st.hist_paid, 7), "accounts_paid_30d": rolling(st.hist_paid, 30),
+        "fees_to_treasury_spread_usd": usd(spread), "fees_to_treasury_transfer_fee_usd": usd(swept),
     }
     return [row[c] for c in COLUMNS]
 
@@ -420,21 +531,28 @@ def main():
     parser.add_argument("--no-anchor-fetch", action="store_true", help="do not look up missing midnight blocks")
     parser.add_argument("--through-block", type=int, default=None, help="stop at this block (default: contiguous coverage)")
     parser.add_argument("--reconcile", action="store_true", help="Multicall3 balanceOf for every pool at the as-of block and compare with the ledger")
+    parser.add_argument("--read-only", action="store_true", help="open the store read-only (implies --no-anchor-fetch; no --reconcile)")
     args = parser.parse_args()
+    if args.read_only and args.reconcile:
+        parser.error("--reconcile records its result in the store; it cannot run --read-only")
     started = time.time()
-    db = C.open_db(args.db)
+    db = C.open_db(args.db, readonly=args.read_only)
     floor = I.floor_block(db)
     covered = I.synced_block(db)
     if args.through_block:
         covered = min(covered, args.through_block)
     covered_ts = int(C.rpc_any("eth_getBlockByNumber", [hex(covered), False])["timestamp"], 16)
-    if not args.no_anchor_fetch:
+    if not args.no_anchor_fetch and not args.read_only:
         I.build_anchors(db, covered, covered_ts)
     anchors = db.execute("SELECT day, block, ts FROM anchors ORDER BY day").fetchall()
     day_names = [a[0] for a in anchors]
 
     if args.state_in:
-        st, extra = State.load(args.state_in)
+        try:
+            st, extra = State.load(args.state_in)
+        except StateVersionError as exc:
+            print(exc, file=sys.stderr, flush=True)
+            return 5
         first_day = st.day + 1
         if floor > anchors[first_day][1]:
             raise SystemExit("store floor %d is above the first block needed %d" % (floor, anchors[first_day][1]))
@@ -536,8 +654,34 @@ def main():
             "payouts_to_pools": "Oracle.transferFromOLPToPool from a non-vault system wallet (referral pool, legacy wallet) into a pool",
             "referral_claims": "payouts_to_pools funded by wallet 0x6c3d445b... (referral reward pool; label inferred, cumulative total tracks the officially disclosed referral rewards on 17 bi-weekly reports)",
             "loss_refunds": "payouts_to_pools funded by wallet 0xc4775613... (loss refund pool, 5 Sep 2025 to 24 Mar 2026; label inferred, cumulative total matches the officially disclosed losses refunded on 6 and 20 Mar 2026)",
+            "fees_to_treasury_transfer_fee": ("pool -> Protocol Treasury pulls that sweep the $0.10 fee charged on each user deposit and withdrawal: "
+                                              "exactly k x $0.10 from a pool with at least k fees not yet swept (swept about 12 hours later)"),
+            "fees_to_treasury_spread": "every other pool -> Protocol Treasury pull: the treasury's share of a spread the account paid",
+            "accounts_paid": ("pools with a spread pull to the Protocol Treasury that day (the treasury pulls from 23 Jan 2026, about 02:00 UTC; "
+                              "0 before); _7d and _30d count pools with one in the 7 or 30 days up to the date"),
         },
         "columns": COLUMNS, "rows": st.rows}))
+
+    # ---- paying.json: spread pulls by account, per closed calendar month
+    ci = {c: n for n, c in enumerate(COLUMNS)}
+    first_paid = next((r[ci["date"]] for r in st.rows if r[ci["accounts_paid"]]), None)
+    closed = sorted(st.months)
+    write_json(os.path.join(args.out, "paying.json"), dict(head, **{
+        "method": ("A spread pull is a pool -> Protocol Treasury transfer that is not the sweep of a $0.10 deposit or withdrawal fee "
+                   "(see daily.json definitions); it is the treasury's share of the spread the account paid. months: one entry per "
+                   "closed UTC calendar month, from the account's monthly sum of spread pulls (payers = pools with one; top_N = the "
+                   "N largest sums; half_accounts = fewest pools whose sums reach half the month's total; median of the payers' sums). "
+                   "cohorts: pools with a spread pull per month, by the month of the pool's first user deposit (size = pools first "
+                   "funded that month). revenue_by_cohort: each closed month's spread pulls by that month, 'none' = no user deposit yet. "
+                   "Amounts are treasury pulls in USDC: divide by the treasury's share of gross revenue for gross revenue."),
+        "first_day": first_paid,
+        "months_columns": ["month", "payers", "spread_pulls_usd", "top10_usd", "top100_usd", "top1000_usd", "half_accounts", "median_usd"],
+        "months": [[month_label(mi), v[0], usd(v[1]), usd(v[2]), usd(v[3]), usd(v[4]), v[5], usd(v[6])] for mi, v in
+                   ((mi, st.months[mi]) for mi in closed)],
+        "cohorts": [{"cohort": month_label(c), "size": st.cohort_size.get(c, 0),
+                     "paying": [[month_label(mm), n] for mm, n in sorted(row.items())]} for c, row in sorted(st.pcohort.items())],
+        "revenue_by_cohort": [{"month": month_label(mm), "by_cohort": {(month_label(c) if c >= 0 else "none"): usd(v) for c, v in sorted(row.items())}}
+                              for mm, row in sorted(st.rev_cohort.items()) if mm in st.months]}))
 
     # ---- pools_snapshot.json
     T = st.totals

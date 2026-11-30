@@ -247,13 +247,16 @@ CREATE TABLE IF NOT EXISTS snap_meta(block INTEGER PRIMARY KEY, ts INTEGER, n_po
 """
 
 
-def open_db(path=None):
+def open_db(path=None, readonly=False):
     path = path or DB_PATH
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    db = sqlite3.connect(path, timeout=120)
-    db.executescript(SCHEMA)
+    if readonly:  # an existing store, never written (the full ledger when another process may be using it)
+        db = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=120)
+    else:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        db = sqlite3.connect(path, timeout=120)
+        db.executescript(SCHEMA)
     have = db.execute("SELECT COUNT(*) FROM addr").fetchone()[0]
-    if have == 0:
+    if have == 0 and not readonly:
         db.executemany("INSERT INTO addr(id, a) VALUES (?, ?)", [(i + 1, a2b(a)) for i, a in enumerate(SYSTEM)])
         db.commit()
     else:

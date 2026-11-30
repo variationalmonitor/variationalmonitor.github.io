@@ -7,17 +7,23 @@
                            bootstrap a small store from <state-dir>, index the new blocks, fold them
                            into the saved aggregator state, write data/onchain/*.json and the new state
   python3 run.py rebuild   full rebuild of outputs + state from the local store (no indexing)
+  python3 run.py seed      full rebuild from the local store opened read-only, saved as the seed state in
+                           pipeline/onchain/seed/ (what CI starts from when its own state predates a state version)
 """
 import argparse
+import json
 import os
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import common as C  # noqa: E402
+from aggregate import STATE_VERSION, state_version  # noqa: E402
 
 PY = sys.executable or "python3"
+SEED_DIR = os.path.join(HERE, "seed")
 
 
 def sh(*cmd):
@@ -49,9 +55,10 @@ def run_aggregate(agg, idx, db_args, out, state_in, state_out, reconcile):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("mode", choices=("local", "ci", "rebuild"))
+    parser.add_argument("mode", choices=("local", "ci", "rebuild", "seed"))
     parser.add_argument("--state-dir", default=os.path.join(C.CACHE_DIR, "state"))
     parser.add_argument("--out", default=C.DATA_DIR)
+    parser.add_argument("--db", default=None, help="seed: the full store to read (default: the local store)")
     parser.add_argument("--tenderly", default="3")
     parser.add_argument("--arbitrum", default="2")
     parser.add_argument("--sequence", default="1")
@@ -59,8 +66,28 @@ def main():
     args = parser.parse_args()
     idx, agg = os.path.join(HERE, "indexer.py"), os.path.join(HERE, "aggregate.py")
     state = os.path.join(args.state_dir, "agg_state.json.gz")
-    os.makedirs(args.state_dir, exist_ok=True)
     workers = ["--tenderly", args.tenderly, "--arbitrum", args.arbitrum, "--sequence", args.sequence]
+
+    if args.mode == "seed":
+        # The store is only read: the seed is the state at its last complete UTC day, in the current state version.
+        for folder in (SEED_DIR, args.out, C.CACHE_DIR):  # the aggregator writes a diagnostic to the cache folder
+            os.makedirs(folder, exist_ok=True)
+        tmp = os.path.join(SEED_DIR, "agg_state.json.gz.next")
+        sh(PY, agg, "--db", args.db or C.DB_PATH, "--read-only", "--out", args.out, "--state-out", tmp)
+        with open(os.path.join(args.out, "daily.json")) as handle:
+            daily = json.load(handle)
+        os.replace(tmp, os.path.join(SEED_DIR, "agg_state.json.gz"))
+        info = {"state_version": STATE_VERSION, "last_complete_day": daily["coverage"]["last_complete_day"],
+                "store_synced_block": daily["as_of_block"], "built_utc": C.utc_iso(time.time()),
+                "built_from": "the full local store, read-only (pipeline/onchain/run.py seed)"}
+        with open(os.path.join(SEED_DIR, "SEED_INFO.json"), "w") as handle:
+            json.dump(info, handle, indent=1, sort_keys=True)
+            handle.write("\n")
+        print("seed: state version %d at %s -> %s (%d bytes)" % (STATE_VERSION, info["last_complete_day"], SEED_DIR,
+                                                                os.path.getsize(os.path.join(SEED_DIR, "agg_state.json.gz"))))
+        return 0
+
+    os.makedirs(args.state_dir, exist_ok=True)
 
     if args.mode == "ci":
         db = os.path.join(args.state_dir, "ci_window.sqlite")
@@ -77,7 +104,8 @@ def main():
         return 4 if code == 3 else 0
     if args.mode == "local":
         sh(PY, idx, "update", *workers)
-    resume = state if (args.mode == "local" and os.path.exists(state)) else None
+    # a state saved by an older state version is rebuilt from the full store rather than resumed
+    resume = state if (args.mode == "local" and os.path.exists(state) and state_version(state) == STATE_VERSION) else None
     code = run_aggregate(agg, idx, [], args.out, resume, state, not args.no_reconcile)
     sh(PY, idx, "export-registry", "--state-dir", args.state_dir)
     return 4 if code == 3 else 0

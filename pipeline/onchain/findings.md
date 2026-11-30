@@ -30,11 +30,15 @@ Eighteen addresses hold `PROVIDER_ROLE`; the full list is in `common.py`.
 | User withdrawal | `Oracle.withdrawUSDC` → pool → user + `Withdrawn`, net of $0.10. | `0x7345ba46…4841` |
 | OLP → pool | Direct vault transfer (to Nov 2025); `Oracle.atomicDeposit` + `DepositedAtomic`; from 7 Nov 2025 the settlement router, each leg `Deposited(payer = router)`. | `0x89e6e12b…f512`, `0x4d30cd90…3969`, `0xf88243c6…b0c8` |
 | Pool → OLP | `Oracle.processTreasuryManagementWithdrawals` → `withdrawUSDCNoEvent`: bare transfer pool → vault. | `0x9e7b14bc…3a81` |
-| Fees | `Oracle.collectFees` → `withdrawFees`: pool → the calling provider. The treasury has pulled its share itself since 23 Jan 2026 (about 180,000 transfers a day). | `0xbebd6445…1bb6` |
+| Fees | `Oracle.collectFees` → `withdrawFees`: pool → the calling provider. The treasury has pulled its share itself since 23 Jan 2026, first at block 424,228,170 (about 02:00 UTC), about 180,000 transfers a day. | `0xbebd6445…1bb6` |
+| Treasury pull timing | Batches of up to 100 pulls, about once a minute, back to back while the queue is long. 23 Jan to 25 Nov 2026: 7 gaps between batches over 10 minutes (longest 17), none over 30, none across midnight over 4. A pool almost never has two pulls in one batch (17 of 227,104 on 25 Nov): one pull per trade (*inferred*). | ledger, 307 days |
+| Transfer fee sweeps | The $0.10 fee on each user deposit and withdrawal stays in the pool and is swept later as a pull of its own, exactly k × $0.10 when k fees are due, first in first out, median 12 hours after the deposit or withdrawal (p99 7 days). To the Protocol Treasury from March 2026; before, to the legacy fee wallet, and in December 2025 partly to provider `0xe32f…dd72`. 1 Oct to 25 Nov 2026: 176,714 fees charged, 173,613 swept by then. | ledger |
 | Payouts into pools | `Oracle.transferFromOLPToPool`: wallet → Oracle → recipient's pool (referral rewards, loss refunds). | `0xb680b71e…ed98`, `0xe3e0cf9e…820f` |
 | Stray transfers | Plain ERC-20 transfer from an outside wallet to a pool, no event; found only by reconciliation (`repair`). | 411 transfers, $51.87, to 30 Nov 2025 |
 
-Inferred from amounts: paired fee pulls from one pool are exactly 4 : 1, treasury to referral pool (20% and 5% of the spread). The referral pool's cumulative payouts track Variational's disclosed referral rewards on 17 reports (worst gap $121). The loss refund wallet paid $4,599,076.20 in 171,370 payouts, 5 Sep 2025 to 24 Mar 2026.
+Inferred from amounts: paired fee pulls from one pool are exactly 4 : 1, treasury to referral pool (20% and 5% of the spread). Until 24 Mar 2026 the treasury's pulls were about twice the referral pool's and the legacy fee wallet, then the loss refund pool, took about as much as the treasury; from 25 Mar the treasury took both shares (Variational post 293; reported treasury share 10% for the periods ending 6 and 20 Mar 2026, 20% from 17 Apr). The referral pool's cumulative payouts track Variational's disclosed referral rewards on 17 reports (worst gap $121). The loss refund wallet paid $4,599,076.20 in 171,370 payouts, 5 Sep 2025 to 24 Mar 2026.
+
+An account paid a spread on a day when the treasury pulled from its pool that day other than a transfer fee sweep (`aggregate.py`, step 5b). On 25 Nov 2026: 17,728 pools had any USDC movement, 13,054 a treasury pull, 12,629 a spread pull. Before 23 Jan 2026 fees went to the legacy fee wallet and the referral pool in other proportions, and the treasury share is not reported before 21 Feb 2026: no per-account spread is read before the treasury's pulls.
 
 ## Not separable (kept out of published series)
 
@@ -59,4 +63,5 @@ Inferred from amounts: paired fee pulls from one pool are exactly 4 : 1, treasur
 - Full local run (index to head, fold, reconcile, repair, save state): `/usr/bin/python3 pipeline/onchain/run.py local`
 - Progress: `/usr/bin/python3 pipeline/onchain/indexer.py status`
 - CI increment from a state directory (`registry.bin.gz`, `agg_state.json.gz`, `anchors.json`; about 12 MB at 212,000 pools; one day of blocks took 97 seconds): `/usr/bin/python3 pipeline/onchain/run.py ci --state-dir <dir>`
+- Seed for CI, the state at the full store's last complete day in the current state version (the store is only read): `/usr/bin/python3 pipeline/onchain/run.py seed --out <scratch>`. `ci/onchain.py increment` starts from it when its own state is an older version, with that state's registry and anchors, and reads every block after the seed's day again.
 - Site files: `/usr/bin/python3 pipeline/build_chain.py`, then `--check`. `--with-settlement` adds gross vault ↔ pool flows; publish them only as "USDC moved between the Core OLP Vault and settlement pools, gross, including margin, realised PnL and funding".
