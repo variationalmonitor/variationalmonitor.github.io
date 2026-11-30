@@ -121,6 +121,9 @@ only with tests and a rehearsal against a copy of the `data` branch, and say so 
   be read. `forward/` and `forward.yml` forward the old address once the switch is done.
 - `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are repository secrets. Neither is written in this repository.
 - The collector stays on GitHub.
+- Raw snapshots are no longer deleted after 14 days (`RETENTION_DAYS` in `ci/datastore.py`). A sealed day keeps
+  only part of each reading, and Variational's docs list the stats API as legacy, soon to be deprecated. The branch
+  grows about 3.5 MB a day until sealed days are archived whole elsewhere.
 
 ## Checks before a push
 

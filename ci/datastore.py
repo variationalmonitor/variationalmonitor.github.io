@@ -5,9 +5,10 @@ The orphan branch `data` is the pipeline's store (VM_STORE is a checkout of it).
 never touch the same file:
 
   capture   snapshots/<stamp>.json.gz, exec/<day>.jsonl, capture/<day>.log        every 30 minutes
-            (raw snapshots stay 14 days: the builders read the last seven for the intraday series)
+            (raw snapshots are kept, see RETENTION_DAYS; the builders read the last seven days for the
+            intraday series)
   publish   everything else (platform.jsonl, days/, source caches, reports.json, onchain/)
-            and the removal of raw snapshots older than 14 days                    every hour
+            and the removal of raw snapshots past RETENTION_DAYS                    every hour
 
     ci/datastore.py commit-push --dir .store -m "capture 20261122T1030Z"
     ci/datastore.py commit-push --dir .store -m "publish ..." --daily-if-new days/ --squash-if-due
@@ -40,8 +41,11 @@ import time
 
 BRANCH = "data"
 REMOTE = "origin"
-RETENTION_DAYS = 14
-INTRADAY_DAYS = 7           # the builder's intraday series reads the last seven days of raw snapshots (VM_SNAPSHOTS)
+# Raw snapshots are kept (30 Nov 2026): a sealed day keeps only part of each reading, the readings cannot be had
+# again, and Variational's docs list the stats API they copy as legacy, soon to be deprecated. Lower this only
+# once sealed days are archived whole somewhere that is never pruned. Cost: about 3.5 MB a day on the branch.
+RETENTION_DAYS = 3650
+INTRADAY_DAYS = 7          # the builder's intraday series reads the last seven days of raw snapshots (VM_SNAPSHOTS)
 KEEP_NEWEST = 384           # never prune the newest eight days of files (48 a day), whatever the clock says
 SQUASH_DAYS = 7
 DAILY_PATHS = ("platform.jsonl", "listings_seen.json")
