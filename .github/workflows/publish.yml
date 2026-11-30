@@ -148,7 +148,12 @@ jobs:
         if: steps.due.outputs.fresh != '1'
         run: |
           python3 ci/live.py fetch --out qa/out/previous
-          python3 qa/gate.py --previous qa/out/previous --render --render-args "--shots qa/out/shots" --out qa/out \
+          # the layout-shift check runs when the code changes: on a push and on a run by hand, not on hourly data runs
+          case "${{ github.event_name }}:${{ inputs.reason }}" in
+            push:*|workflow_dispatch:manual|workflow_dispatch:) SHIFT="" ;;
+            *) SHIFT=" --no-shift" ;;
+          esac
+          python3 qa/gate.py --previous qa/out/previous --render --render-args "--shots qa/out/shots$SHIFT" --out qa/out \
             --build-outcome "${{ steps.build.outcome }}" --build-log qa/out/build.log
       - name: Read the verdict
         id: verdict

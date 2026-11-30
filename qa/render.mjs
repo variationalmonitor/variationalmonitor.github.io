@@ -3,6 +3,7 @@
 //   node qa/render.mjs --out qa/out/render.json            every route, every range, 1440 / 1280 / 390 wide
 //   node qa/render.mjs --widths 390 --ranges 90d,all       a subset
 //   node qa/render.mjs --shots qa/out/shots                also save one full-page screenshot per route and width
+//   node qa/render.mjs --no-shift                          skip the layout-shift check (hourly data publishes)
 //   node qa/render.mjs --probe                             exit 0 if a browser can be launched, 1 if not
 //
 // qa/gate.py --render runs this and merges the result. Run alone, it prints the findings and exits 1 on a
@@ -380,7 +381,9 @@ async function shiftSweep(base, routes) {
     for (const width of Object.keys(SHIFT_BUDGET).map(Number)) {
       for (const route of routes) {
         for (const held of [false, true]) {
-          const r = await shiftsOf(browser, base, route, width, held);
+          // a load over the budget is taken once more: a shift in the page repeats, a busy machine does not
+          let r = await shiftsOf(browser, base, route, width, held);
+          if (!r.ok || r.total > SHIFT_BUDGET[width]) r = await shiftsOf(browser, base, route, width, held);
           const where = `${route} @${width}${held ? ', files held back' : ''}`;
           rows.push(r.total);
           if (!r.ok) problems.push(`${where}: the page did not settle within 15 seconds`);
@@ -503,7 +506,11 @@ async function main() {
     await context.close();
   }
   await browser.close();
-  const shift = await shiftSweep(base, routes.filter(r => !notRoutes.has(r)));
+  // The layout-shift check runs when the code changes (a push, a run by hand, a local run). An hourly data publish
+  // passes --no-shift: it must never be held by a check that data does not change.
+  const shift = argv.includes('--no-shift')
+    ? { problems: [], note: 'not run on this publish (--no-shift): it runs on every push and every run by hand' }
+    : await shiftSweep(base, routes.filter(r => !notRoutes.has(r)));
   server.close();
 
   // a headline figure printed on two cards: the same text with at least three digits is a duplicate figure

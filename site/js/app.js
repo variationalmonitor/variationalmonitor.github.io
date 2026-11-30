@@ -304,7 +304,9 @@ async function present(seq, set, whole) {
   const early = lead ? cards.filter(c => lead.has(c.entry)) : cards, late = lead ? cards.filter(c => !lead.has(c.entry)) : [];
   // the held cards are laid out, so every face their text uses has started; true while this is still the page
   const ready = async () => { void document.body.offsetHeight; await Promise.all([set, faces([], document.fonts.ready)]); return seq === routing; };
-  const draw = c => c.update().then(() => { c.done = true; });
+  // a card that fails to draw is logged (the gate reads the console) and counts as drawn: it must not keep its
+  // row, or the whole page, hidden
+  const draw = c => c.update().catch(err => { console.error(err); }).then(() => { c.done = true; });
   await Promise.all(early.map(draw));
   if (!await ready()) return false;
   root.classList.add('is-shown');
@@ -438,6 +440,14 @@ async function start() {
     faces(FACES.mark).then(() => document.documentElement.classList.add('has-mark'));
     app.charts = drawCharts(faces(FACES.sans.concat(FACES.mono, FACES.mark))).catch(() => { /* the plots stay empty; figures and tables still read */ });
   };
+  // Whatever goes wrong while the first page is prepared, a reader is never left with an empty window: after eight
+  // seconds everything still held back is shown as it is.
+  setTimeout(() => {
+    const root = document.documentElement;
+    if (root.classList.contains('is-done')) return;
+    root.classList.add('is-shown', 'is-done', 'has-page', 'has-mark');
+    document.querySelectorAll('.is-held').forEach(el => el.classList.remove('is-held'));
+  }, 8000);
   await route(true);
   await app.charts;
   document.documentElement.classList.add('is-ready');
