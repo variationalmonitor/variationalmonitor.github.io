@@ -16,7 +16,8 @@ What lives where
                                       STATE_SAVE_DAYS: the durable copy. If the cache is lost the increment
                                       starts from here and re-reads at most that many days of blocks.
 
-The increment runs at most once per UTC day: only when the aggregates' last complete day is before yesterday.
+The increment runs at most once per UTC day: only when the aggregates' last complete day is before yesterday, or
+at once when the aggregates lack OUTPUT_OF_VERSION (written by an older aggregator: the builders would fail on them).
 A failed run changes nothing; the next hourly publish tries again. The indexer's exit code 4 (balances not
 reconciled after repair) still adopts the outputs: the gate reads the reconciliation and decides.
 
@@ -40,6 +41,7 @@ INFO = "STATE_INFO.json"
 STATE_SAVE_DAYS = 7
 TIMEOUT_S = 40 * 60
 SEED_DIR = os.path.join(ROOT, "pipeline", "onchain", "seed")
+OUTPUT_OF_VERSION = "paying.json"  # an aggregate the current state version writes and older ones did not
 
 
 def aggregator():
@@ -115,10 +117,16 @@ def increment(args):
     today = dt.datetime.utcnow().date() if not args.today else dt.date.fromisoformat(args.today)
     yesterday = (today - dt.timedelta(days=1)).isoformat()
     have = last_complete_day(p["aggregates"])
-    if have and have >= yesterday and not args.force:
+    # aggregates written by an older aggregator lack what the builders now read: run at once rather than at the next
+    # UTC day, or every build until then would fail (the first publish after a state version change)
+    stale = have is not None and not os.path.exists(os.path.join(p["aggregates"], OUTPUT_OF_VERSION))
+    if have and have >= yesterday and not args.force and not stale:
         log("on-chain: complete through %s, nothing to do until the next UTC day" % have)
         output("updated", 0)
         return 0
+    if stale and have and have >= yesterday:
+        log("on-chain: complete through %s, but the aggregates have no %s (written before state version 2); running now"
+            % (have, OUTPUT_OF_VERSION))
     cache_day, branch_day = state_day(p["cache_state"]), state_day(p["branch_state"])
     if cache_day is None and branch_day is None:
         log("::warning::on-chain: no indexer state in the cache or on the data branch; the on-chain files cannot advance "

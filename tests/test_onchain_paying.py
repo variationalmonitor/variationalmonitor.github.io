@@ -362,6 +362,23 @@ class Increment(unittest.TestCase):
         self.assertEqual(seen, None)
         self.assertIn("no usable seed", text)
 
+    def test_aggregates_from_an_older_aggregator_are_brought_up_at_once(self):
+        # complete through yesterday, so the old rule would wait for the next UTC day; but there is no paying.json yet
+        with open(os.path.join(self.store, "onchain", "aggregates", "daily.json"), "w") as fh:
+            json.dump({"coverage": {"last_complete_day": "2026-11-29"}}, fh)
+        gz(os.path.join(self.seed, "agg_state.json.gz"), {"version": 2, "day": 2, "extra": {}})
+        with open(os.path.join(self.seed, "SEED_INFO.json"), "w") as fh:
+            json.dump({"last_complete_day": "2026-11-25"}, fh)
+        code, text, seen = self.increment()
+        self.assertIn("running now", text)
+        self.assertEqual((code, seen["version"], seen["day"]), (0, 2, 2))
+        # once the aggregates hold paying.json, a day already complete waits again
+        with open(os.path.join(self.store, "onchain", "aggregates", "paying.json"), "w") as fh:
+            json.dump({}, fh)
+        code, text, seen = self.increment()
+        self.assertEqual(seen, None)
+        self.assertIn("nothing to do until the next UTC day", text)
+
     def test_a_current_state_is_resumed_and_the_seed_left_alone(self):
         gz(os.path.join(self.branch, "agg_state.json.gz"), {"version": 2, "day": 5, "extra": {}})
         gz(os.path.join(self.seed, "agg_state.json.gz"), {"version": 2, "day": 2, "extra": {}})
