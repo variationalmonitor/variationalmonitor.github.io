@@ -8,9 +8,11 @@
 
 Writes  <store>/reports.json
         site/data/financials.json, site/data/spreads_daily.json, site/data/token.json,
+        site/data/revenue_accounts.json (gross revenue by account, per month, see reports/account_revenue.py),
         site/data/research.json (the Research Library: a plain list of pieces, see reports/research.py)
 Reads   pipeline/config/research/<slug>.json (one per piece); site/data/treasury.json from the on-chain
-        package (run that builder first) for the on-chain inflow per period and spreads_daily.json
+        package (run that builder first) for the on-chain inflow per period and spreads_daily.json;
+        <VM_ONCHAIN_DATA>/paying.json (the on-chain aggregates) for revenue_accounts.json
 Store   <store>/telegram/, <store>/polymarket/, <store>/docs/
         (<store> is .cache/store, or $VM_STORE; site/data can be moved with $VM_SITE_DATA)
 
@@ -26,7 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from reports import collect, financials, research, spreads, token, xposts   # noqa: E402
+from reports import account_revenue, collect, financials, research, spreads, token, xposts   # noqa: E402
 from reports.util import (SITE_DATA, STORE, TELEGRAM_CACHE, parse_time,  # noqa: E402
                           read_json_or_none, utc_now, write_json)
 from sources import docs, polymarket, telegram                           # noqa: E402
@@ -116,6 +118,21 @@ def build(args) -> int:
     except Exception as exc:
         failures.append("spreads_daily.json: %s" % exc)
 
+    # 2c. revenue_accounts.json (the on-chain aggregates' spread pulls by account, at the treasury share in force)
+    try:
+        if fin is None:
+            raise ValueError("financials.json was not built")
+        rev = account_revenue.build(fin, account_revenue.load_paying())
+        errors = account_revenue.check(rev, fin, account_revenue.load_paying())
+        if errors:
+            raise ValueError("; ".join(errors))
+        write_json(SITE_DATA / "revenue_accounts.json", rev)
+        mo = rev["monthly"]
+        say("Accounts   gross revenue by account, %s to %s (%d months; left out: %s)" % (
+            mo["months"][0], mo["months"][-1], len(mo["months"]), ", ".join(x["month"] for x in rev["left_out"]) or "none"))
+    except Exception as exc:
+        failures.append("revenue_accounts.json: %s" % exc)
+
     # 3. token.json
     try:
         posts = telegram.load(STORE, TELEGRAM_CACHE)["posts"]
@@ -184,6 +201,7 @@ def check() -> int:
         if fin != financials.build(records, spreads.load_treasury(SITE_DATA)[0]):
             errors.append("financials.json differs from a rebuild from reports.json and treasury.json")
         errors += spreads.check(read_json_or_none(SITE_DATA / "spreads_daily.json"), fin, SITE_DATA)
+        errors += account_revenue.check(read_json_or_none(SITE_DATA / "revenue_accounts.json"), fin, account_revenue.load_paying())
 
     tok = read_json_or_none(SITE_DATA / "token.json")
     if tok is None:
@@ -221,7 +239,7 @@ def check() -> int:
         for e in errors:
             say("CHECK FAILED  " + e)
         return 1
-    say("check passed: reports.json, financials.json (%d periods, identities exact), spreads_daily.json, token.json, "
+    say("check passed: reports.json, financials.json (%d periods, identities exact), spreads_daily.json, revenue_accounts.json, token.json, "
         "research.json (%d piece(s))" % (len(fin["periods"]), len(research.load_pieces(utc_now()))))
     return 0
 

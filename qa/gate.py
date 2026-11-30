@@ -115,6 +115,7 @@ REQUIRED = {
     "research": ["as_of", "pieces"],
     "tvl": ["as_of", "dates", "total"],
     "cohorts": ["as_of", "cohorts"],
+    "revenue_accounts": ["as_of", "monthly", "left_out"],
     "rewards": ["as_of", "dates", "referral", "loss_refund", "claimants", "top10_share"],
     "markets_scope": ["as_of", "scopes"],
     "tradfi": ["as_of", "dates", "share_volume", "share_oi", "volume_cls", "oi_cls", "volume_inst", "oi_inst", "approx", "listed"],
@@ -546,6 +547,10 @@ def check_schema(rep, docs, now):
     for path in ("share_volume", "share_oi"):
         each("tradfi", path, 4, 0, 1)
     each("concentration", "top10_share", 4, 0, 1)
+    for path in ("per_account", "median"):
+        each("revenue_accounts", "monthly." + path, 2, 0)
+    for path in ("top10", "top100", "top1000", "age_12", "age_6_11", "age_3_5", "age_1_2", "age_0"):
+        each("revenue_accounts", "monthly." + path, 4, 0, 1)
     for i, p in enumerate((docs.get("financials") or {}).get("periods", [])):
         for key, places in (("spreads_bps", 2), ("net_revenue_bps", 2), ("cost_share", 4)):
             if not decimals_ok(p.get(key), places):
@@ -1486,6 +1491,70 @@ def check_paying(rep, docs):
               "%d closed months, first day %s" % (len(closed), first))
 
 
+REVENUE_AGES = [("age_12", 12, None), ("age_6_11", 6, 11), ("age_3_5", 3, 5), ("age_1_2", 1, 2), ("age_0", 0, 0)]
+
+
+def check_revenue_accounts(rep, docs):
+    """revenue_accounts.json against paying.json and the treasury share of spreads_daily.json, recomputed here.
+
+    Every closed month of paying.json is shown or left out, once. A month shown has one treasury share on every one
+    of its days in spreads_daily.json (which the gate ties to the reports); its accounts, accounts paying half,
+    largest-account shares and shares by month first funded are paying.json's; per account and median are its
+    spread pulls divided by that share."""
+    name = "revenue_accounts: against paying.json and the treasury share of spreads_daily"
+    doc = docs.get("revenue_accounts")
+    if not isinstance(doc, dict):
+        return
+    try:
+        paying = strict_load(os.path.join(ONCHAIN_DATA, "paying.json"))
+    except (OSError, ValueError) as exc:
+        rep.check("ties", name, ["paying.json unreadable at %s: %s" % (ONCHAIN_DATA, str(exc)[:120])])
+        return
+    bad = []
+    mo = doc.get("monthly") or {}
+    months = mo.get("months") or []
+    closed = {m[0]: dict(zip(paying.get("months_columns", []), m)) for m in paying.get("months", [])}
+    left = [x.get("month") for x in doc.get("left_out") or []]
+    if sorted(months + left) != sorted(closed) or len(set(months + left)) != len(months + left):
+        bad.append("months shown %s and left out %s are not the closed months of paying.json %s" % (months, left, sorted(closed)))
+    if any(not x.get("reason") for x in doc.get("left_out") or []):
+        bad.append("a month left out without a reason")
+    sp = docs.get("spreads_daily") or {}
+    share_on = dict(zip(sp.get("dates", []), sp.get("share", [])))
+    by_cohort = {r["month"]: r["by_cohort"] for r in paying.get("revenue_by_cohort", [])}
+    num = lambda m: int(m[:4]) * 12 + int(m[5:7]) - 1  # noqa: E731
+    for i, month in enumerate(months):
+        src = closed.get(month)
+        days = ["%s-%02d" % (month, d) for d in range(1, calendar.monthrange(int(month[:4]), int(month[5:]))[1] + 1)]
+        shares = {share_on.get(d) for d in days}
+        try:
+            share = mo["treasury_share"][i]
+            if src is None or None in shares or shares != {share}:
+                bad.append("%s: shown, but its days carry treasury shares %s in spreads_daily (file says %s)" % (month, sorted(shares, key=str), share))
+                continue
+            total = src["spread_pulls_usd"]
+            want = {"accounts": src["payers"], "half": src["half_accounts"]}
+            for k, v in want.items():
+                if mo[k][i] != v:
+                    bad.append("%s: %s %s, paying.json has %s" % (month, k, mo[k][i], v))
+            for k in ("10", "100", "1000"):
+                if abs(mo["top" + k][i] - src["top%s_usd" % k] / total) > 0.00006:
+                    bad.append("%s: top%s %s, paying.json gives %.4f" % (month, k, mo["top" + k][i], src["top%s_usd" % k] / total))
+            if abs(mo["per_account"][i] - total / share / src["payers"]) > 0.011 or abs(mo["median"][i] - src["median_usd"] / share) > 0.011:
+                bad.append("%s: per account %s and median %s are not the spread pulls over the share %s" % (month, mo["per_account"][i], mo["median"][i], share))
+            funded = {c: v for c, v in (by_cohort.get(month) or {}).items() if c != "none"}
+            base = sum(funded.values())
+            for key, lo, hi in REVENUE_AGES:
+                part = sum(v for c, v in funded.items() if lo <= num(month) - num(c) and (hi is None or num(month) - num(c) <= hi))
+                if not base or abs(mo[key][i] - part / base) > 0.00006:
+                    bad.append("%s: %s %s, paying.json gives %s" % (month, key, mo[key][i], round(part / base, 4) if base else None))
+        except (KeyError, IndexError, TypeError) as exc:
+            bad.append("%s: not shaped as the contract says (%s)" % (month, exc))
+    if months and doc.get("as_of") != "%s-01T00:00:00Z" % month_after(months[-1]):
+        bad.append("as_of %s is not the end of the last month shown, %s" % (doc.get("as_of"), months[-1]))
+    rep.check("ties", name, bad, "%d months shown, %d left out" % (len(months), len(left)))
+
+
 # ---- the contract's v3 additions
 
 def exec_samples():
@@ -2363,6 +2432,7 @@ def main():
         ("ties", lambda: check_sealed_volume(rep, docs)),
         ("ties", lambda: check_v2(rep, docs)),
         ("ties", lambda: check_paying(rep, docs)),
+        ("ties", lambda: check_revenue_accounts(rep, docs)),
         ("ties", lambda: check_v3(rep, docs, now)),
         ("ties", lambda: check_v31(rep, docs)),
         ("freshness", lambda: check_intraday(rep, docs)),
