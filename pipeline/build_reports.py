@@ -9,7 +9,8 @@
 Writes  <store>/reports.json
         site/data/financials.json, site/data/spreads_daily.json, site/data/token.json,
         site/data/revenue_accounts.json (gross revenue by account, per month, see reports/account_revenue.py),
-        site/data/research.json (the Research Library: a plain list of pieces, see reports/research.py)
+        site/data/research.json (the Research Library: a plain list of pieces, see reports/research.py),
+        site/data/var.json (the $VAR page beyond Polymarket, see reports/var.py)
 Reads   pipeline/config/research/<slug>.json (one per piece); site/data/treasury.json from the on-chain
         package (run that builder first) for the on-chain inflow per period and spreads_daily.json;
         <VM_ONCHAIN_DATA>/paying.json (the on-chain aggregates) for revenue_accounts.json
@@ -28,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from reports import account_revenue, collect, financials, research, spreads, token, xposts   # noqa: E402
+from reports import account_revenue, collect, financials, research, spreads, token, var, xposts   # noqa: E402
 from reports.util import (SITE_DATA, STORE, TELEGRAM_CACHE, parse_time,  # noqa: E402
                           read_json_or_none, utc_now, write_json)
 from sources import docs, polymarket, telegram                           # noqa: E402
@@ -154,7 +155,31 @@ def build(args) -> int:
             len(tok["points"]), tok["points"][0]["week"], tok["points"][-1]["week"],
             ", ".join("%s %s" % (a["label"], a["pct"]) for a in tok["allocation"])))
     except Exception as exc:
+        tok = None
         failures.append("token.json: %s" % exc)
+
+    # 3b. var.json (the $VAR page: points announced, value per point, FDV against revenue, unlock terms)
+    try:
+        if tok is None or fin is None:
+            raise ValueError("token.json or financials.json was not built")
+        treasury_file = read_json_or_none(SITE_DATA / "treasury.json")
+        if treasury_file is None:
+            raise ValueError("treasury.json is missing (run the chain builder first)")
+        text, _ = docs.load(STORE)
+        if text is None:
+            raise ValueError("docs are not in the store; run without --offline once")
+        v = var.build(tok, fin, treasury_file, posts, text)
+        errors = var.check(v, tok)
+        if errors:
+            raise ValueError("; ".join(errors))
+        write_json(SITE_DATA / "var.json", v)
+        p = v["points"]
+        say("Var        %s points announced (to week %d, through %s; weeks never announced: %s); value per point %s; "
+            "FDV to gross revenue %s; treasury inflow to FDV %s" % (
+                "{:,.2f}".format(p["total"]), p["last_week"], p["through"], ", ".join(map(str, p["unannounced"])) or "none",
+                v["per_point"], v["fdv_revenue"], v["inflow_fdv"]))
+    except Exception as exc:
+        failures.append("var.json: %s" % exc)
 
     # 4. research library: the list of pieces from their configs
     try:
@@ -232,6 +257,13 @@ def check() -> int:
             live = sorted(round(m["p"], 4) for m in ev["markets"] if not m["closed"] and m["p"] is not None)
             if live != sorted(m["p"] for m in markets):
                 errors.append("token: probabilities differ from the stored %s response" % slug)
+        vf, treasury_file = read_json_or_none(SITE_DATA / "var.json"), read_json_or_none(SITE_DATA / "treasury.json")
+        if vf is None or fin is None or treasury_file is None or text is None:
+            errors.append("var.json, financials.json, treasury.json or the docs are missing")
+        else:
+            errors += var.check(vf, tok)
+            if vf != dict(var.build(tok, fin, treasury_file, posts, text), as_of=vf["as_of"]):
+                errors.append("var.json differs from a rebuild from token.json, financials.json, treasury.json and the store")
 
     errors += research.check(SITE_DATA, utc_now())
 
@@ -240,7 +272,7 @@ def check() -> int:
             say("CHECK FAILED  " + e)
         return 1
     say("check passed: reports.json, financials.json (%d periods, identities exact), spreads_daily.json, revenue_accounts.json, token.json, "
-        "research.json (%d piece(s))" % (len(fin["periods"]), len(research.load_pieces(utc_now()))))
+        "var.json, research.json (%d piece(s))" % (len(fin["periods"]), len(research.load_pieces(utc_now()))))
     return 0
 
 

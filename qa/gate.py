@@ -121,6 +121,8 @@ REQUIRED = {
     "markets_scope": ["as_of", "scopes"],
     "tradfi": ["as_of", "dates", "share_volume", "share_oi", "volume_cls", "oi_cls", "volume_inst", "oi_inst", "approx", "listed"],
     "concentration": ["as_of", "dates", "top10_share", "approx"],
+    "var": ["as_of", "points", "genesis_share", "fdv", "per_point", "revenue", "inflow", "fdv_revenue", "inflow_fdv", "history",
+            "calc", "unlock"],
 }
 RESEARCH_KEYS = ["slug", "title", "author", "publisher", "date", "url", "status"]        # research.json: one entry per piece
 RESEARCH_CONFIG_KEYS = {"title", "author", "publisher", "published_at", "scheduled_for", "url"}
@@ -879,6 +881,22 @@ def check_identities(rep, docs):
     if len(hist.get("dates", [])) != len(hist.get("median", [])):
         bad.append("fdv.history is misaligned")
     rep.check("identities", "token: allocation sums to 100%, probabilities in 0..1, weeks ascending", bad)
+
+    # var.json: the Polymarket FDV is token.json's, the weekly points are token.json's, value per point follows
+    v, bad = docs.get("var") or {}, []
+    if v:
+        if v.get("fdv") != (tok.get("fdv") or {}).get("median"):
+            bad.append("var.fdv %r is not token.json's median %r" % (v.get("fdv"), (tok.get("fdv") or {}).get("median")))
+        pts = v.get("points") or {}
+        if pts.get("weekly") != sum(p.get("points", 0) for p in tok.get("points", [])):
+            bad.append("var.points.weekly differs from token.json's weekly points")
+        if num(v.get("fdv")) and num(v.get("genesis_share")) and num(pts.get("total")) and pts["total"] > 0:
+            if not num(v.get("per_point")) or abs(v["fdv"] * v["genesis_share"] / pts["total"] - v["per_point"]) > 1e-4:
+                bad.append("var.per_point %r is not fdv x genesis_share / points.total" % v.get("per_point"))
+        share = next((a.get("pct") for a in alloc if str(a.get("label", "")).lower() == "genesis distribution"), None)
+        if v.get("genesis_share") != share:
+            bad.append("var.genesis_share %r is not the allocation's Genesis Distribution %r" % (v.get("genesis_share"), share))
+    rep.check("identities", "var: FDV, weekly points and Genesis Distribution share are token.json's; value per point follows", bad)
     if soft:
         rep.check("identities", "token: strike probabilities fall as the strike rises", soft, warn=True)
 

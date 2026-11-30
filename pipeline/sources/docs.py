@@ -139,6 +139,25 @@ def allocation(text: str) -> list[dict]:
     return rows
 
 
+_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
+_GENESIS = re.compile(r"Genesis Distribution[^\n]*?(?P<pct>\d+)% of these tokens will be unlocked at TGE")
+_RESERVE = re.compile(r"Ecosystem Reserve[^\n]*?at the Foundation's discretion")
+_TEAM = re.compile(r"Team and Investors[^\n]*?locked for (?P<months>\d+) months after TGE, unlocking over a minimum of "
+                   r"(?P<years>\w+) years")
+
+
+def unlocks(text: str) -> dict:
+    """What the `$VAR` page fixes about unlocks, read word for word: the share of the Genesis Distribution unlocked at
+    TGE, that the Ecosystem Reserve is at the Foundation's discretion, and the Team and Investors lock (months after
+    TGE) and the shortest unlock period (years). Fails when any sentence changes shape."""
+    sec = _section(text, "$VAR")
+    g, r, t = _GENESIS.search(sec), _RESERVE.search(sec), _TEAM.search(sec)
+    if not (g and r and t) or t.group("years").lower() not in _WORDS:
+        raise ValueError("docs: the $VAR unlock sentences changed shape")
+    return {"genesis_unlocked": round(int(g.group("pct")) / 100, 4), "reserve": "discretionary",
+            "team_lock_months": int(t.group("months")), "team_min_years": _WORDS[t.group("years").lower()]}
+
+
 def roadmap(text: str) -> dict:
     """{'checked', 'total', 'open': [...]} counted over the roadmap checklist."""
     items = [(m.group("mark").lower() == "x", m.group("item")) for m in _CHECK.finditer(_section(text, "Roadmap"))]
