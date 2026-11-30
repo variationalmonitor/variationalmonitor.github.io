@@ -1,4 +1,5 @@
-/* Design tokens. The only place colours, radii and faces are defined; chart.js reads the series colours from here. */
+/* Design tokens. The only place faces, sizes, spacing, radii, motion and colours are defined; chart.js and route.js
+   read the faces and the series colours from here, so swapping the text face is the one token --sans. */
 
 @font-face {
   font-family: "Inter";
@@ -26,51 +27,100 @@
 :root {
   color-scheme: dark;
 
-  /* surfaces */
-  --bg: #010612;
-  --card: #070c18;
-  --raised: #0b101b;
-  --pop: #151a24;
-  --line: rgba(255, 255, 255, 0.06);
-  --line-strong: rgba(255, 255, 255, 0.10);
-  --shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.3); /* every floating layer */
-  --radius: 10px;
-  --radius-ctl: 6px;
-
-  /* text */
-  --text: #ffffff;
-  --text-2: #a0aec0;
-  --text-3: #8294ab;
-  --text-4: #7388a3;
-
-  /* brand and sign */
-  --brand: #4c9af8;
-  --brand-tint: #cce6fd;
-  --up: #56c75d;
-  --down: #f1787e;
-
-  /* series, fixed by entity */
-  --s-blue: #4a95f0;
-  --s-honey: #c7852a;
-  --s-teal: #23aa8a;
-  --s-violet: #864fd8;
-  --s-pink: #c33d92;
-  --s-grey: #54657a;
-  --s-grey-2: #7c8ea6; /* Pre-IPO: a lighter grey beside FX */
-  --s-long: #47ad4f;
-  --s-short: #c94a53;
-  --s-ramp-1: #22538d;
-  --s-ramp-2: #2969b4;
-  --s-ramp-3: #3881d7;
-  --s-ramp-4: #4a95f0;
-  --s-ramp-5: #b0d4ff;
-
-  /* faces */
+  /* ---------- faces: the text face is this one token ---------- */
   --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
   --wordmark: "Zalando Sans Expanded", "Inter", system-ui, sans-serif;
 
-  /* layout */
+  /* ---------- type scale: eight steps, each with its weight, leading and tracking ----------
+     Tracking follows the face's own size curve (tighter as it grows); the figures carry a little more, since
+     the shipped Inter has no display optical size to tighten them itself. */
+  --fs-11: 11px;  --lh-11: 16px;  --tr-11: 0.01em;     /* axis ticks, qualifiers, section labels */
+  --fs-12: 12px;  --lh-12: 16px;  --tr-12: 0.005em;    /* secondary text, legends, deltas, controls */
+  --fs-13: 13px;  --lh-13: 20px;  --tr-13: -0.003em;   /* body, card titles, navigation, tables */
+  --fs-15: 15px;  --lh-15: 20px;  --tr-15: -0.009em;   /* methodology heads */
+  --fs-20: 20px;  --lh-20: 28px;  --tr-20: -0.017em;   /* page title */
+  --fs-28: 28px;  --lh-28: 32px;  --tr-28: -0.024em;   /* figures on a phone */
+  --fs-32: 32px;  --lh-32: 36px;  --tr-32: -0.026em;   /* a card's figure */
+  --fs-40: 40px;  --lh-40: 44px;  --tr-40: -0.03em;    /* a tile's figure */
+  --fw-text: 400; --fw-label: 500; --fw-strong: 600; --fw-figure: 600;
+  /* the figures: tabular lining numerals wherever a number can change */
+  --nums: tabular-nums lining-nums;
+
+  /* ---------- spacing: a 4px grid ---------- */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px; --sp-8: 32px; --sp-10: 40px;
+
+  /* ---------- radii: three ---------- */
+  --r-card: 12px;   /* cards, the table view's frame */
+  --r-ctl: 8px;     /* controls, popovers, menus, the tooltip */
+  --r-sm: 4px;      /* items inside a control, tags, cells, bars in tables */
+  --r-mark: 2px;    /* chart marks and the keys that stand for them (the bars' own 2px top) */
+
+  /* ---------- motion: one easing, three durations ---------- */
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --t-fast: 120ms;  /* hover, press, focus */
+  --t-mid: 180ms;   /* popovers, the drawer, a chart's update */
+  --t-slow: 400ms;  /* a chart drawing in, a figure ticking to its new value */
+
+  /* ---------- the focus ring ---------- */
+  --ring: 2px solid var(--brand);
+  --ring-off: 2px;
+
+  /* ---------- surfaces ---------- */
+  --bg: #010612;
+  --card: rgba(255, 255, 255, 0.022);   /* a faint translucent surface over the page */
+  --card-solid: #070c17;                /* the same surface as one colour: sticky cells, canvas strokes, exports */
+  --hover-solid: #0d121d;               /* a hovered row over the card, as one colour */
+  --pop: #111824;                       /* every floating layer: popover, menu, tooltip, toast, the phone drawer */
+  --fill: rgba(255, 255, 255, 0.04);    /* a control's resting track */
+  --fill-hover: rgba(255, 255, 255, 0.06);
+  --fill-press: rgba(255, 255, 255, 0.10);
+  --line: rgba(255, 255, 255, 0.06);
+  --line-strong: rgba(255, 255, 255, 0.10);
+  --line-hover: rgba(255, 255, 255, 0.14);
+  --hi: inset 0 1px 0 rgba(255, 255, 255, 0.04);           /* the 1px highlight along a card's top edge */
+  --hi-pop: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.7), 0 2px 8px rgba(0, 0, 0, 0.32);
+  /* the page's one static signature: a soft brand light at the top of the content area */
+  --glow: radial-gradient(ellipse 720px 280px at 32% -64px, rgba(76, 154, 248, 0.10), rgba(76, 154, 248, 0) 72%),
+          radial-gradient(ellipse 1100px 420px at 70% -160px, rgba(76, 154, 248, 0.05), rgba(76, 154, 248, 0) 70%);
+
+  /* ---------- text: one role per tone ---------- */
+  --text: #f3f6fa;     /* figures, titles, the selected item */
+  --text-2: #aab5c5;   /* reading text: labels, legends, table cells, controls */
+  --text-3: #7b889b;   /* the quiet layer: axis ticks, units, qualifiers, time stamps, section labels */
+  --text-off: #4b5668; /* a disabled control (exempt from contrast) */
+
+  /* ---------- brand: interaction and the primary series only ---------- */
+  --brand: #4c9af8;
+  --brand-tint: #cce6fd;
+  --brand-fill: rgba(76, 154, 248, 0.16);
+  --brand-line: rgba(76, 154, 248, 0.40);
+
+  /* ---------- sign: up and down at one lightness (L* 70); a triangle carries the direction ---------- */
+  --up: #4fc27a;
+  --down: #f2827f;
+
+  /* ---------- series, fixed by entity: a cool family for crypto and Omni, a warm one for TradFi ---------- */
+  --s-blue: #4b96f3;   /* the primary series; crypto majors */
+  --s-sky: #9cc9f7;    /* other crypto, the second cool tone */
+  --s-teal: #2fb79b;   /* OLP, a second venue */
+  --s-amber: #e5a742;  /* swaps, TradFi, equities */
+  --s-coral: #e8735d;  /* TradFi perpetuals, indices */
+  --s-rose: #c95a9a;   /* commodities */
+  --s-sand: #f1d9a6;   /* ETFs */
+  --s-grey: #6b7585;   /* costs, other venues, FX */
+  --s-grey-2: #a9b1bd; /* Pre-IPO: a lighter grey beside FX */
+  --s-slate: #2b3546;  /* Not split: present, and quiet, so the split data leads */
+  --s-long: #3aa868;
+  --s-short: #de6a6c;
+  --s-ramp-1: #22538d;
+  --s-ramp-2: #2969b4;
+  --s-ramp-3: #3881d7;
+  --s-ramp-4: #4b96f3;
+  --s-ramp-5: #b0d4ff;
+
+  /* ---------- layout ---------- */
   --pad: 28px;
   --gap: 16px;
   --rail-w: 232px;
@@ -83,8 +133,7 @@
   --plot-6: 280px;
   --plot-4: 220px;
   --plot-sm: 180px;
-
-  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --spark-h: 36px; /* a tile's sparkline along its bottom edge */
 }
 
 @media (max-width: 760px) {

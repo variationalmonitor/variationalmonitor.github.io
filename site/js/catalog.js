@@ -81,56 +81,57 @@ export const CARD_ALIAS = {
 // this table only names and colours them (the two keys of the earlier contract are still understood).
 export const CLASSES = [
   ['crypto', 'Crypto', 'blue'],
-  ['equity', 'Equities', 'honey'],
-  ['equity_etf', 'Equities and ETFs', 'honey'],
-  ['etf', 'ETFs', 'teal'],
-  ['index', 'Indices', 'violet'],
-  ['commodity', 'Commodities', 'pink'],
+  ['equity', 'Equities', 'amber'],
+  ['equity_etf', 'Equities and ETFs', 'amber'],
+  ['etf', 'ETFs', 'sand'],
+  ['index', 'Indices', 'coral'],
+  ['commodity', 'Commodities', 'rose'],
   ['fx', 'FX', 'grey'],
   ['pre_ipo', 'Pre-IPO', 'grey2'],
   ['other', 'Pre-IPO', 'grey2'],
 ];
 export const GROUPS = [
   ['crypto_majors', 'Crypto majors', 'blue'],
-  ['other_crypto', 'Other crypto', 'violet'],
-  ['tradfi_perp', 'TradFi perpetuals', 'pink'],
-  ['tradfi_swap', 'Swaps', 'honey'],
+  ['other_crypto', 'Other crypto', 'sky'],
+  ['tradfi_perp', 'TradFi perpetuals', 'coral'],
+  ['tradfi_swap', 'Swaps', 'amber'],
 ];
 export const TYPES = { perp: 'Perpetual', swap: 'Swap' };
 // venue colours on the execution dot plot, by venue key; Omni is always blue
-export const VENUE_COLOR = { hl: 'teal', lighter: 'violet' };
+export const VENUE_COLOR = { hl: 'teal', lighter: 'sky' };
 
 const S = (col, label, color, extra) => ({ col, label, color, ...extra });
 const byGroup = prefix => GROUPS.map(([k, l, c]) => S(`${prefix}.${k}`, l, c));
 // the three groups of the whole universe: TradFi is every perpetual or swap on a non-crypto underlying
-const TOP = prefix => [S(`${prefix}.crypto_majors`, 'Crypto majors', 'blue'), S(`${prefix}.other_crypto`, 'Other crypto', 'violet'), S(`${prefix}.tradfi`, 'TradFi', 'honey')];
+const TOP = prefix => [S(`${prefix}.crypto_majors`, 'Crypto majors', 'blue'), S(`${prefix}.other_crypto`, 'Other crypto', 'sky'), S(`${prefix}.tradfi`, 'TradFi', 'amber')];
 
 export const CATALOG = [
   // ------------------------------------------------------------------ Overview: all products
   // The summary page, and the one page allowed to repeat (owner, 23 Nov 2026). Four totals, then the headline
   // chart of every section in its plainest form: totals, no splits. Each card names its home card (`pointer`),
   // where the same series is broken down, and its title opens that card. When a second product is live the
-  // figures here are Omni plus Pro.
+  // figures here are Omni plus Pro. A tile marked `spark` draws its own series (the counter, or the running sum of
+  // what it adds up) as a faint line along its bottom edge.
   {
-    id: 'ov.t_volume', tab: 'overview', span: 3, form: 'stat', title: 'Cumulative volume', pointer: 'mk.volume',
+    id: 'ov.t_volume', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Cumulative volume', pointer: 'mk.volume',
     info: "USD notional traded on Variational since launch, from the Omni API's cumulative counter.",
     source: 'Omni API', file: 'volume_daily',
     headline: { rule: 'last', col: 'cumulative', label: 'All time', unit: 'usd' },
   },
   {
-    id: 'ov.t_revenue', tab: 'overview', span: 3, form: 'stat', title: 'Cumulative gross revenue', pointer: 'fin.cumulative',
+    id: 'ov.t_revenue', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Cumulative gross revenue', pointer: 'fin.cumulative',
     info: "The spread traders paid, summed over every two-week period from the update of 6 Mar 2026, the first to report it. Company-reported and unaudited.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     headline: { rule: 'sumAll', col: 'spreads_paid', label: 'Since Feb 2026', unit: 'usd' },
   },
   {
-    id: 'ov.t_profit', tab: 'overview', span: 3, form: 'stat', title: 'Cumulative net profit', pointer: 'fin.cumulative',
+    id: 'ov.t_profit', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Cumulative net profit', pointer: 'fin.cumulative',
     info: "Gross revenue minus market-making costs and user rewards, summed over every two-week period from the update of 6 Mar 2026, the first to report it. Company-reported and unaudited.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     headline: { rule: 'sumAll', col: 'net_profit', label: 'Since Feb 2026', unit: 'usd' },
   },
   {
-    id: 'ov.t_accounts', tab: 'overview', span: 3, form: 'stat', title: 'Accounts funded', pointer: 'ac.new',
+    id: 'ov.t_accounts', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Accounts funded', pointer: 'ac.new',
     info: "Settlement pools that have received a first deposit since launch. One pool per account.",
     source: 'Arbitrum', file: 'accounts',
     headline: { rule: 'sumAll', col: 'first_funded', label: 'All time', unit: 'count' },
@@ -143,7 +144,7 @@ export const CATALOG = [
     series: [S('total', 'Volume', 'blue')],
     // stacked by the file's crypto and TradFi split where it has one; other days are one grey Not split bar.
     // Until the file carries the split, the total is drawn alone.
-    splitBy: { total: 'total', parts: [S('split.crypto', 'Crypto', 'blue'), S('split.tradfi', 'TradFi', 'pink')] },
+    splitBy: { total: 'total', parts: [S('split.crypto', 'Crypto', 'blue'), S('split.tradfi', 'TradFi', 'coral')] },
     averaged: { col: 'src', source: 'report_avg', label: 'Two-week average, reported' },
     // Cumulative draws the pipeline's own running total, never a sum made in the browser
     cumulative: { col: 'cumulative', label: 'Cumulative volume', headline: 'All time' },
@@ -314,7 +315,7 @@ export const CATALOG = [
     id: 'sw.pairs', tab: 'omni/markets', span: 12, few: { span: 8 }, only: { inst: 'swap' }, form: 'dots', dots: 'pairs', title: 'Perpetual and swap on the same underlying',
     info: "For each underlying Omni lists as both a perpetual and a swap, the two instruments' quoted bid-ask at $100,000 or cost of holding long, from the same snapshots. Carry is annualised funding for the perpetual and annualised long financing for the swap, both on a 365-day basis.",
     source: 'Omni API', file: 'swap_pairs', keys: ['range'],
-    points: [{ label: 'Perpetual', color: 'pink', side: 'perp' }, { label: 'Swap', color: 'honey', side: 'swap' }],
+    points: [{ label: 'Perpetual', color: 'coral', side: 'perp' }, { label: 'Swap', color: 'amber', side: 'swap' }],
     controls: [{
       key: 'metric', label: 'Metric', default: 'ba', options: [
         { v: 'ba', label: 'Bid-ask at $100K', set: { field: 'ba100k', unit: 'bps' } },
@@ -421,7 +422,7 @@ export const CATALOG = [
     info: "Every settlement pool ever created, by whether it holds at least $1 now, has held USDC and been emptied, or has never received any.",
     source: 'Arbitrum', file: 'accounts',
     unit: 'count', agg: 'last', mark: 'area', stack: true, valueName: 'Pools',
-    series: [S('states.holding', 'Holding a balance', 'blue'), S('states.emptied', 'Emptied', 'violet'), S('states.never_funded', 'Never funded', 'grey')],
+    series: [S('states.holding', 'Holding a balance', 'blue'), S('states.emptied', 'Emptied', 'sky'), S('states.never_funded', 'Never funded', 'grey')],
     toggles: ['share'],
     headline: { rule: 'last', col: 'states.holding', label: 'Holding a balance', delta: 'pct' },
   },
@@ -476,7 +477,7 @@ export const CATALOG = [
     info: "USDC deposited into and withdrawn from settlement pools by users, per UTC day. Settlement with OLP is excluded. New accounts are those first funded that day.",
     source: 'Arbitrum', file: 'accounts',
     unit: 'usd', agg: 'sum', mark: 'bar', mirror: true,
-    series: [S('deposits', 'Deposits', 'blue'), S('withdrawals', 'Withdrawals', 'honey', { neg: true })],
+    series: [S('deposits', 'Deposits', 'blue'), S('withdrawals', 'Withdrawals', 'amber', { neg: true })],
     net: { plus: 'deposits', minus: 'withdrawals', label: 'Net deposits' },
     controls: [{
       key: 'split', label: 'Split', options: [
@@ -622,7 +623,7 @@ export const CATALOG = [
     info: "Running totals of the reported two-week figures since the update of 6 Mar 2026.",
     source: 'Variational reports', file: 'financials', shape: 'ends:cumulative',
     unit: 'usd', agg: 'last', mark: 'line',
-    series: [S('spreads_paid', 'Gross revenue', 'blue'), S('net_revenue', 'Net revenue', 'teal'), S('net_profit', 'Net profit', 'honey')],
+    series: [S('spreads_paid', 'Gross revenue', 'blue'), S('net_revenue', 'Net revenue', 'teal'), S('net_profit', 'Net profit', 'amber')],
   },
   {
     id: 'fin.statement', tab: 'financials/results', span: 6, title: 'Gross revenue, by destination',
@@ -630,7 +631,7 @@ export const CATALOG = [
     source: 'Variational reports', file: 'financials', shape: 'periods',
     unit: 'usd', agg: 'sum', mark: 'bar', stack: true, totalLabel: 'Gross revenue',
     series: [
-      S('treasury_inflow', 'Protocol Treasury', 'blue'), S('rewards', 'Rewards', 'violet'),
+      S('treasury_inflow', 'Protocol Treasury', 'blue'), S('rewards', 'Rewards', 'sky'),
       S('mm_costs', 'Market-making costs', 'grey'), S('olp_pnl', 'OLP', 'teal'),
     ],
     toggles: ['share'], defaults: { share: true },
@@ -640,14 +641,14 @@ export const CATALOG = [
     info: "Net revenue and net profit as a share of gross revenue in each two-week period.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     unit: 'pct', agg: 'last', mark: 'line',
-    series: [S('net_revenue_margin', 'Net revenue', 'teal'), S('net_profit_margin', 'Net profit', 'honey')],
+    series: [S('net_revenue_margin', 'Net revenue', 'teal'), S('net_profit_margin', 'Net profit', 'amber')],
   },
   {
     id: 'fin.perdollar', tab: 'financials/results', span: 6, title: 'Gross revenue per dollar of volume',
     info: "Reported gross revenue, net revenue and net profit divided by the volume traded in the same two weeks, in basis points.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     unit: 'bps', agg: 'last', mark: 'line',
-    series: [S('spreads_bps', 'Gross revenue', 'blue'), S('net_revenue_bps', 'Net revenue', 'teal'), S('net_profit_bps', 'Net profit', 'honey')],
+    series: [S('spreads_bps', 'Gross revenue', 'blue'), S('net_revenue_bps', 'Net revenue', 'teal'), S('net_profit_bps', 'Net profit', 'amber')],
   },
   {
     id: 'fin.daily', tab: 'financials/results', span: 12, title: 'Gross revenue, daily, implied from treasury inflow',
@@ -788,7 +789,7 @@ export const CATALOG = [
     info: "USDC paid into users' settlement pools from the referral reward wallet and the loss refund wallet, per UTC day. Loss refunds ended in March 2026. Wallet roles are inferred from payment patterns and match the totals Variational discloses.",
     source: 'Arbitrum', file: 'rewards',
     unit: 'usd', agg: 'sum', mark: 'bar', stack: true, valueName: 'Rewards',
-    series: [S('referral', 'Referral rewards', 'violet'), S('loss_refund', 'Loss refunds', 'grey')],
+    series: [S('referral', 'Referral rewards', 'sky'), S('loss_refund', 'Loss refunds', 'grey')],
     toggles: ['cum'],
     headline: { rule: 'sumStack', label: '{range} total', delta: 'pct' },
   },

@@ -8,28 +8,54 @@
 // series: { id, label, color, mark:'bar'|'line'|'area'|'marker', stack, values, draw, step, gappy, endLabel, opacity, dim, hidden }
 
 /* global echarts */
-import { fmt, fmtDay, fmtMonth } from './format.js';
+import { fmt, fmtDay, fmtMonth, axisFmt, niceSteps } from './format.js';
 
-// ---------- theme (read once from tokens.css) ----------
+// ---------- theme (read once from tokens.css: colours, faces, motion) ----------
 let T = null;
+/** A CSS cubic-bezier() as an easing function of t in 0..1, so the charts move on the page's one curve. */
+export function bezier(css) {
+  const m = /cubic-bezier\(([^)]+)\)/.exec(css || '');
+  const [x1, y1, x2, y2] = m ? m[1].split(',').map(Number) : [0.2, 0.8, 0.2, 1];
+  const A = (a, b) => 1 - 3 * b + 3 * a, B = (a, b) => 3 * b - 6 * a, C = a => 3 * a;
+  const at = (t, a, b) => ((A(a, b) * t + B(a, b)) * t + C(a)) * t;
+  const slope = (t, a, b) => 3 * A(a, b) * t * t + 2 * B(a, b) * t + C(a);
+  return x => {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    let t = x;
+    for (let i = 0; i < 6; i++) { const s = slope(t, x1, x2); if (Math.abs(s) < 1e-6) break; t -= (at(t, x1, x2) - x) / s; }
+    return at(Math.max(0, Math.min(1, t)), y1, y2);
+  };
+}
 export function theme() {
   if (T) return T;
   const cs = getComputedStyle(document.documentElement);
   const v = n => cs.getPropertyValue(n).trim();
+  const ms = n => parseFloat(v(n)) || 0;
   T = {
-    card: v('--card'), pop: v('--pop'), line: v('--line'), lineStrong: v('--line-strong'),
-    text: v('--text'), text2: v('--text-2'), text3: v('--text-3'), text4: v('--text-4'), brand: v('--brand'),
+    card: v('--card-solid'), pop: v('--pop'), line: v('--line'), lineStrong: v('--line-strong'), bg: v('--bg'),
+    text: v('--text'), text2: v('--text-2'), text3: v('--text-3'), brand: v('--brand'), up: v('--up'), down: v('--down'),
     colors: {
-      blue: v('--s-blue'), honey: v('--s-honey'), teal: v('--s-teal'), violet: v('--s-violet'), pink: v('--s-pink'),
-      grey: v('--s-grey'), grey2: v('--s-grey-2'), long: v('--s-long'), short: v('--s-short'), brand: v('--brand'), tint: v('--brand-tint'),
+      blue: v('--s-blue'), sky: v('--s-sky'), teal: v('--s-teal'), amber: v('--s-amber'), coral: v('--s-coral'), rose: v('--s-rose'),
+      sand: v('--s-sand'), grey: v('--s-grey'), grey2: v('--s-grey-2'), slate: v('--s-slate'), long: v('--s-long'), short: v('--s-short'),
+      brand: v('--brand'), tint: v('--brand-tint'),
     },
     ramp: [1, 2, 3, 4, 5].map(i => v(`--s-ramp-${i}`)),
-    sans: 'Inter, system-ui, sans-serif',
-    mono: '"Geist Mono", ui-monospace, monospace',
+    // the faces come from the tokens, so the canvas follows a change of --sans or --mono
+    sans: v('--sans'),
+    mono: v('--mono'),
+    ease: bezier(v('--ease')), fast: ms('--t-fast'), mid: ms('--t-mid'), slow: ms('--t-slow'),
   };
+  // the names of the first palette still resolve, to the tone that took each one's place
+  Object.assign(T.colors, { honey: T.colors.amber, pink: T.colors.coral, violet: T.colors.sky });
   return T;
 }
 export const colorOf = name => (name && name.startsWith('ramp:') ? theme().ramp[+name.slice(5) - 1] : theme().colors[name] || name);
+/** A colour with an alpha, for fills and halos: '#4b96f3', 0.2 -> 'rgba(75,150,243,0.2)'. */
+export const alpha = (hex, a) => (/^#[0-9a-f]{6}$/i.test(hex) ? `rgba(${[1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(',')},${a})` : hex);
+const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const GRID = 'rgba(255,255,255,0.04)';      // the grid recedes; the zero line is one step stronger
+const BASE = 'rgba(255,255,255,0.08)';
 
 /** n colours along the ordinal blue ramp, dark to light. */
 export function ramp(n) {
@@ -50,6 +76,21 @@ export function rampAt(t) {
 }
 
 export function textWidth(text, font) { mctx.font = font; return mctx.measureText(text).width; }
+
+/** Round bounds and a step for a value axis over a..b, with two or three steps (at most four grid lines): of the steps
+ *  that fit, the one that leaves the least empty room, with a small cost on the less round ones (1.5, 3, 4, 6, 8). */
+export function scaleOf(a, b) {
+  const fix = v => +v.toPrecision(12);
+  let best = null;
+  for (const { v: st, cost: c } of niceSteps(b - a)) {
+    const lo = Math.floor(a / st + 1e-9) * st, hi = Math.ceil(b / st - 1e-9) * st, k = Math.round((hi - lo) / st);
+    if (k > 3 || k < 2) continue;
+    // three steps read best; two are allowed when they fit the data much better
+    const cost = (hi - lo) / (b - a || 1) + c + (k === 2 ? 0.15 : 0);
+    if (!best || cost < best.cost) best = { lo: fix(lo), hi: fix(hi), step: fix(st), cost };
+  }
+  return best || { lo: a, hi: b, step: undefined };
+}
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -148,13 +189,47 @@ function timeOption(m, W, H, small) {
   const hasBars = bars.length > 0;
   const ends = vis.filter(s => s.endLabel);
   const endFont = `500 11px ${t.sans}`;
-  const right = ends.length ? Math.ceil(Math.max(...ends.map(s => textWidth(s.label, endFont)))) + 16 : hasBars ? 2 : 8;
-  // one tick style per axis: compact throughout once the axis reaches 10,000
-  const peak = m.stacked
-    ? Math.max(0, ...m.x.map((_, i) => vis.reduce((a, s) => a + (s.mark === 'marker' ? 0 : Math.max(0, s.draw[i] || 0)), 0)))
-    : Math.max(0, ...vis.flatMap(s => s.draw.map(v => Math.abs(v || 0))));
-  const yFmt = v => fmt(m.absAxis ? Math.abs(v) : v, m.unit, { axis: true, compact: peak >= 9999.5 });
-  const plotW = Math.max(40, W - 58 - right);
+  const lineOnly = vis.length > 0 && vis.every(s => s.mark === 'line' || s.mark === 'marker');
+  // a line keeps room at the right for the halo round its last point; bars run to the card's text edge
+  const right = ends.length ? Math.ceil(Math.max(...ends.map(s => textWidth(s.label, endFont)))) + 16 : hasBars ? 0 : 12;
+
+  // The value axis: at most three steps between round values, so no plot carries more than four grid lines. A line
+  // chart runs from a round value just below its minimum in view to one just above its maximum (a tenth of the span
+  // as padding), and takes in zero only when the series cross it; bars and areas always start at zero.
+  let yLo = m.yMin, yHi = m.yMax, yStep;
+  const fix = v => +v.toPrecision(12);
+  if (yLo === undefined && yHi === undefined) {
+    let lo = Infinity, hi = -Infinity;
+    if (m.stacked) {
+      m.x.forEach((_, i) => {
+        let p = 0, q = 0;
+        vis.forEach(s => { const v = s.mark === 'marker' ? 0 : s.draw[i] || 0; if (v > 0) p += v; else q += v; });
+        lo = Math.min(lo, q); hi = Math.max(hi, p);
+      });
+      vis.filter(s => s.mark === 'marker').forEach(s => s.draw.forEach(v => { if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }));
+    } else vis.forEach(s => s.draw.forEach(v => { if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }));
+    if (Number.isFinite(lo)) {
+      let a, b;
+      if (lineOnly) {
+        // a flat series gets a band of a tenth of its level either side
+        const flat = hi === lo, span = hi - lo;
+        a = flat ? lo - (Math.abs(lo) * 0.1 || 1) : lo - span * 0.1; b = flat ? hi + (Math.abs(hi) * 0.1 || 1) : hi + span * 0.1;
+        if (lo >= 0 && a < 0) a = 0;
+        if (hi <= 0 && b > 0) b = 0;
+      } else { a = Math.min(0, lo); b = Math.max(0, hi); if (a === b) b = a + 1; }
+      const sc = scaleOf(a, b);
+      yLo = sc.lo; yHi = sc.hi; yStep = sc.step;
+      if (lo >= 0 && yLo < 0) yLo = 0;
+    }
+  } else if (yLo !== undefined && yHi !== undefined) {
+    // a fixed axis (shares of a whole, 0 to 100%): the roundest step that divides it into three parts or fewer
+    yStep = niceSteps(yHi - yLo).map(x => x.v).find(s => Math.abs((yHi - yLo) / s - Math.round((yHi - yLo) / s)) < 1e-9 && (yHi - yLo) / s <= 3 + 1e-9);
+  }
+  // one magnitude and one decimal count for every tick of the axis; the labels sit flush with the card's text edge
+  const yFmt = axisFmt(m.unit, yLo ?? 0, yHi ?? 1, yStep, { abs: m.absAxis });
+  const yTicks = yStep ? Array.from({ length: Math.round((yHi - yLo) / yStep) + 1 }, (_, k) => fix(yLo + k * yStep)) : [];
+  const labW = Math.ceil(Math.max(24, ...yTicks.map(v => textWidth(yFmt(v), `400 11px ${t.mono}`))));
+  const plotW = Math.max(40, W - labW - 12 - right);
   const band = plotW / n;
   // first and last x labels: a bar chart centres them under their bars when there is room; a line chart, or a
   // category axis whose slots are narrower than a label, aligns them to the plot's edges
@@ -164,38 +239,16 @@ function timeOption(m, W, H, small) {
   const ticks = m.cat ? catTicks(m.x, plotW, hasBars, { min: alignMin, max: alignMax })
     : xTicks(m.x, m.grain, plotW < 150 ? 1 : clamp(Math.floor(plotW / (small ? 64 : 84)), 2, 8), m.range);
 
-  // bar geometry: capped width, 2px surface gap between neighbours and stacked segments
+  // bar geometry: capped width, a gap between neighbours, and a 1px separator of the card's colour between stacked
+  // segments
   const stackedBars = bars.length > 1 && !m.paired;
   const ring = stackedBars && band >= 6 ? 1 : 0;
   const gap = ring ? 0 : band >= 6 ? 2 : band >= 3 ? 1 : 0;
-  // every bar caps at 24px; paired bars stand side by side, two to a slot. Only the data end is rounded.
+  // every bar caps at 24px; paired bars stand side by side, two to a slot. Only the data end is rounded, 2px.
   const barW = m.paired ? clamp((band - 8) / bars.length - 2, 1, 20) : clamp(band - gap, 0.5, 24);
   const rad = Math.min(2, barW / 4);
   const outerPos = new Array(n).fill(-1), outerNeg = new Array(n).fill(-1);
   bars.forEach((s, si) => s.draw.forEach((v, i) => { if (v > 0) outerPos[i] = si; else if (v < 0) outerNeg[i] = si; }));
-
-  // A line chart's y-axis runs from a round value just below its minimum in the visible range to a round
-  // value just above its maximum (about 10% of the range as padding). It is not forced to zero; zero is
-  // included only when the series crosses it. Bars and areas always start at zero.
-  let yLo = m.yMin, yHi = m.yMax, yStep;
-  const lineOnly = vis.length > 0 && vis.every(s => s.mark === 'line' || s.mark === 'marker');
-  if (lineOnly && yLo === undefined && yHi === undefined) {
-    const vals = vis.flatMap(s => s.draw).filter(v => v != null);
-    if (vals.length) {
-      const lo = Math.min(...vals), hi = Math.max(...vals);
-      // a flat series gets a band of a tenth of its level either side
-      const flat = hi === lo, span = hi - lo;
-      let a = flat ? lo - (Math.abs(lo) * 0.1 || 1) : lo - span * 0.1, b = flat ? hi + (Math.abs(hi) * 0.1 || 1) : hi + span * 0.1;
-      if (lo >= 0 && a < 0) a = 0;
-      if (hi <= 0 && b > 0) b = 0;
-      const raw = (b - a) / (small ? 3 : 4), pow = 10 ** Math.floor(Math.log10(raw));
-      yStep = [1, 2, 2.5, 5, 10].map(k => k * pow).find(v => v >= raw * 0.999) || 10 * pow;
-      const fix = v => +v.toPrecision(12);
-      yLo = fix(Math.floor(a / yStep + 1e-9) * yStep); yHi = fix(Math.ceil(b / yStep - 1e-9) * yStep);
-      if (lo >= 0 && yLo < 0) yLo = 0;
-      yStep = fix(yStep);
-    }
-  }
 
   // Stacked areas are stacked here, not by the library: its stacking drops to zero across missing days.
   // Each band is a 10% wash polygon between its own top and bottom, with the top edge drawn as a 2px line.
@@ -229,6 +282,10 @@ function timeOption(m, W, H, small) {
     });
   });
 
+  // a single line (or a single area) gets a brand gradient beneath it, fading to nothing at the foot of the plot
+  const lone = vis.filter(x => (x.mark === 'line' || x.mark === 'area') && !tops.has(x));
+  const wash = lone.length === 1 && !hasBars && !lone[0].gappy && !lone[0].dim && !m.stacked ? lone[0] : null;
+  const gradient = (c, a) => ({ type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: alpha(c, a) }, { offset: 1, color: alpha(c, 0) }] });
   const series = vis.map(s => {
     const color = colorOf(s.color);
     const common = { id: s.id, name: s.label, silent: true, z: s.dim ? 2 : 3, cursor: 'default' };
@@ -262,39 +319,39 @@ function timeOption(m, W, H, small) {
       symbolSize: s.path ? (_, p) => { const i = p.dataIndex; return s.draw[i] != null && (s.gappy || (s.path[i - 1] == null && s.path[i + 1] == null)) ? 7 : 0; } : s.gappy ? 7 : 8,
       lineStyle: { color, width: s.dim ? 1.5 : 2, cap: 'round', join: 'round', opacity: s.faint ? 0.5 : 1 },
       itemStyle: { color, borderColor: t.card, borderWidth: s.gappy ? 1.5 : 2, opacity: s.faint ? 0.5 : 1 },
-      areaStyle: area ? { color, opacity: s.wash ?? 0.1 } : undefined,
-      emphasis: { scale: false, lineStyle: { width: s.dim ? 1.5 : 2 }, areaStyle: area ? { color, opacity: s.wash ?? 0.1 } : undefined },
+      areaStyle: s === wash ? { color: gradient(color, s.faint ? 0.1 : 0.2), origin: 'start' } : area ? { color, opacity: s.wash ?? 0.1 } : undefined,
+      emphasis: { scale: false, lineStyle: { width: s.dim ? 1.5 : 2 }, areaStyle: s === wash ? { color: gradient(color, s.faint ? 0.1 : 0.2), origin: 'start' } : area ? { color, opacity: s.wash ?? 0.1 } : undefined },
       data: banded ? tops.get(s) : s.path || s.draw,
     };
   });
   series.unshift(...bands);
-  const quarters = m.unit === 'pct' && (m.share || (m.yMin === 0 && m.yMax === 1));
   // event labels take a second row when two rules sit too close for one
   const evx = (m.events || []).map(e => e.index * band).sort((a, b) => a - b);
   const evRows = evx.some((x, i) => i && x - evx[i - 1] < 96) ? 2 : 1;
   m.evRows = evRows;
 
   return {
-    animation: true, animationDuration: 0, animationDurationUpdate: 200, animationEasingUpdate: 'cubicOut',
     backgroundColor: 'transparent',
     textStyle: { fontFamily: t.sans },
-    grid: { left: 0, right, top: 10 + (m.unitLabel ? 14 : 0) + (m.events && m.events.length ? 12 * evRows : 0), bottom: 0, containLabel: true },
+    // the plot starts 12px past the widest tick label, which sits at the card's text edge; the dates take 24px beneath
+    grid: { left: labW + 12, right, top: 8 + (m.unitLabel ? 16 : 0) + (m.events && m.events.length ? 14 * evRows : 0), bottom: 24, containLabel: false },
     xAxis: {
       type: 'category', data: m.x.map(p => p.key), boundaryGap: hasBars,
       axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false },
       axisLabel: {
         // every position answers with text of full height (a figure space where there is no tick): the library
         // sizes the room beneath the plot from a sample of positions, and must not find them all empty
-        ...baseAxisLabel(t), margin: 12, interval: i => ticks.has(i), formatter: (_, i) => ticks.get(i) || '\u2007',
+        ...baseAxisLabel(t), margin: 10, interval: i => ticks.has(i), formatter: (_, i) => ticks.get(i) || '\u2007',
         // sampled dates are spaced here, and their first and last labels are never dropped
         hideOverlap: !m.cat, alignMinLabel: alignMin, alignMaxLabel: alignMax,
       },
     },
     yAxis: {
-      type: 'value', splitNumber: small ? 3 : 4, min: yLo, max: yHi, interval: quarters ? 0.25 : yStep,
+      type: 'value', splitNumber: 3, min: yLo, max: yHi, interval: yStep,
       axisLine: { show: false }, axisTick: { show: false },
-      splitLine: { lineStyle: { color: t.line, width: 1, type: 'solid' } },
-      axisLabel: { ...baseAxisLabel(t), margin: 10, formatter: yFmt },
+      splitLine: { lineStyle: { color: GRID, width: 1, type: 'solid' } },
+      // left-aligned at the card's text edge; the plot starts 12px past the widest label
+      axisLabel: { ...baseAxisLabel(t), align: 'left', margin: labW + 12, formatter: yFmt },
     },
     series,
   };
@@ -321,7 +378,6 @@ function hbarOption(m, W) {
     markLine: !k && lo < 0 ? { silent: true, symbol: 'none', animation: false, label: { show: false }, lineStyle: { color: t.lineStrong, width: 1, type: 'solid' }, data: [{ xAxis: 0 }] } : undefined,
   });
   return {
-    animation: true, animationDuration: 0, animationDurationUpdate: 200, animationEasingUpdate: 'cubicOut',
     backgroundColor: 'transparent', textStyle: { fontFamily: t.sans },
     grid: { left: labW + pad, right: valW, top: m.unitLabel ? 20 : 6, bottom: 6, containLabel: false },
     yAxis: {
@@ -339,12 +395,10 @@ function dotsOption(m, W) {
   const labW = Math.ceil(Math.max(...m.cats.map(c => textWidth(c, font)))) + 20;
   const hi = Math.max(0, ...m.series.flatMap(s => s.values).map(v => v || 0));
   const lo = Math.min(0, ...m.series.flatMap(s => s.values).map(v => v || 0));
-  // on a phone the value axis takes three round steps, so its tick labels never touch
-  let narrowStep;
-  if (W < 520 && hi - lo > 0) {
-    const raw = (hi - lo) / 3, pow = 10 ** Math.floor(Math.log10(raw));
-    narrowStep = [1, 2, 5, 10].map(k => k * pow).find(v => v >= raw);
-  }
+  // the value axis: at most three round steps (four grid lines), one decimal count for its ticks
+  const sc = scaleOf(lo, Math.max(hi, lo + 1e-9));
+  const xFmt = axisFmt(m.unit, sc.lo, sc.hi, sc.step);
+  const tickR = Math.ceil(textWidth(xFmt(sc.hi), `400 11px ${t.mono}`) / 2) + 8;
   const dot = (s, z) => ({
     type: 'scatter', name: s.label, silent: true, z, symbol: 'circle', symbolSize: 11,
     itemStyle: { color: colorOf(s.color), borderColor: t.card, borderWidth: 2, opacity: 1 },
@@ -352,19 +406,18 @@ function dotsOption(m, W) {
     data: s.values.map((v, i) => (v == null ? null : [v, i])),
   });
   return {
-    animation: true, animationDuration: 0, animationDurationUpdate: 200, animationEasingUpdate: 'cubicOut',
     backgroundColor: 'transparent', textStyle: { fontFamily: t.sans },
-    grid: { left: labW, right: Math.ceil(textWidth(fmt(hi * 1.2, m.unit, { axis: true }), `400 11px ${t.mono}`) / 2) + 8, top: 6, bottom: 24, containLabel: false },
+    grid: { left: labW, right: tickR, top: 8, bottom: 24, containLabel: false },
     yAxis: {
       type: 'category', inverse: true, data: m.cats, axisLine: { show: false }, axisTick: { show: false },
       axisLabel: { color: t.text2, fontFamily: t.sans, fontSize: 12, fontWeight: 500, align: 'left', margin: labW },
       splitLine: { show: false },
     },
     xAxis: {
-      type: 'value', min: lo < 0 ? undefined : 0, splitNumber: W < 520 ? 3 : 5, interval: narrowStep, max: narrowStep && lo >= 0 ? Math.ceil(hi / narrowStep) * narrowStep : undefined,
+      type: 'value', min: sc.lo, max: sc.hi, interval: sc.step,
       axisLine: { show: false }, axisTick: { show: false },
-      splitLine: { lineStyle: { color: t.line, width: 1, type: 'solid' } },
-      axisLabel: { ...baseAxisLabel(t), margin: 10, hideOverlap: true, formatter: v => fmt(v, m.unit, { axis: true }) },
+      splitLine: { lineStyle: { color: GRID, width: 1, type: 'solid' } },
+      axisLabel: { ...baseAxisLabel(t), margin: 12, hideOverlap: true, formatter: xFmt },
     },
     series: [
       {
@@ -397,7 +450,6 @@ function waterfallOption(m, W) {
   const lo = Math.min(0, ...m.bars.map(b => Math.min(b.x0, b.x1))), hi = Math.max(0, ...m.bars.map(b => Math.max(b.x0, b.x1)));
   const neg = lo < 0;
   return {
-    animation: true, animationDuration: 0, animationDurationUpdate: 200, animationEasingUpdate: 'cubicOut',
     backgroundColor: 'transparent', textStyle: { fontFamily: t.sans },
     grid: { left: labW + (neg ? valW : 0), right: valW, top: m.unitLabel ? 20 : 6, bottom: 6, containLabel: false },
     yAxis: {
@@ -471,6 +523,11 @@ const live = new Set();
 const ro = new ResizeObserver(entries => {
   for (const e of entries) { const c = e.target.__chart; if (c) c.onResize(); }
 });
+// A plot's marks draw in once, when it first comes into view (lines from the left, bars up from zero); a plot drawn
+// out of view waits here, already complete, and replays its entrance when a quarter of it is seen.
+const io = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
+  for (const e of entries) { const c = e.target.__chart; if (c && e.isIntersecting) c.enter(); }
+}, { threshold: 0.25 }) : null;
 
 export class Chart {
   constructor(host, opts = {}) {
@@ -509,7 +566,7 @@ export class Chart {
 
   static hideAll(except) { live.forEach(c => { if (c !== except) c.hide(); }); }
 
-  render(model, instant) {
+  render(model, instant, replay) {
     this.model = model;
     if (!this.ec) return;
     this.hide();
@@ -517,9 +574,40 @@ export class Chart {
     if (this.ec.getWidth() !== this.w || this.ec.getHeight() !== this.h) this.ec.resize();
     const build = model.type === 'hbar' ? hbarOption : model.type === 'dots' ? dotsOption : model.type === 'waterfall' ? waterfallOption : timeOption;
     const option = build(model, this.w, this.h, this.small);
-    if (instant) option.animationDurationUpdate = 0; // a resize redraws at once; only data changes ease
+    const t = theme(), calm = still();
+    // the entrance: now, if the plot is in view on its first draw (or comes into view: replay); otherwise drawn at once
+    let entering = !!replay;
+    if (!this.entered && !replay) {
+      if (calm) this.entered = true;
+      else if (this.inView()) { this.entered = true; entering = true; }
+      else if (io) io.observe(this.host);
+      else this.entered = true;
+    }
+    Object.assign(option, {
+      animation: !calm && (entering || !!this.entered), animationThreshold: 4000,
+      animationDuration: entering ? t.slow : 0, animationEasing: t.ease,
+      // a data change eases over the middle duration; a resize redraws at once
+      animationDurationUpdate: instant ? 0 : t.mid, animationEasingUpdate: t.ease,
+    });
+    if (entering) this.ec.clear();
     this.ec.setOption(option, true);
-    this.overlays();
+    this.overlays(entering);
+  }
+
+  /** In view and shown: inside the window, on a page that is up, in a card no longer held back. */
+  inView() {
+    const r = this.host.getBoundingClientRect();
+    if (!r.width || r.bottom <= 0 || r.top >= window.innerHeight) return false;
+    return document.documentElement.classList.contains('is-shown') && !this.host.closest('.is-held, [hidden]');
+  }
+
+  /** Seen for the first time: replay the entrance (a card still held back is waited for, a little while). */
+  enter(tries = 0) {
+    if (this.entered || this.dead || !this.ec || !this.model) return;
+    if (!this.inView()) { if (tries < 40) setTimeout(() => this.enter(tries + 1), 120); return; }
+    this.entered = true;
+    if (io) io.unobserve(this.host);
+    this.render(this.model, true, true);
   }
 
   onResize() {
@@ -537,9 +625,11 @@ export class Chart {
   }
 
   // Zero line, event rules and line-end labels are drawn after layout, from real pixel positions.
-  overlays() {
+  overlays(entering) {
     const m = this.model, t = theme(), r = this.rect();
     const g = [];
+    // what is drawn at a series' end fades in as the marks arrive there
+    const late = entering ? { enterFrom: { style: { opacity: 0 } }, enterAnimation: { duration: t.mid, delay: t.slow * 0.8, easing: 'cubicOut' } } : {};
     if (m && m.type === 'dots' && r && m.missing) {
       // a market without matched quotes in the range keeps its row, with a quiet note in place of the dots
       m.cats.forEach((_, i) => {
@@ -550,16 +640,16 @@ export class Chart {
     }
     // a cross-section says which date it shows, where a bar chart says what one bar is
     if (m && (m.type === 'hbar' || m.type === 'waterfall') && m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: `400 11px ${t.sans}` } });
-    // The watermark: the lockup in white at 14%, inside the plot's bottom-right corner, over the series. Large
-    // plots over time only (never a plot whose rows are categories, where it would sit on the last row), and
-    // never in an exported image, whose footer carries the lockup.
+    // The watermark: the lockup in white at 6%, centred in the plot, so it never sits on the latest values; over the
+    // series, so the bars do not cut it into pieces. Large plots over time only, and never in an exported image, whose footer carries the lockup.
     if (m && r && this.wm && !this.bare && m.type === 'time' && r.width >= 300) {
-      const k = lockup(this.wm === 16 && r.width >= 480 ? 16 : 13);
-      const xr = Math.round(r.x + r.width - 12), base = Math.round(r.y + r.height - 10), size = +k.f1.split(' ')[1].replace('px', '');
-      const txt = (text, font, x) => ({ type: 'text', silent: true, z: 9, x, y: base + Math.round(size * 0.24), style: { text, font, fill: '#fff', opacity: 0.14, verticalAlign: 'bottom', textVerticalAlign: 'bottom' } });
+      const k = lockup(this.wm === 16 && r.width >= 480 ? 16 : 13), size = +k.f1.split(' ')[1].replace('px', '');
+      const x0 = Math.round(r.x + (r.width - k.width) / 2), base = Math.round(r.y + r.height / 2 + k.mh / 2);
+      const op = 0.06;
+      const txt = (text, font, x) => ({ type: 'text', silent: true, z: 9, x, y: base + Math.round(size * 0.24), style: { text, font, fill: '#fff', opacity: op, verticalAlign: 'bottom', textVerticalAlign: 'bottom' } });
       g.push(
-        { type: 'image', silent: true, z: 9, style: { image: markUri('#ffffff'), x: xr - k.width, y: base - k.mh, width: k.mw, height: k.mh, opacity: 0.14 } },
-        txt('Variational', k.f1, xr - k.w2 - k.sp - k.w1), txt('Monitor', k.f2, xr - k.w2));
+        { type: 'image', silent: true, z: 9, style: { image: markUri('#ffffff'), x: x0, y: base - k.mh, width: k.mw, height: k.mh, opacity: op } },
+        txt('Variational', k.f1, x0 + k.mw + k.gap), txt('Monitor', k.f2, x0 + k.mw + k.gap + k.w1 + k.sp));
     }
     if (!m || m.type !== 'time' || !r) { this.ec.setOption({ graphic: g }, { replaceMerge: ['graphic'] }); return; }
     // bars say what one bar is: a small unit label at the top-left of the plot
@@ -573,19 +663,22 @@ export class Chart {
     const ext = this.ec.getModel().getComponent('yAxis').axis.scale.getExtent();
     if (ext[0] <= 0 && ext[1] >= 0) {
       const y = Math.round(py(0)) + 0.5, crosses = vis.some(s => s.draw.some(v => v < 0));
-      g.push({ type: 'line', silent: true, z: 1, shape: { x1: r.x, y1: y, x2: r.x + r.width, y2: y }, style: { stroke: crosses ? t.lineStrong : 'rgba(255,255,255,0.045)', lineWidth: 1 } });
+      g.push({ type: 'line', silent: true, z: 1, shape: { x1: r.x, y1: y, x2: r.x + r.width, y2: y }, style: { stroke: crosses ? t.lineStrong : BASE, lineWidth: 1 } });
     }
 
-    // a line ends in a dot: 3px in the series colour with a 2px ring of the card behind it
-    vis.filter(s => s.mark === 'line' && !s.gappy && !s.dim).forEach(s => {
+    // a line ends in a dot in the series colour, ringed by the card; a single line also sets it in a soft halo
+    const ending = vis.filter(s => s.mark === 'line' && !s.gappy && !s.dim);
+    ending.forEach(s => {
       let i = s.draw.length - 1;
       while (i >= 0 && s.draw[i] == null) i--;
       if (i < 1) return;
-      g.push({ type: 'circle', silent: true, z: 7, shape: { cx: px(i), cy: py(s.draw[i]), r: 4 }, style: { fill: colorOf(s.color), stroke: t.card, lineWidth: 2, opacity: s.faint ? 0.5 : 1 } });
+      const c = colorOf(s.color), cx = px(i), cy = py(s.draw[i]), op = s.faint ? 0.5 : 1;
+      if (ending.length === 1) g.push({ type: 'circle', silent: true, z: 6, shape: { cx, cy, r: 9 }, style: { fill: alpha(c, 0.16 * op) }, ...late });
+      g.push({ type: 'circle', silent: true, z: 7, shape: { cx, cy, r: 4 }, style: { fill: c, stroke: t.card, lineWidth: 2, opacity: op }, ...late });
     });
 
     if (m.events && m.events.length) {
-      const font = `500 10px ${t.sans}`;
+      const font = `500 11px ${t.sans}`;
       const evs = m.events.map(e => ({ ...e, x: Math.round(px(e.index)) + 0.5, w: textWidth(e.label, font) })).sort((a, b) => a.x - b.x);
       // a label sits beside the top of its rule: to the right if it fits, else to the left, else one row up
       const rows = Array.from({ length: m.evRows || 1 }, () => []);
@@ -598,11 +691,11 @@ export class Chart {
           if (free(rows[k], e.x + 5, e.x + 5 + e.w) && clear(e.x + 5, e.x + 5 + e.w)) placed = { k, left: true, span: [e.x + 5, e.x + 5 + e.w] };
           else if (free(rows[k], e.x - 5 - e.w, e.x - 5) && clear(e.x - 5 - e.w, e.x - 5)) placed = { k, left: false, span: [e.x - 5 - e.w, e.x - 5] };
         }
-        const up = placed ? placed.k * 12 : 0;
-        g.push({ type: 'line', silent: true, z: 1, shape: { x1: e.x, y1: r.y - 6 - up, x2: e.x, y2: r.y + r.height }, style: { stroke: 'rgba(255,255,255,0.14)', lineWidth: 1 } });
+        const up = placed ? placed.k * 14 : 0;
+        g.push({ type: 'line', silent: true, z: 1, shape: { x1: e.x, y1: r.y - 6 - up, x2: e.x, y2: r.y + r.height }, style: { stroke: 'rgba(255,255,255,0.12)', lineWidth: 1 } });
         if (!placed) return;
         rows[placed.k].push(placed.span);
-        g.push({ type: 'text', silent: true, z: 1, x: placed.left ? e.x + 5 : e.x - 5, y: r.y - 17 - up, style: { text: e.label, fill: t.text3, font, textAlign: placed.left ? 'left' : 'right' } });
+        g.push({ type: 'text', silent: true, z: 1, x: placed.left ? e.x + 5 : e.x - 5, y: r.y - 18 - up, style: { text: e.label, fill: t.text3, font, textAlign: placed.left ? 'left' : 'right' } });
       });
     }
 
@@ -700,7 +793,7 @@ export class Chart {
       const band = m.series.some(s => !s.hidden && s.mark === 'bar') ? r.width / n : 0;
       xs.left = `${band ? c - band / 2 : Math.round(c)}px`; xs.width = `${band ? band : 1}px`;
       xs.top = `${r.y}px`; xs.height = `${r.height}px`;
-      xs.background = band ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.24)';
+      xs.background = band ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.2)';
     } else {
       const band = r.height / n;
       xs.left = '0px'; xs.width = `${this.w}px`; xs.top = `${c - band / 2}px`; xs.height = `${band}px`;
@@ -744,6 +837,7 @@ export class Chart {
   dispose() {
     this.dead = true;
     ro.unobserve(this.host);
+    if (io) io.unobserve(this.host);
     live.delete(this);
     waiting.delete(this);
     this.host.__chart = null;
@@ -769,11 +863,11 @@ function tipContent(m, i) {
     const rows = el('div', 'tip-rows');
     const vis = m.series.filter(s => !s.hidden && s.values[i] != null);
     const order = m.stacked ? [...vis].reverse() : vis;
-    order.forEach(s => rows.append(tipRow(colorOf(s.color), fmt(s.values[i], s.unit || m.unit), s.label, '', s.mark === 'line' ? '' : s.mark === 'marker' ? 'dot' : 'sq')));
+    order.forEach(s => rows.append(tipRow(colorOf(s.color), fmt(s.values[i], s.unit || m.unit, { col: true }), s.label, '', s.mark === 'line' ? '' : s.mark === 'marker' ? 'dot' : 'sq')));
     if (!vis.length) rows.append(tipRow(null, '—', 'No observation'));
-    if (m.total && m.total.values[i] != null && vis.length > 1) rows.append(tipRow(null, fmt(m.total.values[i], m.total.unit || m.unit), m.total.label, 'is-total'));
+    if (m.total && m.total.values[i] != null && vis.length > 1) rows.append(tipRow(null, fmt(m.total.values[i], m.total.unit || m.unit, { col: true }), m.total.label, 'is-total'));
     // figures behind the plotted one (long, short and their difference behind a ratio)
-    (m.tipExtra || []).forEach((x, k) => { if (x.values[i] != null) rows.append(tipRow(null, fmt(x.values[i], x.unit), x.label, k === 0 ? 'is-total' : '')); });
+    (m.tipExtra || []).forEach((x, k) => { if (x.values[i] != null) rows.append(tipRow(null, fmt(x.values[i], x.unit, { col: true }), x.label, k === 0 ? 'is-total' : '')); });
     out.push(rows);
     return out;
   }
@@ -782,13 +876,13 @@ function tipContent(m, i) {
   if (m.type === 'waterfall') {
     rows.append(tipRow(m.bars[i].color, m.bars[i].text, m.name, '', 'sq'));
   } else if (m.type === 'hbar') {
-    rows.append(tipRow(m.colors[i], fmt(m.values[i], m.unit), m.values2 ? m.names[0] : m.name, '', 'sq'));
-    if (m.values2) rows.append(tipRow(m.colors[i], fmt(m.values2[i], m.unit), m.names[1], '', 'sq'));
-    (m.extra || []).forEach(x => rows.append(tipRow(null, fmt(x.values[i], x.unit), x.label)));
+    rows.append(tipRow(m.colors[i], fmt(m.values[i], m.unit, { col: true }), m.values2 ? m.names[0] : m.name, '', 'sq'));
+    if (m.values2) rows.append(tipRow(m.colors[i], fmt(m.values2[i], m.unit, { col: true }), m.names[1], '', 'sq'));
+    (m.extra || []).forEach(x => rows.append(tipRow(null, fmt(x.values[i], x.unit, { col: true }), x.label)));
   } else {
     if (!m.rowOk[i]) rows.append(tipRow(null, '\u2014', m.missing || 'No observation'));
-    else m.series.forEach(s => { if (s.values[i] != null) rows.append(tipRow(colorOf(s.color), fmt(s.values[i], m.unit), s.labels ? s.labels[i] : s.label, '', 'dot')); });
-    (m.extra || []).forEach(x => rows.append(tipRow(null, fmt(x.values[i], x.unit), x.label)));
+    else m.series.forEach(s => { if (s.values[i] != null) rows.append(tipRow(colorOf(s.color), fmt(s.values[i], m.unit, { col: true }), s.labels ? s.labels[i] : s.label, '', 'dot')); });
+    (m.extra || []).forEach(x => rows.append(tipRow(null, fmt(x.values[i], x.unit, { col: true }), x.label)));
   }
   out.push(rows);
   return out;

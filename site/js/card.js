@@ -68,8 +68,8 @@ function resolve(entry, st, has) {
 }
 
 // ---------- series that come from the file rather than the catalog ----------
-const PAIR_COLOR = { XAU: 'honey', XAG: 'blue', CL: 'pink', US500: 'teal' };
-const CYCLE = ['blue', 'honey', 'teal', 'violet', 'pink'];
+const PAIR_COLOR = { XAU: 'amber', XAG: 'blue', CL: 'coral', US500: 'teal' };
+const CYCLE = ['blue', 'amber', 'teal', 'sky', 'coral'];
 function dynamicSeries(cfg, file) {
   if (cfg.dynamic === 'classes') {
     // asset classes: the keys come from the file, in the catalog's base-to-top order; names and colours from CLASSES
@@ -102,8 +102,8 @@ function dynamicSeries(cfg, file) {
 
 // The bands of a scoped stack: market groups or asset classes, whichever the scope carries.
 const BANDS = [
-  ['crypto_majors', 'Crypto majors', 'blue'], ['other_crypto', 'Other crypto', 'violet'],
-  ['tradfi_perp', 'TradFi perpetuals', 'pink'], ['tradfi_swap', 'Swaps', 'honey'], ['swap', 'Swaps', 'honey'], ['tradfi', 'TradFi', 'honey'],
+  ['crypto_majors', 'Crypto majors', 'blue'], ['other_crypto', 'Other crypto', 'sky'],
+  ['tradfi_perp', 'TradFi perpetuals', 'coral'], ['tradfi_swap', 'Swaps', 'amber'], ['swap', 'Swaps', 'amber'], ['tradfi', 'TradFi', 'amber'],
 ].concat(CLASSES);
 function bandSeries(cfg, file) {
   const obj = pick(file, `${cfg.bands}.bands`) || {};
@@ -113,7 +113,8 @@ function bandSeries(cfg, file) {
 }
 
 // A total whose parts are known on some days only: the scope's bands (`bands: 'volume'`) or a named split
-// (`splitBy: { total, parts }`). Days where the total is known and no part is draw as one grey `Not split` bar.
+// (`splitBy: { total, parts }`). Days where the total is known and no part is draw as one dark slate `Not split` bar,
+// present and quiet, so the split data leads.
 const NOT_SPLIT = 'notsplit';
 function splitOf(cfg, file) {
   if (cfg.bands) return { total: `${cfg.bands}.total`, parts: bandSeries(cfg, file), min: 2 };
@@ -166,7 +167,7 @@ function latestBars(cfg, fr, defs, cols, li) {
     plotH: rows.length * (two ? 46 : 36) + 26,
     table: () => ({
       cols: [{ label: 'Market' }].concat((names || [name]).map(n => ({ label: n, num: true }))),
-      rows: rows.map(r => [r.label].concat(r.parts.map(p => fmt(p.v, cfg.unit)))),
+      rows: rows.map(r => [r.label].concat(r.parts.map(p => fmt(p.v, cfg.unit, { col: true })))),
       raw: [['date', 'market'].concat((names || [name]).map(n => n.toLowerCase().replace(/ /g, '_')))].concat(rows.map(r => [date, r.label].concat(r.parts.map(p => p.v)))),
     }),
   };
@@ -199,7 +200,7 @@ export function buildTime(cfg, file, st, app) {
       for (let i = a; i <= z && !seen; i++) if (tc[i] != null && pc.some(c => c[i] != null)) seen = true;
       if (parts.length >= sp.min && seen) {
         const rest = tc.map((t, i) => (t != null && !pc.some(c => c[i] != null) ? t : null));
-        defs = parts.concat(rest.some(v => v != null) ? [{ col: NOT_SPLIT, label: 'Not split', color: 'grey', arr: rest }] : []);
+        defs = parts.concat(rest.some(v => v != null) ? [{ col: NOT_SPLIT, label: 'Not split', color: 'slate', arr: rest }] : []);
         stackOn = true; totalCol = tc;
       } else if (cfg.bands) {
         defs = [{ col: sp.total, label: cfg.valueName || 'Total', color: 'blue' }]; single = true;
@@ -250,7 +251,7 @@ export function buildTime(cfg, file, st, app) {
           type: 'hbar', cats: sides.map(s => s.label), values: sides.map(s => s.v), colors: sides.map(s => colorOf(s.color)), unit: tb.unit, name: tb.name,
           extra: [], legend: [], headline, plotH: sides.length * 36 + 12, fit: true,
           table: () => ({
-            cols: [{ label: 'Side' }, { label: tb.name, num: true }], rows: sides.map(s => [s.label, fmt(s.v, tb.unit)]),
+            cols: [{ label: 'Side' }, { label: tb.name, num: true }], rows: sides.map(s => [s.label, fmt(s.v, tb.unit, { col: true })]),
             raw: [['date', defs[0].label].concat(sides.map(s => s.label.toLowerCase()))].concat([[date, v].concat(sides.map(s => s.v))]),
           }),
         };
@@ -476,7 +477,7 @@ function timeTable({ gran, unit, series, total, x }) {
   for (let b = x.length - 1; b >= 0; b--) {
     const vals = series.map(s => s.values[b]).concat(total ? [total.values[b]] : []);
     if (vals.every(v => v == null)) continue; // days without an observation are not rows
-    rows.push([gran === 'm' ? fmtMonth(x[b].key) : gran === 'i' ? fmtPoint(x[b].key).replace(' UTC', '') : fmtDate(x[b].key)].concat(vals.map(v => fmt(v, unit))));
+    rows.push([gran === 'm' ? fmtMonth(x[b].key) : gran === 'i' ? fmtPoint(x[b].key).replace(' UTC', '') : fmtDate(x[b].key)].concat(vals.map(v => fmt(v, unit, { col: true }))));
     raw.push([x[b].key].concat(vals));
   }
   return { cols, rows, raw: [cols.map(c => c.label)].concat(raw.reverse()) };
@@ -500,7 +501,7 @@ function buildHbar(cfg, file) {
     const cols = [{ label: cfg.category || 'Bucket' }, { label: cfg.name, num: true }].concat(other ? [{ label: other.label, num: true }] : []);
     return {
       cols,
-      rows: cats.map((c, i) => [c, fmt(values[i], cfg.unit)].concat(other ? [fmt(other.values[i], other.unit)] : [])),
+      rows: cats.map((c, i) => [c, fmt(values[i], cfg.unit, { col: true })].concat(other ? [fmt(other.values[i], other.unit, { col: true })] : [])),
       raw: [cols.map(c => c.label)].concat(cats.map((c, i) => [c, values[i]].concat(other ? [other.values[i]] : []))),
     };
   };
@@ -532,7 +533,7 @@ function buildDots(cfg, file, st, app) {
     tipTitles: markets.map(m => `${m.omni}, ${m.label}`),
     rowOk: rows.map(r => r.ok), missing: 'No matched quotes',
     series: [{ label: 'Omni', color: 'blue', values: rows.map(r => r.omni) }].concat(venues.map((v, k) => ({
-      label: String(v.label), labels: rows.map(r => r.other[k].label), color: VENUE_COLOR[v.key] || 'pink',
+      label: String(v.label), labels: rows.map(r => r.other[k].label), color: VENUE_COLOR[v.key] || 'coral',
       values: rows.map(r => (r.ok ? r.other[k].value : null)),
     }))),
     extra: [{ label: 'Matched samples', unit: 'count', values: rows.map(r => r.n) }],
@@ -641,7 +642,7 @@ function pairModel(cfg, labels, titles, points, values, extra) {
   const u = cfg.unit === 'bps' ? ', bps' : '';
   model.table = () => ({
     cols: [{ label: 'Market' }].concat(points.map(p => ({ label: p.label + u, num: true })), (extra || []).map(x => ({ label: x.label, num: true }))),
-    rows: labels.map((l, i) => [l].concat(values.map(v => (cfg.unit === 'bps' ? bare(v[i]) : fmt(v[i], cfg.unit))), (extra || []).map(x => fmt(x.values[i], x.unit)))),
+    rows: labels.map((l, i) => [l].concat(values.map(v => (cfg.unit === 'bps' ? bare(v[i]) : fmt(v[i], cfg.unit, { col: true }))), (extra || []).map(x => fmt(x.values[i], x.unit, { col: true })))),
     raw: [['market'].concat(points.map(p => p.label.toLowerCase().replace(/ /g, '_')), (extra || []).map(x => x.label.toLowerCase().replace(/ /g, '_')))]
       .concat(labels.map((l, i) => [l].concat(values.map(v => v[i]), (extra || []).map(x => x.values[i])))),
   });
@@ -710,7 +711,7 @@ function buildStatement(cfg, file, st, app) {
     const inRange = l.ratio ? ratio(l, add(l.ratio[0], w.idx), add(l.ratio[1], w.idx)) : add(l.field, w.idx);
     const annual = l.ratio ? of(last) : ann[l.field] != null ? ann[l.field] : last[l.field] != null ? last[l.field] * 26 : null;
     const raw = [inRange, annual].concat(rev.map(of));
-    return { label: l.label, strong: !!l.strong, rule: !!l.rule, raw, cells: raw.map(v => (l.unit === 'bare' ? bare(v) : fmt(v, l.unit))) };
+    return { label: l.label, strong: !!l.strong, rule: !!l.rule, raw, cells: raw.map(v => (l.unit === 'bare' ? bare(v) : fmt(v, l.unit, { col: true }))) };
   });
   const cols = [{ label: 'Selected range' }, { label: 'Latest \u00d7 26' }].concat(rev.map(p => ({ label: fmtDate(p.end), href: typeof p.source_url === 'string' && /^https:\/\//.test(p.source_url) ? p.source_url : null })));
   return {
@@ -863,7 +864,7 @@ export class Card {
     this.hlEl = h('div', { class: 'hl', id: `h-${entry.id}` });
     this.bodyEl = h('div', { class: 'card-body' });
     this.legendEl = h('div', { class: 'legend' });
-    const size = (entry.height ? ` is-${entry.height}` : '') + (entry.rows === 2 ? ' rows-2' : '');
+    const size = (entry.height ? ` is-${entry.height}` : '') + (entry.rows === 2 ? ' rows-2' : '') + (entry.spark ? ' has-spark' : '');
     this.el = h('section', { class: `card span-${entry.span}${size}`, id: `card-${entry.id}`, 'data-card': entry.id, 'aria-labelledby': `t-${entry.id}` },
       h('header', { class: 'card-head' }, h('div', { class: 'card-t' }, this.titleEl, this.infoBtn), this.ctlEl),
       this.hlEl, this.bodyEl, this.legendEl);
@@ -934,6 +935,7 @@ export class Card {
     }
     if (view.type === 'stat' && !this.headline) { this.empty(true); return; }
     this.renderHeadline(view);
+    if (view.type === 'stat') this.renderSpark(file);
     this.renderBody(cfg, view);
     this.renderLegend(view);
   }
@@ -996,10 +998,12 @@ export class Card {
   }
 
   renderHeadline(view) {
-    const hd = this.headline;
+    const hd = this.headline, was = this.shown;
+    this.shown = hd && !hd.text && Number.isFinite(hd.value) ? { value: hd.value, unit: hd.unit } : null;
     if (!hd) { this.hlEl.replaceChildren(); this.hlEl.hidden = true; return; }
     this.hlEl.hidden = false;
-    const kids = [h('span', { class: 'hl-v', text: hd.text || fmt(hd.value, hd.unit) })];
+    const value = h('span', { class: 'hl-v' }, figure(hd.text || fmt(hd.value, hd.unit)));
+    const kids = [value];
     if (hd.delta && Number.isFinite(hd.delta.v)) {
       const d = hd.delta, txt = fmt(d.v, d.unit, { sign: true });
       const dir = /[1-9]/.test(txt) ? (d.v > 0 ? 'up' : 'down') : 'flat';
@@ -1009,8 +1013,24 @@ export class Card {
     }
     kids.push(h('span', { class: 'hl-l', text: hd.label }));
     // a space before the figure, which the flex row does not draw, so a tile's text reads "<title> <figure>"
-    if (view.type === 'stat') { this.hlEl.replaceChildren(' ', kids[0], h('span', { class: 'hl-sub' }, kids.slice(1))); return; }
-    this.hlEl.replaceChildren(' ', ...kids);
+    if (view.type === 'stat') this.hlEl.replaceChildren(' ', kids[0], h('span', { class: 'hl-sub' }, kids.slice(1)));
+    else this.hlEl.replaceChildren(' ', ...kids);
+    // a figure that changes in view (a new build, another range) ticks to its new value
+    if (was && this.shown && was.unit === this.shown.unit && was.value !== this.shown.value) tick(value, was.value, this.shown.value, hd.unit);
+  }
+
+  /** The tile's sparkline: its own series (the counter, or the running sum of what it adds up), drawn once per file. */
+  renderSpark(file) {
+    const e = this.entry, hd = e.headline;
+    if (!e.spark || !hd) return;
+    const fr = frame(file, e.shape), col = fr && fr.col(hd.col);
+    const key = `${file.as_of || ''}|${col ? col.length : 0}`;
+    if (!col || key === this.sparkKey) return;
+    this.sparkKey = key;
+    const vals = (hd.rule === 'sumAll' ? running(col) : col).filter(v => v != null);
+    if (this.sparkEl) this.sparkEl.remove();
+    this.sparkEl = vals.length > 1 ? sparkline(vals, `sp-${e.id.replace(/\W/g, '-')}`) : null;
+    if (this.sparkEl) this.el.append(this.sparkEl);
   }
 
   renderBody(cfg, view) {
@@ -1087,7 +1107,7 @@ export class Card {
         if (c.kind === 'address') return address(v);
         if (c.kind === 'date') return v ? fmtDate(String(v).slice(0, 10)) : '—';
         if (c.kind === 'bare') return bare(v);
-        return fmt(v, c.unit);
+        return fmt(v, c.unit, { col: true });
       },
     }));
     const rows = view.list.slice(from, from + size).map((row, k) => ({ row, i: from + k }));
@@ -1153,6 +1173,57 @@ export class Card {
 const lin = v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
 const lum = c => [1, 3, 5].map(i => lin(parseInt(c.slice(i, i + 2), 16) / 255)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
 const ink = c => (lum(c) > 0.183 ? '#010612' : '#fff');
+
+// ---------- the figure ----------
+// The currency sign and the magnitude step back into the secondary tone so the digits lead; the text is unchanged.
+const FIG = /^([\u2212+]?)(\$?)(\d[\d,]*(?:\.\d+)?)([KMBT%\u00d7]|\u00a0bps|\u00a0pp)?$/;
+export function figure(text) {
+  const m = FIG.exec(text);
+  if (!m) return [text];
+  const [, sign, cur, digits, suf] = m;
+  // a unit that is a word (bps, pp) is set smaller, so it reads as a unit rather than a second word of the figure
+  const word = suf && suf.length > 1;
+  return [sign || null, cur ? h('span', { class: 'hl-u', text: cur }) : null, digits, suf ? h('span', { class: word ? 'hl-u is-word' : 'hl-u', text: suf }) : null].filter(Boolean);
+}
+const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const onScreen = el => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < window.innerHeight && !el.closest('.is-held, [hidden]'); };
+/** A figure ticks from its old value to its new one over --t-slow on the page's curve. Its box keeps the wider of the
+ *  two widths while it moves, so nothing beside it shifts until the last frame. */
+function tick(el, from, to, unit) {
+  if (calm() || !onScreen(el)) return;
+  const t = theme(), final = el.textContent, round = unit === 'count';
+  const at = v => figure(fmt(round ? Math.round(v) : v, unit));
+  const w1 = el.getBoundingClientRect().width;
+  el.replaceChildren(...at(from));
+  el.style.minWidth = `${Math.ceil(Math.max(w1, el.getBoundingClientRect().width))}px`;
+  const t0 = performance.now();
+  const step = now => {
+    if (!el.isConnected) return;
+    const k = Math.min(1, (now - t0) / t.slow);
+    if (k >= 1) { el.replaceChildren(...figure(final)); el.style.minWidth = ''; return; }
+    el.replaceChildren(...at(from + (to - from) * t.ease(k)));
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+const SVG = 'http://www.w3.org/2000/svg';
+const svg = (tag, attrs) => { const e = document.createElementNS(SVG, tag); Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v)); return e; };
+/** A faint sparkline along a tile's bottom edge: no axes, the primary blue, a wash that fades to nothing. */
+function sparkline(vals, id) {
+  const n = 120, k = Math.max(1, Math.ceil(vals.length / n));
+  const pts = vals.filter((_, i) => i % k === 0 || i === vals.length - 1);
+  const lo = Math.min(...pts), hi = Math.max(...pts), W = 100, H = 36, top = 6;
+  const xy = pts.map((v, i) => [(i / (pts.length - 1)) * W, hi === lo ? H / 2 : top + (1 - (v - lo) / (hi - lo)) * (H - top - 1)]);
+  const d = xy.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(2)} ${y.toFixed(2)}`).join('');
+  const blue = colorOf('blue');
+  const root = svg('svg', { class: 'spark', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', 'aria-hidden': 'true', focusable: 'false' });
+  const grad = svg('linearGradient', { id, x1: '0', y1: '0', x2: '0', y2: '1' });
+  grad.append(svg('stop', { offset: '0', 'stop-color': blue, 'stop-opacity': '0.16' }), svg('stop', { offset: '1', 'stop-color': blue, 'stop-opacity': '0' }));
+  const defs = svg('defs'); defs.append(grad);
+  root.append(defs, svg('path', { d: `${d}L${W} ${H}L0 ${H}Z`, fill: `url(#${id})`, stroke: 'none' }),
+    svg('path', { d, fill: 'none', stroke: blue, 'stroke-opacity': '0.55', 'stroke-width': '1.5', 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+  return root;
+}
 
 // A wallet or pool address: shortened, linking to Arbiscan when it is a well-formed address.
 function address(v) {
@@ -1222,10 +1293,10 @@ export async function exportPng(card) {
   c.fillStyle = t.card; c.fillRect(0, 0, W, H);
   c.textBaseline = 'alphabetic';
   let y = pad + 15;
-  c.fillStyle = t.text; c.font = `500 14px ${t.sans}`; c.fillText(card.title(), pad, y);
+  c.fillStyle = t.text; c.font = `500 13px ${t.sans}`; c.fillText(card.title(), pad, y);
   if (hd) {
-    y += 38;
-    c.font = `500 30px ${t.sans}`;
+    y += 40;
+    c.font = `600 32px ${t.sans}`;
     const txt = hd.text || fmt(hd.value, hd.unit);
     c.fillText(txt, pad, y);
     let x = pad + c.measureText(txt).width + 10;

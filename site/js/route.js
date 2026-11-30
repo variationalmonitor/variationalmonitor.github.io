@@ -32,9 +32,12 @@ export function parse() {
 // A page is shown once the faces its text uses are in, so no line reflows once it is visible: Inter is preloaded, a
 // page with a table starts Geist Mono beside its files, the wordmark's face follows the first page, and the charts
 // draw once all three are in. A face that has not arrived within 3 seconds is given up on.
+// The family names are read from the tokens (--sans, --mono), so a change of face there is followed here.
+const family = (name, fallback) => (getComputedStyle(document.documentElement).getPropertyValue(name).split(',')[0] || '').trim() || fallback;
+const SANS = family('--sans', 'Inter'), MONO = family('--mono', '"Geist Mono"');
 export const FACES = {
-  sans: ['400 11px Inter', '500 12px Inter', '600 14px Inter'],
-  mono: ['400 11px "Geist Mono"', '500 12px "Geist Mono"'],
+  sans: [`400 11px ${SANS}`, `500 12px ${SANS}`, `600 14px ${SANS}`],
+  mono: [`400 11px ${MONO}`, `500 12px ${MONO}`],
   mark: ['600 16px "Zalando Sans Expanded"', '400 16px "Zalando Sans Expanded"'],
 };
 export const faces = (list, ...more) => Promise.race([
