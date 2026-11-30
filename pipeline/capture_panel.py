@@ -1,7 +1,8 @@
-"""The other venues' per-market panel at every reading: open interest and the mark price it is valued at, in each
-venue's own field names and values. Python standard library only.
+"""The other venues' per-market panel at every reading: open interest, the mark price it is valued at and, for
+Hyperliquid, the 24-hour notional volume, in each venue's own field names and values. Python standard library only.
 
-Why these two fields: no venue answers for them later. Hyperliquid and Lighter have no open interest history, and
+Why these fields: no venue answers for them later. Hyperliquid's dayNtlVlm is kept because its candles hold base
+volume only, so the notional a volume comparison with Omni needs could only be estimated afterwards. Hyperliquid and Lighter have no open interest history, and
 their mark price differs from the candle prices they do keep. The other fields of the same answers are left out
 because the venues give them back later or they cost more than they add. Measured on 30 Nov 2026 in gzipped bytes a
 day (48 readings), on top of the 287 KB these two take: Hyperliquid dayNtlVlm 120 KB (its candles hold base volume
@@ -45,7 +46,7 @@ import venue_store  # noqa: E402
 
 BUDGET_S = 6.0          # finish() waits at most this long after start(); a source still running then is a timeout
 CALL_TIMEOUT_S = 2.5    # each HTTP request; Hyperliquid's client tries twice
-HL_FIELDS = ["openInterest", "markPx"]
+HL_FIELDS = ["openInterest", "markPx", "dayNtlVlm"]
 LIGHTER_FIELDS = ["open_interest", "mark_price"]
 HL_DEXES = ("", "xyz")  # always asked and always written; the others come from perpDexs
 

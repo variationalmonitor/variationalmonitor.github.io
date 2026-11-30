@@ -98,9 +98,9 @@ class PanelReading(unittest.TestCase):
         self.assertEqual(line["failed"], {})
         self.assertEqual(sorted(line["hl"]), ["", "para", "xyz"])      # flx keeps nothing and is left out
         main = line["hl"][""]
-        self.assertEqual(main["fields"], ["openInterest", "markPx"])
+        self.assertEqual(main["fields"], ["openInterest", "markPx", "dayNtlVlm"])
         self.assertEqual(sorted(main["rows"]), ["ATOM", "BTC", "ETH", "HYPE", "SOL", "kPEPE"])  # not OBSCURE, not OLD
-        self.assertEqual(main["rows"]["BTC"], ["100.5", "10.25"])
+        self.assertEqual(main["rows"]["BTC"], ["100.5", "10.25", "1234.5"])
         self.assertEqual(sorted(line["hl"]["xyz"]["rows"]),
                          ["xyz:CL", "xyz:GOLD", "xyz:SILVER", "xyz:SP500", "xyz:TSLA", "xyz:XYZ100"])
         self.assertEqual(list(line["hl"]["para"]["rows"]), ["para:TSLA"])
