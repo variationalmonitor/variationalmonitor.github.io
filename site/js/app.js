@@ -2,18 +2,18 @@
 // Routes are page ids from the nav config (`#/omni/markets`); a page may open a keyed sub-page
 // (`#/omni/markets/<TICKER>`). Deep link: ?range=90d&card=<id>&<control>=<value>.
 
-import { NAV, FOOT, PAGES, HOME, ROUTE_ALIAS, CATALOG, cardsOf, pageCard, byId, aliasQuery, assertResidency } from './catalog.js';
+import { NAV, FOOT, HOME, CATALOG, cardsOf, pageCard, byId, assertResidency } from './catalog.js';
 import { load, peek, lastAt, reset, onFixture, hasFixture } from './data.js';
 import { Card, applyParams, paramsOf } from './card.js';
 import { MarketsTable, MarketPage } from './markets.js';
 import { LibraryPage } from './research.js';
 import { DataPage } from './datasets.js';
-import { Chart } from './chart.js';
+import { Chart, drawCharts } from './chart.js';
 import { fmtDate, fmtDay, fmtTime } from './format.js';
 import { h, closePop } from './ui.js';
+import { parse, prefetch, pageOf, faces, FACES, firstScreen, hasTable, filesOf } from './route.js';
 
 const RANGES = [['7d', '7D'], ['30d', '30D'], ['90d', '90D'], ['180d', '180D'], ['1y', '1Y'], ['all', 'All']];
-const pageOf = id => PAGES.find(p => p.id === id);
 // page kinds that are not card grids, and the sub-pages a page can open
 const KINDS = { research: (page) => new LibraryPage(app, page), data: () => new DataPage() };
 const SUBS = {
@@ -36,27 +36,6 @@ const $ = id => document.getElementById(id);
 const phone = () => window.matchMedia('(max-width: 760px)').matches;
 
 // ---------- url ----------
-function parse() {
-  const raw = location.hash.replace(/^#\/?/, '');
-  const [p, query = ''] = raw.split('?');
-  const params = new URLSearchParams(query);
-  let path = p.replace(/\/+$/, '');
-  try { path = decodeURIComponent(path); } catch { /* keep the raw path */ }
-  // presets carried by an old card id or an old route (`#/omni/tradfi` is Markets with asset=tradfi); the link's own params win
-  const preset = q => new URLSearchParams(q).forEach((v, k) => { if (!params.has(k)) params.set(k, v); });
-  // a card link always lands on the card's own page, whatever route it was written for
-  const target = byId(params.get('card') || '');
-  if (target) { preset(aliasQuery(params.get('card'))); return { tab: target.tab, sub: '', params, target }; }
-  const first = path.split('/')[0];
-  const alias = ROUTE_ALIAS[path] || (!PAGES.some(x => path === x.id || path.startsWith(x.id + '/')) && ROUTE_ALIAS[first] ? ROUTE_ALIAS[first] + path.slice(first.length) : null);
-  if (alias) { const [p2, q2 = ''] = alias.split('?'); path = p2; preset(q2); }
-  // the longest page id that prefixes the path; the rest is the sub-page key
-  const page = PAGES.filter(x => path === x.id || path.startsWith(x.id + '/')).sort((a, b) => b.id.length - a.id.length)[0] || pageOf(HOME);
-  let key = page.sub && path.length > page.id.length ? path.slice(page.id.length + 1) : '';
-  if (!key && page.sub === 'market' && params.get('m')) key = params.get('m'); // links from the first version
-  return { tab: page.id, sub: /^[A-Za-z0-9._-]{1,80}$/.test(key) ? key : '', params, target: null };
-}
-
 function query(entry) {
   const q = new URLSearchParams();
   if (G.range !== (entry ? '90d' : rangeDefault(pageOf(tab), sub))) q.set('range', G.range);
@@ -215,7 +194,7 @@ function setFilters(set) {
   build();          // the scope decides which cards the page shows
   drawFilters();
   syncUrl();
-  cards.forEach(c => c.update());
+  present(++routing, faces(FACES.sans));
 }
 
 // ---------- rail: section, product, page ----------
@@ -275,6 +254,8 @@ function build() {
       return c;
     });
   }
+  // every card is held back until its row is shown (present)
+  cards.forEach(c => c.el.classList.add('is-held'));
   // a page with no cards yet (a product that is not live) shows the quiet empty state
   $('page').replaceChildren(...(cards.length ? cards.map(c => c.el) : [h('div', { class: 'nodata span-12', text: 'No data yet' })]));
   // a market page is titled by its trail (Markets › BTC-PERP, then the name once its file arrives); every other page by its label
@@ -291,10 +272,64 @@ function build() {
  *  (the listing date), each its own element. */
 function crumb(parts) { const n = $('crumb-n'); if (n) n.replaceChildren(...[].concat(parts || []).filter(Boolean).map(t => h('span', { text: String(t) }))); }
 
+// ---------- showing a page ----------
+// A page appears without anything on it moving once it is visible. Its cards are held back (.is-held) and shown a
+// band of rows at a time, top down, once every card of the band has drawn and the faces its text uses are in; the
+// foot follows the last (html.is-done). When the page's files are not in memory yet, the first screen's cards draw
+// first and the rest start once those are on screen. A sub-page, a list page and a link to one card are shown whole.
+let routing = 0;
+const frames = n => new Promise(r => { const go = k => (k ? requestAnimationFrame(() => go(k - 1)) : setTimeout(r, 0)); go(n); });
+const inMemory = c => filesOf(c.entry).every(f => peek(f) !== undefined);
+
+async function present(seq, set, whole) {
+  const root = document.documentElement, page = pageOf(tab);
+  const grid = !whole && !sub && !KINDS[page.kind];
+  const lead = grid && !cards.every(inMemory) ? new Set(firstScreen(cards.map(c => c.entry))) : null;
+  const early = lead ? cards.filter(c => lead.has(c.entry)) : cards, late = lead ? cards.filter(c => !lead.has(c.entry)) : [];
+  // the held cards are laid out, so every face their text uses has started; true while this is still the page
+  const ready = async () => { void document.body.offsetHeight; await Promise.all([set, faces([], document.fonts.ready)]); return seq === routing; };
+  const draw = c => c.update().then(() => { c.done = true; });
+  await Promise.all(early.map(draw));
+  if (!await ready()) return false;
+  root.classList.add('is-shown');
+  if (grid) reveal(); else cards.forEach(c => c.el.classList.remove('is-held'));
+  if (late.length || app.onShown) {
+    await frames(2);
+    if (app.onShown) { app.onShown(); app.onShown = null; }
+    if (late.length && hasTable(late.map(c => c.entry))) faces(FACES.mono);
+    await Promise.all(late.map(c => draw(c).then(async () => { if (await ready()) reveal(); })));
+    if (seq !== routing) return false;
+  }
+  cards.forEach(c => c.el.classList.remove('is-held'));
+  root.classList.add('is-done');
+  return true;
+}
+
+// Show the leading bands whose cards have all drawn. A band is the held card first in page order and every card
+// that starts above the lowest bottom edge among them: one grid row, or two beside a card two rows tall.
+function reveal() {
+  const held = cards.filter(c => c.el.classList.contains('is-held') && !c.el.hidden);
+  while (held.length) {
+    let bottom = -Infinity, n = 0;
+    for (const c of held) {
+      const top = c.el.offsetTop;
+      if (n && top >= bottom) break;
+      bottom = Math.max(bottom, top + c.el.offsetHeight);
+      n++;
+    }
+    const band = held.splice(0, n);
+    if (!band.every(c => c.done)) return;
+    band.forEach(c => c.el.classList.remove('is-held'));
+  }
+}
+
 async function route(first) {
-  // a page whose layout depends on its file waits for that file once; after that it is in memory
-  const pre = pageOf(parse().tab);
-  if (pre && pre.few && peek(pre.few.file) === undefined) { try { await load(pre.few.file); } catch { /* the cards show the empty state */ } }
+  const seq = ++routing, root = document.documentElement, at = parse();
+  const set = prefetch(at);
+  // a page whose layout depends on its file waits for that file once; after that it is in memory (a sub-page has
+  // a layout of its own)
+  const pre = pageOf(at.tab);
+  if (pre && pre.few && !at.sub && peek(pre.few.file) === undefined) { try { await load(pre.few.file); } catch { /* the cards show the empty state */ } }
   const { tab: next, sub: key, params, target } = parse();
   // page filters from the link; a link that names a card or a filter sets them, a bare page link keeps them
   const page = pageOf(next), before = JSON.stringify(G.f);
@@ -317,11 +352,13 @@ async function route(first) {
   if (tooShort(pageOf(tab), G.range)) G.range = chosen[ctx] = pageOf(tab).minRange;
   closePop();
   setRail(false);
+  // a new page is held back whole until its first rows are ready (present)
+  if (changed && !first) root.classList.remove('is-shown', 'is-done');
   if (changed) { build(); drawNav(); }
   drawRange();
   drawFilters();
   syncUrl();
-  await Promise.all(cards.map(c => c.update()));
+  if (!await present(seq, set, !!target)) return;
   if (target) {
     const c = cards.find(x => x.entry && x.entry.id === target.id);
     if (c && !c.el.hidden) { c.el.scrollIntoView({ block: 'start' }); c.flash(); }
@@ -351,7 +388,7 @@ async function refresh() {
         const page = pageOf(tab);
         if (page.few && !sub) {
           try { await load(page.few.file); } catch { /* keep the layout */ }
-          if (fewOf(page) !== builtFew) { build(); await Promise.all(cards.map(c => c.update())); }
+          if (fewOf(page) !== builtFew) { build(); await present(++routing, faces(FACES.sans)); }
         }
       }
     }
@@ -368,8 +405,8 @@ function fixtureBar() {
 async function start() {
   assertResidency();
   onFixture(fixtureBar);
-  const fonts = Promise.all(['400 11px Inter', '500 12px Inter', '600 14px Inter', '400 11px "Geist Mono"', '500 12px "Geist Mono"', '600 16px "Zalando Sans Expanded"', '400 16px "Zalando Sans Expanded"'].map(f => document.fonts.load(f))).catch(() => {});
-  await Promise.all([loadMeta(), Promise.race([fonts, new Promise(r => setTimeout(r, 1500))])]);
+  // meta and events load beside the first page's files; a card waits for them before it draws
+  app.ready = loadMeta();
   window.addEventListener('hashchange', () => route(false));
   window.addEventListener('resize', fitHead);
   window.addEventListener('scroll', stick, { passive: true });
@@ -378,7 +415,15 @@ async function start() {
   $('scrim').addEventListener('click', () => setRail(false));
   $('rail').addEventListener('click', e => { if (e.target instanceof Element && e.target.closest('a') && phone()) setRail(false); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('rail').classList.contains('is-open')) { setRail(false); $('menu').focus(); } });
+  // Once the first screen is up (two frames on): the wordmark's face, which shows the wordmark's two words when it
+  // is in, and the chart library. The charts, whose canvas text cannot reflow, draw into their boxes once every
+  // face is in.
+  app.onShown = () => {
+    faces(FACES.mark).then(() => document.documentElement.classList.add('has-mark'));
+    app.charts = drawCharts(faces(FACES.sans.concat(FACES.mono, FACES.mark))).catch(() => { /* the plots stay empty; figures and tables still read */ });
+  };
   await route(true);
+  await app.charts;
   document.documentElement.classList.add('is-ready');
   setInterval(refresh, 5 * 60000);
   setInterval(drawAsOf, 60000);

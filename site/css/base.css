@@ -54,6 +54,8 @@ h1, h2, h3, p { margin: 0; }
 .lk { display: inline-flex; align-items: baseline; white-space: nowrap; font: 600 13px/1 var(--wordmark); letter-spacing: -0.01em; color: var(--text); }
 .lk .mark { width: 19.3px; height: 14px; margin-right: 7px; flex: none; color: var(--brand); }
 .lk .mo { margin-left: 0.3em; font-weight: 400; letter-spacing: 0; color: var(--brand); }
+/* the two words join the mark once their face is in (html.has-mark); it loads after the first screen's own (app.js) */
+html:not(.has-mark) .lk > span { display: none; }
 
 .rail {
   position: fixed; top: var(--fx-h); left: 0; bottom: 0; z-index: 60;
@@ -95,6 +97,11 @@ a.nav-a:hover { color: var(--text); background: rgba(255, 255, 255, 0.035); text
 
 /* ---------- page header ---------- */
 .shell { margin-left: var(--rail-w); display: flex; flex-direction: column; min-height: calc(100vh - var(--fx-h)); }
+/* Nothing moves once it is visible (app.js, present): a page's title block waits for its first screen, each card for
+   every card of its row, the foot for the last row. Meanwhile the page is kept taller than the window, so a scrollbar
+   that takes room does so before anything shows. */
+html:not(.is-shown) .shell, .page > .is-held, html:not(.is-done) .foot { visibility: hidden; }
+html:not(.is-done) main { min-height: calc(100vh + 1px); }
 /* One block, stuck to the top: the as-of time top right; beneath it the title, with the Range control at the right
    end of its line. Once the page scrolls, the as-of line slides under the top edge (--hd-tuck) and the time
    rides beside the Range (.is-stuck, set by the shell). */

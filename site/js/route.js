@@ -1,0 +1,92 @@
+// The hash route and what a page needs before it is shown: its files and its faces. boot.js runs this while the
+// page's other modules are still loading, so the first page's files start one step earlier; app.js routes by it.
+
+import { PAGES, HOME, ROUTE_ALIAS, cardsOf, byId, aliasQuery } from './catalog.js';
+import { load } from './data.js';
+
+export const pageOf = id => PAGES.find(p => p.id === id);
+
+/** `#/<page id>[/<key>]?<params>` as { tab, sub, params, target }. */
+export function parse() {
+  const raw = location.hash.replace(/^#\/?/, '');
+  const [p, query = ''] = raw.split('?');
+  const params = new URLSearchParams(query);
+  let path = p.replace(/\/+$/, '');
+  try { path = decodeURIComponent(path); } catch { /* keep the raw path */ }
+  // presets carried by an old card id or an old route (`#/omni/tradfi` is Markets with asset=tradfi); the link's own params win
+  const preset = q => new URLSearchParams(q).forEach((v, k) => { if (!params.has(k)) params.set(k, v); });
+  // a card link always lands on the card's own page, whatever route it was written for
+  const target = byId(params.get('card') || '');
+  if (target) { preset(aliasQuery(params.get('card'))); return { tab: target.tab, sub: '', params, target }; }
+  const first = path.split('/')[0];
+  const alias = ROUTE_ALIAS[path] || (!PAGES.some(x => path === x.id || path.startsWith(x.id + '/')) && ROUTE_ALIAS[first] ? ROUTE_ALIAS[first] + path.slice(first.length) : null);
+  if (alias) { const [p2, q2 = ''] = alias.split('?'); path = p2; preset(q2); }
+  // the longest page id that prefixes the path; the rest is the sub-page key
+  const page = PAGES.filter(x => path === x.id || path.startsWith(x.id + '/')).sort((a, b) => b.id.length - a.id.length)[0] || pageOf(HOME);
+  let key = page.sub && path.length > page.id.length ? path.slice(page.id.length + 1) : '';
+  if (!key && page.sub === 'market' && params.get('m')) key = params.get('m'); // links from the first version
+  return { tab: page.id, sub: /^[A-Za-z0-9._-]{1,80}$/.test(key) ? key : '', params, target: null };
+}
+
+// The faces: Inter sets the page, Geist Mono its tables and the charts' figures, Zalando Sans Expanded the wordmark.
+// A page is shown once the faces its text uses are in, so no line reflows once it is visible: Inter is preloaded, a
+// page with a table starts Geist Mono beside its files, the wordmark's face follows the first page, and the charts
+// draw once all three are in. A face that has not arrived within 3 seconds is given up on.
+export const FACES = {
+  sans: ['400 11px Inter', '500 12px Inter', '600 14px Inter'],
+  mono: ['400 11px "Geist Mono"', '500 12px "Geist Mono"'],
+  mark: ['600 16px "Zalando Sans Expanded"', '400 16px "Zalando Sans Expanded"'],
+};
+export const faces = (list, ...more) => Promise.race([
+  Promise.all(list.map(f => document.fonts.load(f)).concat(more)).catch(() => {}),
+  new Promise(r => setTimeout(r, 3000)),
+]);
+const TABLE_FORMS = ['table', 'statement', 'heatmap', 'rows'];
+/** Whether any of these cards sets a table (Geist Mono). */
+export const hasTable = entries => entries.some(e => e && TABLE_FORMS.includes(e.form));
+/** The files a card reads. */
+export const filesOf = e => (e ? [e.file, e.headline && e.headline.denFile].filter(Boolean) : []);
+
+// Which of a page's cards fill the first screen: the grid's rows laid out by span (as base.css narrows them) with an
+// estimated height per card, down to the bottom of the window. Only the order of loading follows it: those cards'
+// files first, the rest once they are on screen. What is shown when is decided on the real layout (app.js).
+export function firstScreen(entries, w = window.innerWidth, h = window.innerHeight) {
+  const phone = w <= 760;
+  // base.css: below 1280 a quarter is a half; below 1180 a two-thirds card is full and a third a half; below 1000
+  // halves and thirds are full
+  const span = ({ span: s }) => (s === 3 ? (w < 1280 ? 6 : 3) : s === 8 ? (w <= 1180 ? 12 : 8)
+    : s === 4 ? (w <= 1000 ? 12 : w <= 1180 ? 6 : 4) : s === 6 ? (w <= 1000 ? 12 : 6) : s);
+  const plot = e => (e.height === 'sm' ? 180 : phone ? 240 : e.height === 'xs' || e.span === 4 ? 220 : e.span === 12 ? 340 : 280);
+  const tall = e => (e.form === 'stat' ? 110 : e.form === 'table' ? 800 : TABLE_FORMS.includes(e.form) ? 420 : plot(e) + 150);
+  const out = [];
+  let y = phone ? 200 : 130, x = 0, row = 0;
+  for (const e of entries) {
+    const s = span(e);
+    if (x + s > 12) { y += row + 16; x = 0; row = 0; }
+    if (y >= h) break;
+    out.push(e); x += s; row = Math.max(row, tall(e) / (e.rows === 2 ? 2 : 1));
+  }
+  return out;
+}
+
+// the cards a link to this page shows in the page's default scope, or the scope its filters name
+function shownOf(page, params) {
+  const f = Object.fromEntries((page.filters || []).map(x => [x.key, params.get(x.key) || x.options[0][0]]));
+  const scope = (page.filters || []).map(x => f[x.key]).join('.');
+  return cardsOf(page.id).filter(e => !e.only || Object.entries(e.only).every(([k, v]) => (k === 'scope' ? scope === v : f[k] === v)));
+}
+
+/** Start loading what a page's first screen needs, all at once: the files its cards read and its faces (the rest
+ *  of the page loads once that is on screen). Returns the faces' promise. */
+export function prefetch({ tab, sub, params }) {
+  const page = pageOf(tab);
+  let set = FACES.sans;
+  if (page && sub && page.sub === 'market') { load(`market/${sub}`); load('markets_latest'); }
+  else if (page && !page.kind) {
+    const lead = firstScreen(shownOf(page, params));
+    if (page.few) load(page.few.file);
+    lead.flatMap(filesOf).forEach(f => load(f));
+    if (hasTable(lead)) set = set.concat(FACES.mono);
+  }
+  return faces(set);
+}

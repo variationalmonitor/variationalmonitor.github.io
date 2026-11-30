@@ -3,7 +3,7 @@
 
 import { load, frame, windowOf, buckets, aggregate, barGran, sumRange, lastAt, firstIndex, snapshotBlock } from './data.js';
 import { fmt, fmtDate, fmtDay, fmtPoint, fmtSpan, fmtMonth, fmtStamp, RANGE_LABEL, RANGE_DAYS, dayNum, isoDay } from './format.js';
-import { Chart, colorOf, ramp, rampAt, theme, lockup, MARK_PATH } from './chart.js';
+import { Chart, drawCharts, colorOf, ramp, rampAt, theme, lockup, MARK_PATH } from './chart.js';
 import { VENUE_COLOR, CLASSES } from './catalog.js';
 import { h, icon, infoPop, menu, toast, download, copyText, toCsv } from './ui.js';
 import { renderTable } from './table.js';
@@ -879,7 +879,8 @@ export class Card {
 
   async update() {
     const seq = ++this.seq, e = this.entry, st = this.st;
-    const [raw, extra] = await Promise.all([load(e.file), e.headline && e.headline.denFile ? load(e.headline.denFile) : null]);
+    // the shell's meta and events (the reference day, event rules) load beside the card's own file
+    const [raw, extra] = await Promise.all([load(e.file), e.headline && e.headline.denFile ? load(e.headline.denFile) : null, this.app.ready]);
     if (this.dead || seq !== this.seq) return;
     this.el.classList.remove('is-loading');
     // a scoped card reads the block the page filters select; its title may follow the scope
@@ -1188,6 +1189,7 @@ function heatTable(view, caption) {
 
 // ---------- PNG export: title, headline, plot, legend, source ----------
 export async function exportPng(card) {
+  await drawCharts(); // a menu opened in the first moments may come before the chart library
   const t = theme(), s = 2, pad = 24, v = card.view;
   let plot = card.chart ? card.chart.snapshot(s) : null;
   if (card.charts.length) {

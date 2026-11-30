@@ -434,6 +434,38 @@ function lighten(hex, f) {
   return '#' + c.map(v => Math.round(v + (255 - v) * f).toString(16).padStart(2, '0')).join('');
 }
 
+// ---------- the library ----------
+// Apache ECharts 5.6.0, the official minified build from the npm package (dist/echarts.min.js), vendored; Apache-2.0.
+// At 1 MB it is kept off the first frame: the page draws its figures and the plot boxes at their final size, then
+// loads it (loadCharts), and charts made before it arrived draw into their boxes, one per task (drawCharts).
+let lib = null, drawn = false;
+const waiting = new Set();
+export function loadCharts() {
+  if (!lib) {
+    lib = window.echarts ? Promise.resolve() : new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'vendor/echarts.min.js';
+      s.onload = () => resolve();
+      s.onerror = () => { lib = null; s.remove(); reject(new Error('vendor/echarts.min.js did not load')); };
+      document.head.append(s);
+    });
+  }
+  return lib;
+}
+const nextTask = () => new Promise(r => { const ch = new MessageChannel(); ch.port1.onmessage = () => r(); ch.port2.postMessage(0); });
+/** Load the library if it is not in yet (and wait for `before`, the faces), then draw every chart that was waiting
+ *  for it, yielding between charts. */
+export async function drawCharts(before) {
+  await Promise.all([loadCharts(), before]);
+  drawn = true;    // from here a new chart draws at once
+  while (waiting.size) {
+    const c = waiting.values().next().value;
+    waiting.delete(c);
+    c.init();
+    if (waiting.size) await nextTask();
+  }
+}
+
 // ---------- chart instance ----------
 const live = new Set();
 const ro = new ResizeObserver(entries => {
@@ -454,23 +486,32 @@ export class Chart {
     this.tip.setAttribute('role', 'status');
     host.replaceChildren(this.cv, this.xh, this.tip);
     host.__chart = this;
-    this.ec = echarts.init(this.cv, null, { renderer: 'canvas' });
+    this.ec = null;
     this.idx = -1;
     this.w = host.clientWidth; this.h = host.clientHeight;
-    const zr = this.ec.getZr();
-    zr.on('mousemove', e => this.pointer(e.offsetX, e.offsetY));
-    zr.on('globalout', () => this.leave());
     this.cv.addEventListener('keydown', e => this.key(e));
     this.cv.addEventListener('focus', () => { if (this.cv.matches(':focus-visible')) this.focusLast(); });
     this.cv.addEventListener('blur', () => this.leave());
     ro.observe(host);
     live.add(this);
+    if (drawn) this.init(); else waiting.add(this);
+  }
+
+  // the ECharts instance, made once the library is in; a model set before then is drawn now
+  init() {
+    if (this.ec || this.dead) return;
+    this.ec = echarts.init(this.cv, null, { renderer: 'canvas' });
+    const zr = this.ec.getZr();
+    zr.on('mousemove', e => this.pointer(e.offsetX, e.offsetY));
+    zr.on('globalout', () => this.leave());
+    if (this.model) this.render(this.model, true);
   }
 
   static hideAll(except) { live.forEach(c => { if (c !== except) c.hide(); }); }
 
   render(model, instant) {
     this.model = model;
+    if (!this.ec) return;
     this.hide();
     this.w = this.host.clientWidth; this.h = this.host.clientHeight;
     if (this.ec.getWidth() !== this.w || this.ec.getHeight() !== this.h) this.ec.resize();
@@ -482,6 +523,7 @@ export class Chart {
   }
 
   onResize() {
+    if (!this.ec) return;
     const w = this.host.clientWidth, h = this.host.clientHeight;
     if (w === this.w && h === this.h) return;
     this.ec.resize();
@@ -489,6 +531,7 @@ export class Chart {
   }
 
   rect() {
+    if (!this.ec) return null;
     const g = this.ec.getModel().getComponent('grid');
     return g && g.coordinateSystem.getRect();
   }
@@ -594,7 +637,7 @@ export class Chart {
 
   pointer(x, y) {
     const m = this.model;
-    if (!m) return;
+    if (!m || !this.ec) return;
     const raw = m.type === 'time' ? this.ec.convertFromPixel({ xAxisIndex: 0 }, x) : this.ec.convertFromPixel({ yAxisIndex: 0 }, y);
     if (raw == null || Number.isNaN(raw)) return;
     this.setHover(this.observed(clamp(Math.round(raw), 0, this.count() - 1)), x, y, true);
@@ -614,7 +657,7 @@ export class Chart {
 
   key(e) {
     const n = this.count();
-    if (!n) return;
+    if (!n || !this.ec) return;
     const fwd = this.model.type === 'time' ? 'ArrowRight' : 'ArrowDown', back = this.model.type === 'time' ? 'ArrowLeft' : 'ArrowUp';
     if (e.key === 'Escape') { this.leave(); return; }
     if (e.key !== fwd && e.key !== back && e.key !== 'Home' && e.key !== 'End') return;
@@ -635,7 +678,7 @@ export class Chart {
   leave() { this.hide(); if (this.onHover) this.onHover(-1, this); }
 
   hide() {
-    if (this.idx < 0) return;
+    if (this.idx < 0 || !this.ec) return;
     this.idx = -1;
     this.xh.style.opacity = '0';
     this.tip.style.opacity = '0';
@@ -699,10 +742,12 @@ export class Chart {
   }
 
   dispose() {
+    this.dead = true;
     ro.unobserve(this.host);
     live.delete(this);
+    waiting.delete(this);
     this.host.__chart = null;
-    this.ec.dispose();
+    if (this.ec) this.ec.dispose();
   }
 }
 
