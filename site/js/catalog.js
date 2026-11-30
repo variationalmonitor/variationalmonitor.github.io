@@ -605,7 +605,7 @@ export const CATALOG = [
   },
   {
     id: 'fin.daily', tab: 'financials/results', span: 12, title: 'Gross revenue, daily, implied from treasury inflow',
-    info: "Daily USDC received by the Protocol Treasury, divided by the treasury's share of gross revenue (20% since 17 Apr 2026). Over each reporting period it lands within 5% of the gross revenue Variational reports. Shown from 17 Apr 2026.",
+    info: "Daily USDC received by the Protocol Treasury, divided by the treasury's share of gross revenue: 10%, then 20% from 25 Mar 2026, when loss refunds ended. Over each reporting period it lands within 5% of the gross revenue Variational reports. Shown from 21 Feb 2026, the first day of the first reported period.",
     source: 'Arbitrum, Variational reports', file: 'spreads_daily',
     unit: 'usd', agg: 'sum', mark: 'bar',
     series: [S('implied', 'Gross revenue, implied', 'blue')],

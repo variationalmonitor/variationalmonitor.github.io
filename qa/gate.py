@@ -68,7 +68,8 @@ TIERS = ["Under $100", "$100 to $1K", "$1K to $10K", "$10K to $100K", "$100K to 
 OTHER_VENUES_STALE_H = 48          # a venue with no matched sample for this long is a warning
 INFLOW_TOLERANCE, INFLOW_TOLERANCE_TOTAL = 0.05, 0.01      # on-chain treasury inflow against the reported two-week inflow
 TOP_GROUPS = ["crypto_majors", "other_crypto", "tradfi"]   # contract v3.1: the three groups of the Markets page
-SPREADS_START = "2026-04-17"                               # spreads_daily is published from this day only
+SPREADS_START = "2026-02-21"                               # spreads_daily: first day of the first period reporting spreads paid
+SHARE_CHANGES = ["2026-03-25"]                             # treasury share doubles inside a period (Variational post 293)
 PEERS_START = "2026-01-26"                                 # peers_oi: first day DefiLlama's Hyperliquid holds its HIP-3 dexs
 SPREADS_TOLERANCE, SPREADS_TOLERANCE_TOTAL = 0.05, 0.015   # implied spreads against reported spreads paid: per period, overall
 LIFETIME_PRINT_TOLERANCE = 500                             # a stated lifetime OLP figure against the previous one plus the period's PnL
@@ -1635,11 +1636,19 @@ def check_v31(rep, docs):
     if dates != want_dates:
         bad.append("dates differ from the complete days of treasury.json since %s (%d against %d)" % (SPREADS_START, len(dates), len(want_dates)))
     # the share in force on a day is the treasury share of the report period that contains it; days after the
-    # newest report carry its share until the next report covers them
+    # newest report carry its share until the next report covers them. In a period that holds a dated change
+    # the days before it carry the previous period's share, the days from it the next period's.
     in_force = {}
-    for p in periods:
-        for d in period_days(p["start"], p["end"]):
-            in_force[d] = p.get("treasury_share")
+    for i, p in enumerate(periods):
+        days = period_days(p["start"], p["end"])
+        change = next((c for c in SHARE_CHANGES if c in days), None)
+        for d in days:
+            if change is None:
+                in_force[d] = p.get("treasury_share")
+            elif 0 < i < len(periods) - 1:
+                in_force[d] = periods[i - 1].get("treasury_share") if d < change else periods[i + 1].get("treasury_share")
+            else:
+                in_force[d] = None
     for i, d in enumerate(dates):
         want_share = in_force.get(d, periods[-1].get("treasury_share") if periods and d > periods[-1]["end"] else None)
         if i >= len(share) or share[i] != want_share or not want_share:

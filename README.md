@@ -47,7 +47,8 @@ by Ponyo. Independent analytics, not affiliated with Variational.
   carries no trading fee. For Hyperliquid and Lighter it is the order-book cost at the same moment plus each venue's
   base taker fee each way. Samples are paired within 45 seconds and shown as medians.
 - **Daily gross revenue** is implied: USDC received by the Protocol Treasury each day, divided by the treasury's
-  share of gross revenue (20% since 17 Apr 2026). Over each reporting period it lands within 5% of the reported figure.
+  share of gross revenue: 10%, then 20% from 25 Mar 2026, when loss refunds ended. Over each reporting period it
+  lands within 5% of the reported figure.
 
 Every card carries its own definition, source and time in its info popover.
 

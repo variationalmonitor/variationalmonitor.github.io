@@ -11,13 +11,25 @@ inflow ÷ reported spreads paid, 4 decimals).
 
 How a change of share is dated: the reports state a share only per two-week
 period, so a new share applies to every day of the first period that reports
-it (from that period's start + 1). Days after the newest report use the newest
-period's share until the next report covers them; if that report states a
-different share, those days are recomputed with it.
+it (from that period's start + 1), unless the change is dated in SHARE_CHANGES.
+In a period that holds a dated change, the days before it take the share of the
+period before and the days from it the share of the period after. Days after the
+newest report use the newest period's share until the next report covers them;
+if that report states a different share, those days are recomputed with it.
 
-The series is published from 2026-04-17 only: the share is a steady 20% from
-the period ending that day, after 10% in March and a mixed 16.9% in the period
-ending 3 Apr.
+25 Mar 2026. Variational's post 293 (25 Mar 2026, 01:24 UTC) ends loss refunds
+and sends what they received to the Protocol Treasury, "doubling the percentage
+of revenue contributed to the treasury". The reports state 10% for the periods
+ending 6 and 20 Mar, a mixed 16.9% for the one ending 3 Apr and 20% from then on.
+On chain, treasury inflow per dollar of volume steps from 0.19 bps on 24 Mar to
+0.38 bps on 25 Mar and stays there, and the last loss refund is paid on 24 Mar.
+Split there, the period ending 3 Apr implies 1,559,577 against 1,556,120 reported
+(+0.22%). One 16.9% on every day would give 1,571,953 (+1.0%) and put 41% too
+little on 21 to 24 Mar and 18% too much on each later day.
+
+The series starts on 21 Feb 2026, the first day of the first period that reports
+gross revenue as spreads paid (the update of 6 Mar 2026). Earlier updates state
+revenue under another definition.
 """
 from __future__ import annotations
 
@@ -26,7 +38,9 @@ from pathlib import Path
 
 from .util import money, parse_date, read_json_or_none
 
-SERIES_START = "2026-04-17"
+SERIES_START = "2026-02-21"
+# a change of treasury share inside a report period: date -> source (see above)
+SHARE_CHANGES = {"2026-03-25": "https://t.me/variational_io/293"}
 TOLERANCE = 0.05            # implied daily sum against reported spreads paid, per period
 
 
@@ -65,6 +79,22 @@ def period_inflow(days: dict | None, start: str, end: str):
     return money(sum(days[d] for d in wanted))
 
 
+def shares_in_force(periods: list[dict]) -> dict:
+    """{date: treasury share} over every day of every report period (see the module's notes)."""
+    share_of = {}
+    for i, p in enumerate(periods):
+        days = period_days(p["start"], p["end"])
+        change = next((c for c in sorted(SHARE_CHANGES) if c in days), None)
+        if change is not None and not 0 < i < len(periods) - 1:
+            raise ValueError("share change %s needs a report period on each side of %s to %s" % (change, p["start"], p["end"]))
+        for d in days:
+            if change is None:
+                share_of[d] = p["treasury_share"]
+            else:
+                share_of[d] = periods[i - 1]["treasury_share"] if d < change else periods[i + 1]["treasury_share"]
+    return share_of
+
+
 def build(fin: dict, site_data: Path):
     """Returns (spreads_daily.json object, validation rows). Raises ValueError without a treasury series.
 
@@ -75,10 +105,7 @@ def build(fin: dict, site_data: Path):
     if days is None:
         raise ValueError(as_of)
     periods = fin["periods"]
-    share_of = {}
-    for p in periods:
-        for d in period_days(p["start"], p["end"]):
-            share_of[d] = p["treasury_share"]
+    share_of = shares_in_force(periods)
     latest_end, latest_share = periods[-1]["end"], periods[-1]["treasury_share"]
     dates, implied, share = [], [], []
     for d in sorted(days):
