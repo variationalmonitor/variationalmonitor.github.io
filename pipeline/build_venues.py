@@ -6,7 +6,8 @@
 
 Reads, for every reading the collector has saved Hyperliquid's panel at (<store>/panel/<day>.jsonl.gz, from 30 Nov
 2026 06:30 UTC), the raw Omni snapshot that reading names, and compares each pair of pipeline/config/hl_pairs.json:
-Omni's volume_24h against Hyperliquid's dayNtlVlm (the sum over the pair's Hyperliquid markets), as a ratio.
+Omni's volume_24h against Hyperliquid's dayNtlVlm (the sum over the pair's Hyperliquid markets), as a ratio. Both are a
+rolling 24 hours of USD notional with each trade counted once (the config's volume_basis says how that was checked).
 
 Open interest is not compared. Hyperliquid's docs do not define openInterest: neither whether it is one side of the
 book or long plus short, nor its unit (checked 30 Nov 2026, every page of hyperliquid.gitbook.io); the comparison
