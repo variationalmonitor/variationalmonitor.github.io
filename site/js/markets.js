@@ -110,11 +110,13 @@ export class MarketsTable {
     st.page = Math.min(st.page, pages - 1);
     const rows = all.slice(st.page * PAGE, st.page * PAGE + PAGE);
     this.chips.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === st.filter)));
-    // the Volume bars are scaled to the largest row in view
+    // the Volume bars are scaled to the largest row in view; a bar under a twentieth of the largest would be a sliver
+    // that reads as a mark of its own, so it is left out
     const top = Math.max(0, ...rows.map(r => r.vol24h || 0));
     const volCell = r => {
       const f = document.createDocumentFragment();
-      if (top > 0 && r.vol24h > 0) f.append(h('span', { class: 'vbar', 'aria-hidden': 'true', style: { width: `calc((100% - 16px) * ${(r.vol24h / top).toFixed(4)})` } }));
+      const k = top > 0 && r.vol24h > 0 ? r.vol24h / top : 0;
+      if (k >= 0.05) f.append(h('span', { class: 'vbar', 'aria-hidden': 'true', style: { width: `calc((100% - 16px) * ${k.toFixed(4)})` } }));
       f.append(h('span', { text: fmt(r.vol24h, 'usd', { col: true }) }));
       return f;
     };
