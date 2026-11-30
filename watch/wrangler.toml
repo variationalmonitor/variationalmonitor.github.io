@@ -1,0 +1,18 @@
+# The watch (worker.js): reads the site's data/meta.json every 30 minutes and sends a Telegram message when it is
+# stale or cannot be read. Deploy by hand: `wrangler deploy` from this folder; the Telegram secrets are set with
+# `wrangler secret put TELEGRAM_BOT_TOKEN` and `wrangler secret put TELEGRAM_CHAT_ID` and are never written here.
+# SITE_URL is the address readers use; hosting/set_address.py rewrites it at the switch, then deploy again.
+name = "variational-monitor-watch"
+main = "worker.js"
+compatibility_date = "2025-11-01"
+# fetch the site the way a reader does, through the Worker that serves it, even on the same account's zone
+compatibility_flags = ["global_fetch_strictly_public"]
+# no public address: the watch only runs on its schedule
+workers_dev = false
+preview_urls = false
+
+[triggers]
+crons = ["*/30 * * * *"]
+
+[vars]
+SITE_URL = "https://variationalmonitor.github.io"
