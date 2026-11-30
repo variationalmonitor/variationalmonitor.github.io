@@ -1,0 +1,15 @@
+{
+  "checked": "2026-11-30",
+  "note": "Market Share: the venues Omni is set against. `cg` lists the CoinGecko derivatives exchange ids whose figures are added for the venue (all must be in a reading for the venue to be used). `defillama` names the venue in peers_oi.json. `chart` venues get a line on the page's charts and their daily volume history is fetched once a day; the others are in the table only. Open interest basis, checked 30 Nov 2026 against Omni's one-sided figure (each contract once): Binance and OKX as they report it to CoinGecko, equal to their own APIs (their basis is not established from trades); Bybit the singleOpenInterest its API gives beside a both-sides openInterest, exactly half of it; Hyperliquid half of its API's openInterest, which moves by both sides' positions trade by trade; Lighter its API's open_interest, which moves by half of both sides' positions trade by trade; GMX traders' longs plus shorts, as its own API (the pool holds the other side). Aster and Grvt as CoinGecko reports them (it matches DefiLlama and, for Aster, Aster's own API). Antarctic is left out: CoinGecko's figure is about half of DefiLlama's and neither basis is established.",
+  "venues": [
+    {"key": "binance", "name": "Binance", "kind": "exchange", "cg": ["binance_futures"], "chart": true},
+    {"key": "okx", "name": "OKX", "kind": "exchange", "cg": ["okex_swap"], "chart": true},
+    {"key": "bybit", "name": "Bybit", "kind": "exchange", "cg": ["bybit"], "chart": true},
+    {"key": "hyperliquid", "name": "Hyperliquid", "kind": "dex", "cg": ["hyperliquid"], "defillama": "Hyperliquid", "chart": true},
+    {"key": "aster", "name": "Aster", "kind": "dex", "cg": ["aster"], "defillama": "Aster", "chart": true},
+    {"key": "lighter", "name": "Lighter", "kind": "dex", "cg": ["lighter", "robinhood-chain-lighter-futures"], "defillama": "Lighter", "chart": true},
+    {"key": "grvt", "name": "Grvt", "kind": "dex", "cg": ["grvt_futures"], "defillama": "Grvt", "chart": false},
+    {"key": "gmx", "name": "GMX", "kind": "dex", "cg": ["gmx-perpetuals-v2-arbitrum", "gmx-perpetuals-v2-avalanche", "gmx-perpetuals-v2-solana"], "defillama": "GMX", "chart": false}
+  ],
+  "omni_cg": "variational-omni"
+}

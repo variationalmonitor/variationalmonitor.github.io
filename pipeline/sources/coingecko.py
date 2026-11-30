@@ -13,7 +13,10 @@ The cache is append-only for history: a stamp older than three days keeps the va
 and a later disagreement of more than 0.5% is recorded under `revisions` rather than applied.
 This module does not decide which days are usable; that is the acceptance test in
 `market/history.py`.
+
+The second half of this module reads the other venues for Market Share (see the block comment there).
 """
+import gzip
 import json
 import os
 import time
@@ -113,3 +116,259 @@ def as_of(cache):
     """End of the newest UTC day covered, as an ISO time."""
     stamps = [s for s in cache["volume_btc"] if s in cache["btc_usd"]]
     return max(stamps) + "T00:00:00Z" if stamps else None
+
+
+# ---------------------------------------------------------------- other venues (Market Share, 30 Nov 2026)
+#
+# The owner approved CoinGecko for the other venues' totals on Market Share (30 Nov 2026). Omni's own figures never
+# come from here: they are the site's own series.
+#
+# Every publish (at most one reading per READING_GAP_MIN):
+#   GET /derivatives/exchanges?order=open_interest_btc_desc&per_page=250&page=1   every derivatives venue in one
+#       answer: open_interest_btc and trade_volume_24h_btc, the trailing 24 hours at CoinGecko's last update
+#   GET /simple/price?ids=bitcoin&vs_currencies=usd&include_last_updated_at=true   the BTC price that converts it
+#   Saved as <store>/coingecko/derivatives/<YYYYMMDDTHHMMZ>.json.gz, every venue's entry as returned except the
+#   descriptive text fields in DROP_FIELDS (3 KB a reading against 21 KB), so open interest history accrues: CoinGecko
+#   keeps none.
+# Once per UTC day, per venue id and for the BTC price:
+#   GET /exchanges/<id>/volume_chart?days=365      daily volume in BTC
+#   GET /coins/bitcoin/market_chart?vs_currency=usd&days=365&interval=daily
+#   Kept in <store>/coingecko/venue_volume.json, append-only like the cache above.
+#
+# Day stamp, checked 30 Nov 2026 against Omni's sealed days (the site's volume_daily, Omni-sourced days from 17 Oct):
+# a volume_chart point stamped 00:00 UTC of day D is UTC day D-1 (44 days: median difference 0.23%, 41 within 1%,
+# largest 3.5%); read as day D the median difference is 27%. The oldest point of a 365-day answer covers part of a day
+# (Hyperliquid's read 27,834 BTC against 115,773 the next day) and is dropped.
+#
+# The keyless API allows a few calls a minute and may answer 429 to a GitHub runner: a call backs off (Retry-After,
+# else 15, 30, 60 s) inside one time budget per run; whatever fails keeps the last good copy and is tried again on the
+# next run. Nothing here raises into the build.
+LIST_URL = API + "/derivatives/exchanges?order=open_interest_btc_desc&per_page=250&page=1"
+PRICE_URL = API + "/simple/price?ids=bitcoin&vs_currencies=usd&include_last_updated_at=true"
+VOLUME_URL = API + "/exchanges/%s/volume_chart?days=365"
+BTC_URL = API + "/coins/bitcoin/market_chart?vs_currency=usd&days=365&interval=daily"
+DROP_FIELDS = ("image", "description", "url", "country", "year_established")
+READINGS_DIR = "derivatives"
+VOLUMES_FILE = "venue_volume.json"
+READING_GAP_MIN = 20          # a publish within this many minutes of the last reading takes none
+BUDGET_S = 240                # all CoinGecko calls of one run
+CALL_GAP_S = 3                # between two calls
+BACKOFF_S = (15, 30, 60)
+_sleep = time.sleep
+_clock = time.time
+
+
+def _utcnow():
+    return datetime.utcnow().replace(microsecond=0)
+
+
+def _fetch(url, deadline):
+    """Parsed JSON, retrying a 429, a 5xx or a network error with backoff while the run's budget lasts."""
+    for attempt in range(len(BACKOFF_S) + 1):
+        wait = BACKOFF_S[min(attempt, len(BACKOFF_S) - 1)]
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=40) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            if e.code != 429 and e.code < 500:
+                raise RuntimeError("coingecko: HTTP %d for %s" % (e.code, url))
+            after = (e.headers or {}).get("Retry-After") if hasattr(e, "headers") else None
+            if after and str(after).isdigit():
+                wait = min(60, max(1, int(after)))
+            last = "HTTP %d" % e.code
+        except (urllib.error.URLError, ValueError, OSError) as e:
+            last = str(e)[:80]
+        if attempt == len(BACKOFF_S) or _clock() + wait > deadline:
+            raise RuntimeError("coingecko: %s for %s" % (last, url))
+        _sleep(wait)
+    raise RuntimeError("coingecko: no answer for %s" % url)
+
+
+def _stamp(t):
+    return t.strftime("%Y%m%dT%H%MZ")
+
+
+def _readings_dir(store):
+    return os.path.join(store, "coingecko", READINGS_DIR)
+
+
+def reading_files(store):
+    folder = _readings_dir(store)
+    return sorted(os.path.join(folder, f) for f in os.listdir(folder) if f.endswith(".json.gz")) if os.path.isdir(folder) else []
+
+
+def trim(entries):
+    """The list's entries as returned, without the descriptive text fields."""
+    return [{k: v for k, v in e.items() if k not in DROP_FIELDS} for e in entries]
+
+
+def take_reading(store, now=None, deadline=None, log=print):
+    """One reading of every derivatives venue, saved to the store. Returns its path, or None (too soon, or failed)."""
+    now = now or _utcnow()
+    files = reading_files(store)
+    try:
+        last = datetime.strptime(os.path.basename(files[-1])[:14], "%Y%m%dT%H%MZ") if files else None
+    except ValueError:
+        last = None
+    if last is not None:
+        if now - last < timedelta(minutes=READING_GAP_MIN):
+            log("  coingecko venues: last reading %s is under %d minutes old; none taken" % (_stamp(last), READING_GAP_MIN))
+            return None
+    deadline = deadline or _clock() + BUDGET_S
+    try:
+        entries = _fetch(LIST_URL, deadline)
+        if not isinstance(entries, list) or not entries or not all(isinstance(e, dict) and "id" in e for e in entries):
+            raise RuntimeError("coingecko: the venues list has an unexpected shape")
+        fetched = _utcnow()
+    except RuntimeError as e:
+        log("  coingecko venues fetch failed (%s); the last reading stays" % e)
+        return None
+    price = None
+    try:
+        _sleep(CALL_GAP_S)
+        p = _fetch(PRICE_URL, deadline)
+        if float(p["bitcoin"]["usd"]) > 0:
+            price = {"usd": p["bitcoin"]["usd"], "last_updated_at": p["bitcoin"].get("last_updated_at")}
+    except (RuntimeError, KeyError, TypeError, ValueError) as e:
+        log("  coingecko BTC price failed (%s); the reading is kept without it and is not used" % e)
+    doc = {"fetched_at": fetched.strftime("%Y-%m-%dT%H:%M:%SZ"), "url": LIST_URL, "dropped_fields": list(DROP_FIELDS),
+           "btc_usd": price, "exchanges": trim(entries)}
+    folder = _readings_dir(store)
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, _stamp(fetched) + ".json.gz")
+    tmp = path + ".tmp"
+    with gzip.open(tmp, "wt", encoding="utf-8") as fh:
+        json.dump(doc, fh, separators=(",", ":"), sort_keys=True)
+    os.replace(tmp, path)
+    log("  coingecko venues: %d venues at %s, BTC $%s" % (len(entries), doc["fetched_at"], price and price["usd"]))
+    return path
+
+
+def load_readings(store):
+    """Every saved reading, oldest first: [{"fetched_at": datetime, "btc_usd": float or None, "venues": {id: entry}}]."""
+    out = []
+    for path in reading_files(store):
+        try:
+            with gzip.open(path, "rt", encoding="utf-8") as fh:
+                d = json.load(fh)
+            px = d.get("btc_usd") or {}
+            out.append({"fetched_at": datetime.strptime(d["fetched_at"], "%Y-%m-%dT%H:%M:%SZ"), "path": path,
+                        "btc_usd": float(px["usd"]) if px.get("usd") else None,
+                        "venues": {e["id"]: e for e in d.get("exchanges") or []}})
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
+def venue_btc(reading, ids, field):
+    """A venue's figure in BTC from one reading: the sum over its CoinGecko ids, None unless every id carries it."""
+    total = 0.0
+    for i in ids:
+        v = (reading["venues"].get(i) or {}).get(field)
+        if v is None or v == "":
+            return None
+        total += float(v)
+    return total
+
+
+def _volumes_path(store):
+    return os.path.join(store, "coingecko", VOLUMES_FILE)
+
+
+def load_volumes(store):
+    path = _volumes_path(store)
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    return {"btc_usd": {"fetched_at": None, "points": {}}, "venues": {}, "revisions": []}
+
+
+def _complete_points(pairs):
+    """{stamp: value} for the 00:00 UTC points of an answer, without its oldest point (a part of a day) and without
+    null points (Robinhood Chain Lighter's first 26 days read null)."""
+    pts = _midnight_points(pairs)
+    if pts:
+        del pts[min(pts)]
+    return {s: v for s, v in pts.items() if v is not None}
+
+
+def refresh_volumes(store, ids, now=None, deadline=None, log=print):
+    """Fetch the daily volume of each id (and the BTC price series) not yet fetched on this UTC day. Returns the cache."""
+    now = now or _utcnow()
+    today = now.strftime("%Y-%m-%d")
+    cache = load_volumes(store)
+    deadline = deadline or _clock() + BUDGET_S
+    cutoff = (now - timedelta(days=FREEZE_AFTER_DAYS)).strftime("%Y-%m-%d")
+    due = [("btc", None)] if (cache["btc_usd"].get("fetched_at") or "")[:10] != today else []
+    due += [("venue", i) for i in ids if ((cache["venues"].get(i) or {}).get("fetched_at") or "")[:10] != today]
+    changed, failed = [], []
+    for kind, i in due:
+        if changed or failed:
+            _sleep(CALL_GAP_S)
+        try:
+            if kind == "btc":
+                ans = _fetch(BTC_URL, deadline)
+                pts = _complete_points(ans["prices"])
+                block, label = cache["btc_usd"], "btc_usd"
+            else:
+                ans = _fetch(VOLUME_URL % i, deadline)
+                pts = _complete_points(ans)
+                block, label = cache["venues"].setdefault(i, {"fetched_at": None, "points": {}}), i
+            if not pts:
+                raise RuntimeError("coingecko: no 00:00 UTC points for %s" % label)
+        except (RuntimeError, KeyError, TypeError, ValueError) as e:
+            failed.append(i if kind == "venue" else "btc_usd")
+            log("  coingecko daily volume failed for %s (%s); the last copy stays" % (i or "the BTC price", e))
+            if _clock() + CALL_GAP_S > deadline:
+                break
+            continue
+        _merge(block["points"], pts, cutoff, cache["revisions"], label)
+        block["fetched_at"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        changed.append(label)
+    if changed:
+        path = _volumes_path(store)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(cache, fh, separators=(",", ":"), sort_keys=True)
+        os.replace(tmp, path)
+    if due:
+        log("  coingecko daily volume: refreshed %s%s" % (", ".join(changed) or "nothing",
+                                                          "; failed %s" % ", ".join(failed) if failed else ""))
+    return cache
+
+
+def day_of_stamp(stamp):
+    """The UTC day a volume_chart point stamped 00:00 of `stamp` covers: the day before."""
+    return (datetime.strptime(stamp, "%Y-%m-%d") - timedelta(days=1)).strftime("%Y-%m-%d")
+
+
+def venue_daily_usd(cache, ids):
+    """{UTC day: USD volume} for a venue: its ids' BTC volume added, converted at the BTC price of the same stamp.
+
+    A day needs every id that already existed: an id whose first point comes after another id's first point (a venue
+    that opened a second market, Lighter on Robinhood Chain) counts as zero before that point; inside its span a missing
+    point leaves the day out."""
+    series = [{s: v for s, v in ((cache["venues"].get(i) or {}).get("points") or {}).items() if v is not None} for i in ids]
+    if not series or not all(series):
+        return {}
+    starts = [min(s) for s in series]
+    first = min(starts)
+    px = cache["btc_usd"]["points"]
+    out = {}
+    for stamp in sorted(set().union(*series)):
+        if stamp not in px:
+            continue
+        total, ok = 0.0, True
+        for s, start in zip(series, starts):
+            if stamp in s:
+                total += float(s[stamp])
+            elif stamp < start and start > first:
+                continue
+            else:
+                ok = False
+                break
+        if ok:
+            out[day_of_stamp(stamp)] = total * float(px[stamp])
+    return out
