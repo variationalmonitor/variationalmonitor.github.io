@@ -110,16 +110,6 @@ export class MarketsTable {
     st.page = Math.min(st.page, pages - 1);
     const rows = all.slice(st.page * PAGE, st.page * PAGE + PAGE);
     this.chips.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === st.filter)));
-    // the Volume bars are scaled to the largest row in view; a bar under a twentieth of the largest would be a sliver
-    // that reads as a mark of its own, so it is left out
-    const top = Math.max(0, ...rows.map(r => r.vol24h || 0));
-    const volCell = r => {
-      const f = document.createDocumentFragment();
-      const k = top > 0 && r.vol24h > 0 ? r.vol24h / top : 0;
-      if (k >= 0.05) f.append(h('span', { class: 'vbar', 'aria-hidden': 'true', style: { width: `calc((100% - 16px) * ${k.toFixed(4)})` } }));
-      f.append(h('span', { text: fmt(r.vol24h, 'usd', { col: true }) }));
-      return f;
-    };
     const longCell = r => {
       const v = longShare(r);
       if (v == null) return '\u2014';
@@ -132,8 +122,8 @@ export class MarketsTable {
         h('span', { class: 'mkt-n', text: r.name || '' })) },
       { key: 'type', label: 'Type', sortable: true, cls: 'c-txt', cell: r => TYPES[r.type] || r.type },
       { key: 'cls', label: 'Class', sortable: true, cls: 'c-txt', cell: r => CLASS_LABEL[r.cls] || r.cls },
-      { key: 'vol24h', label: 'Volume', sub: '24h', num: true, sortable: true, cls: 'c-vol', cell: volCell },
-      { key: 'oi', label: 'Open interest', sub: 'one-sided', num: true, sortable: true, cell: r => fmt(oi(r), 'usd', { col: true }) },
+      { key: 'vol24h', label: 'Volume', sub: '24h', num: true, sortable: true, cell: r => fmt(r.vol24h, 'usd') },
+      { key: 'oi', label: 'Open interest', sub: 'one-sided', num: true, sortable: true, cell: r => fmt(oi(r), 'usd') },
       { key: 'long', label: 'Long share', num: true, sortable: true, cell: longCell },
       { key: 'turn', label: 'Volume to open interest', num: true, sortable: true, cell: r => fmt(r.turnover, 'times') },
       { key: 'carry', label: 'Funding', sub: 'annualised', num: true, sortable: true, cell: r => (r.type === 'swap' ? (r.fin_long_ann == null && r.fin_short_ann == null ? '—' : `${fmt(r.fin_long_ann, 'rate')} / ${fmt(r.fin_short_ann, 'rate')}`) : fmt(r.funding_ann, 'rate')) },

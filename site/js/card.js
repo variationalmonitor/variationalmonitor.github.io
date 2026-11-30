@@ -167,7 +167,7 @@ function latestBars(cfg, fr, defs, cols, li) {
     plotH: rows.length * (two ? 46 : 36) + 26,
     table: () => ({
       cols: [{ label: 'Market' }].concat((names || [name]).map(n => ({ label: n, num: true }))),
-      rows: rows.map(r => [r.label].concat(r.parts.map(p => fmt(p.v, cfg.unit, { col: true })))),
+      rows: rows.map(r => [r.label].concat(r.parts.map(p => fmt(p.v, cfg.unit)))),
       raw: [['date', 'market'].concat((names || [name]).map(n => n.toLowerCase().replace(/ /g, '_')))].concat(rows.map(r => [date, r.label].concat(r.parts.map(p => p.v)))),
     }),
   };
@@ -251,7 +251,7 @@ export function buildTime(cfg, file, st, app) {
           type: 'hbar', cats: sides.map(s => s.label), values: sides.map(s => s.v), colors: sides.map(s => colorOf(s.color)), unit: tb.unit, name: tb.name,
           extra: [], legend: [], headline, plotH: sides.length * 36 + 12, fit: true,
           table: () => ({
-            cols: [{ label: 'Side' }, { label: tb.name, num: true }], rows: sides.map(s => [s.label, fmt(s.v, tb.unit, { col: true })]),
+            cols: [{ label: 'Side' }, { label: tb.name, num: true }], rows: sides.map(s => [s.label, fmt(s.v, tb.unit)]),
             raw: [['date', defs[0].label].concat(sides.map(s => s.label.toLowerCase()))].concat([[date, v].concat(sides.map(s => s.v))]),
           }),
         };
@@ -477,7 +477,7 @@ function timeTable({ gran, unit, series, total, x }) {
   for (let b = x.length - 1; b >= 0; b--) {
     const vals = series.map(s => s.values[b]).concat(total ? [total.values[b]] : []);
     if (vals.every(v => v == null)) continue; // days without an observation are not rows
-    rows.push([gran === 'm' ? fmtMonth(x[b].key) : gran === 'i' ? fmtPoint(x[b].key).replace(' UTC', '') : fmtDate(x[b].key)].concat(vals.map(v => fmt(v, unit, { col: true }))));
+    rows.push([gran === 'm' ? fmtMonth(x[b].key) : gran === 'i' ? fmtPoint(x[b].key).replace(' UTC', '') : fmtDate(x[b].key)].concat(vals.map(v => fmt(v, unit))));
     raw.push([x[b].key].concat(vals));
   }
   return { cols, rows, raw: [cols.map(c => c.label)].concat(raw.reverse()) };
@@ -501,7 +501,7 @@ function buildHbar(cfg, file) {
     const cols = [{ label: cfg.category || 'Bucket' }, { label: cfg.name, num: true }].concat(other ? [{ label: other.label, num: true }] : []);
     return {
       cols,
-      rows: cats.map((c, i) => [c, fmt(values[i], cfg.unit, { col: true })].concat(other ? [fmt(other.values[i], other.unit, { col: true })] : [])),
+      rows: cats.map((c, i) => [c, fmt(values[i], cfg.unit)].concat(other ? [fmt(other.values[i], other.unit)] : [])),
       raw: [cols.map(c => c.label)].concat(cats.map((c, i) => [c, values[i]].concat(other ? [other.values[i]] : []))),
     };
   };
@@ -642,7 +642,7 @@ function pairModel(cfg, labels, titles, points, values, extra) {
   const u = cfg.unit === 'bps' ? ', bps' : '';
   model.table = () => ({
     cols: [{ label: 'Market' }].concat(points.map(p => ({ label: p.label + u, num: true })), (extra || []).map(x => ({ label: x.label, num: true }))),
-    rows: labels.map((l, i) => [l].concat(values.map(v => (cfg.unit === 'bps' ? bare(v[i]) : fmt(v[i], cfg.unit, { col: true }))), (extra || []).map(x => fmt(x.values[i], x.unit, { col: true })))),
+    rows: labels.map((l, i) => [l].concat(values.map(v => (cfg.unit === 'bps' ? bare(v[i]) : fmt(v[i], cfg.unit))), (extra || []).map(x => fmt(x.values[i], x.unit)))),
     raw: [['market'].concat(points.map(p => p.label.toLowerCase().replace(/ /g, '_')), (extra || []).map(x => x.label.toLowerCase().replace(/ /g, '_')))]
       .concat(labels.map((l, i) => [l].concat(values.map(v => v[i]), (extra || []).map(x => x.values[i])))),
   });
@@ -711,7 +711,7 @@ function buildStatement(cfg, file, st, app) {
     const inRange = l.ratio ? ratio(l, add(l.ratio[0], w.idx), add(l.ratio[1], w.idx)) : add(l.field, w.idx);
     const annual = l.ratio ? of(last) : ann[l.field] != null ? ann[l.field] : last[l.field] != null ? last[l.field] * 26 : null;
     const raw = [inRange, annual].concat(rev.map(of));
-    return { label: l.label, strong: !!l.strong, rule: !!l.rule, raw, cells: raw.map(v => (l.unit === 'bare' ? bare(v) : fmt(v, l.unit, { col: true }))) };
+    return { label: l.label, strong: !!l.strong, rule: !!l.rule, raw, cells: raw.map(v => (l.unit === 'bare' ? bare(v) : fmt(v, l.unit))) };
   });
   const cols = [{ label: 'Selected range' }, { label: 'Latest \u00d7 26' }].concat(rev.map(p => ({ label: fmtDate(p.end), href: typeof p.source_url === 'string' && /^https:\/\//.test(p.source_url) ? p.source_url : null })));
   return {
@@ -1107,7 +1107,7 @@ export class Card {
         if (c.kind === 'address') return address(v);
         if (c.kind === 'date') return v ? fmtDate(String(v).slice(0, 10)) : '—';
         if (c.kind === 'bare') return bare(v);
-        return fmt(v, c.unit, { col: true });
+        return fmt(v, c.unit);
       },
     }));
     const rows = view.list.slice(from, from + size).map((row, k) => ({ row, i: from + k }));

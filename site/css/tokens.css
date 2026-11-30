@@ -82,13 +82,13 @@
   --hi-pop: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.7), 0 2px 8px rgba(0, 0, 0, 0.32);
   /* the page's one static signature: a soft brand light at the top of the content area */
-  --glow: radial-gradient(ellipse 720px 280px at 32% -64px, rgba(76, 154, 248, 0.13), rgba(76, 154, 248, 0) 72%),
-          radial-gradient(ellipse 1100px 420px at 70% -160px, rgba(76, 154, 248, 0.05), rgba(76, 154, 248, 0) 70%);
+  --glow: radial-gradient(ellipse 1000px 560px at 28% -160px, rgba(76, 154, 248, 0.30) 0%, rgba(76, 154, 248, 0.16) 38%, rgba(76, 154, 248, 0) 72%),
+          radial-gradient(ellipse 900px 400px at 80% -120px, rgba(76, 154, 248, 0.10), rgba(76, 154, 248, 0) 70%);
 
   /* ---------- text: one role per tone ---------- */
   --text: #f3f6fa;     /* figures, titles, the selected item */
   --text-2: #aab5c5;   /* reading text: labels, legends, table cells, controls */
-  --text-3: #7b889b;   /* the quiet layer: axis ticks, units, qualifiers, time stamps, section labels */
+  --text-3: #8391a4;   /* the quiet layer: axis ticks, units, qualifiers, time stamps, section labels */
   --text-off: #4b5668; /* a disabled control (exempt from contrast) */
 
   /* ---------- brand: interaction and the primary series only ---------- */

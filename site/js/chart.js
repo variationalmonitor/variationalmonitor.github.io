@@ -77,16 +77,15 @@ export function rampAt(t) {
 
 export function textWidth(text, font) { mctx.font = font; return mctx.measureText(text).width; }
 
-/** Round bounds and a step for a value axis over a..b, with two or three steps (at most four grid lines): of the steps
- *  that fit, the one that leaves the least empty room, with a small cost on the less round ones (1.5, 3, 4, 6, 8). */
+/** Round bounds and a round step for a value axis over a..b, in three or four steps (four or five grid lines): of the
+ *  round steps that fit, the one that leaves the least empty room. */
 export function scaleOf(a, b) {
   const fix = v => +v.toPrecision(12);
   let best = null;
   for (const { v: st, cost: c } of niceSteps(b - a)) {
     const lo = Math.floor(a / st + 1e-9) * st, hi = Math.ceil(b / st - 1e-9) * st, k = Math.round((hi - lo) / st);
-    if (k > 3 || k < 2) continue;
-    // three steps read best; two are allowed when they fit the data much better
-    const cost = (hi - lo) / (b - a || 1) + c + (k === 2 ? 0.15 : 0);
+    if (k > 4 || k < 3) continue;
+    const cost = (hi - lo) / (b - a || 1) + c;
     if (!best || cost < best.cost) best = { lo: fix(lo), hi: fix(hi), step: fix(st), cost };
   }
   return best || { lo: a, hi: b, step: undefined };
@@ -193,7 +192,7 @@ function timeOption(m, W, H, small) {
   // a line keeps room at the right for the halo round its last point; bars run to the card's text edge
   const right = ends.length ? Math.ceil(Math.max(...ends.map(s => textWidth(s.label, endFont)))) + 16 : hasBars ? 0 : 12;
 
-  // The value axis: at most three steps between round values, so no plot carries more than four grid lines. A line
+  // The value axis: three or four round steps, so a plot carries four or five grid lines. A line
   // chart runs from a round value just below its minimum in view to one just above its maximum (a tenth of the span
   // as padding), and takes in zero only when the series cross it; bars and areas always start at zero.
   let yLo = m.yMin, yHi = m.yMax, yStep;
@@ -222,10 +221,10 @@ function timeOption(m, W, H, small) {
       if (lo >= 0 && yLo < 0) yLo = 0;
     }
   } else if (yLo !== undefined && yHi !== undefined) {
-    // a fixed axis (shares of a whole, 0 to 100%): the roundest step that divides it into three parts or fewer
-    yStep = niceSteps(yHi - yLo).map(x => x.v).find(s => Math.abs((yHi - yLo) / s - Math.round((yHi - yLo) / s)) < 1e-9 && (yHi - yLo) / s <= 3 + 1e-9);
+    // a fixed axis (shares of a whole, 0 to 100%): the round step that divides it into four parts or fewer (quarters)
+    yStep = niceSteps(yHi - yLo).map(x => x.v).find(s => Math.abs((yHi - yLo) / s - Math.round((yHi - yLo) / s)) < 1e-9 && (yHi - yLo) / s <= 4 + 1e-9);
   }
-  // one magnitude and one decimal count for every tick of the axis; the labels sit flush with the card's text edge
+  // each tick in its natural form; the labels sit flush with the card's text edge
   const yFmt = axisFmt(m.unit, yLo ?? 0, yHi ?? 1, yStep, { abs: m.absAxis });
   const yTicks = yStep ? Array.from({ length: Math.round((yHi - yLo) / yStep) + 1 }, (_, k) => fix(yLo + k * yStep)) : [];
   const labW = Math.ceil(Math.max(24, ...yTicks.map(v => textWidth(yFmt(v), `400 11px ${t.mono}`))));
@@ -347,7 +346,7 @@ function timeOption(m, W, H, small) {
       },
     },
     yAxis: {
-      type: 'value', splitNumber: 3, min: yLo, max: yHi, interval: yStep,
+      type: 'value', splitNumber: 4, min: yLo, max: yHi, interval: yStep,
       axisLine: { show: false }, axisTick: { show: false },
       splitLine: { lineStyle: { color: GRID, width: 1, type: 'solid' } },
       // left-aligned at the card's text edge; the plot starts 12px past the widest label
@@ -395,7 +394,7 @@ function dotsOption(m, W) {
   const labW = Math.ceil(Math.max(...m.cats.map(c => textWidth(c, font)))) + 20;
   const hi = Math.max(0, ...m.series.flatMap(s => s.values).map(v => v || 0));
   const lo = Math.min(0, ...m.series.flatMap(s => s.values).map(v => v || 0));
-  // the value axis: at most three round steps (four grid lines), one decimal count for its ticks
+  // the value axis: three or four round steps
   const sc = scaleOf(lo, Math.max(hi, lo + 1e-9));
   const xFmt = axisFmt(m.unit, sc.lo, sc.hi, sc.step);
   const tickR = Math.ceil(textWidth(xFmt(sc.hi), `400 11px ${t.mono}`) / 2) + 8;
@@ -640,12 +639,12 @@ export class Chart {
     }
     // a cross-section says which date it shows, where a bar chart says what one bar is
     if (m && (m.type === 'hbar' || m.type === 'waterfall') && m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: `400 11px ${t.sans}` } });
-    // The watermark: the lockup in white at 6%, centred in the plot, so it never sits on the latest values; over the
+    // The watermark: the lockup in white at 4%, centred in the plot, so it never sits on the latest values; over the
     // series, so the bars do not cut it into pieces. Large plots over time only, and never in an exported image, whose footer carries the lockup.
     if (m && r && this.wm && !this.bare && m.type === 'time' && r.width >= 300) {
       const k = lockup(this.wm === 16 && r.width >= 480 ? 16 : 13), size = +k.f1.split(' ')[1].replace('px', '');
       const x0 = Math.round(r.x + (r.width - k.width) / 2), base = Math.round(r.y + r.height / 2 + k.mh / 2);
-      const op = 0.06;
+      const op = 0.04;
       const txt = (text, font, x) => ({ type: 'text', silent: true, z: 9, x, y: base + Math.round(size * 0.24), style: { text, font, fill: '#fff', opacity: op, verticalAlign: 'bottom', textVerticalAlign: 'bottom' } });
       g.push(
         { type: 'image', silent: true, z: 9, style: { image: markUri('#ffffff'), x: x0, y: base - k.mh, width: k.mw, height: k.mh, opacity: op } },
@@ -863,11 +862,11 @@ function tipContent(m, i) {
     const rows = el('div', 'tip-rows');
     const vis = m.series.filter(s => !s.hidden && s.values[i] != null);
     const order = m.stacked ? [...vis].reverse() : vis;
-    order.forEach(s => rows.append(tipRow(colorOf(s.color), fmt(s.values[i], s.unit || m.unit, { col: true }), s.label, '', s.mark === 'line' ? '' : s.mark === 'marker' ? 'dot' : 'sq')));
+    order.forEach(s => rows.append(tipRow(colorOf(s.color), fmt(s.values[i], s.unit || m.unit), s.label, '', s.mark === 'line' ? '' : s.mark === 'marker' ? 'dot' : 'sq')));
     if (!vis.length) rows.append(tipRow(null, '—', 'No observation'));
-    if (m.total && m.total.values[i] != null && vis.length > 1) rows.append(tipRow(null, fmt(m.total.values[i], m.total.unit || m.unit, { col: true }), m.total.label, 'is-total'));
+    if (m.total && m.total.values[i] != null && vis.length > 1) rows.append(tipRow(null, fmt(m.total.values[i], m.total.unit || m.unit), m.total.label, 'is-total'));
     // figures behind the plotted one (long, short and their difference behind a ratio)
-    (m.tipExtra || []).forEach((x, k) => { if (x.values[i] != null) rows.append(tipRow(null, fmt(x.values[i], x.unit, { col: true }), x.label, k === 0 ? 'is-total' : '')); });
+    (m.tipExtra || []).forEach((x, k) => { if (x.values[i] != null) rows.append(tipRow(null, fmt(x.values[i], x.unit), x.label, k === 0 ? 'is-total' : '')); });
     out.push(rows);
     return out;
   }
@@ -876,13 +875,13 @@ function tipContent(m, i) {
   if (m.type === 'waterfall') {
     rows.append(tipRow(m.bars[i].color, m.bars[i].text, m.name, '', 'sq'));
   } else if (m.type === 'hbar') {
-    rows.append(tipRow(m.colors[i], fmt(m.values[i], m.unit, { col: true }), m.values2 ? m.names[0] : m.name, '', 'sq'));
-    if (m.values2) rows.append(tipRow(m.colors[i], fmt(m.values2[i], m.unit, { col: true }), m.names[1], '', 'sq'));
-    (m.extra || []).forEach(x => rows.append(tipRow(null, fmt(x.values[i], x.unit, { col: true }), x.label)));
+    rows.append(tipRow(m.colors[i], fmt(m.values[i], m.unit), m.values2 ? m.names[0] : m.name, '', 'sq'));
+    if (m.values2) rows.append(tipRow(m.colors[i], fmt(m.values2[i], m.unit), m.names[1], '', 'sq'));
+    (m.extra || []).forEach(x => rows.append(tipRow(null, fmt(x.values[i], x.unit), x.label)));
   } else {
     if (!m.rowOk[i]) rows.append(tipRow(null, '\u2014', m.missing || 'No observation'));
-    else m.series.forEach(s => { if (s.values[i] != null) rows.append(tipRow(colorOf(s.color), fmt(s.values[i], m.unit, { col: true }), s.labels ? s.labels[i] : s.label, '', 'dot')); });
-    (m.extra || []).forEach(x => rows.append(tipRow(null, fmt(x.values[i], x.unit, { col: true }), x.label)));
+    else m.series.forEach(s => { if (s.values[i] != null) rows.append(tipRow(colorOf(s.color), fmt(s.values[i], m.unit), s.labels ? s.labels[i] : s.label, '', 'dot')); });
+    (m.extra || []).forEach(x => rows.append(tipRow(null, fmt(x.values[i], x.unit), x.label)));
   }
   out.push(rows);
   return out;
