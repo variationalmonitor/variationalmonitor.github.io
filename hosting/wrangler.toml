@@ -1,0 +1,21 @@
+# The site on Cloudflare: an assets-only Worker. There is no script, so no request runs code and every request is a
+# free static asset request.
+#
+# Deployed only by .github/workflows/publish.yml (ci/cf_deploy.py), with the folder packaged for GitHub Pages plus the
+# store copy under store/:
+#     wrangler deploy --config hosting/wrangler.toml --assets <folder> --domain <VM_DOMAIN>
+# The domain is the repository variable VM_DOMAIN and the account id comes from CLOUDFLARE_ACCOUNT_ID; neither is
+# written here. Do not deploy from a working copy: its site/ has no data files.
+name = "variational-monitor-site"
+compatibility_date = "2025-11-01"
+# no workers.dev address (it would show the account's subdomain) and no preview addresses
+workers_dev = false
+preview_urls = false
+
+[assets]
+# a placeholder that never exists, so a bare `wrangler deploy` fails; the deploy always passes --assets
+directory = "./no-folder-pass-assets"
+# / serves index.html, /index.html redirects to /, a missing file is a plain 404 (as on GitHub Pages, the page has no
+# 404.html and routes by #/...)
+html_handling = "auto-trailing-slash"
+not_found_handling = "none"

@@ -1,0 +1,8 @@
+{
+  "name": "variational-monitor-hosting",
+  "private": true,
+  "description": "The pinned wrangler that publish.yml deploys the site with (npm ci --prefix hosting).",
+  "devDependencies": {
+    "wrangler": "4.167.0"
+  }
+}
