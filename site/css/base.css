@@ -62,7 +62,8 @@ html:not(.has-mark) .lk > span { display: none; }
   width: var(--rail-w);
   display: flex; flex-direction: column;
   padding: 0 var(--sp-3);
-  background: var(--bg);
+  /* a separate plane: a faint light falling from the top */
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.012) 45%, rgba(255, 255, 255, 0)) var(--bg);
   border-right: 1px solid var(--line);
   overflow-y: auto;
   scrollbar-width: none;
@@ -88,7 +89,7 @@ a.nav-a:hover { color: var(--text); background: var(--fill); text-decoration: no
 a.nav-a:active { background: var(--fill-hover); }
 .nav-a[aria-current="page"] { color: var(--text); background: var(--fill-hover); }
 /* the selected page carries a 2px brand bar on its left edge (on the guide, for a product's page) */
-.nav-a[aria-current="page"]::before { content: ""; position: absolute; left: 0; top: var(--sp-2); bottom: var(--sp-2); width: 2px; border-radius: var(--r-mark); background: var(--brand); }
+.nav-a[aria-current="page"]::before { content: ""; position: absolute; left: 0; top: var(--sp-2); bottom: var(--sp-2); width: 2px; border-radius: var(--r-mark); background: var(--accent-v); }
 .nav-a:focus-visible { outline-offset: calc(-1 * var(--ring-off)); }
 /* a product label is not a link; it turns strong only while one of its pages is open */
 .nav-p.is-cur { color: var(--text); }
@@ -122,8 +123,11 @@ html:not(.has-page) .menu-btn { visibility: hidden; }
   position: sticky; top: calc(var(--fx-h) - var(--hd-tuck)); z-index: 40;
   height: var(--hd-h); flex: none;
   padding: var(--sp-4) var(--pad) 0;
-  background: transparent;
-  border-bottom: 1px solid transparent;
+  /* frosted from the start, so the title block reads as its own plane over the page's light */
+  background: rgba(1, 6, 18, 0.28);
+  -webkit-backdrop-filter: saturate(140%) blur(16px);
+  backdrop-filter: saturate(140%) blur(16px);
+  border-bottom: 1px solid var(--line);
   transition: background-color var(--t-mid) var(--ease), border-color var(--t-mid) var(--ease);
 }
 .head.is-stuck, .subhead {
@@ -178,7 +182,7 @@ html:not(.has-page) .menu-btn { visibility: hidden; }
 .seg.is-off { display: none; }
 /* the Range control decides what every chart on the page shows, so it is the one control with the brand tint */
 .seg.is-range button { height: 28px; min-width: 44px; padding: 0 var(--sp-3); font-size: var(--fs-13); letter-spacing: var(--tr-13); font-variant-numeric: var(--nums); }
-.seg.is-range button[aria-pressed="true"] { background: var(--brand-fill); box-shadow: inset 0 0 0 1px var(--brand-line); color: var(--brand-tint); }
+.seg.is-range button[aria-pressed="true"] { background: var(--accent-fill); box-shadow: inset 0 0 0 1px rgba(92, 178, 246, 0.45); color: var(--brand-tint); }
 
 /* ---------- the row beneath the title block: the page's tabs (Markets); on a phone it also holds the Range control ---------- */
 .head.has-sub { border-bottom-color: transparent; }
@@ -205,7 +209,7 @@ html:not(.has-page) .menu-btn { visibility: hidden; }
 .tabs button:hover::after { background: var(--line-hover); }
 .tabs button:active { color: var(--text-2); }
 .tabs button[aria-selected="true"] { color: var(--text); }
-.tabs button[aria-selected="true"]::after { background: var(--brand); }
+.tabs button[aria-selected="true"]::after { background: var(--accent); }
 .tabs button:focus-visible { outline-offset: calc(-1 * var(--sp-1)); border-radius: var(--r-ctl); }
 
 main { flex: 1; padding: var(--sp-5) var(--pad) var(--sp-8); }

@@ -34,7 +34,7 @@ export function theme() {
   const ms = n => parseFloat(v(n)) || 0;
   T = {
     card: v('--card-solid'), pop: v('--pop'), line: v('--line'), lineStrong: v('--line-strong'), bg: v('--bg'),
-    text: v('--text'), text2: v('--text-2'), text3: v('--text-3'), brand: v('--brand'), up: v('--up'), down: v('--down'),
+    text: v('--text'), text2: v('--text-2'), text3: v('--text-3'), brand: v('--brand'), cyan: v('--cyan') || '#3cc8ee', up: v('--up'), down: v('--down'),
     colors: {
       blue: v('--s-blue'), sky: v('--s-sky'), teal: v('--s-teal'), amber: v('--s-amber'), coral: v('--s-coral'), rose: v('--s-rose'),
       sand: v('--s-sand'), grey: v('--s-grey'), grey2: v('--s-grey-2'), slate: v('--s-slate'), long: v('--s-long'), short: v('--s-short'),
@@ -93,6 +93,7 @@ export function scaleOf(a, b) {
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lastOf = arr => { for (let i = arr.length - 1; i >= 0; i--) if (arr[i] != null) return i; return -1; };
 const isPhone = () => window.matchMedia('(max-width: 760px)').matches;
 
 // ---------- x ticks ----------
@@ -285,18 +286,27 @@ function timeOption(m, W, H, small) {
   const lone = vis.filter(x => (x.mark === 'line' || x.mark === 'area') && !tops.has(x));
   const wash = lone.length === 1 && !hasBars && !lone[0].gappy && !lone[0].dim && !m.stacked ? lone[0] : null;
   const gradient = (c, a) => ({ type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: alpha(c, a) }, { offset: 1, color: alpha(c, 0) }] });
+  // the primary line (the one line of a chart, or Omni among its peers) is the accent: 2.5px, blue to cyan, a soft glow
+  const primary = x => x.mark === 'line' && !x.gappy && !x.dim && (x === wash || x.strong);
+  const accentLine = { type: 'linear', x: 0, y: 0, x2: 1, y2: 0, colorStops: [{ offset: 0, color: t.brand }, { offset: 1, color: t.cyan }] };
   const series = vis.map(s => {
     const color = colorOf(s.color);
     const common = { id: s.id, name: s.label, silent: true, z: s.dim ? 2 : 3, cursor: 'default' };
     if (s.mark === 'bar') {
       const si = bars.indexOf(s);
+      // a bar is lit from above: a lighter top running to its own colour at the base; the latest bar is lit brighter
+      const lit = (c, k) => ({ type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: lighten(c, k) }, { offset: 1, color: lighten(c, k * 0.25) }] });
+      const lastI = lastOf(s.draw);
       return {
         ...common, type: 'bar', stack: m.paired ? `bar${si}` : 'bars', stackStrategy: 'samesign', barWidth: barW, barGap: m.paired ? '12%' : undefined, barMinHeight: 0,
-        itemStyle: { color, opacity: s.opacity ?? 1, borderColor: t.card, borderWidth: ring },
-        emphasis: { itemStyle: { color: lighten(color, 0.18) } },
+        itemStyle: { color: lit(color, 0.2), opacity: s.opacity ?? 1, borderColor: t.card, borderWidth: ring },
+        emphasis: { itemStyle: { color: lit(color, 0.4) } },
         data: s.draw.map((v, i) => (v == null ? null : {
           value: v,
-          itemStyle: { borderRadius: m.paired ? (v >= 0 ? [rad, rad, 0, 0] : [0, 0, rad, rad]) : outerPos[i] === si ? [rad, rad, 0, 0] : outerNeg[i] === si ? [0, 0, rad, rad] : 0 },
+          itemStyle: {
+            ...(i === lastI && s.id !== 'notsplit' ? { color: lit(color, 0.42) } : {}),
+            borderRadius: m.paired ? (v >= 0 ? [rad, rad, 0, 0] : [0, 0, rad, rad]) : outerPos[i] === si ? [rad, rad, 0, 0] : outerNeg[i] === si ? [0, 0, rad, rad] : 0,
+          },
         })),
       };
     }
@@ -316,10 +326,12 @@ function timeOption(m, W, H, small) {
       // otherwise only one that stands alone between two gaps)
       showSymbol: !!s.gappy || !!s.path, showAllSymbol: true, symbol: 'circle',
       symbolSize: s.path ? (_, p) => { const i = p.dataIndex; return s.draw[i] != null && (s.gappy || (s.path[i - 1] == null && s.path[i + 1] == null)) ? 7 : 0; } : s.gappy ? 7 : 8,
-      lineStyle: { color, width: s.dim ? 1.5 : 2, cap: 'round', join: 'round', opacity: s.faint ? 0.5 : 1 },
+      lineStyle: primary(s)
+        ? { color: s.color === 'blue' ? accentLine : color, width: 2.5, cap: 'round', join: 'round', opacity: s.faint ? 0.5 : 1, shadowBlur: 12, shadowColor: alpha(color, 0.55) }
+        : { color, width: s.dim ? 1.5 : 2, cap: 'round', join: 'round', opacity: s.faint ? 0.5 : 1 },
       itemStyle: { color, borderColor: t.card, borderWidth: s.gappy ? 1.5 : 2, opacity: s.faint ? 0.5 : 1 },
       areaStyle: s === wash ? { color: gradient(color, s.faint ? 0.1 : 0.2), origin: 'start' } : area ? { color, opacity: s.wash ?? 0.1 } : undefined,
-      emphasis: { scale: false, lineStyle: { width: s.dim ? 1.5 : 2 }, areaStyle: s === wash ? { color: gradient(color, s.faint ? 0.1 : 0.2), origin: 'start' } : area ? { color, opacity: s.wash ?? 0.1 } : undefined },
+      emphasis: { scale: false, lineStyle: { width: primary(s) ? 2.5 : s.dim ? 1.5 : 2 }, areaStyle: s === wash ? { color: gradient(color, s.faint ? 0.1 : 0.2), origin: 'start' } : area ? { color, opacity: s.wash ?? 0.1 } : undefined },
       data: banded ? tops.get(s) : s.path || s.draw,
     };
   });
@@ -671,7 +683,8 @@ export class Chart {
       let i = s.draw.length - 1;
       while (i >= 0 && s.draw[i] == null) i--;
       if (i < 1) return;
-      const c = colorOf(s.color), cx = px(i), cy = py(s.draw[i]), op = s.faint ? 0.5 : 1;
+      // the primary line ends in the accent's cyan, where its gradient arrives
+      const c = s.color === 'blue' && (ending.length === 1 || s.strong) ? t.cyan : colorOf(s.color), cx = px(i), cy = py(s.draw[i]), op = s.faint ? 0.5 : 1;
       if (ending.length === 1) g.push({ type: 'circle', silent: true, z: 6, shape: { cx, cy, r: 9 }, style: { fill: alpha(c, 0.16 * op) }, ...late });
       g.push({ type: 'circle', silent: true, z: 7, shape: { cx, cy, r: 4 }, style: { fill: c, stroke: t.card, lineWidth: 2, opacity: op }, ...late });
     });

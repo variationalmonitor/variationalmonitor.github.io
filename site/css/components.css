@@ -19,9 +19,19 @@
   /* a card opened by a link lands 16px under the stuck header through html's scroll-padding-top alone */
   transition: opacity var(--t-mid) var(--ease), border-color var(--t-mid) var(--ease);
 }
-.card:hover, .card:focus-within { border-color: var(--line-strong); }
+/* the hairline is drawn above the border box, lighter toward the top left; it brightens when the card is pointed at */
+.card { border-color: transparent; }
+.card::before {
+  content: ""; position: absolute; inset: -1px; z-index: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+  background: var(--edge);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  transition: filter var(--t-mid) var(--ease);
+}
+.card:hover::before, .card:focus-within::before { filter: brightness(1.6); }
 .card.is-loading { opacity: 0.6; }
-.card.is-target { border-color: var(--brand-line); }
+.card.is-target::before { background: var(--accent); }
 
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-4); flex-wrap: wrap; min-height: 28px; }
 .card-t { display: flex; align-items: center; gap: var(--sp-1); min-height: 28px; min-width: 0; }
@@ -81,7 +91,8 @@
 .hl-d.up { color: var(--up); }
 .hl-d.down { color: var(--down); }
 .hl-d.flat { color: var(--text-3); }
-.hl-l { font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); color: var(--text-3); }
+/* the quiet layer one step quieter: the basis of a figure in the text weight */
+.hl-l { font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); color: var(--text-3); }
 
 /* ---------- body: plot, overlays ---------- */
 .card-body { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; margin-top: var(--sp-4); }
@@ -267,7 +278,7 @@ button.lg:active { opacity: 0.7; }
 /* a stat tile: a card that is one figure, in main's proportions (110px tall). The label on top, the figure beneath it,
    then the change and the basis on one line; on Overview a faint line of the tile's own series runs along its bottom
    edge, inside the bottom padding */
-.card.is-stat { padding: 16px var(--sp-5); overflow: hidden; }
+.card.is-stat { padding: 16px var(--sp-5); }
 /* the title takes the room a longer neighbour's needs, so the figures of a row share one baseline */
 .card.is-stat .card-head { flex: 1 0 auto; flex-wrap: nowrap; align-items: flex-start; min-height: 18px; }
 .card.is-stat .card-title { color: var(--text-2); line-height: 18px; }
@@ -279,7 +290,7 @@ button.lg:active { opacity: 0.7; }
 .card.is-stat .hl-v { font-size: var(--fs-tile); line-height: 30px; letter-spacing: var(--tr-tile); }
 .hl-sub { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); min-height: 16px; }
 .card.is-stat > .card-body, .card.is-stat > .legend { display: none; }
-.spark { position: absolute; left: 0; bottom: 0; width: 100%; height: var(--spark-h); display: block; pointer-events: none; }
+.spark { position: absolute; left: 0; bottom: 0; width: 100%; height: var(--spark-h); display: block; pointer-events: none; border-radius: 0 0 calc(var(--r-card) - 1px) calc(var(--r-card) - 1px); overflow: hidden; }
 .spark path { vector-effect: non-scaling-stroke; }
 /* it draws in from the left once, as its tile is first shown */
 .page > .card:not(.is-held) .spark { animation: wipe-in var(--t-slow) var(--ease) both; }
@@ -292,7 +303,7 @@ button.lg:active { opacity: 0.7; }
 /* a pointer tile (Overview) opens the card it summarises */
 .card.is-pointer { cursor: pointer; }
 .card.is-pointer:hover .card-title, .card.is-pointer:focus-visible .card-title { color: var(--text); }
-.card.is-pointer:active { border-color: var(--line-hover); }
+.card.is-pointer:active::before { filter: brightness(2); }
 .card.is-pointer:focus-visible { outline: var(--ring); outline-offset: var(--ring-off); }
 /* a chart on the summary page: its title opens the card it summarises */
 .card-title.is-pointer { cursor: pointer; transition: color var(--t-fast) var(--ease); }

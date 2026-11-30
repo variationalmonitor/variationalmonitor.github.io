@@ -82,7 +82,7 @@
 
   /* ---------- surfaces ---------- */
   --bg: #010612;
-  --card: rgba(255, 255, 255, 0.022);   /* a faint translucent surface over the page */
+  --card: rgba(255, 255, 255, 0.016);   /* a faint translucent surface over the page, a little clearer than main's */
   --card-solid: #070c17;                /* the same surface as one colour: sticky cells, canvas strokes, exports */
   --hover-solid: #0d121d;               /* a hovered row over the card, as one colour */
   --pop: #111824;                       /* every floating layer: popover, menu, tooltip, toast, the phone drawer */
@@ -92,12 +92,14 @@
   --line: rgba(255, 255, 255, 0.06);
   --line-strong: rgba(255, 255, 255, 0.10);
   --line-hover: rgba(255, 255, 255, 0.14);
-  --hi: inset 0 1px 0 rgba(255, 255, 255, 0.04);           /* the 1px highlight along a card's top edge */
+  --hi: inset 0 1px 0 rgba(255, 255, 255, 0.07);           /* the 1px highlight along a card's top edge */
+  /* a card's hairline, lighter toward its top left */
+  --edge: linear-gradient(140deg, rgba(255, 255, 255, 0.17), rgba(255, 255, 255, 0.055) 32%, rgba(255, 255, 255, 0.045));
   --hi-pop: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.7), 0 2px 8px rgba(0, 0, 0, 0.32);
   /* the page's one static signature: a soft brand light at the top of the content area */
-  --glow: radial-gradient(ellipse 1000px 560px at 28% -160px, rgba(76, 154, 248, 0.30) 0%, rgba(76, 154, 248, 0.16) 38%, rgba(76, 154, 248, 0) 72%),
-          radial-gradient(ellipse 900px 400px at 80% -120px, rgba(76, 154, 248, 0.10), rgba(76, 154, 248, 0) 70%);
+  --glow: radial-gradient(ellipse 1100px 720px at 28% -200px, rgba(76, 154, 248, 0.30) 0%, rgba(76, 154, 248, 0.16) 40%, rgba(76, 154, 248, 0) 76%),
+          radial-gradient(ellipse 900px 480px at 82% -140px, rgba(60, 200, 238, 0.10), rgba(60, 200, 238, 0) 70%);
 
   /* ---------- text: one role per tone ---------- */
   --text: #f3f6fa;     /* figures, titles, the selected item */
@@ -110,6 +112,11 @@
   --brand-tint: #cce6fd;
   --brand-fill: rgba(76, 154, 248, 0.16);
   --brand-line: rgba(76, 154, 248, 0.40);
+  /* the one accent gesture: emphasis runs from the brand blue to cyan */
+  --cyan: #3cc8ee;
+  --accent: linear-gradient(90deg, var(--brand), var(--cyan));
+  --accent-v: linear-gradient(180deg, var(--brand), var(--cyan));
+  --accent-fill: linear-gradient(135deg, rgba(76, 154, 248, 0.30), rgba(60, 200, 238, 0.18));
 
   /* ---------- sign: up and down at one lightness (L* 70); a triangle carries the direction ---------- */
   --up: #4dbf78;
