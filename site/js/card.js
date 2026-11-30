@@ -859,7 +859,7 @@ export class Card {
     this.titleEl = h('h2', { class: 'card-title', id: `t-${entry.id}`, text: entry.title });
     this.infoBtn = h('button', { class: 'icon-btn info', type: 'button', 'aria-label': `About: ${entry.title}`, 'aria-expanded': 'false', onclick: () => this.openInfo() }, icon('info'));
     this.ctlEl = h('div', { class: 'card-ctl' });
-    this.hlEl = h('div', { class: 'hl' });
+    this.hlEl = h('div', { class: 'hl', id: `h-${entry.id}` });
     this.bodyEl = h('div', { class: 'card-body' });
     this.legendEl = h('div', { class: 'legend' });
     const size = (entry.height ? ` is-${entry.height}` : '') + (entry.rows === 2 ? ' rows-2' : '');
@@ -957,7 +957,7 @@ export class Card {
     const e = this.entry, st = this.st, out = [];
     shown.forEach(({ ctl, opts, cur }) => {
       const b = h('button', { class: 'ctl', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': `${ctl.label}: ${cur.label}` },
-        h('span', { class: 'ctl-k', text: ctl.label }), h('span', { class: 'ctl-v', text: cur.label }), icon('chev'));
+        h('span', { class: 'ctl-k', text: ctl.label }), ' ', h('span', { class: 'ctl-v', text: cur.label }), icon('chev'));
       b.addEventListener('click', () => menu(b, opts.map(o => ({ label: o.label, value: o.v, kind: 'radio', checked: o.v === cur.v })), it => this.set({ [ctl.key]: it.value, iso: null }), { align: 'right' }));
       out.push(b);
     });

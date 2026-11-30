@@ -33,8 +33,9 @@
 .icon-btn:hover:not(:disabled), .icon-btn[aria-expanded="true"] { color: var(--text-2); background: rgba(255, 255, 255, 0.05); }
 .icon-btn:disabled { opacity: 0.35; cursor: default; }
 .icon-btn:active:not(:disabled) { background: rgba(255, 255, 255, 0.09); }
-/* the ⓘ and the ⋯ stay quiet until the card is pointed at or holds focus */
-.icon-btn.info { width: 21px; height: 22px; opacity: 0.85; transition: color 150ms var(--ease), opacity 150ms var(--ease); }
+/* the ⓘ and the ⋯ stay quiet until the card is pointed at or holds focus. The ⓘ is a 24px target that takes the
+   room of a 21 by 22 one: its negative margins keep the title row as it was */
+.icon-btn.info { width: 24px; height: 24px; margin: -1px -1.5px; opacity: 0.85; transition: color 150ms var(--ease), opacity 150ms var(--ease); }
 .icon-btn.info:hover, .icon-btn.info[aria-expanded="true"] { background: none; }
 .icon-btn.more { margin-right: -5px; }
 .card:hover .icon-btn.info, .card:focus-within .icon-btn.info, .icon-btn.info[aria-expanded="true"] { color: var(--text-2); opacity: 1; }
@@ -246,6 +247,8 @@ button.lg:hover { color: var(--text); }
 .card.is-stat .card-title { font: 500 13px/18px var(--sans); letter-spacing: 0; color: var(--text-2); }
 .card.is-stat .card-t, .card.is-stat .card-ctl { min-height: 18px; }
 .card.is-stat .icon-btn { height: 18px; }
+/* on a tile the ⓘ takes an 18px row the same way */
+.card.is-stat .icon-btn.info { height: 24px; margin: -3px -1.5px; }
 .card.is-stat > .hl { flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 8px; }
 .card.is-stat .hl-v { font: 500 26px/30px var(--sans); letter-spacing: -0.028em; }
 .hl-sub { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; min-height: 16px; }
@@ -393,6 +396,8 @@ a.method-row:hover { background: var(--raised); text-decoration: none; }
   .card-t { padding-right: 30px; }
   .card-ctl { margin-left: 0; width: 100%; min-height: 0; }
   .card-ctl .more { position: absolute; top: 14px; right: 11px; margin: 0; }
+  /* a tile's ⋯ is a 24px target on the tile's 18px title row, centred where the 18px one was */
+  .card.is-stat .card-ctl .more { top: 11px; height: 24px; }
   .card-ctl:has(> .more:only-child) { display: contents; }
   .card-head { gap: 8px; }
   .hl-v { font-size: 26px; }

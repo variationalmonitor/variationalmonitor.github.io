@@ -73,6 +73,8 @@ function point(card, entry) {
   const el = entry.form === 'stat' ? card.el : card.titleEl;
   el.classList.add('is-pointer');
   el.setAttribute('role', 'link');
+  // a tile that is a link is named by what it shows: its title and its figure
+  if (el === card.el) el.setAttribute('aria-labelledby', `${card.titleEl.id} ${card.hlEl.id}`);
   el.tabIndex = 0;
   el.title = `Open on ${pageOf(t.tab).label}`;
   el.addEventListener('click', ev => { if (el === card.titleEl || !ev.target.closest('button, a, input, .pop, .menu')) go(); });
