@@ -27,12 +27,15 @@
 //   empty       no card says "No data yet" while its data file has values; no chart without a single point
 //   scroll      the page never scrolls sideways
 //   fixture     the FIXTURE DATA bar is never shown
+//   shift       layout shift: every route loaded cold in installed Chrome at each width of SHIFT_BUDGET, once as
+//               served and once with its faces, data and chart library held back by different delays, adds up to
+//               no more than the width's budget from navigation until a second after the page has settled
 // Warnings: word budgets, banned words, colons in titles, a series drawn on two cards, differences from the
 // plan's catalog.
 //
-// What it reads from the page (keep these hooks): html.is-ready, section.card[data-card=<id>] (or id
-// card-<id>), .is-loading, .is-empty / .nodata, .card-title, .hl-v and .hl-l, .plot with an ECharts
-// instance on .plot-canvas, table rows in .tbl, #fixture.
+// What it reads from the page (keep these hooks): html.is-ready and html.is-done, section.card[data-card=<id>]
+// (or id card-<id>), .is-loading, .is-held, .is-empty / .nodata, .card-title, .hl-v and .hl-l, .plot with an
+// ECharts instance on .plot-canvas, table rows in .tbl, #fixture.
 //
 // Browser: Playwright's own Chromium when it is installed, otherwise the installed Google Chrome
 // (GitHub's ubuntu runners ship one). VM_BROWSER=chrome forces Chrome; VM_BROWSER=/path/to/binary uses that.
@@ -63,6 +66,9 @@ const HEIGHT = { 1440: 900, 1280: 800, 390: 844 };
 const PLAN = path.join(ROOT, '.cache', 'plan', '01-catalog.md');
 const BANNED = ['revolutionary', 'game-changing', 'notably', 'comprehensive', 'robust', 'landscape', 'delve'];
 const BUDGET = { page: 2, section: 1, title: 7, headline: 3, option: 3, info: 50 };
+// Layout shift budget per window width (CSS px): the sum of every layout shift of a cold load, from navigation until
+// a second after the page has settled. One place for these numbers.
+const SHIFT_BUDGET = { 390: 0.02, 1440: 0.02 };
 const routeValue = c => c.route ?? c.tab ?? c.page;
 let pagePath = new Map();                 // page id -> path, from the navigation; filled by staticChecks
 const routeOf = c => { const v = routeValue(c); return v == null ? v : (pagePath.get(v) ?? v); };
@@ -316,12 +322,75 @@ async function settle(page, traffic) {
   const deadline = Date.now() + 15000;
   let quiet = 0;
   while (Date.now() < deadline) {
-    const loading = await page.evaluate(() => !document.documentElement.classList.contains('is-ready') || !!document.querySelector('.card.is-loading') || !document.querySelector('section.card'));
+    const loading = await page.evaluate(() => { const de = document.documentElement; return !de.classList.contains('is-ready') || !de.classList.contains('is-done') || !!document.querySelector('.card.is-loading, .is-held') || !document.querySelector('section.card'); });
     if (!loading && traffic.open === 0) { if (++quiet >= 2) break; } else quiet = 0;
     await page.waitForTimeout(60);
   }
   await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
   return Date.now() < deadline;
+}
+
+// ---------------------------------------------------------------- layout shift
+
+// Held back on the second load of each route, by kind of file: a page must not move whatever arrives first. A data
+// file's delay is fixed by its name, so the files of one page arrive in a set, mixed order.
+const HOLD = url => {
+  const rel = new URL(url).pathname;
+  if (rel.startsWith('/fonts/')) return 700;
+  if (rel.startsWith('/vendor/')) return 900;
+  if (rel.startsWith('/data/')) return 150 + [...rel].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) % 997, 7) % 450;
+  return 0;
+};
+
+// Every layout shift of one cold load, from navigation until a second after the page has settled.
+async function shiftsOf(browser, base, route, width, held) {
+  const context = await browser.newContext({ viewport: { width, height: HEIGHT[width] || 900 }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  const traffic = { open: 0 };
+  page.on('request', () => { traffic.open++; });
+  const done = () => { traffic.open = Math.max(0, traffic.open - 1); };
+  page.on('requestfinished', done);
+  page.on('requestfailed', done);
+  if (held) await page.route('**/*', async r => { const ms = HOLD(r.request().url()); if (ms) await new Promise(z => setTimeout(z, ms)); await r.continue(); });
+  await page.addInitScript(() => {
+    window.__shifts = [];
+    const name = n => (n && n.nodeType === 1 ? n.tagName.toLowerCase() + (n.id ? '#' + n.id : '') + (typeof n.className === 'string' && n.className.trim() ? '.' + n.className.trim().split(/\s+/).slice(0, 2).join('.') : '') : n ? 'text' : '?');
+    new PerformanceObserver(list => list.getEntries().forEach(e => {
+      if (!e.hadRecentInput) window.__shifts.push({ value: e.value, at: Math.round(e.startTime), sources: (e.sources || []).map(x => name(x.node)) });
+    })).observe({ type: 'layout-shift', buffered: true });
+  });
+  try {
+    await page.goto(`${base}#/${route}`, { waitUntil: 'load' });
+    const ok = await settle(page, traffic);
+    await page.waitForTimeout(1000);
+    const shifts = await page.evaluate(() => window.__shifts);
+    return { ok, total: shifts.reduce((a, x) => a + x.value, 0), shifts };
+  } finally { await context.close(); }
+}
+
+async function shiftSweep(base, routes) {
+  const problems = [], rows = [];
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch({ channel: 'chrome', headless: true }); }
+  catch (e) { return { problems: [`installed Chrome could not be launched for the layout-shift check: ${String(e.message).split('\n')[0]}`], note: null }; }
+  const version = browser.version();
+  try {
+    for (const width of Object.keys(SHIFT_BUDGET).map(Number)) {
+      for (const route of routes) {
+        for (const held of [false, true]) {
+          const r = await shiftsOf(browser, base, route, width, held);
+          const where = `${route} @${width}${held ? ', files held back' : ''}`;
+          rows.push(r.total);
+          if (!r.ok) problems.push(`${where}: the page did not settle within 15 seconds`);
+          if (r.total > SHIFT_BUDGET[width]) {
+            const worst = r.shifts.slice().sort((a, b) => b.value - a.value).slice(0, 3).map(x => `${x.value.toFixed(3)} at ${x.at} ms (${x.sources.join(', ') || 'no source'})`);
+            problems.push(`${where}: layout shift ${r.total.toFixed(3)} over the budget of ${SHIFT_BUDGET[width]}; ${worst.join('; ')}`);
+          }
+        }
+      }
+    }
+  } finally { await browser.close(); }
+  return { problems, note: `${rows.length} cold loads in Chrome ${version} (${routes.length} routes x ${Object.keys(SHIFT_BUDGET).length} widths x 2), largest total ${Math.max(0, ...rows).toFixed(4)}; budgets ${JSON.stringify(SHIFT_BUDGET)}` };
 }
 
 // ---------------------------------------------------------------- main
@@ -432,6 +501,7 @@ async function main() {
     await context.close();
   }
   await browser.close();
+  const shift = await shiftSweep(base, routes.filter(r => !notRoutes.has(r)));
   server.close();
 
   // a headline figure printed on two cards: the same text with at least three digits is a duplicate figure
@@ -458,6 +528,7 @@ async function main() {
   check('page: no chart without a point', collapse(found.blank));
   check('page: no horizontal page scroll', collapse(found.scroll));
   check('page: the fixture bar is never shown', collapse(found.fixture));
+  check('page: no layout shift over the budget on any route, at a phone and a desktop width', shift.problems, { note: shift.note });
   // qa/accept.json may list pairs of cards whose figures are allowed to coincide: {"headline": [{"cards": ["a.x", "b.y"], "reason": "..."}]}
   let waived = [];
   try { waived = (JSON.parse(readFileSync(path.join(HERE, 'accept.json'), 'utf8')).headline || []).map(w => [...(w.cards || [])].sort().join(' and ')); } catch { /* none */ }
