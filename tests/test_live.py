@@ -154,6 +154,34 @@ class TheCheck(unittest.TestCase):
         self.assertEqual(self.check(small, self.state()).returncode, 1)
         self.assertEqual(self.check(self.base(), None).returncode, 1)
 
+    def test_a_build_with_no_base_still_writes_the_file_the_page_asks_for(self):
+        # A missing live.json is a failed request on every load, which the gate blocks on: it held the 00:00 UTC
+        # publish of 1 Dec 2026. Without a base the file says so and live_state.json is gone.
+        none = {"as_of": "2026-12-01T00:04:25Z", "day": None}
+        self.assertEqual(self.check(none, None).returncode, 0)
+        self.assertEqual(self.check(none, self.state()).returncode, 1)              # a state file left behind
+        self.assertEqual(self.check(dict(none, block=1), None).returncode, 1)       # neither a base nor "no base"
+        with tempfile.TemporaryDirectory() as out:
+            env = dict(os.environ, VM_SITE_DATA=out)
+            run = lambda *a: subprocess.run([sys.executable, os.path.join(ROOT, "pipeline", "build_live.py")] + list(a), env=env,
+                                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+            self.assertEqual(run("--offline").returncode, 0)
+            with open(os.path.join(out, "live.json")) as fh:
+                doc = json.load(fh)
+            self.assertEqual(list(doc), ["as_of", "day"])
+            self.assertIsNone(doc["day"])
+            self.assertFalse(os.path.exists(os.path.join(out, "live_state.json")))
+            self.assertEqual(run("--check").returncode, 0)
+            # a base from another day is replaced; it would be wrong to show
+            with open(os.path.join(out, "live.json"), "w") as fh:
+                json.dump(self.base(), fh)
+            with open(os.path.join(out, "live_state.json"), "w") as fh:
+                json.dump(self.state(), fh)
+            self.assertEqual(run("--offline").returncode, 0)
+            with open(os.path.join(out, "live.json")) as fh:
+                self.assertIsNone(json.load(fh)["day"])
+            self.assertFalse(os.path.exists(os.path.join(out, "live_state.json")))
+
 
 class NewPools(unittest.TestCase):
     def test_pool_created_logs_give_the_pool_address(self):

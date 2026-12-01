@@ -36,7 +36,7 @@ test('four tiles, four charts and the ranked table, in the copy rules', () => {
   assert.deepEqual(assertResidency(), []);
   // after the ranked table: the Hyperliquid by-market cards, in their order, all read only when near the window
   const all = cardsOf('omni/share').map(c => c.id);
-  assert.deepEqual(all.slice(all.indexOf('sh.table') + 1), ['vs.won', 'vs.lead', 'vs.share', 'vs.volume', 'vs.oi', 'vs.table']);
+  assert.deepEqual(all.slice(all.indexOf('sh.table') + 1), ['vs.won', 'vs.lead', 'vs.volume', 'vs.oi', 'vs.table']);
   assert.ok(cardsOf('omni/share').filter(c => c.file === 'venues').every(c => c.lazy && !c.only));
 });
 

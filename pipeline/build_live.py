@@ -2,7 +2,7 @@
 """The live strip's base: site/data/live.json and live_state.json. Python standard library only.
 
   /usr/bin/python3 pipeline/build_live.py             read today's Protocol Treasury pulls from Arbitrum up to a block
-  /usr/bin/python3 pipeline/build_live.py --offline   no network: write nothing, remove a base left from another day
+  /usr/bin/python3 pipeline/build_live.py --offline   no network: keep today's base if there is one, else say "no base"
   /usr/bin/python3 pipeline/build_live.py --check     validate the two files
 
 live.json   {as_of, day, block, block_ts, day_first_block, share, spread_pulls, pulls, gross_revenue, treasury,
@@ -17,8 +17,8 @@ live_state.json {as_of, block, window, fee_due}: what the browser needs to carry
 
 It reads the on-chain state the increment keeps (registry.bin.gz, agg_state.json.gz: complete through yesterday) from
 $VM_ONCHAIN_STATE, or the durable copy on the data branch, whichever is complete through yesterday. Without one, or
-when Arbitrum cannot be read, it writes nothing and exits 0: the page then leaves the strip out. It never holds the
-build.
+when Arbitrum cannot be read, it writes a live.json that says there is no base ({as_of, day: null}), removes
+live_state.json and exits 0: the page then leaves the strip out. It never holds the build.
 """
 import argparse
 import json
@@ -81,25 +81,35 @@ def write(name, doc):
     os.replace(path + ".tmp", path)
 
 
+def no_base():
+    """No base this build. live.json is still written, saying so: the page asks for the file on every load, and a
+    missing file is a failed request, which the gate blocks on (it held the 00:00 UTC publish of 1 Dec 2026, when the
+    on-chain state is never yet complete through the day before). The page leaves the strip out."""
+    path = os.path.join(OUT, "live_state.json")
+    if os.path.exists(path):
+        os.remove(path)
+    write("live.json", {"as_of": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "day": None})
+
+
 def build():
     import livebase as live
     today = time.strftime("%Y-%m-%d", time.gmtime())
     yesterday = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 86400))
     dirs = [d for d in state_dirs() if last_day(d) == yesterday]
     if not dirs:
-        remove()
-        print("live: no on-chain state complete through %s (%s); no base written, the page leaves the strip out"
+        no_base()
+        print("live: no on-chain state complete through %s (%s); no base this build, the page leaves the strip out"
               % (yesterday, ", ".join("%s: %s" % (d, last_day(d)) for d in state_dirs()) or "none found"))
         return 0
     try:
         docs, why = live.base(dirs[0], treasury_share(today))
     except Exception as exc:  # Arbitrum unreachable, a provider in trouble: the build goes on without the strip
-        remove()
-        print("live: base not written (%s: %s)" % (type(exc).__name__, str(exc)[:200]))
+        no_base()
+        print("live: no base this build (%s: %s)" % (type(exc).__name__, str(exc)[:200]))
         return 0
     if docs is None:
-        remove()
-        print("live: base not written (%s)" % why)
+        no_base()
+        print("live: no base this build (%s)" % why)
         return 0
     base, state = docs
     write("live_state.json", state)
@@ -117,6 +127,12 @@ def check():
         return 0
     with open(path) as fh:
         b = json.load(fh)
+    if isinstance(b, dict) and b.get("day") is None:
+        if list(b) != ["as_of", "day"] or os.path.exists(os.path.join(OUT, "live_state.json")):
+            print("FAIL live.json says no base but carries more than as_of and day, or live_state.json is still there")
+            return 1
+        print("live: no base this build (live.json says so); the page leaves the strip out")
+        return 0
     try:
         with open(os.path.join(OUT, "live_state.json")) as fh:
             f = json.load(fh)
@@ -163,16 +179,17 @@ def main():
     if args.check:
         return check()
     if args.offline:
-        # a base from another day would be wrong to show; one from today stays (a second, offline pass of a build)
+        # a base from another day would be wrong to show; one from today stays (a second, offline pass of a build).
+        # Without one the file still says "no base", so the page's request is answered.
         path = os.path.join(OUT, "live.json")
         try:
             with open(path) as fh:
-                stale = json.load(fh).get("day") != time.strftime("%Y-%m-%d", time.gmtime())
-        except (OSError, ValueError):
-            stale = False
-        if stale:
-            remove()
-        print("live: offline, Arbitrum not read%s" % ("; a base from another day removed" if stale else ""))
+                keep = json.load(fh).get("day") == time.strftime("%Y-%m-%d", time.gmtime())
+        except (OSError, ValueError, AttributeError):
+            keep = False
+        if not keep:
+            no_base()
+        print("live: offline, Arbitrum not read%s" % ("" if keep else "; live.json says there is no base"))
         return 0
     return build()
 
