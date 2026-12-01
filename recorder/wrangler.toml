@@ -1,0 +1,31 @@
+# The recorder (worker.js): at minutes 4 and 34 it takes the Omni stats reading of the boundary just passed when the
+# collector's snapshot is not on the data branch, and keeps it 30 days in KV; varmonitor.xyz/recorder/* serves what
+# it holds, GET only. Deploy by hand from this folder, after creating the KV namespace once:
+#     wrangler kv namespace create variational-monitor-recorder
+# and putting the id it prints in `id` below (the id names the namespace; it is not a secret). Then `wrangler deploy`.
+# No secret: the reading and the branch are public.
+name = "variational-monitor-recorder"
+main = "worker.js"
+compatibility_date = "2025-11-01"
+# no workers.dev address and no preview addresses: the only public path is the route below
+workers_dev = false
+preview_urls = false
+
+# runs before the site (a Custom Domain Worker on the same host); nothing else on the domain is touched
+routes = [
+  { pattern = "varmonitor.xyz/recorder/*", zone_name = "varmonitor.xyz" },
+]
+
+[triggers]
+crons = ["4,34 * * * *"]
+
+[vars]
+REPO = "variationalmonitor/variationalmonitor.github.io"
+
+[[kv_namespaces]]
+binding = "RECORDS"
+id = "put-the-namespace-id-here"
+
+# its log lines (what each run found and did) in the dashboard, 3 days; included in the Free plan
+[observability]
+enabled = true

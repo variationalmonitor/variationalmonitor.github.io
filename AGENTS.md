@@ -22,6 +22,8 @@ description of the site; this file is for whoever changes the code.
 - `publish.yml`: builds the data files, runs the gate, deploys. It runs after every on-the-hour reading and on a push.
   If the gate fails nothing is deployed, the last good site stays up, and an issue labelled `qa-gate` opens.
   An issue labelled `report-alert` opens when a biweekly update is overdue or could not be fully read.
+- `restore.yml`: by hand only. Brings home the readings the recorder took while the collector could not (see
+  "The recorder").
 
 ## Rules that must not be broken
 
@@ -29,8 +31,10 @@ description of the site; this file is for whoever changes the code.
    about five minutes (a push also runs the layout-shift check; an hourly publish takes about three). Run both test
    suites first. Never weaken a gate check to get a pass.
 2. Never commit to `data` by hand, and never rewrite history on `main`.
-3. Only the collector calls the Omni stats API (`ci/capture.py`). Do not call it from tests, local scripts or new
-   jobs: tests use stored readings and stubs. Never use Omni's private API and never work around its bot check.
+3. Only the collector calls the Omni stats API (`ci/capture.py`), with one exception: the recorder
+   (`recorder/worker.js`) calls it once for a boundary, and only when the collector's reading of that boundary is not
+   on `data` four minutes after it. Do not call it from tests, local scripts or new jobs: tests use stored readings
+   and stubs. Never use Omni's private API and never work around its bot check.
 4. No figures, series or names taken from another analytics provider's dashboard. Rebuild from primary sources.
 5. No job that stays alive for hours or restarts itself, and no new `schedule:` trigger. A tick run waits about
    three minutes for its reading and exits. GitHub's own schedule fires about 2% of this repository's slots, so it
@@ -105,6 +109,60 @@ Going back to the loop: `gh variable delete VM_CAPTURE`; `gh workflow enable cap
 `tick.yml`, `ci/capture.py`, `ci/datastore.py`, `ci/tick_mode.sh`, `timer/` and the repository variables
 `VM_PUBLISH` and `VM_CAPTURE` decide whether readings are taken, and a missed reading is lost for good. Change them
 only with tests and a rehearsal against a copy of the `data` branch, and say so in the commit message.
+
+## The recorder (1 Dec 2026)
+
+Why: the collector and the hourly build run on GitHub. If GitHub stops running this organisation's jobs, readings
+stop. The build can catch up later; a missed reading cannot. The recorder takes the reading when the collector did
+not, on Cloudflare's Free plan, and touches none of the collector's files.
+
+How it works:
+- A Cloudflare Worker named `variational-monitor-recorder` (`recorder/worker.js`, `recorder/wrangler.toml`) fires at
+  minutes 4 and 34. For the :00 or :30 boundary just passed it asks raw.githubusercontent.com, without a token, for
+  `snapshots/<stamp>.json.gz` on `data`, under every stamp from the boundary's minute to the current one (the
+  collector stamps the minute its response ended). Only a 200 counts as present: a 404, any other status, a rate
+  limit, a timeout or an error count as missing. Not the GitHub API: without a token it allows 60 requests an hour
+  per address, shared with every other Worker on Cloudflare's addresses.
+- When missing: one GET of `STATS_URL` with curl's headers. A 200 body is kept as it came (no parsing, no compression)
+  in the KV namespace bound as `RECORDS`, keyed by the UTC minute its response ended, with its boundary, start and end
+  time, status and size, for 30 days. Any other answer stores nothing and logs one line. Nothing is retried. The
+  API's host is on Cloudflare, so Cloudflare adds `CF-Worker: varmonitor.xyz` to the call; whether the API answers a
+  Worker is known only from the first missing reading.
+- `https://varmonitor.xyz/recorder/index.json` lists what it holds and `/recorder/<key>` returns one body, GET only.
+  The route runs before the site's Worker on that path and no other (a route takes precedence over a Custom Domain
+  on the same host). Its log lines are in the dashboard (Workers Logs, 3 days); a failed KV write fails the run.
+- No secret. Cost on the Free plan: the account's third cron trigger of five; at most 48 KV writes a day of 1,000;
+  a reading is about 400 KB unpacked, so 30 days without the collector would hold about 580 MB of the 1 GB.
+- Requests to `/recorder/` run the Worker and count toward the account's 100,000 Worker requests a day; static files
+  on the site do not. Cloudflare does not document whether the timer's cron still fires once that is used up, so a
+  flood of `/recorder/` requests is the one way this Worker could reach the collector. Each `index.json` request is
+  one KV list, 1,000 a day: a flood can hold the restore back until 00:00 UTC, never the recording.
+
+Bringing readings home: after an outage, `gh workflow run restore.yml` (`-f dry_run=true` to look first), between
+minutes 06 and 22 or 36 and 52. For every recorded reading whose boundary has no snapshot on `data` it writes the
+snapshot as `tick()` writes it, under the recorder's minute, and a capture log line marked `"source": "recorder"`, and
+commits through `ci/datastore.py`. A boundary that has a snapshot is left alone. Locally: `ci/recorder.py list
+--store <checkout>` and `ci/recorder.py restore --store <folder>`. The book samples a collector run takes (`exec/`,
+`books/`, `panel/`) cannot be had afterwards.
+
+A recorded reading is about four minutes late and keeps its true minute (`20261201T0004Z`); the collector's own
+rule counts any stamp in the half hour for that boundary. A 00:04 reading closes its day exactly (within the
+ten-minute tolerance, `offset_minutes` 4.0) and opens the next, so four minutes of volume move from one day to the
+next and the two still sum. A day sealed approximately before the restore is sealed again, exactly, once the reading
+is in. A day sealed exactly is never rewritten, so a reading restored after its day was sealed is missing from that
+day's bid-ask medians: run the restore before the next hourly publish when the outage crossed 00:00 UTC. Intraday
+points and the volume anchors sit at the true minute.
+
+Deploy, by hand, from `recorder/`, in the account that holds the site's zone (not done yet):
+
+    wrangler kv namespace create variational-monitor-recorder
+    # put the id it prints in `id` under [[kv_namespaces]] in wrangler.toml and commit it (an id, not a secret)
+    wrangler deploy
+
+Then `https://varmonitor.xyz/recorder/index.json` answers `{"format":1,"readings":[]}`. A local run against stubs,
+never the real API: `wrangler dev --test-scheduled --var STATS_URL:<stub> --var RAW_BASE:<stub>`, then
+`/cdn-cgi/handler/scheduled?cron=4,34+*+*+*+*`. Every named export of `worker.js` must be a function, or workerd
+will not start it.
 
 ## Changes on 24 Nov 2026
 
@@ -259,6 +317,10 @@ only with tests and a rehearsal against a copy of the `data` branch, and say so 
   (`.lk` in `site/css/base.css`; `lockup()` and `drawLockup()` in `site/js/chart.js` for the plots' watermark and an
   exported image's footer; `qa/og/card.html` for `site/og.png`). The name shows with the page, no longer after a
   face of its own: Zalando Sans Expanded and `html.has-mark` are gone. `site/favicon.svg` stays blue.
+- The recorder (`recorder/`, `ci/recorder.py`, `restore.yml`): a Cloudflare Worker takes the reading of a boundary
+  whose snapshot is not on `data` four minutes after it and keeps it 30 days; `restore.yml` brings it home (see
+  "The recorder"). Rule 3 names it as the one exception. Not deployed until the owner runs the steps there. The
+  collector's files are unchanged.
 
 ## Checks before a push
 
