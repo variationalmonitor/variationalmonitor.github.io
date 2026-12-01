@@ -33,7 +33,7 @@ description of the site; this file is for whoever changes the code.
 2. Never commit to `data` by hand, and never rewrite history on `main`.
 3. Only the collector calls the Omni stats API (`ci/capture.py`), with one exception: the recorder
    (`recorder/worker.js`) calls it once for a boundary, and only when the collector's reading of that boundary is not
-   on `data` four minutes after it. Do not call it from tests, local scripts or new jobs: tests use stored readings
+   on `data` six minutes after it, or once when the owner sets its probe flag. Do not call it from tests, local scripts or new jobs: tests use stored readings
    and stubs. Never use Omni's private API and never work around its bot check.
 4. No figures, series or names taken from another analytics provider's dashboard. Rebuild from primary sources.
 5. No job that stays alive for hours or restarts itself, and no new `schedule:` trigger. A tick run waits about
@@ -118,51 +118,62 @@ not, on Cloudflare's Free plan, and touches none of the collector's files.
 
 How it works:
 - A Cloudflare Worker named `variational-monitor-recorder` (`recorder/worker.js`, `recorder/wrangler.toml`) fires at
-  minutes 4 and 34. For the :00 or :30 boundary just passed it asks raw.githubusercontent.com, without a token, for
-  `snapshots/<stamp>.json.gz` on `data`, under every stamp from the boundary's minute to the current one (the
-  collector stamps the minute its response ended). Only a 200 counts as present: a 404, any other status, a rate
-  limit, a timeout or an error count as missing. Not the GitHub API: without a token it allows 60 requests an hour
-  per address, shared with every other Worker on Cloudflare's addresses.
+  minutes 6 and 36. It has no public address: no route, no workers.dev address, every request gets 404. For the :00
+  or :30 boundary just passed it asks raw.githubusercontent.com, without a token, for `snapshots/<stamp>.json.gz` on
+  `data`, under every stamp from the boundary's minute to the current one (the collector stamps the minute its
+  response ended). Only a 200 counts as present: a 404, any other status, a rate limit, a timeout or an error count
+  as missing. Not the GitHub API: without a token it allows 60 requests an hour per address, shared with every other
+  Worker on Cloudflare's addresses. Minute 6: the collector's commit lands 2 to 52 seconds after the boundary
+  (48 readings, 1 Dec 2026), and raw.githubusercontent.com served the 06:30 UTC snapshot of 1 Dec 2026 at its first
+  look, 30 seconds after the boundary. Raw caches a 404 too and ignores a query string, so nothing else should ask
+  for a snapshot's address before it exists.
 - When missing: one GET of `STATS_URL` with curl's headers. A 200 body is kept as it came (no parsing, no compression)
   in the KV namespace bound as `RECORDS`, keyed by the UTC minute its response ended, with its boundary, start and end
-  time, status and size, for 30 days. Any other answer stores nothing and logs one line. Nothing is retried. The
-  API's host is on Cloudflare, so Cloudflare adds `CF-Worker: varmonitor.xyz` to the call; whether the API answers a
-  Worker is known only from the first missing reading.
-- `https://varmonitor.xyz/recorder/index.json` lists what it holds and `/recorder/<key>` returns one body, GET only.
-  The route runs before the site's Worker on that path and no other (a route takes precedence over a Custom Domain
-  on the same host). Its log lines are in the dashboard (Workers Logs, 3 days); a failed KV write fails the run.
-- No secret. Cost on the Free plan: the account's third cron trigger of five; at most 48 KV writes a day of 1,000;
-  a reading is about 400 KB unpacked, so 30 days without the collector would hold about 580 MB of the 1 GB.
-- Requests to `/recorder/` run the Worker and count toward the account's 100,000 Worker requests a day; static files
-  on the site do not. Cloudflare does not document whether the timer's cron still fires once that is used up, so a
-  flood of `/recorder/` requests is the one way this Worker could reach the collector. Each `index.json` request is
-  one KV list, 1,000 a day: a flood can hold the restore back until 00:00 UTC, never the recording.
+  time, status and size, for 30 days. Any other answer stores nothing and logs one line. Nothing is retried.
+- A call from the Worker carries Cloudflare's `CF-Worker` header, which names the zone that owns the Worker, so the
+  API's operator can see where it comes from (Cloudflare documents the value for a Worker on a route, `varmonitor.xyz`
+  here, but not for one without a route, as this one is).
+- Its log lines are in the dashboard (Workers Logs, 3 days); a failed KV write fails the run. No secret.
+- Cost on the Free plan: the account's third cron trigger of five; at most 48 KV writes a day of 1,000, and one KV
+  read a run for the probe flag; a reading is about 400 KB unpacked, so 30 days without the collector would hold
+  about 580 MB of the 1 GB.
+
+The probe, to show once that the API answers the Worker: from `recorder/`, `wrangler kv key put probe 1 --binding
+RECORDS --remote`; after the next :06 or :36, `wrangler kv key get probe-result --binding RECORDS --remote --text`.
+That run clears the flag, then makes its one call whether or not the collector's snapshot is there, and writes the
+time, status, byte count, content-type and content-encoding (never the body). A missing reading is still recorded
+from that call.
 
 Bringing readings home: after an outage, `gh workflow run restore.yml` (`-f dry_run=true` to look first), between
-minutes 06 and 22 or 36 and 52. For every recorded reading whose boundary has no snapshot on `data` it writes the
-snapshot as `tick()` writes it, under the recorder's minute, and a capture log line marked `"source": "recorder"`, and
-commits through `ci/datastore.py`. A boundary that has a snapshot is left alone. Locally: `ci/recorder.py list
---store <checkout>` and `ci/recorder.py restore --store <folder>`. The book samples a collector run takes (`exec/`,
-`books/`, `panel/`) cannot be had afterwards.
+minutes 06 and 22 or 36 and 52. It reads the namespace through Cloudflare's API with the repository secrets
+`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`; the token needs the account permission "Workers KV Storage: Read",
+and without it the run fails with one line saying so. For every recorded reading whose boundary has no snapshot on
+`data` it writes the snapshot as `tick()` writes it, under the recorder's minute, and a capture log line marked
+`"source": "recorder"`, and commits through `ci/datastore.py`. A boundary that has a snapshot is left alone. Locally,
+without those two variables, `ci/recorder.py` reads through wrangler and its own login: `ci/recorder.py list --store
+<checkout>`, `ci/recorder.py restore --store <folder>`. The account id is never printed. The venue order-book samples
+a collector run takes (`exec/`, `books/`, `panel/`) cannot be recovered after an outage: only the Omni reading is.
 
-A recorded reading is about four minutes late and keeps its true minute (`20261201T0004Z`); the collector's own
-rule counts any stamp in the half hour for that boundary. A 00:04 reading closes its day exactly (within the
-ten-minute tolerance, `offset_minutes` 4.0) and opens the next, so four minutes of volume move from one day to the
-next and the two still sum. A day sealed approximately before the restore is sealed again, exactly, once the reading
-is in. A day sealed exactly is never rewritten, so a reading restored after its day was sealed is missing from that
-day's bid-ask medians: run the restore before the next hourly publish when the outage crossed 00:00 UTC. Intraday
-points and the volume anchors sit at the true minute.
+A recorded reading is about six minutes late and keeps its true minute (`20261201T0006Z`); the collector's own rule
+counts any stamp in the half hour for that boundary. A 00:06 reading closes its day exactly (within the ten-minute
+tolerance, `offset_minutes` 6.0) and opens the next, so six minutes of volume move from one day to the next and the
+two still sum. A day sealed approximately before the restore is sealed again, exactly, once the reading is in. A day
+sealed exactly is never rewritten, so a reading restored after its day was sealed is missing from that day's bid-ask
+medians: run the restore before the next hourly publish when the outage crossed 00:00 UTC. Intraday points and the
+volume anchors sit at the true minute.
 
-Deploy, by hand, from `recorder/`, in the account that holds the site's zone (not done yet):
+Deploy, by hand, from `recorder/`, logged in to the account whose id is the secret `CLOUDFLARE_ACCOUNT_ID` (not done
+yet):
 
     wrangler kv namespace create variational-monitor-recorder
     # put the id it prints in `id` under [[kv_namespaces]] in wrangler.toml and commit it (an id, not a secret)
     wrangler deploy
+    wrangler kv key list --binding RECORDS --remote          # []
 
-Then `https://varmonitor.xyz/recorder/index.json` answers `{"format":1,"readings":[]}`. A local run against stubs,
-never the real API: `wrangler dev --test-scheduled --var STATS_URL:<stub> --var RAW_BASE:<stub>`, then
-`/cdn-cgi/handler/scheduled?cron=4,34+*+*+*+*`. Every named export of `worker.js` must be a function, or workerd
-will not start it.
+and give the token behind `CLOUDFLARE_API_TOKEN` the account permission "Workers KV Storage: Read". A local run
+against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_URL:<stub> --var RAW_BASE:<stub>
+--persist-to <dir>`, then `/cdn-cgi/handler/scheduled?cron=6,36+*+*+*+*`, and `ci/recorder.py restore --kv-local
+<dir>` reads what it stored. Every named export of `worker.js` must be a function, or workerd will not start it.
 
 ## Changes on 24 Nov 2026
 
@@ -317,10 +328,10 @@ will not start it.
   (`.lk` in `site/css/base.css`; `lockup()` and `drawLockup()` in `site/js/chart.js` for the plots' watermark and an
   exported image's footer; `qa/og/card.html` for `site/og.png`). The name shows with the page, no longer after a
   face of its own: Zalando Sans Expanded and `html.has-mark` are gone. `site/favicon.svg` stays blue.
-- The recorder (`recorder/`, `ci/recorder.py`, `restore.yml`): a Cloudflare Worker takes the reading of a boundary
-  whose snapshot is not on `data` four minutes after it and keeps it 30 days; `restore.yml` brings it home (see
-  "The recorder"). Rule 3 names it as the one exception. Not deployed until the owner runs the steps there. The
-  collector's files are unchanged.
+- The recorder (`recorder/`, `ci/recorder.py`, `restore.yml`): a Cloudflare Worker with no public address takes the
+  reading of a boundary whose snapshot is not on `data` six minutes after it and keeps it 30 days in KV;
+  `restore.yml` reads it through Cloudflare's API and brings it home (see "The recorder"). Rule 3 names it as the one
+  exception. Not deployed until the owner runs the steps there. The collector's files are unchanged.
 
 ## Checks before a push
 

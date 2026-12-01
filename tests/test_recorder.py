@@ -1,10 +1,11 @@
 """ci/recorder.py: readings the recorder holds, brought into a store folder as the collector writes them.
 
-A local HTTP server stands in for the recorder's route (index.json and the bodies); the stats responses are built
-here, never fetched. Checked: which readings are written and which are left alone (the collector's boundary rule),
-the bytes against what ci/capture.py tick() writes for the same response, the capture log line, rejected and failed
-bodies, the pipeline reading the restored file and sealing a day with it, and the commit through ci/datastore.py."""
-import calendar
+The KV namespace is stood in for three ways: an in-memory source (the restore's logic), a local HTTP server that
+answers like Cloudflare's API (path a, with a token), and a stubbed wrangler (path b). The stats responses are built
+here, never fetched. Checked: which readings are written and which are left alone (the collector's boundary rule), the
+bytes against what ci/capture.py tick() writes for the same response, the capture log line, rejected and failed
+bodies, the pipeline reading the restored file and sealing a day with it, the commit through ci/datastore.py, the
+choice of path, a token without KV permission, and that the account id is never printed."""
 import contextlib
 import gzip
 import http.server
@@ -20,8 +21,12 @@ import threading
 import unittest
 from datetime import datetime
 from unittest import mock
+import calendar
 
 ROOT = Path(__file__).resolve().parents[1]
+ACCOUNT = "a1b2c3d4e5f60718293a4b5c6d7e8f90"        # a made-up account id: it must never be printed
+NAMESPACE = "0123456789abcdef0123456789abcdef"     # a made-up namespace id
+TOKEN = "test-token"
 
 
 def _load(name, path):
@@ -68,46 +73,32 @@ def stats(cum="1000", n=60):
 
 
 def meta(key, boundary, body, ended=None):
+    """The metadata the Worker writes with a reading."""
     t = datetime.strptime(key, "%Y%m%dT%H%MZ")
-    return {"key": key, "boundary": boundary, "started": t.strftime("%Y-%m-%dT%H:%M:01.100Z"),
+    return {"boundary": boundary, "started": t.strftime("%Y-%m-%dT%H:%M:01.100Z"),
             "ended": ended or t.strftime("%Y-%m-%dT%H:%M:02.300Z"), "status": 200, "bytes": len(body),
-            "encoding": None, "checked": "x:404", "expires": "2026-12-31T00:00:00.000Z"}
+            "encoding": None, "checked": "x:404"}
 
 
-class Route:
-    """The recorder's route on a local server: {path: (status, bytes)}; anything else 404."""
+class MemoryKV:
+    """The namespace as restore sees it: list() and get(key)."""
+    via = "memory"
 
-    def __init__(self):
-        self.files, self.asked = {}, []
-        owner = self
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                path = self.path.split("?")[0]
-                owner.asked.append(path)
-                status, body = owner.files.get(path, (404, b"Not found"))
-                self.send_response(status)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def log_message(self, *args):
-                pass
-
-        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = "http://127.0.0.1:%d" % self.httpd.server_address[1]
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
-
-    def hold(self, readings):
-        """readings: [(metadata, body)]; serves index.json and every body."""
-        self.files["/recorder/index.json"] = (200, json.dumps({"format": 1, "readings": [m for m, _ in readings]}).encode())
-        for m, body in readings:
+    def __init__(self, entries=()):
+        self.values, self.metadata, self.asked = {}, {}, []
+        for key, md, body in entries:
+            self.metadata[key] = md
             if body is not None:
-                self.files["/recorder/" + m["key"]] = (200, body)
+                self.values[key] = body
 
-    def close(self):
-        self.httpd.shutdown()
-        self.httpd.server_close()
+    def list(self):
+        return [rec.reading(k, 1798000000, self.metadata[k]) for k in sorted(self.metadata)]
+
+    def get(self, key):
+        self.asked.append(key)
+        if key not in self.values:
+            raise RuntimeError("value %s is not there" % key)
+        return self.values[key]
 
 
 def put(folder, rel, data):
@@ -117,26 +108,19 @@ def put(folder, rel, data):
         fh.write(data)
 
 
-def once(fetch):
-    return lambda url: fetch(url, tries=1)
-
-
 class Restore(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.store = os.path.join(self.tmp.name, "store")
         os.makedirs(self.store)
-        self.route = Route()
         self.out = io.StringIO()
 
     def tearDown(self):
-        self.route.close()
         self.tmp.cleanup()
 
-    def restore(self, **kw):
+    def restore(self, kv, **kw):
         with contextlib.redirect_stdout(self.out):
-            return rec.restore(self.store, self.route.url, fetcher=once(rec.store_copy.fetch),
-                               now=datetime(2026, 12, 3, 9, 0, 0), **kw)
+            return rec.restore(self.store, kv, now=datetime(2026, 12, 3, 9, 0, 0), **kw)
 
     def snapshots(self):
         return sorted(os.listdir(os.path.join(self.store, "snapshots")))
@@ -145,113 +129,120 @@ class Restore(unittest.TestCase):
         a, b, c = stats("1000"), stats("1010"), stats("1020")
         put(self.store, "snapshots/20261201T1030Z.json.gz", b"collector")      # 10:30 taken on time
         put(self.store, "snapshots/20261201T1101Z.json.gz", b"collector")      # 11:00 taken a minute late
-        self.route.hold([(meta("20261201T1004Z", "2026-12-01T10:00:00.000Z", a), a),
-                         (meta("20261201T1034Z", "2026-12-01T10:30:00.000Z", b), b),
-                         (meta("20261201T1104Z", "2026-12-01T11:00:00.000Z", c), c)])
-        result = self.restore()
+        kv = MemoryKV([("20261201T1006Z", meta("20261201T1006Z", "2026-12-01T10:00:00.000Z", a), a),
+                       ("20261201T1036Z", meta("20261201T1036Z", "2026-12-01T10:30:00.000Z", b), b),
+                       ("20261201T1106Z", meta("20261201T1106Z", "2026-12-01T11:00:00.000Z", c), c),
+                       ("probe-result", None, b'{"status": 200}')])
+        result = self.restore(kv)
         self.assertEqual((result["written"], result["kept"], result["rejected"], result["failed"]),
-                         (["20261201T1004Z"], 2, [], []))
-        self.assertEqual(self.snapshots(), ["20261201T1004Z.json.gz", "20261201T1030Z.json.gz", "20261201T1101Z.json.gz"])
-        with gzip.open(os.path.join(self.store, "snapshots", "20261201T1004Z.json.gz"), "rb") as fh:
+                         (["20261201T1006Z"], 2, [], []))
+        self.assertEqual(self.snapshots(), ["20261201T1006Z.json.gz", "20261201T1030Z.json.gz", "20261201T1101Z.json.gz"])
+        with gzip.open(os.path.join(self.store, "snapshots", "20261201T1006Z.json.gz"), "rb") as fh:
             self.assertEqual(fh.read(), a)
-        # bodies are fetched only for what is written; the store's own snapshots are untouched
-        self.assertEqual(self.route.asked, ["/recorder/index.json", "/recorder/20261201T1004Z"])
+        # bodies are read only for what is written; the probe's key is not a reading; the store's own files stay
+        self.assertEqual(kv.asked, ["20261201T1006Z"])
         with open(os.path.join(self.store, "snapshots", "20261201T1030Z.json.gz"), "rb") as fh:
             self.assertEqual(fh.read(), b"collector")
         log = self.out.getvalue()
-        self.assertIn("20261201T1034Z: left alone, the store has 20261201T1030Z for this boundary", log)
-        self.assertIn("20261201T1104Z: left alone, the store has 20261201T1101Z for this boundary", log)
+        self.assertIn("20261201T1036Z: left alone, the store has 20261201T1030Z for this boundary", log)
+        self.assertIn("20261201T1106Z: left alone, the store has 20261201T1101Z for this boundary", log)
         # one capture log line, the collector's shape, marked as the recorder's and timed when the response ended
         with open(os.path.join(self.store, "capture", "2026-12-01.log")) as fh:
             lines = [json.loads(line) for line in fh]
         self.assertEqual(len(lines), 1)
         line = lines[0]
         self.assertEqual((line["t"], line["stamp"], line["ok"], line["source"], line["listings"], line["markets"]),
-                         ("2026-12-01T10:04:02Z", "20261201T1004Z", True, "recorder", 60, 60))
+                         ("2026-12-01T10:06:02Z", "20261201T1006Z", True, "recorder", 60, 60))
         self.assertEqual((line["boundary"], line["fetch_started"], line["restored_at"]),
-                         ("2026-12-01T10:00:00.000Z", "2026-12-01T10:04:01.100Z", "2026-12-03T09:00:00Z"))
-        self.assertEqual(line["bytes"], os.path.getsize(os.path.join(self.store, "snapshots", "20261201T1004Z.json.gz")))
+                         ("2026-12-01T10:00:00.000Z", "2026-12-01T10:06:01.100Z", "2026-12-03T09:00:00Z"))
+        self.assertEqual(line["bytes"], os.path.getsize(os.path.join(self.store, "snapshots", "20261201T1006Z.json.gz")))
         # a second run finds every boundary held and writes nothing
-        again = self.restore()
+        again = self.restore(kv)
         self.assertEqual((again["written"], again["kept"]), ([], 3))
 
     def test_two_readings_for_one_boundary_write_one_snapshot(self):
         a, b = stats("1000"), stats("1001")
-        self.route.hold([(meta("20261201T1004Z", "2026-12-01T10:00:00.000Z", a), a),
-                         (meta("20261201T1005Z", "2026-12-01T10:00:00.000Z", b), b)])
-        result = self.restore()
-        self.assertEqual((result["written"], result["kept"]), (["20261201T1004Z"], 1))
-        self.assertEqual(self.snapshots(), ["20261201T1004Z.json.gz"])
+        kv = MemoryKV([("20261201T1006Z", meta("20261201T1006Z", "2026-12-01T10:00:00.000Z", a), a),
+                       ("20261201T1007Z", meta("20261201T1007Z", "2026-12-01T10:00:00.000Z", b), b)])
+        result = self.restore(kv)
+        self.assertEqual((result["written"], result["kept"]), (["20261201T1006Z"], 1))
+        self.assertEqual(self.snapshots(), ["20261201T1006Z.json.gz"])
 
     def test_the_file_is_byte_for_byte_what_the_collector_s_tick_writes_for_the_same_response(self):
         body = stats("2000")
-        self.route.hold([(meta("20261201T1004Z", "2026-12-01T10:00:00.000Z", body), body)])
-        self.route.files["/stats"] = (200, body)      # the same response, served to the collector's curl
-        self.restore()
+        self.restore(MemoryKV([("20261201T1006Z", meta("20261201T1006Z", "2026-12-01T10:00:00.000Z", body), body)]))
+
+        class Stats(http.server.BaseHTTPRequestHandler):      # the same response, served to the collector's curl
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Stats)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
         collector = os.path.join(self.tmp.name, "collector")
-        with mock.patch.object(capture, "utcnow", return_value=datetime(2026, 12, 1, 10, 4, 2)), \
-                contextlib.redirect_stdout(io.StringIO()):
-            self.assertTrue(capture.tick(collector, url=self.route.url + "/stats", push=False, skip_hl=True))
-        name = "snapshots/20261201T1004Z.json.gz"
+        try:
+            with mock.patch.object(capture, "utcnow", return_value=datetime(2026, 12, 1, 10, 6, 2)), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertTrue(capture.tick(collector, url="http://127.0.0.1:%d/stats" % httpd.server_address[1],
+                                             push=False, skip_hl=True))
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+        name = "snapshots/20261201T1006Z.json.gz"
         with open(os.path.join(collector, name), "rb") as fh, open(os.path.join(self.store, name), "rb") as mine:
             self.assertEqual(mine.read(), fh.read())
 
     def test_a_body_the_collector_would_drop_is_reported_and_not_written(self):
         bad = b'{"listings": []}'
-        self.route.hold([(meta("20261201T1004Z", "2026-12-01T10:00:00.000Z", bad), bad)])
-        result = self.restore()
+        result = self.restore(MemoryKV([("20261201T1006Z", meta("20261201T1006Z", "2026-12-01T10:00:00.000Z", bad), bad)]))
         self.assertEqual((result["written"], len(result["rejected"]), result["failed"]), ([], 1, []))
         self.assertIn("listings missing or fewer than 50", result["rejected"][0])
         self.assertFalse(os.path.exists(os.path.join(self.store, "snapshots")))
-        self.assertIn("::warning title=Recorder::20261201T1004Z not restored", self.out.getvalue())
+        self.assertIn("::warning title=Recorder::20261201T1006Z not restored", self.out.getvalue())
 
     def test_a_body_that_cannot_be_had_or_is_cut_short_fails_and_the_others_still_go_in(self):
         a, b = stats("1000"), stats("1010")
-        cut = meta("20261201T1034Z", "2026-12-01T10:30:00.000Z", b)
-        self.route.hold([(meta("20261201T0934Z", "2026-12-01T09:30:00.000Z", a), None),     # listed, not served
-                         (cut, b[:-10]),
-                         (meta("20261201T1104Z", "2026-12-01T11:00:00.000Z", a), a)])
-        result = self.restore()
-        self.assertEqual(result["written"], ["20261201T1104Z"])
+        kv = MemoryKV([("20261201T0936Z", meta("20261201T0936Z", "2026-12-01T09:30:00.000Z", a), None),  # listed, no value
+                       ("20261201T1036Z", meta("20261201T1036Z", "2026-12-01T10:30:00.000Z", b), b[:-10]),
+                       ("20261201T1106Z", meta("20261201T1106Z", "2026-12-01T11:00:00.000Z", a), a)])
+        result = self.restore(kv)
+        self.assertEqual(result["written"], ["20261201T1106Z"])
         self.assertEqual(len(result["failed"]), 2)
-        self.assertIn("20261201T0934Z: ", result["failed"][0])
-        self.assertIn("HTTP 404", result["failed"][0])
+        self.assertIn("20261201T0936Z: value 20261201T0936Z is not there", result["failed"][0])
         self.assertIn("the list says %d" % len(b), result["failed"][1])
-        self.assertEqual(self.snapshots(), ["20261201T1104Z.json.gz"])
+        self.assertEqual(self.snapshots(), ["20261201T1106Z.json.gz"])
 
     def test_a_gzip_body_the_runtime_did_not_decode_is_decoded_as_curl_would(self):
         body = stats("3000")
         packed = gzip.compress(body)
-        self.route.hold([(meta("20261201T1004Z", "2026-12-01T10:00:00.000Z", packed), packed)])
-        self.assertEqual(self.restore()["written"], ["20261201T1004Z"])
-        with gzip.open(os.path.join(self.store, "snapshots", "20261201T1004Z.json.gz"), "rb") as fh:
+        kv = MemoryKV([("20261201T1006Z", meta("20261201T1006Z", "2026-12-01T10:00:00.000Z", packed), packed)])
+        self.assertEqual(self.restore(kv)["written"], ["20261201T1006Z"])
+        with gzip.open(os.path.join(self.store, "snapshots", "20261201T1006Z.json.gz"), "rb") as fh:
             self.assertEqual(fh.read(), body)
 
     def test_dry_run_writes_nothing(self):
         a = stats()
-        self.route.hold([(meta("20261201T1004Z", "2026-12-01T10:00:00.000Z", a), a)])
-        self.assertEqual(self.restore(dry_run=True)["written"], ["20261201T1004Z"])
+        kv = MemoryKV([("20261201T1006Z", meta("20261201T1006Z", "2026-12-01T10:00:00.000Z", a), a)])
+        self.assertEqual(self.restore(kv, dry_run=True)["written"], ["20261201T1006Z"])
         self.assertEqual(os.listdir(self.store), [])
-
-    def test_no_list_raises(self):
-        with self.assertRaises(RuntimeError):
-            self.restore()
-        self.route.files["/recorder/index.json"] = (200, b'{"readings": "nope"}')
-        with self.assertRaisesRegex(RuntimeError, "not the recorder's list"):
-            self.restore()
+        self.assertEqual(kv.asked, [])
 
 
 class Plan(unittest.TestCase):
     def test_what_is_left_alone(self):
         b = "2026-12-01T10:00:00.000Z"
-        self.assertEqual(rec.plan({"key": "20261201T1004Z", "boundary": b}, []), (calendar.timegm((2026, 12, 1, 10, 0, 0)), None))
+        self.assertEqual(rec.plan({"key": "20261201T1006Z", "boundary": b}, []), (calendar.timegm((2026, 12, 1, 10, 0, 0)), None))
         self.assertEqual(rec.plan({"key": "../x", "boundary": b}, [])[1], "not a reading's key")
-        self.assertEqual(rec.plan({"key": "20261201T1004Z", "boundary": "2026-12-01T10:04:00Z"}, [])[1],
+        self.assertEqual(rec.plan({"key": "20261201T1006Z", "boundary": "2026-12-01T10:06:00Z"}, [])[1],
                          "no :00 or :30 boundary in its metadata")
-        self.assertEqual(rec.plan({"key": "20261201T1004Z"}, [])[1], "no :00 or :30 boundary in its metadata")
-        self.assertEqual(rec.plan({"key": "20261201T1034Z", "boundary": b}, [])[1], "taken outside its boundary's half hour")
+        self.assertEqual(rec.plan({"key": "20261201T1006Z"}, [])[1], "no :00 or :30 boundary in its metadata")
+        self.assertEqual(rec.plan({"key": "20261201T1036Z", "boundary": b}, [])[1], "taken outside its boundary's half hour")
         self.assertEqual(rec.plan({"key": "20261201T0959Z", "boundary": b}, [])[1], "taken outside its boundary's half hour")
-        self.assertEqual(rec.plan({"key": "20261201T1004Z", "boundary": b}, ["20261201T1029Z.json.gz"])[1],
+        self.assertEqual(rec.plan({"key": "20261201T1006Z", "boundary": b}, ["20261201T1029Z.json.gz"])[1],
                          "the store has 20261201T1029Z for this boundary")
 
 
@@ -284,24 +275,218 @@ class Pipeline(unittest.TestCase):
                 day = json.load(fh)
             self.assertEqual((day["approx"], day["boundary"], day["platform"]["vol_method"]),
                              (True, "2026-12-01T00:30:00Z", None))
-            # the recorder took it at 00:04; restored, the day is sealed again, exact, from that minute
+            # the recorder took it at 00:06; restored, the day is sealed again, exact, from that minute
             body = stats("1100")
-            route = Route()
-            try:
-                route.hold([(meta("20261201T0004Z", "2026-12-01T00:00:00.000Z", body), body)])
-                with contextlib.redirect_stdout(io.StringIO()):
-                    rec.restore(st, route.url, fetcher=once(rec.store_copy.fetch))
-            finally:
-                route.close()
+            with contextlib.redirect_stdout(io.StringIO()):
+                rec.restore(st, MemoryKV([("20261201T0006Z", meta("20261201T0006Z", "2026-12-01T00:00:00.000Z", body), body)]))
             refs = self.refs(snaps)
-            late = [r for r in refs if r.key == "2026-12-01T00:04:00Z"]
+            late = [r for r in refs if r.key == "2026-12-01T00:06:00Z"]
             self.assertEqual(len(late), 1)
             self.assertEqual(late[0].load()["platform"]["cumulative_volume"], "1100")
             self.assertIn("2026-11-30", self.seal(days, refs))
             with open(os.path.join(days, "2026-11-30.json")) as fh:
                 day = json.load(fh)
-            self.assertEqual((day["approx"], day["boundary"], day["offset_minutes"]), (False, "2026-12-01T00:04:00Z", 4.0))
+            self.assertEqual((day["approx"], day["boundary"], day["offset_minutes"]), (False, "2026-12-01T00:06:00Z", 6.0))
             self.assertEqual((day["platform"]["vol_method"], day["platform"]["volume_utc_day"]), ("cumulative_diff", "100"))
+
+
+# ---- path (a): Cloudflare's API
+
+class FakeCloudflare:
+    """Answers like the KV endpoints of Cloudflare's API: keys (pages of two, with a cursor) and values."""
+
+    def __init__(self, entries, refuse=None, empty_first=False):
+        self.entries, self.refuse, self.asked, self.empty_first = dict(entries), refuse, [], empty_first
+        owner = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                owner.asked.append((self.path, self.headers.get("Authorization")))
+                prefix = "/client/v4/accounts/%s/storage/kv/namespaces/%s" % (ACCOUNT, NAMESPACE)
+                if owner.refuse:
+                    status, errors = owner.refuse
+                    return self.answer(status, json.dumps({"success": False, "errors": errors}).encode())
+                if self.headers.get("Authorization") != "Bearer " + TOKEN or not self.path.startswith(prefix):
+                    return self.answer(404, b'{"success": false, "errors": [{"code": 10013, "message": "not found"}]}')
+                rest = self.path[len(prefix):]
+                if rest.startswith("/keys?"):
+                    query = dict(p.split("=", 1) for p in rest.split("?", 1)[1].split("&"))
+                    names = sorted(owner.entries)
+                    if owner.empty_first and "cursor" not in query:      # an empty page with more to come
+                        return self.answer(200, json.dumps({"success": True, "result": [],
+                                                            "result_info": {"count": 0, "cursor": "0"}}).encode())
+                    start = int(query.get("cursor") or 0)
+                    page = names[start:start + 2]
+                    more = start + 2 < len(names)
+                    doc = {"success": True, "errors": [], "result": [
+                        {"name": n, "expiration": 1798000000, **({"metadata": owner.entries[n][0]} if owner.entries[n][0] else {})}
+                        for n in page], "result_info": {"count": len(page), "cursor": str(start + 2) if more else ""}}
+                    return self.answer(200, json.dumps(doc).encode())
+                if rest.startswith("/values/"):
+                    key = rest[len("/values/"):]
+                    if key in owner.entries:
+                        return self.answer(200, owner.entries[key][1])
+                return self.answer(404, b'{"success": false, "errors": [{"code": 10009, "message": "key not found"}]}')
+
+            def answer(self, status, body):
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.base = "http://127.0.0.1:%d/client/v4" % self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def kv(self):
+        return rec.RestKV(TOKEN, ACCOUNT, NAMESPACE, base=self.base, tries=1)
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+class RestPath(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.store = os.path.join(self.tmp.name, "store")
+        os.makedirs(self.store)
+
+    def serve(self, entries, refuse=None, empty_first=False):
+        cf = FakeCloudflare(entries, refuse, empty_first)
+        self.addCleanup(cf.close)
+        return cf
+
+    def test_lists_every_page_reads_values_and_restores(self):
+        a, b = stats("1000"), stats("1010")
+        entries = {"20261201T0936Z": (meta("20261201T0936Z", "2026-12-01T09:30:00.000Z", a), a),
+                   "20261201T1006Z": (meta("20261201T1006Z", "2026-12-01T10:00:00.000Z", b), b),
+                   "probe": (None, b"1"), "probe-result": (None, b'{"status": 200}')}
+        cf = self.serve(entries)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            result = rec.restore(self.store, cf.kv())
+        self.assertEqual(result["written"], ["20261201T0936Z", "20261201T1006Z"])
+        self.assertIn("read through Cloudflare's API", out.getvalue())
+        paths = [p for p, _ in cf.asked]
+        self.assertEqual(sum(1 for p in paths if "/keys?" in p), 2, "two pages of keys")
+        self.assertTrue(all(auth == "Bearer " + TOKEN for _, auth in cf.asked))
+        self.assertNotIn(ACCOUNT, out.getvalue())
+
+    def test_an_empty_page_with_a_cursor_is_not_the_end(self):
+        a = stats()
+        cf = self.serve({"20261201T1006Z": (meta("20261201T1006Z", "2026-12-01T10:00:00.000Z", a), a)}, empty_first=True)
+        self.assertEqual([r["key"] for r in cf.kv().list()], ["20261201T1006Z"])
+
+    def test_a_token_without_kv_permission_fails_with_one_plain_line(self):
+        for refuse in ((403, [{"code": 10000, "message": "Authentication error"}]),
+                       (400, [{"code": 10000, "message": "Authentication error"}])):
+            cf = self.serve({}, refuse=refuse)
+            with self.assertRaises(RuntimeError) as ctx:
+                cf.kv().list()
+            self.assertEqual(str(ctx.exception), rec.NO_PERMISSION)
+            self.assertIn('"Workers KV Storage: Read"', str(ctx.exception))
+
+    def test_other_refusals_say_what_happened_and_never_the_account_id(self):
+        cf = self.serve({}, refuse=(401, [{"code": 1000, "message": "Invalid API Token"}]))
+        with self.assertRaisesRegex(RuntimeError, r"refused CLOUDFLARE_API_TOKEN \(HTTP 401\)"):
+            cf.kv().list()
+        cf = self.serve({})
+        bad = rec.RestKV(TOKEN, ACCOUNT, "f" * 32, base=cf.base, tries=1)
+        with self.assertRaises(RuntimeError) as ctx:
+            bad.list()
+        self.assertIn("HTTP 404 for the key list: check the namespace id", str(ctx.exception))
+        cf = self.serve({}, refuse=(503, [{"code": 1, "message": "busy"}]))
+        with self.assertRaises(RuntimeError) as ctx:
+            rec.RestKV(TOKEN, ACCOUNT, NAMESPACE, base=cf.base, tries=2, sleep=lambda s: None).list()
+        self.assertIn("could not be read for the key list: HTTP 503", str(ctx.exception))
+        unreachable = rec.RestKV(TOKEN, ACCOUNT, NAMESPACE, base="http://127.0.0.1:9/client/v4", tries=1)
+        with self.assertRaises(RuntimeError) as ctx:
+            unreachable.list()
+        self.assertNotIn(ACCOUNT, str(ctx.exception))
+        self.assertNotIn("127.0.0.1:9/client", str(ctx.exception))
+
+
+# ---- path (b): wrangler
+
+class FakeRun:
+    """Stands in for subprocess.run of wrangler: {("list",): (code, stdout, stderr), ("get", key): ...}."""
+
+    def __init__(self, answers):
+        self.answers, self.cmds = answers, []
+
+    def __call__(self, cmd, **kw):
+        self.cmds.append(cmd)
+        what = ("list",) if cmd[3] == "list" else ("get", cmd[4])
+        code, out, err = self.answers.get(what, (1, b"", b"X [ERROR] not found"))
+        return subprocess.CompletedProcess(cmd, code, out, err)
+
+
+class WranglerPath(unittest.TestCase):
+    def test_list_and_get_through_wrangler_remote(self):
+        body = stats()
+        listed = [{"name": "20261201T1006Z", "expiration": 1798000000,
+                   "metadata": meta("20261201T1006Z", "2026-12-01T10:00:00.000Z", body)}, {"name": "probe-result"}]
+        run = FakeRun({("list",): (0, json.dumps(listed).encode(), b""), ("get", "20261201T1006Z"): (0, body, b"")})
+        kv = rec.WranglerKV(NAMESPACE, run=run)
+        readings, others = rec.read_index(kv)
+        self.assertEqual([r["key"] for r in readings], ["20261201T1006Z"])
+        self.assertEqual(readings[0]["expires"], "2026-12-23T04:26:40Z")
+        self.assertEqual(others, ["probe-result"])
+        self.assertEqual(kv.get("20261201T1006Z"), body)
+        self.assertEqual(run.cmds[0], ["wrangler", "kv", "key", "list", "--namespace-id", NAMESPACE, "--remote"])
+        self.assertEqual(run.cmds[1], ["wrangler", "kv", "key", "get", "20261201T1006Z", "--namespace-id", NAMESPACE,
+                                       "--remote"])
+
+    def test_a_local_store_is_read_with_local_and_persist_to(self):
+        run = FakeRun({("list",): (0, b"[]", b"")})
+        rec.WranglerKV(NAMESPACE, local="/tmp/state", run=run).list()
+        self.assertEqual(run.cmds[0][-3:], ["--local", "--persist-to", "/tmp/state"])
+
+    def test_a_wrangler_failure_is_passed_on_with_ids_and_e_mail_addresses_hidden(self):
+        err = ("X [ERROR] More than one account available: Owner (%s) owner@example.com\n" % ACCOUNT).encode()
+        kv = rec.WranglerKV(NAMESPACE, run=FakeRun({("list",): (1, b"", err)}))
+        with self.assertRaises(RuntimeError) as ctx:
+            kv.list()
+        text = str(ctx.exception)
+        self.assertIn("wrangler failed for the key list", text)
+        self.assertNotIn(ACCOUNT, text)
+        self.assertNotIn("owner@example.com", text)
+        self.assertIn("[id hidden]", text)
+        missing = rec.WranglerKV(NAMESPACE, wrangler=os.path.join(tempfile.gettempdir(), "no-such-wrangler"))
+        with self.assertRaisesRegex(RuntimeError, "wrangler could not be run for the key list"):
+            missing.list()
+
+
+class ChoosePath(unittest.TestCase):
+    def config(self, ident):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = os.path.join(tmp.name, "wrangler.toml")
+        with open(path, "w") as fh:
+            fh.write('name = "x"\n\n[vars]\nREPO = "o/r"\n\n[[kv_namespaces]]\nbinding = "RECORDS"\nid = "%s"\n\n'
+                     '[observability]\nenabled = true\n' % ident)
+        return path
+
+    def test_the_api_with_both_secrets_else_wrangler(self):
+        cfg = self.config(NAMESPACE)
+        both = {"CLOUDFLARE_API_TOKEN": TOKEN, "CLOUDFLARE_ACCOUNT_ID": ACCOUNT}
+        self.assertIsInstance(rec.source(both, cfg), rec.RestKV)
+        self.assertIsInstance(rec.source({"CLOUDFLARE_API_TOKEN": TOKEN}, cfg), rec.WranglerKV)
+        self.assertIsInstance(rec.source({}, cfg), rec.WranglerKV)
+        self.assertIsInstance(rec.source(both, cfg, local="/tmp/state"), rec.WranglerKV)
+        self.assertEqual(rec.source({}, cfg).namespace, NAMESPACE)
+
+    def test_the_namespace_id_comes_from_wrangler_toml_and_the_placeholder_is_refused(self):
+        with self.assertRaisesRegex(RuntimeError, "has no KV namespace id yet"):
+            rec.namespace_id(self.config("put-the-namespace-id-here"))
+        with self.assertRaisesRegex(RuntimeError, "has no KV namespace id yet"):
+            rec.namespace_id(str(ROOT / "recorder" / "wrangler.toml"))    # as committed, until the owner deploys
+        self.assertEqual(rec.namespace_id(self.config(NAMESPACE)), NAMESPACE)
 
 
 class Commit(unittest.TestCase):
@@ -328,53 +513,63 @@ class Commit(unittest.TestCase):
         self.store = os.path.join(self.tmp.name, "store")
         subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", "data", "file://" + self.remote, self.store],
                        check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        self.route = Route()
-        self.addCleanup(self.route.close)
+        body = stats("1000")
+        self.kv = MemoryKV([("20261201T1006Z", meta("20261201T1006Z", "2026-12-01T10:00:00.000Z", body), body),
+                            ("20261201T0936Z", meta("20261201T0936Z", "2026-12-01T09:30:00.000Z", body), body)])
+        self.body = body
 
     def remote_file(self, rel):
         return subprocess.run(["git", "-C", self.remote, "show", "data:" + rel], check=True, stdout=subprocess.PIPE).stdout
 
-    def main(self, *args):
+    def main(self, *args, kv=None):
         out = io.StringIO()
-        with mock.patch.object(sys, "argv", ["recorder.py"] + list(args)), contextlib.redirect_stdout(out):
+        with mock.patch.object(sys, "argv", ["recorder.py"] + list(args)), contextlib.redirect_stdout(out), \
+                mock.patch.object(rec, "source", return_value=kv or self.kv):
             return rec.main(), out.getvalue()
 
     def test_restore_commit_pushes_the_snapshot_and_its_log_line(self):
-        body = stats("1000")
-        self.route.hold([(meta("20261201T1004Z", "2026-12-01T10:00:00.000Z", body), body),
-                         (meta("20261201T0934Z", "2026-12-01T09:30:00.000Z", body), body)])
-        code, out = self.main("restore", "--store", self.store, "--url", self.route.url, "--commit")
+        code, out = self.main("restore", "--store", self.store, "--commit")
         self.assertEqual(code, 0, out)
         self.assertIn("written 1, left alone 1, rejected 0, failed 0", out)
-        self.assertEqual(gzip.decompress(self.remote_file("snapshots/20261201T1004Z.json.gz")), body)
+        self.assertEqual(gzip.decompress(self.remote_file("snapshots/20261201T1006Z.json.gz")), self.body)
         log = self.remote_file("capture/2026-12-01.log").decode().splitlines()
         self.assertEqual(log[0], '{"t":"2026-12-01T09:30:01Z"}')
         self.assertEqual(json.loads(log[1])["source"], "recorder")
         message = subprocess.run(["git", "-C", self.remote, "log", "-1", "--format=%s", "data"], check=True,
                                  stdout=subprocess.PIPE, universal_newlines=True).stdout.strip()
-        self.assertEqual(message, "restore 1 recorded reading: 20261201T1004Z")
+        self.assertEqual(message, "restore 1 recorded reading: 20261201T1006Z")
         # nothing new: no commit
-        code, out = self.main("restore", "--store", self.store, "--url", self.route.url, "--commit")
+        code, out = self.main("restore", "--store", self.store, "--commit")
         self.assertEqual(code, 0, out)
         self.assertIn("written 0, left alone 2", out)
 
     def test_list_marks_what_the_store_lacks(self):
-        body = stats()
-        self.route.hold([(meta("20261201T1004Z", "2026-12-01T10:00:00.000Z", body), body),
-                         (meta("20261201T0934Z", "2026-12-01T09:30:00.000Z", body), body)])
-        code, out = self.main("list", "--url", self.route.url, "--store", self.store)
+        code, out = self.main("list", "--store", self.store)
         self.assertEqual(code, 0)
-        self.assertIn("20261201T0934Z  boundary 2026-12-01T09:30:00.000Z", out)
+        self.assertIn("20261201T0936Z  boundary 2026-12-01T09:30:00.000Z", out)
         self.assertIn("left alone: the store has 20261201T0930Z for this boundary", out)
-        self.assertIn("20261201T1004Z  boundary 2026-12-01T10:00:00.000Z", out)
+        self.assertIn("20261201T1006Z  boundary 2026-12-01T10:00:00.000Z", out)
         self.assertIn("MISSING from the store", out)
-        self.assertIn("2 readings held", out)
+        self.assertIn("2 readings held (read through memory)", out)
 
-    def test_a_list_that_cannot_be_had_exits_1(self):
-        with mock.patch.object(rec.store_copy.time, "sleep"):
-            code, out = self.main("restore", "--store", self.store, "--url", self.route.url, "--commit")
+    def test_a_list_that_cannot_be_had_exits_1_with_the_plain_line(self):
+        class Refused:
+            via = "Cloudflare's API"
+
+            def list(self):
+                raise RuntimeError(rec.NO_PERMISSION)
+        code, out = self.main("restore", "--store", self.store, "--commit", kv=Refused())
         self.assertEqual(code, 1)
-        self.assertIn("FAILED: ", out)
+        self.assertEqual(out.strip(), "FAILED: " + rec.NO_PERMISSION)
+
+    def test_the_committed_wrangler_toml_stops_restore_until_the_namespace_exists(self):
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", ["recorder.py", "restore", "--store", self.store]), \
+                contextlib.redirect_stdout(out), mock.patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": TOKEN,
+                                                                             "CLOUDFLARE_ACCOUNT_ID": ACCOUNT}):
+            self.assertEqual(rec.main(), 1)
+        self.assertIn("FAILED: recorder/wrangler.toml has no KV namespace id yet", out.getvalue())
+        self.assertNotIn(ACCOUNT, out.getvalue())
 
 
 if __name__ == "__main__":

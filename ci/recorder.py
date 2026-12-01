@@ -1,22 +1,27 @@
 #!/usr/bin/env python3
 """Readings the recorder took (recorder/worker.js) brought into a store folder. Python standard library only.
 
-    ci/recorder.py list [--url URL] [--store DIR]          what the recorder holds; with --store, which the store lacks
-    ci/recorder.py restore --store DIR [--url URL] [--commit] [--dry-run]
+    ci/recorder.py list [--store DIR]                       what the recorder holds; with --store, which the store lacks
+    ci/recorder.py restore --store DIR [--commit] [--dry-run]
 
-The recorder serves what it holds at <URL>/recorder/index.json and <URL>/recorder/<key>, GET only, no token. It holds
-a reading only when the collector's snapshot of that boundary was not on the data branch four minutes after it, and
-for 30 days.
+The recorder has no public address. Its KV namespace (the id in recorder/wrangler.toml, binding RECORDS) is read one
+of two ways, chosen by the environment:
+  - Cloudflare's REST API when CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are set (restore.yml, from the
+    repository secrets). The token needs the account permission "Workers KV Storage: Read".
+  - otherwise the wrangler CLI with its own login: `wrangler kv key list` and `wrangler kv key get --remote`.
+The account id is never printed: errors name the API, not the address, and wrangler's output is passed on with ids
+and e-mail addresses hidden. --kv-local DIR reads a local wrangler store instead (wrangler dev --persist-to DIR), for
+a run against stubs.
 
 restore: for every recorded reading whose :00 or :30 boundary has no snapshot in DIR/snapshots (ci/capture.py
 boundary_stamp, the collector's own rule: any stamp from the boundary to the next one), the body is checked with the
 collector's validate() and written as the collector's tick() writes it: snapshots/<stamp>.json.gz, gzip level 9,
 mtime 0, through a .tmp file, plus one line in capture/<day>.log by the collector's write_log(), marked
 "source": "recorder". The stamp is the recorder's key, the UTC minute its response ended, so the reading keeps its
-true time, about four minutes after the boundary (never moved to the boundary). The book samples a collector run
-takes (exec/, books/, panel/) cannot be had afterwards and are not written. A reading whose boundary already has a
-snapshot is left alone. With --commit, what was written goes to the data branch through ci/datastore.py commit_push,
-the store's normal commit path. Exit 1 when the list, a needed body or the commit could not be had; a body that fails
+true time, a few minutes after the boundary (never moved to the boundary). The book samples a collector run takes
+(exec/, books/, panel/) cannot be had afterwards and are not written. A reading whose boundary already has a snapshot
+is left alone. With --commit, what was written goes to the data branch through ci/datastore.py commit_push, the
+store's normal commit path. Exit 1 when the list, a needed body or the commit could not be had; a body that fails
 validate() is reported and skipped, as the collector would have dropped it.
 """
 import argparse
@@ -26,18 +31,29 @@ import gzip
 import json
 import os
 import re
+import subprocess
 import sys
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import capture        # noqa: E402  (validate, boundary_stamp, stored_names, write_log: the collector's own)
 import datastore      # noqa: E402  (commit_push: the store's commit path)
-import store_copy     # noqa: E402  (fetch: plain HTTPS with retries, as the store copy restore uses)
 
-DEFAULT_URL = "https://varmonitor.xyz"
+CONFIG = os.path.join(ROOT, "recorder", "wrangler.toml")
+BINDING = "RECORDS"
+API = "https://api.cloudflare.com/client/v4"
 PERIOD_S = 1800
 KEY_RE = re.compile(r"^\d{8}T\d{4}Z$")
+NAMESPACE_RE = re.compile(r"^[0-9a-f]{32}$")
+NO_PERMISSION = ("the Cloudflare token may not read the recorder's KV namespace (HTTP 403): give CLOUDFLARE_API_TOKEN "
+                 "the account permission \"Workers KV Storage: Read\"")
+HIDE = [(re.compile(r"\b[0-9a-f]{32}\b"), "[id hidden]"),
+        (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"), "[e-mail hidden]")]
 
 
 def log(msg):
@@ -48,8 +64,14 @@ def warn(msg):
     print("::warning title=Recorder::%s" % msg, flush=True)
 
 
+def hide(text):
+    for pattern, mask in HIDE:
+        text = pattern.sub(mask, text)
+    return text
+
+
 def epoch(text):
-    """'2026-12-01T10:04:01.234Z' (the Worker's toISOString) to epoch seconds; None when it does not parse."""
+    """'2026-12-01T10:06:01.234Z' (the Worker's toISOString) to epoch seconds; None when it does not parse."""
     try:
         return calendar.timegm(time.strptime(str(text)[:19], "%Y-%m-%dT%H:%M:%S"))
     except ValueError:
@@ -60,16 +82,148 @@ def stamp_epoch(stamp):
     return calendar.timegm(time.strptime(stamp, "%Y%m%dT%H%MZ"))
 
 
-def read_index(url, fetcher=store_copy.fetch):
-    """The readings the recorder holds, oldest first. Raises RuntimeError when the list cannot be had or read."""
-    raw = fetcher(url.rstrip("/") + "/recorder/index.json?t=%d" % int(time.time()))
+def namespace_id(config=CONFIG):
+    """The id of the KV namespace bound as RECORDS in recorder/wrangler.toml (read as text: no TOML parser in 3.9)."""
+    with open(config) as fh:
+        text = fh.read()
+    for block in re.split(r"^\[\[kv_namespaces\]\]\s*$", text, flags=re.M)[1:]:
+        block = re.split(r"^\[", block, maxsplit=1, flags=re.M)[0]
+        binding = re.search(r'^binding\s*=\s*"([^"]*)"', block, re.M)
+        ident = re.search(r'^id\s*=\s*"([^"]*)"', block, re.M)
+        if binding and binding.group(1) == BINDING and ident:
+            if not NAMESPACE_RE.match(ident.group(1)):
+                raise RuntimeError("%s has no KV namespace id yet: create the namespace and put its id there "
+                                   "(AGENTS.md, The recorder)" % os.path.relpath(config, ROOT))
+            return ident.group(1)
+    raise RuntimeError("%s binds no KV namespace as %s" % (os.path.relpath(config, ROOT), BINDING))
+
+
+def api_error_codes(exc):
+    """The error codes in a Cloudflare API error body ({"errors": [{"code": ...}]}), else an empty set."""
     try:
-        doc = json.loads(raw.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise RuntimeError("%s/recorder/index.json is not JSON (%s)" % (url.rstrip("/"), exc))
-    if not isinstance(doc, dict) or doc.get("format") != 1 or not isinstance(doc.get("readings"), list):
-        raise RuntimeError("%s/recorder/index.json is not the recorder's list" % url.rstrip("/"))
-    return sorted((r for r in doc["readings"] if isinstance(r, dict)), key=lambda r: str(r.get("key")))
+        return {e.get("code") for e in json.loads(exc.read().decode("utf-8")).get("errors") or [] if isinstance(e, dict)}
+    except Exception:     # noqa: BLE001  (a body that cannot be read says nothing)
+        return set()
+
+
+def reading(name, expiration, metadata):
+    """One listed key as restore uses it: {key, the Worker's metadata..., expires}."""
+    out = {"key": name}
+    if isinstance(metadata, dict):
+        out.update(metadata)
+    out["expires"] = (dt.datetime.utcfromtimestamp(expiration).strftime("%Y-%m-%dT%H:%M:%SZ")
+                      if isinstance(expiration, (int, float)) else None)
+    return out
+
+
+class RestKV:
+    """The namespace through Cloudflare's REST API (keys list and values get), with a token."""
+    via = "Cloudflare's API"
+
+    def __init__(self, token, account, namespace, base=API, timeout=60, tries=3, sleep=time.sleep):
+        self.token, self.namespace, self.timeout, self.tries, self.sleep = token, namespace, timeout, tries, sleep
+        self._root = "%s/accounts/%s/storage/kv/namespaces/%s" % (base.rstrip("/"), urllib.parse.quote(account), namespace)
+
+    def _get(self, path, what):
+        last = None
+        for attempt in range(self.tries):
+            req = urllib.request.Request(self._root + path, headers={"Authorization": "Bearer " + self.token,
+                                                                     "User-Agent": "variational-monitor-restore"})
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    return resp.read()
+            except urllib.error.HTTPError as exc:
+                codes = api_error_codes(exc)
+                if exc.code == 403 or 10000 in codes:       # 10000: Cloudflare's "Authentication error"
+                    raise RuntimeError(NO_PERMISSION)
+                if exc.code == 401:
+                    raise RuntimeError("the Cloudflare API refused CLOUDFLARE_API_TOKEN (HTTP 401): it is wrong or expired")
+                if exc.code == 404:
+                    raise RuntimeError("the Cloudflare API answered HTTP 404 for %s%s" % (what, "" if what.startswith(
+                        "value") else ": check the namespace id in recorder/wrangler.toml and the account"))
+                last = "HTTP %d" % exc.code
+            except (urllib.error.URLError, OSError) as exc:
+                last = hide(str(getattr(exc, "reason", exc)))
+            if attempt < self.tries - 1:
+                self.sleep(2 * (attempt + 1))
+        raise RuntimeError("the Cloudflare API could not be read for %s: %s" % (what, last))
+
+    def list(self):
+        """Every key, page by page while there is a cursor (a page can be empty with more to come)."""
+        out, cursor = [], ""
+        for _ in range(1000):
+            query = "?limit=1000" + ("&cursor=" + urllib.parse.quote(cursor) if cursor else "")
+            raw = self._get("/keys" + query, "the key list")
+            try:
+                doc = json.loads(raw.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                raise RuntimeError("the Cloudflare API's key list is not JSON")
+            if not doc.get("success", False) or not isinstance(doc.get("result"), list):
+                raise RuntimeError("the Cloudflare API's key list failed: %s" % hide(json.dumps(doc.get("errors"))[:300]))
+            out += [reading(k.get("name"), k.get("expiration"), k.get("metadata")) for k in doc["result"]
+                    if isinstance(k, dict)]
+            cursor = (doc.get("result_info") or {}).get("cursor") or ""
+            if not cursor:
+                return out
+        raise RuntimeError("the Cloudflare API's key list did not end after 1000 pages")
+
+    def get(self, key):
+        return self._get("/values/" + urllib.parse.quote(key, safe=""), "value %s" % key)
+
+
+class WranglerKV:
+    """The namespace through the wrangler CLI and its own login (--remote), or a local store (--local --persist-to)."""
+
+    def __init__(self, namespace, wrangler="wrangler", local=None, run=subprocess.run):
+        self.namespace, self.wrangler, self.run = namespace, wrangler, run
+        self.where = ["--local", "--persist-to", local] if local else ["--remote"]
+        self.via = "wrangler (local store)" if local else "wrangler"
+
+    def _call(self, args, what):
+        cmd = [self.wrangler, "kv", "key"] + args + ["--namespace-id", self.namespace] + self.where
+        try:
+            proc = self.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180,
+                            env=dict(os.environ, WRANGLER_SEND_METRICS="false"))
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError("wrangler could not be run for %s (%s): install it and run `wrangler login`" % (what, exc))
+        if proc.returncode != 0:
+            said = [line for line in proc.stderr.decode("utf-8", "replace").splitlines() + proc.stdout.decode(
+                "utf-8", "replace").splitlines() if line.strip()]
+            raise RuntimeError("wrangler failed for %s: %s" % (what, hide(" | ".join(said[-3:]))[:400] or "?"))
+        return proc.stdout
+
+    def list(self):
+        out = self._call(["list"], "the key list")
+        text = out.decode("utf-8", "replace")
+        start = text.find("[")              # wrangler prints the list as JSON; anything before it is not the list
+        try:
+            keys = json.loads(text[start:]) if start >= 0 else None
+        except ValueError:
+            keys = None
+        if not isinstance(keys, list):
+            raise RuntimeError("wrangler's key list is not JSON: %s" % hide(text.strip()[:200]))
+        return [reading(k.get("name"), k.get("expiration"), k.get("metadata")) for k in keys if isinstance(k, dict)]
+
+    def get(self, key):
+        return self._call(["get", key], "value %s" % key)
+
+
+def source(env=None, config=CONFIG, local=None, wrangler="wrangler"):
+    """RestKV when CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are set (and no local store is asked for), else
+    WranglerKV."""
+    env = os.environ if env is None else env
+    namespace = namespace_id(config)
+    if not local and env.get("CLOUDFLARE_API_TOKEN") and env.get("CLOUDFLARE_ACCOUNT_ID"):
+        return RestKV(env["CLOUDFLARE_API_TOKEN"], env["CLOUDFLARE_ACCOUNT_ID"], namespace)
+    return WranglerKV(namespace, wrangler=wrangler, local=local)
+
+
+def read_index(kv):
+    """(readings oldest first, the names of other keys held, such as the probe's)."""
+    keys = kv.list()
+    readings = sorted((r for r in keys if KEY_RE.match(str(r.get("key")))), key=lambda r: r["key"])
+    others = sorted(str(r.get("key")) for r in keys if not KEY_RE.match(str(r.get("key"))))
+    return readings, others
 
 
 def plan(reading, names):
@@ -101,16 +255,15 @@ def write_snapshot(store, stamp, raw):
     return os.path.getsize(path)
 
 
-def restore(store, url=DEFAULT_URL, fetcher=store_copy.fetch, dry_run=False, now=None):
+def restore(store, kv, dry_run=False, now=None):
     """Bring every needed recorded reading into store. Returns {"written": [stamps], "kept": n, "rejected": [...],
     "failed": [...]}; raises RuntimeError when the list cannot be had."""
-    base = url.rstrip("/")
     out = {"written": [], "kept": 0, "rejected": [], "failed": []}
-    readings = read_index(base, fetcher)
-    log("the recorder holds %d reading%s" % (len(readings), "" if len(readings) == 1 else "s"))
-    for reading in readings:
-        key = str(reading.get("key"))
-        boundary, why = plan(reading, capture.stored_names(store))
+    readings, _ = read_index(kv)
+    log("the recorder holds %d reading%s (read through %s)" % (len(readings), "" if len(readings) == 1 else "s", kv.via))
+    for item in readings:
+        key = item["key"]
+        boundary, why = plan(item, capture.stored_names(store))
         if why:
             out["kept"] += 1
             log("  %s: left alone, %s" % (key, why))
@@ -120,14 +273,14 @@ def restore(store, url=DEFAULT_URL, fetcher=store_copy.fetch, dry_run=False, now
             log("  %s: would be written for the %s UTC boundary" % (key, capture.hhmm(boundary)))
             continue
         try:
-            raw = fetcher(base + "/recorder/" + key)
+            raw = kv.get(key)
         except Exception as exc:     # noqa: BLE001  (every failure is reported, none stops the others)
             out["failed"].append("%s: %s" % (key, exc))
             log("  %s: FAILED, %s" % (key, exc))
             continue
-        if isinstance(reading.get("bytes"), int) and len(raw) != reading["bytes"]:
-            out["failed"].append("%s: %d bytes, the list says %d" % (key, len(raw), reading["bytes"]))
-            log("  %s: FAILED, %d bytes, the list says %d" % (key, len(raw), reading["bytes"]))
+        if isinstance(item.get("bytes"), int) and len(raw) != item["bytes"]:
+            out["failed"].append("%s: %d bytes, the list says %d" % (key, len(raw), item["bytes"]))
+            log("  %s: FAILED, %d bytes, the list says %d" % (key, len(raw), item["bytes"]))
             continue
         if raw[:2] == b"\x1f\x8b":
             raw = gzip.decompress(raw)  # a body the runtime did not decode; curl --compressed would have
@@ -138,12 +291,12 @@ def restore(store, url=DEFAULT_URL, fetcher=store_copy.fetch, dry_run=False, now
             warn("%s not restored: %s (the collector would have dropped it too)" % (key, exc))
             continue
         size = write_snapshot(store, key, raw)
-        ended = reading.get("ended")
+        ended = item.get("ended")
         t = epoch(ended)
         t = stamp_epoch(key) if t is None else t       # the log line's time: when the response ended, as tick() logs
         capture.write_log(store, dict(summary, t=capture.iso(t)[:19] + "Z", ok=True, stamp=key, bytes=size, attempts=1,
-                                      waited_s=0.0, source="recorder", boundary=reading.get("boundary"),
-                                      fetch_started=reading.get("started"), fetch_ended=ended,
+                                      waited_s=0.0, source="recorder", boundary=item.get("boundary"),
+                                      fetch_started=item.get("started"), fetch_ended=ended,
                                       restored_at=(now or dt.datetime.utcnow()).strftime("%Y-%m-%dT%H:%M:%SZ")))
         out["written"].append(key)
         log("  %s: written for the %s UTC boundary, %d bytes (%d listings)" % (
@@ -157,8 +310,8 @@ def commit(store, written):
     return datastore.commit_push(store, message)
 
 
-def list_readings(url=DEFAULT_URL, store=None, fetcher=store_copy.fetch):
-    readings = read_index(url, fetcher)
+def list_readings(kv, store=None):
+    readings, others = read_index(kv)
     names = capture.stored_names(store) if store else None
     for r in readings:
         line = "%s  boundary %s  ended %s  HTTP %s  %s bytes" % (r.get("key"), r.get("boundary"), r.get("ended"),
@@ -167,27 +320,32 @@ def list_readings(url=DEFAULT_URL, store=None, fetcher=store_copy.fetch):
             _, why = plan(r, names)
             line += "  " + ("MISSING from the store" if why is None else "left alone: " + why)
         log(line)
-    log("%d reading%s held" % (len(readings), "" if len(readings) == 1 else "s"))
+    log("%d reading%s held (read through %s)%s" % (len(readings), "" if len(readings) == 1 else "s", kv.via,
+                                                    "; other keys: " + ", ".join(others) if others else ""))
     return readings
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("list")
-    p.add_argument("--url", default=DEFAULT_URL, help="the site address the recorder's route is on")
-    p.add_argument("--store", help="a store folder: say which readings it lacks")
-    p = sub.add_parser("restore")
-    p.add_argument("--store", required=True, help="a store folder, normally a checkout of the data branch")
-    p.add_argument("--url", default=DEFAULT_URL, help="the site address the recorder's route is on")
-    p.add_argument("--commit", action="store_true", help="commit and push what was written (ci/datastore.py)")
-    p.add_argument("--dry-run", action="store_true", help="say what would be written, write nothing")
+    for name in ("list", "restore"):
+        p = sub.add_parser(name)
+        p.add_argument("--store", required=name == "restore",
+                       help="a store folder, normally a checkout of the data branch" if name == "restore"
+                       else "a store folder: say which readings it lacks")
+        p.add_argument("--config", default=CONFIG, help="the recorder's wrangler.toml (its KV namespace id)")
+        p.add_argument("--kv-local", metavar="DIR", help="read a local wrangler store (wrangler dev --persist-to DIR)")
+        p.add_argument("--wrangler", default="wrangler", help="the wrangler command, when the API is not used")
+        if name == "restore":
+            p.add_argument("--commit", action="store_true", help="commit and push what was written (ci/datastore.py)")
+            p.add_argument("--dry-run", action="store_true", help="say what would be written, write nothing")
     args = parser.parse_args()
     try:
+        kv = source(config=args.config, local=args.kv_local, wrangler=args.wrangler)
         if args.cmd == "list":
-            list_readings(args.url, args.store)
+            list_readings(kv, args.store)
             return 0
-        result = restore(args.store, args.url, dry_run=args.dry_run)
+        result = restore(args.store, kv, dry_run=args.dry_run)
     except RuntimeError as exc:
         log("FAILED: %s" % exc)
         return 1
