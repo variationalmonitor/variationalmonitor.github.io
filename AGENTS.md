@@ -159,6 +159,13 @@ Commands, from a checkout of `main` that has it:
 SHADOW makes every decision and logs what it would do; it never takes a reading, commits, pushes, deploys or
 notifies. `arm` and `disarm` put the state back to NORMAL.
 
+State: installed on the owner's Mac on 1 Dec 2026 at 07:16 UTC. Its first launchd run (07:38 UTC) judged GitHub not
+quiet from a completed tick run and the snapshot on `origin/data`, which shows `gh` and git work under launchd. One
+rehearsal with a deploy passed at 07:41 UTC (build 22 s, gate PASS, deploy 9 s with wrangler's own login; the live
+site then carried that build). Armed (LIVE) at 07:42 UTC. Not seen yet: a real takeover, a reading taken on the Mac,
+a push to `data` that GitHub refuses, the notification. wrangler's login on the Mac can lapse; a deploy then fails,
+is logged, and the site stays on its last build until `wrangler login` is run again.
+
 ## The recorder (1 Dec 2026)
 
 Why: the collector and the hourly build run on GitHub. If GitHub stops running this organisation's jobs, readings
@@ -214,7 +221,8 @@ medians: run the restore before the next hourly publish when the outage crossed 
 volume anchors sit at the true minute.
 
 State: deployed on 1 Dec 2026 at 07:15 UTC from the owner's Mac; the KV namespace exists and its id is in
-`recorder/wrangler.toml`. After a change to `recorder/`, from that folder, logged in to the account whose id is the
+`recorder/wrangler.toml`. The probe ran at 07:36 UTC: the API answered the Worker with HTTP 200 and 409,989 bytes of
+JSON, the collector's 07:30 snapshot was seen on the branch, and nothing was recorded. No real recording yet. After a change to `recorder/`, from that folder, logged in to the account whose id is the
 secret `CLOUDFLARE_ACCOUNT_ID`:
 
     wrangler deploy
@@ -381,8 +389,8 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   exported image's footer; `qa/og/card.html` for `site/og.png`). The name shows with the page, no longer after a
   face of its own: Zalando Sans Expanded and `html.has-mark` are gone. `site/favicon.svg` stays blue.
 - The standby (see "The standby"): `ci/standby.py`, `ci/standby/` (the agent's template and `install.sh`),
-  `tests/test_standby.py`; `ci/cf_deploy.py --login` deploys with wrangler's own login. Installed on the owner's Mac on 1 Dec 2026 (07:16 UTC)
-  in SHADOW mode; see "The standby" for its state.
+  `tests/test_standby.py`; `ci/cf_deploy.py --login` deploys with wrangler's own login. Installed on the owner's Mac on 1 Dec 2026 and
+  armed at 07:42 UTC; see "The standby" for its state.
 - The recorder (`recorder/`, `ci/recorder.py`, `restore.yml`): a Cloudflare Worker with no public address takes the
   reading of a boundary whose snapshot is not on `data` six minutes after it and keeps it 30 days in KV;
   `restore.yml` reads it through Cloudflare's API and brings it home (see "The recorder"). Rule 3 names it as the one
