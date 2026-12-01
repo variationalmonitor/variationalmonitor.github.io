@@ -1,0 +1,57 @@
+name: Restore recorded readings
+
+# Brings home the readings the recorder took while the collector could not (recorder/worker.js, a Cloudflare Worker
+# with no public address that keeps them 30 days in a KV namespace). It reads the namespace through Cloudflare's API
+# with the repository secrets CLOUDFLARE_API_TOKEN (which needs the account permission "Workers KV Storage: Read") and
+# CLOUDFLARE_ACCOUNT_ID, and the namespace id in recorder/wrangler.toml. For every recorded reading whose :00 or :30
+# boundary has no snapshot on the data branch, it writes the snapshot as the collector writes it, under the minute
+# the recorder's response ended, and commits through ci/datastore.py commit_push, the store's normal path. A boundary
+# that already has a snapshot is left alone, so a second run changes nothing. All logic is in ci/recorder.py.
+#
+# Run it by hand after an outage, between minutes 06 and 22 or 36 and 52 so it does not meet a reading being saved,
+# and before the next hourly publish if the outage crossed 00:00 UTC (see "The recorder" in AGENTS.md). There is no
+# schedule. It is not in the collector's concurrency group: a pending run there would cancel a pending tick.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "say what would be written, write nothing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # push the restored snapshots to the data branch
+
+concurrency:
+  group: restore
+  cancel-in-progress: false
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          sparse-checkout: |
+            ci
+            recorder
+      - name: Check out the data branch
+        uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          ref: data
+          path: .store
+          fetch-depth: 1
+      - name: Restore what the recorder holds and the store lacks
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            python3 ci/recorder.py restore --store .store --dry-run
+          else
+            python3 ci/recorder.py restore --store .store --commit
+          fi

@@ -1,0 +1,27 @@
+# The recorder (worker.js): at minutes 6 and 36 it takes the Omni stats reading of the boundary just passed when the
+# collector's snapshot is not on the data branch, and keeps it 30 days in KV. It has no public address: ci/recorder.py
+# reads the namespace through Cloudflare's API or wrangler. Deploy by hand from this folder, after creating the KV
+# namespace once:
+#     wrangler kv namespace create variational-monitor-recorder
+# and putting the id it prints in `id` below (the id names the namespace; it is not a secret). Then `wrangler deploy`.
+# No secret: the reading and the branch are public.
+name = "variational-monitor-recorder"
+main = "worker.js"
+compatibility_date = "2025-11-01"
+# no public address: the recorder only runs on its schedule (no route, no workers.dev, no preview addresses)
+workers_dev = false
+preview_urls = false
+
+[triggers]
+crons = ["6,36 * * * *"]
+
+[vars]
+REPO = "variationalmonitor/variationalmonitor.github.io"
+
+[[kv_namespaces]]
+binding = "RECORDS"
+id = "9508966733b94faea667ada896e0091c"
+
+# its log lines (what each run found and did) in the dashboard, 3 days; included in the Free plan
+[observability]
+enabled = true

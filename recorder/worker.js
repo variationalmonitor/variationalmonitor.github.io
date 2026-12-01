@@ -1,0 +1,191 @@
+// The recorder: a Cloudflare Worker that takes the Omni stats reading when the collector did not, so that a reading
+// is not lost while GitHub does not run the collector (tick.yml). ci/recorder.py restore brings what it holds home,
+// reading the KV namespace through Cloudflare's API or wrangler. The Worker has no public address.
+//
+// Cron, minutes 6 and 36 of every hour. For the :00 or :30 boundary just passed it looks for the collector's snapshot
+// on the data branch, snapshots/<stamp>.json.gz on raw.githubusercontent.com (HEAD, no token), under every stamp the
+// collector can have given it by now: its stamp is the UTC minute its response ended, so the boundary's minute up to
+// the minute of this check. Only an HTTP 200 counts as present; a 404, any other status, a timeout or an error count
+// as missing. When missing: one GET of the stats API (ci/capture.py STATS_URL) under the recorder's own name (HEADERS),
+// and a 200 body is stored as it came (no parsing, no compression: the Free plan allows 10 ms of CPU) in the KV
+// namespace RECORDS, keyed by the UTC minute its response ended (the collector's stamp rule), with its metadata and a
+// 30-day expiry. Any other answer stores nothing and logs one line. Nothing is retried, so the API is asked at most
+// once per run; a failed KV write throws, so it shows as a failed event in the dashboard.
+//
+// The probe: when the key `probe` exists, the run clears it first and then makes its one call whether or not the
+// collector's snapshot is there, and writes what came back under `probe-result` (times, status, byte count,
+// content-type and content-encoding; never the body). A missing reading is still recorded from that same call. The
+// flag is cleared before the call so that a run that fails halfway can never lead to a second probe call.
+//
+// Config (wrangler.toml): REPO and the KV binding RECORDS. STATS_URL and RAW_BASE may be set only for a local run
+// against stubs (wrangler dev --var); the deployed Worker uses the constants below.
+
+const STATS_URL = "https://omni-client-api.prod.ap-northeast-1.variational.io/metadata/v2/stats";
+// The recorder names itself and the site it works for: it does not pass for the collector's curl. If the API refuses
+// a caller that says who it is, the recorder is not to be disguised (AGENTS.md rule 3: the bot check is never worked
+// around); the owner asks the team instead. The Accept-Encoding is left to the Workers runtime, which asks for gzip
+// (brotli only with a compatibility flag) and decodes the body when it is read, as the collector's curl --compressed
+// does; it is not documented to decode zstd or deflate, which curl also offers.
+const HEADERS = { "User-Agent": "variational-monitor-recorder (+https://varmonitor.xyz)", Accept: "*/*" };
+const RAW_BASE = "https://raw.githubusercontent.com";
+const BRANCH = "data";
+const PERIOD_MS = 30 * 60e3;
+const TTL_S = 30 * 86400;
+const CHECK_TIMEOUT_MS = 10e3;
+const FETCH_TIMEOUT_MS = 60e3;     // curl -m 60 in ci/capture.py
+const KEY_RE = /^\d{8}T\d{4}Z$/;
+const PROBE = "probe";
+const PROBE_RESULT = "probe-result";
+
+const pad = (n) => String(n).padStart(2, "0");
+
+// workerd takes every named export of this module for an entrypoint, which must be a function: constants are
+// exported through this one, for the tests
+export function constants() {
+  return { STATS_URL, HEADERS, RAW_BASE, BRANCH, PERIOD_MS, TTL_S, CHECK_TIMEOUT_MS, FETCH_TIMEOUT_MS, KEY_RE, PROBE,
+    PROBE_RESULT };
+}
+
+// the :00 or :30 boundary at or before t (ms)
+export function boundaryOf(t) {
+  return Math.floor(t / PERIOD_MS) * PERIOD_MS;
+}
+
+// the collector's stamp of a moment: its UTC minute, 20261201T1006Z
+export function stampOf(t) {
+  const d = new Date(t);
+  return `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}Z`;
+}
+
+const iso = (t) => new Date(t).toISOString();
+const short = (err) => String((err && err.message) || err).slice(0, 200);
+
+// every stamp the collector's snapshot of `boundary` can have at `now`: the boundary's minute up to now's, at most
+// to the last minute before the next boundary
+export function candidates(boundary, now) {
+  const last = Math.min(now, boundary + PERIOD_MS - 60e3);
+  const out = [];
+  for (let t = boundary; t <= last; t += 60e3) out.push(stampOf(t));
+  return out.length ? out : [stampOf(boundary)];
+}
+
+export function snapshotUrl(rawBase, repo, stamp) {
+  return `${rawBase}/${repo}/${BRANCH}/snapshots/${stamp}.json.gz`;
+}
+
+// {present: stamp or null, seen: ["1000:404", ...]}: HEAD each candidate in order, stop at the first 200
+export async function collectorHas(repo, stamps, rawBase = RAW_BASE) {
+  const seen = [];
+  for (const stamp of stamps) {
+    let status;
+    try {
+      const res = await fetch(snapshotUrl(rawBase, repo, stamp), {
+        method: "HEAD",
+        headers: { "User-Agent": "variational-monitor-recorder" },
+        signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
+      });
+      status = res.status;
+    } catch (err) {
+      status = err && err.name === "TimeoutError" ? "timeout" : "error";
+    }
+    seen.push(`${stamp.slice(9, 13)}:${status}`);
+    if (status === 200) return { present: stamp, seen };
+  }
+  return { present: null, seen };
+}
+
+// the one call of the stats API: {status, body, bytes, contentType, contentEncoding, started, ended} or, when it could
+// not be made or read, {error, started, ended}
+export async function callApi(url, clock = Date.now) {
+  const started = clock();
+  try {
+    const res = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    const body = await res.arrayBuffer();
+    return { status: res.status, body, bytes: body.byteLength, contentType: res.headers.get("content-type"),
+      contentEncoding: res.headers.get("content-encoding"), started, ended: clock() };
+  } catch (err) {
+    return { error: short(err), started, ended: clock() };
+  }
+}
+
+// true when the probe flag was there and is now cleared; a flag that cannot be read or cleared means no probe
+export async function takeProbe(kv) {
+  try {
+    if ((await kv.get(PROBE)) === null) return { probing: false };
+  } catch (err) {
+    return { probing: false, note: `the probe flag could not be read: ${short(err)}` };
+  }
+  try {
+    await kv.delete(PROBE);
+  } catch (err) {
+    return { probing: false, note: `the probe flag could not be cleared, so no probe: ${short(err)}` };
+  }
+  return { probing: true };
+}
+
+// what one scheduled run does; returns {line, recorded?, probed?, error?}. Never throws.
+export async function record(env, scheduledTime, clock = Date.now) {
+  const boundary = boundaryOf(scheduledTime);
+  const at = iso(boundary).slice(11, 16);
+  if (!env.REPO) return { line: "REPO is not set in wrangler.toml", error: true };
+  const kv = env.RECORDS;
+  const probe = await takeProbe(kv);
+  const note = probe.note ? `; ${probe.note}` : "";
+  const check = await collectorHas(env.REPO, candidates(boundary, clock()), env.RAW_BASE || RAW_BASE);
+  const checked = check.seen.join(" ");
+  if (check.present && !probe.probing) {
+    return { line: `${at} UTC: the collector's ${check.present} is on the branch, nothing to do${note}` };
+  }
+  const call = await callApi(env.STATS_URL || STATS_URL, clock);
+  const parts = [];
+  let error = false;
+  let recorded;
+  if (probe.probing) {
+    const result = {
+      at: iso(call.ended), started: iso(call.started), boundary: iso(boundary), status: call.status ?? null,
+      bytes: call.bytes ?? null, content_type: call.contentType ?? null, content_encoding: call.contentEncoding ?? null,
+      error: call.error ?? null, collector_snapshot: check.present, checked,
+    };
+    try {
+      await kv.put(PROBE_RESULT, JSON.stringify(result), { expirationTtl: TTL_S });
+      parts.push(`probe: ${call.error ? `no answer (${call.error})` : `HTTP ${call.status}, ${call.bytes} bytes`}, written to ${PROBE_RESULT}`);
+    } catch (err) {
+      parts.push(`probe: the result could not be stored: ${short(err)}`);
+      error = true;
+    }
+  }
+  if (check.present) {
+    parts.push(`the collector's ${check.present} is on the branch, nothing recorded`);
+  } else if (call.error) {
+    parts.push(`not recorded, the stats API could not be read: ${call.error}`);
+  } else if (call.status !== 200) {
+    parts.push(`not recorded, the stats API answered HTTP ${call.status}`);
+  } else {
+    const key = stampOf(call.ended);
+    const metadata = {
+      boundary: iso(boundary), started: iso(call.started), ended: iso(call.ended), status: call.status,
+      bytes: call.bytes, encoding: call.contentEncoding, checked,
+    };
+    try {
+      await kv.put(key, call.body, { expirationTtl: TTL_S, metadata });
+      parts.push(`recorded ${key}, ${call.bytes} bytes`);
+      recorded = key;
+    } catch (err) {
+      parts.push(`the reading ${key} (${call.bytes} bytes) could not be stored: ${short(err)}`);
+      error = true;
+    }
+  }
+  return { line: `${at} UTC: ${parts.join("; ")} (checked ${checked})${note}`, recorded, probed: probe.probing, error };
+}
+
+export default {
+  async scheduled(controller, env) {
+    if (typeof controller.noRetry === "function") controller.noRetry();   // never a second call of the API
+    const result = await record(env, controller.scheduledTime);
+    console.log(result.line);
+    if (result.error) throw new Error(result.line);
+  },
+  async fetch() {
+    return new Response("Not found", { status: 404 });
+  },
+};
