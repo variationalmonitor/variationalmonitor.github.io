@@ -443,54 +443,9 @@ export const CATALOG = [
       { label: 'Omni as % of open interest', field: 'oi_pct', unit: 'pct', num: true },
     ],
   },
-  // Omni against Hyperliquid market by market (venues.json): shared markets only, beneath the venue totals above.
-  // Lazy: each reads its file only when it comes near the window (card.js).
-  {
-    id: 'vs.won', tab: 'omni/share', span: 6, form: 'stat', lazy: true, lazyH: [110, 110], title: 'Markets where Omni out-traded Hyperliquid, 24h',
-    info: "Number of shared markets in which Omni's 24-hour volume exceeds Hyperliquid's on the same underlying, updated every half hour. Hyperliquid's volume is summed across all of its markets on that underlying.",
-    source: 'Omni API, Hyperliquid API', file: 'venues', keys: ['won'],
-    figure: { path: 'won', of: 'of', label: 'Latest' },
-  },
-  {
-    // titled by the market: Omni's largest shared market at the latest reading
-    id: 'vs.lead', tab: 'omni/share', span: 6, form: 'stat', lazy: true, lazyH: [110, 110], title: 'Largest shared market, volume against Hyperliquid',
-    titleFrom: { path: 'lead.label', format: '{} volume against Hyperliquid' },
-    info: "Omni's 24-hour volume in its largest market also listed on Hyperliquid, as a multiple of Hyperliquid's volume on the same underlying. Updated every half hour.",
-    source: 'Omni API, Hyperliquid API', file: 'venues', keys: ['lead'],
-    figure: { path: 'lead.ratio', unit: 'mult', label: 'Latest' },
-  },
-  // No tile for Omni's volume across all shared markets (venues.json `share`): it tracks the venue-level tile above
-  // ("Volume against Hyperliquid") so closely that the two printed the same figure and held two publishes (30 Nov 2026).
-  {
-    // a cross-section of the latest reading until the file holds 14 days, then the five largest markets over time
-    id: 'vs.volume', tab: 'omni/share', span: 12, lazy: true, lazyH: [710, 740], title: '24h volume against Hyperliquid, by market',
-    info: "Omni's 24-hour volume as a multiple of Hyperliquid's on the same underlying, for Omni's 20 largest shared markets; 1.0× is parity. US100 is compared with trade[XYZ]'s XYZ100, its own index of 100 large non-financial US-listed companies. Oil compares WTI futures products that use different contract months.",
-    source: 'Omni API, Hyperliquid API', file: 'venues', keys: ['top', 'history'], shape: 'sub:history',
-    unit: 'mult', agg: 'last', mark: 'line', dynamic: 'tickers', tickers: 'history', valueName: 'Multiple',
-    cross: { path: 'history.dates', min: 14, set: { form: 'hbar', list: 'top', field: 'ratio', limit: 20, oneHue: true, ref: 1, category: 'Market', name: 'Omni against Hyperliquid' } },
-  },
-  {
-    id: 'vs.oi', tab: 'omni/share', span: 12, lazy: true, lazyH: [710, 740], title: 'One-sided open interest against Hyperliquid, by market',
-    info: "Omni's one-sided open interest as a multiple of Hyperliquid's on the same underlying, for Omni's 20 largest shared markets; 1.0× is parity. Hyperliquid's figure counts both sides and is halved. US100 is compared with trade[XYZ]'s XYZ100 index; the oil products use different WTI contract months.",
-    source: 'Omni API, Hyperliquid API', file: 'venues', keys: ['top_oi', 'history_oi'], shape: 'sub:history_oi',
-    unit: 'mult', agg: 'last', mark: 'line', dynamic: 'tickers', tickers: 'history_oi', valueName: 'Multiple',
-    cross: { path: 'history_oi.dates', min: 14, set: { form: 'hbar', list: 'top_oi', field: 'ratio', limit: 20, oneHue: true, ref: 1, category: 'Market', name: 'Omni against Hyperliquid' } },
-  },
-  {
-    id: 'vs.table', tab: 'omni/share', span: 12, form: 'rows', lazy: true, lazyH: [560, 560], title: 'Omni and Hyperliquid, same market',
-    info: "24-hour volume and one-sided open interest for every market listed on both venues, with Omni's figure as a multiple of Hyperliquid's. Hyperliquid's figures are summed across its markets on each underlying. Updated every half hour.",
-    source: 'Omni API, Hyperliquid API', file: 'venues', keys: ['rows'], list: 'rows', pageSize: 10,
-    columns: [
-      { label: 'Market', field: 'ticker', kind: 'text' },
-      { label: 'Hyperliquid', field: 'hl', kind: 'text' },
-      { label: 'Omni volume', field: 'omni_vol', unit: 'usd', num: true },
-      { label: 'Hyperliquid volume', field: 'hl_vol', unit: 'usd', num: true },
-      { label: 'Volume multiple', field: 'ratio', unit: 'mult', num: true },
-      { label: 'Omni open interest', field: 'omni_oi', unit: 'usd', num: true },
-      { label: 'Hyperliquid open interest', field: 'hl_oi', unit: 'usd', num: true },
-      { label: 'Open interest multiple', field: 'oi_ratio', unit: 'mult', num: true },
-    ],
-  },
+  // No Hyperliquid by-market cards on this page (owner, 1 Dec 2026): Market Share is the overview across the large
+  // exchanges and perp DEXs, and five cards on one venue read as a fixation. venues.json is still built each reading,
+  // so the comparison keeps its history; the cards are in the history of this file (30 Nov 2026).
 
   // ------------------------------------------------------------------ Products · Omni · Execution
   {
