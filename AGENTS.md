@@ -62,7 +62,8 @@ description of the site; this file is for whoever changes the code.
 - Navigation names in Title Case, card titles in sentence case. Figures in one colour: the currency sign and the
   magnitude suffix are never toned differently from the digits.
 - No icons beside navigation items, no countdown to the next update, no video, no sentence under a card title. The
-  logo is not to be changed.
+  logo is the one the owner decided on 1 Dec 2026, Variational's mark and the name "Variational Monitor" in one
+  colour, in the page face; it is not to be changed without the owner.
 - Two tiles or chart headlines on one page never print the same figure: the gate blocks it. Two cards that measure
   nearly the same thing will collide sooner or later, so do not add the second one. There is one waiver, granted by
   the owner and listed in `qa/accept.json`: the on-chain and the reported Protocol Treasury holdings tiles. Only the
@@ -254,6 +255,10 @@ only with tests and a rehearsal against a copy of the `data` branch, and say so 
   reports to the site's own `/cdn-cgi/rum`. No cookies.
 - Not on `main`, by the owner's decision: the `$VAR` launch-day state (branch `var-launch`) and a weekly active
   users chart (branch `users`). Do not merge either.
+- The logo, the owner's pick: the mark in the text colour, then "Variational Monitor" as one run in Geist 600
+  (`.lk` in `site/css/base.css`; `lockup()` and `drawLockup()` in `site/js/chart.js` for the plots' watermark and an
+  exported image's footer; `qa/og/card.html` for `site/og.png`). The name shows with the page, no longer after a
+  face of its own: Zalando Sans Expanded and `html.has-mark` are gone. `site/favicon.svg` stays blue.
 
 ## Checks before a push
 

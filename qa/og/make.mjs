@@ -81,7 +81,7 @@ try {
   await cdp.send('DOM.enable');
   await cdp.send('CSS.enable');
   const { root } = await cdp.send('DOM.getDocument');
-  const want = { '.lk > span:not(.mo)': 'Zalando Sans Expanded', '.lk .mo': 'Zalando Sans Expanded', '#line': 'Inter', '#url': 'Geist Mono', '#by': 'Inter', '#by span': 'Inter' };
+  const want = { '.lk > span': 'Geist', '#line': 'Inter', '#url': 'Geist Mono', '#by': 'Inter', '#by span': 'Inter' };
   const used = {};
   for (const [sel, family] of Object.entries(want)) {
     const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: sel });
@@ -94,7 +94,7 @@ try {
 
   const kb = (statSync(OUT).size / 1024).toFixed(1);
   console.log(`wrote ${OUT} (${kb} KB, 1200 x 630) from ${points.length} points, ${dates[0]} to ${dates[last]}`);
-  console.log(`wordmark ${card.wordmarkPx}px for a 48px cap height`);
+  console.log(`lockup name ${card.namePx}px for a 48px cap height`);
   for (const [sel, f] of Object.entries(used)) console.log(`  ${sel.padEnd(22)} ${f}`);
   for (const f of card.fonts) if (f.status !== 'loaded') { failed = true; console.log(`  face ${f.family}: ${f.status}`); }
   if (errors.length) { failed = true; console.log(errors.map((e) => `  error: ${e}`).join('\n')); }

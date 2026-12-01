@@ -42,17 +42,16 @@ export function parse() {
   return { tab: page.id, sub: /^[A-Za-z0-9._-]{1,80}$/.test(key) ? key : '', params, target: null };
 }
 
-// The faces: Inter sets the page, Geist Mono its tables and the charts' figures, Zalando Sans Expanded the wordmark.
-// A page is shown once the faces its text uses are in, so no line reflows once it is visible: Inter is preloaded, a
-// page with a table starts Geist Mono beside its files, the wordmark's face follows the first page, and the charts
-// draw once all three are in. A face that has not arrived within 3 seconds is given up on.
+// The faces: Geist sets the page (the lockup's name included), Geist Mono its tables and the charts' figures.
+// A page is shown once the faces its text uses are in, so no line reflows once it is visible: Geist is preloaded, a
+// page with a table starts Geist Mono beside its files, and the charts draw once both are in. A face that has not
+// arrived within 3 seconds is given up on.
 // The family names are read from the tokens (--sans, --mono), so a change of face there is followed here.
 const family = (name, fallback) => (getComputedStyle(document.documentElement).getPropertyValue(name).split(',')[0] || '').trim() || fallback;
 const SANS = family('--sans', 'Inter'), MONO = family('--mono', '"Geist Mono"');
 export const FACES = {
   sans: [`400 11px ${SANS}`, `500 12px ${SANS}`, `600 14px ${SANS}`],
   mono: [`400 11px ${MONO}`, `500 12px ${MONO}`],
-  mark: ['600 16px "Zalando Sans Expanded"', '400 16px "Zalando Sans Expanded"'],
 };
 export const faces = (list, ...more) => Promise.race([
   Promise.all(list.map(f => document.fonts.load(f)).concat(more)).catch(() => {}),

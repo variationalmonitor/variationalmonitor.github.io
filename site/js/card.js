@@ -3,7 +3,7 @@
 
 import { load, loadScope, frame, windowOf, buckets, aggregate, barGran, sumRange, lastAt, firstIndex, snapshotBlock } from './data.js';
 import { fmt, fmtDate, fmtDay, fmtPoint, fmtSpan, fmtMonth, fmtStamp, RANGE_LABEL, RANGE_DAYS, dayNum, isoDay } from './format.js';
-import { Chart, drawCharts, colorOf, ramp, rampAt, theme, lockup, MARK_PATH } from './chart.js';
+import { Chart, drawCharts, colorOf, ramp, rampAt, theme, lockup, drawLockup } from './chart.js';
 import { VENUE_COLOR, CLASSES } from './catalog.js';
 import { h, icon, infoPop, menu, toast, download, copyText, toCsv } from './ui.js';
 import { renderTable } from './table.js';
@@ -1482,13 +1482,8 @@ export async function exportPng(card) {
   const src = card.source() || '', when = card.asOf() ? `As of ${card.asOf()}` : '';
   c.fillText(src, pad, y);
   if (when) c.fillText(when, pad + (src ? c.measureText(src).width + 16 : 0), y);
-  // the lockup, right-aligned: the mark with its foot on the baseline, then the two words
-  const k = lockup(11), x0 = W - pad - k.width;
-  c.save();
-  c.translate(x0, y - k.mh); c.scale(k.mw / 80, k.mh / 58); c.translate(-212, -133);
-  c.fillStyle = t.brand; c.fill(new Path2D(MARK_PATH), 'evenodd');
-  c.restore();
-  c.font = k.f1; c.fillStyle = t.text; c.fillText('Variational', x0 + k.mw + k.gap, y);
-  c.font = k.f2; c.fillStyle = t.brand; c.fillText('Monitor', x0 + k.mw + k.gap + k.w1 + k.sp, y);
+  // the lockup, right-aligned, in the text colour: the name on the source line's baseline, the mark centred on its caps
+  const k = lockup(11);
+  drawLockup(c, k, W - pad - k.width, y, t.text);
   cv.toBlob(b => { if (b) download(`variational-monitor_${card.entry.id}_${card.app.G.range}.png`, b); }, 'image/png');
 }

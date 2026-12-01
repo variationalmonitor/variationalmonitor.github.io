@@ -475,19 +475,17 @@ async function start() {
   $('scrim').addEventListener('click', () => setRail(false));
   $('rail').addEventListener('click', e => { if (e.target instanceof Element && e.target.closest('a') && phone()) setRail(false); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('rail').classList.contains('is-open')) { setRail(false); $('menu').focus(); } });
-  // Once the first screen is up (two frames on): the wordmark's face, which shows the wordmark's two words when it
-  // is in, and the chart library. The charts, whose canvas text cannot reflow, draw into their boxes once every
-  // face is in.
+  // Once the first screen is up (two frames on): the chart library. The charts, whose canvas text cannot reflow,
+  // draw into their boxes once every face is in.
   app.onShown = () => {
-    faces(FACES.mark).then(() => document.documentElement.classList.add('has-mark'));
-    app.charts = drawCharts(faces(FACES.sans.concat(FACES.mono, FACES.mark))).catch(() => { /* the plots stay empty; figures and tables still read */ });
+    app.charts = drawCharts(faces(FACES.sans.concat(FACES.mono))).catch(() => { /* the plots stay empty; figures and tables still read */ });
   };
   // Whatever goes wrong while the first page is prepared, a reader is never left with an empty window: after eight
   // seconds everything still held back is shown as it is.
   setTimeout(() => {
     const root = document.documentElement;
     if (root.classList.contains('is-done')) return;
-    root.classList.add('is-shown', 'is-done', 'has-page', 'has-mark');
+    root.classList.add('is-shown', 'is-done', 'has-page');
     document.querySelectorAll('.is-held').forEach(el => el.classList.remove('is-held'));
   }, 8000);
   await route(true);

@@ -15,20 +15,20 @@
   .t { position: absolute; left: 72px; white-space: nowrap; }
 
   /* the rail's lockup (site/css/base.css .lk), the same rules in em so it scales with one font-size */
-  .lk { display: inline-flex; align-items: baseline; white-space: nowrap; font: 600 13px/1 var(--wordmark); letter-spacing: -0.01em; color: var(--text); }
-  .lk .mark { width: 1.4846em; height: 1.0769em; margin-right: 0.5385em; flex: none; color: var(--brand); }
-  .lk .mo { margin-left: 0.3em; font-weight: 400; letter-spacing: 0; color: var(--brand); }
+  .lk { display: inline-flex; align-items: center; gap: 0.6em; white-space: nowrap; font: 600 15px/1 var(--sans); letter-spacing: -0.015em; color: var(--text); }
+  .lk .mark { width: 1.7467em; height: 1.2667em; flex: none; }
 
-  .line { font: 400 30px/1 var(--sans); color: var(--text-2); }
+  /* the line and the credit keep Inter, the face this card was first drawn in (tokens.css keeps it declared) */
+  .line { font: 400 30px/1 "Inter", sans-serif; color: var(--text-2); }
   .url { font: 400 20px/1 var(--mono); color: var(--text-3); }
   /* the footer credit (base.css .foot .by), scaled up */
-  .by { left: auto; right: 72px; font: 500 22px/1 var(--sans); color: var(--text-3); }
+  .by { left: auto; right: 72px; font: 500 22px/1 "Inter", sans-serif; color: var(--text-3); }
   .by span { color: var(--text-2); }
 </style>
 </head>
 <body>
 <canvas id="c" width="1200" height="630"></canvas>
-<div class="t" id="lockup"><span class="lk"><!--MARK--><span>Variational</span><span class="mo">Monitor</span></span></div>
+<div class="t" id="lockup"><span class="lk"><!--MARK--><span>Variational Monitor</span></span></div>
 <div class="t line" id="line">Independent analytics for Variational</div>
 <div class="t url" id="url">varmonitor.xyz</div>
 <div class="t by" id="by">by <span>Ponyo</span></div>
@@ -38,8 +38,8 @@ const POINTS = /*POINTS*/null;
 
 const W = 1200, H = 630;
 const M = 72;          // outer margin
-const CAP = 48;        // the wordmark's cap height in px
-const GAP = 28;        // from the lockup's baseline to the cap top of the line beneath it
+const CAP = 48;        // the name's cap height in px
+const GAP = 28;        // from the lockup's foot to the cap top of the line beneath it
 const TOP = 0.55;      // the curve's right end, as a share of the card height
 const FLOOR = 6;       // the curve's lowest point above the bottom edge, so the 2.5px line is not cut
 
@@ -49,8 +49,7 @@ const FLOOR = 6;       // the curve's lowest point above the bottom edge, so the
   const ctx = document.getElementById('c').getContext('2d');
 
   await Promise.all([
-    document.fonts.load('600 100px "Zalando Sans Expanded"', 'Variational'),
-    document.fonts.load('400 100px "Zalando Sans Expanded"', 'Monitor'),
+    document.fonts.load('600 100px "Geist"', 'Variational Monitor'),
     document.fonts.load('400 30px "Inter"', 'Independent'),
     document.fonts.load('500 22px "Inter"', 'by Ponyo'),
     document.fonts.load('400 20px "Geist Mono"', 'variational'),
@@ -59,28 +58,30 @@ const FLOOR = 6;       // the curve's lowest point above the bottom edge, so the
 
   // cap height of a face, from the ink of "H"
   const capOf = (font) => { ctx.font = font; return ctx.measureText('H').actualBoundingBoxAscent; };
-  // y of an element's first baseline, from a zero-height inline-block probe
+  // y of an element's first baseline, from a zero-height inline-block probe (in the lockup, inside the name's run)
   const baselineOf = (el) => {
     const p = document.createElement('span');
     p.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
-    (el.querySelector('.lk') || el).appendChild(p);
+    (el.querySelector('.lk > span') || el).appendChild(p);
     const y = p.getBoundingClientRect().top;
     p.remove();
     return y;
   };
   const moveBy = (el, dy) => { el.style.top = (parseFloat(el.style.top || 0) + dy) + 'px'; };
 
-  // lockup: size the wordmark by its cap height, then put the mark's top on the top margin
+  // lockup: size the name by its cap height, then put the mark's top on the top margin
   const lk = document.querySelector('.lk');
-  const size = CAP / (capOf('600 100px "Zalando Sans Expanded"') / 100);
+  const size = CAP / (capOf('600 100px "Geist"') / 100);
   lk.style.fontSize = size.toFixed(2) + 'px';
   const lockup = document.getElementById('lockup');
   moveBy(lockup, M - lk.querySelector('.mark').getBoundingClientRect().top);
-  const lockBase = baselineOf(lockup);
+  // the lockup's foot: the lower of the name's baseline and the mark's bottom (centred on the name, the mark reaches
+  // below the baseline)
+  const lockFoot = Math.max(baselineOf(lockup), lk.querySelector('.mark').getBoundingClientRect().bottom);
 
-  // the line beneath: its cap top GAP below the lockup's baseline
+  // the line beneath: its cap top GAP below the lockup's foot
   const line = document.getElementById('line');
-  moveBy(line, (lockBase + GAP + capOf('400 30px "Inter"')) - baselineOf(line));
+  moveBy(line, (lockFoot + GAP + capOf('400 30px "Inter"')) - baselineOf(line));
 
   // bottom texts: baselines on the bottom margin
   for (const id of ['url', 'by']) {
@@ -137,7 +138,7 @@ const FLOOR = 6;       // the curve's lowest point above the bottom edge, so the
   ctx.stroke(curve);
 
   window.__card = {
-    wordmarkPx: +size.toFixed(2),
+    namePx: +size.toFixed(2),
     fonts: [...document.fonts].map((f) => ({ family: f.family, status: f.status })),
   };
   document.documentElement.classList.add('is-ready');

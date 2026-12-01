@@ -24,22 +24,13 @@
   font-display: swap;
   src: url("../fonts/GeistMono-latin-var.woff2") format("woff2");
 }
-/* the wordmark waits for its face (block) rather than appear in another one and slide when the face swaps in */
-@font-face {
-  font-family: "Zalando Sans Expanded";
-  font-style: normal;
-  font-weight: 200 900;
-  font-display: block;
-  src: url("../fonts/ZalandoSansExpanded-latin-var.woff2") format("woff2");
-}
 
 :root {
   color-scheme: dark;
 
-  /* ---------- faces: the text face is this one token ---------- */
+  /* ---------- faces: the text face is this one token (the lockup's name included) ---------- */
   --sans: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  --wordmark: "Zalando Sans Expanded", "Inter", system-ui, sans-serif;
 
   /* ---------- type scale: eight steps, each with its weight, leading and tracking ----------
      Tracking follows the face's own size curve (tighter as it grows); the figures carry a little more, since

@@ -48,14 +48,12 @@ h1, h2, h3, p { margin: 0; }
 }
 
 /* ---------- left rail (drawn from the nav config) ---------- */
-/* the lockup: mark, then one logotype in two weights */
+/* the lockup (the owner's, 1 Dec 2026): Variational's mark, then the name as one run in the page face, all one colour,
+   centred on each other. In em of the name's size: mark 1.7467 x 1.2667, gap 0.6 (chart.js lockup, qa/og/card.html) */
 .lockup { display: flex; align-items: center; color: var(--text); }
 .lockup:hover { color: var(--text); text-decoration: none; }
-.lk { display: inline-flex; align-items: baseline; white-space: nowrap; font: 600 var(--fs-13)/1 var(--wordmark); letter-spacing: -0.01em; color: var(--text); }
-.lk .mark { width: 19.3px; height: 14px; margin-right: 7px; flex: none; color: var(--brand); }
-.lk .mo { margin-left: 0.3em; font-weight: 400; letter-spacing: 0; color: var(--brand); }
-/* the two words join the mark once their face is in (html.has-mark); it loads after the first screen's own (app.js) */
-html:not(.has-mark) .lk > span { display: none; }
+.lk { display: inline-flex; align-items: center; gap: 9px; white-space: nowrap; font: var(--fw-strong) var(--fs-15)/1 var(--sans); letter-spacing: -0.015em; color: var(--text); }
+.lk .mark { width: 26.2px; height: 19px; flex: none; }
 
 .rail {
   position: fixed; top: var(--fx-h); left: 0; bottom: 0; z-index: 60;
