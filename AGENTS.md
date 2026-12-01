@@ -1,6 +1,6 @@
 # AGENTS.md: Variational Monitor
 
-Read this before changing anything. It describes the system as it runs on 25 Nov 2026. `README.md` is the public
+Read this before changing anything. It describes the system as it runs on 1 Dec 2026. `README.md` is the public
 description of the site; this file is for whoever changes the code.
 
 ## What is live
@@ -50,6 +50,21 @@ description of the site; this file is for whoever changes the code.
 - "Gross revenue", not "spreads paid"; the popover says once that Variational reports it as spreads paid.
 - Never a time axis with empty slots. Bars start at zero; line charts scale to the data.
 - The site credit is "by Ponyo", with "Independent analytics, not affiliated with Variational" in the footer.
+- An info popover says what the figure is, then how it is calculated, then any limit on coverage. Third person,
+  about 50 words at most, the same words for the same thing on every card. Nothing about how the page or the pipeline
+  works (no "your browser", "reading", "pull", "the site's own"). The owner's standard: professional, accurate,
+  descriptive, concise.
+- A figure derived from the Protocol Treasury's collections says "Implied" in its title, not only in the popover.
+- Navigation names in Title Case, card titles in sentence case. Figures in one colour: the currency sign and the
+  magnitude suffix are never toned differently from the digits.
+- No icons beside navigation items, no countdown to the next update, no video, no sentence under a card title. The
+  logo is not to be changed.
+- Two tiles or chart headlines on one page never print the same figure: the gate blocks it. Two cards that measure
+  nearly the same thing will collide sooner or later, so do not add the second one.
+- Comparisons with other venues stay symmetric: no block of cards about a single rival, and no card whose only point
+  is to check one source against another.
+- The owner decides what is on the site. Nothing existing is removed, merged or replaced without his word, and a
+  new card or a design change is shown to him as a preview before it ships.
 
 ## The collector (short runs since 25 Nov 2026)
 
@@ -192,12 +207,13 @@ only with tests and a rehearsal against a copy of the `data` branch, and say so 
   `paying.json` at the treasury share `spreads_daily.json` uses. A month is shown only when one share holds on every
   day (from April 2026); the others are in `left_out` with the reason. No account address is in it.
 
-## Additions (branch `additions`, 30 Nov 2026)
+## Additions (30 Nov 2026, amended 1 Dec 2026)
 
 - Live strip on Overview (`site/js/live.js`, `live-core.js`). The browser reads Arbitrum itself from two public
   endpoints named in `RPCS` and in the page's CSP (Tenderly's gateway, then arb1.arbitrum.io; both answer CORS). It
-  starts from `live.json` and `live_state.json`, which `pipeline/build_live.py` (after reports; never fails the build,
-  writes nothing without an on-chain state complete through yesterday) builds from the day's first block with
+  starts from `live.json` and `live_state.json`, which `pipeline/build_live.py` (after reports; never fails the build;
+  without an on-chain state complete through yesterday, or when Arbitrum cannot be read, `live.json` is still written
+  and says there is no base, `{as_of, day: null}`, and the page leaves the strip out) builds from the day's first block with
   `pipeline/onchain/livebase.py`: step 5b of `aggregate.py` over the day's transfers to the fee receivers and pool
   events. A source counts in the browser only once an `eth_call` of the verifier in `live-core.js` says the factory
   maps it back from its poolUuid. `window.__vm.live()` returns what the strip shows; `livebase.base(..., top=N)` gives
@@ -210,9 +226,28 @@ only with tests and a rehearsal against a copy of the `data` branch, and say so 
   are not the same instrument (US100 against XYZ100, oil on different rolls); `match` and `differs` say so.
 - The strip's figures are whole dollars (a live counter); its tape lists pulls of $10 of gross revenue or more
   (`TAPE_MIN` in `live.js`, `TAPE_MIN_USD` in `livebase.py`).
-- Markets gains a market map (also on Overview as a pointer), after the table; Market Share gains the venues cards,
-  after its ranked table; both lazy (`lazy` in the catalog). Every plotted card has a camera button; Cmd K / Ctrl K
-  opens quick search (`site/js/search.js`).
+- Markets gains a market map (also on Overview as a pointer), after the table, lazy (`lazy` in the catalog). Every
+  plotted card has a camera button; Cmd K / Ctrl K opens quick search (`site/js/search.js`).
+- No page shows `venues.json` since 1 Dec 2026: the owner removed the Hyperliquid by-market cards from Market Share.
+  The file is still built at every reading, so the history is there if a balanced use for it comes up.
+
+## Changes on 1 Dec 2026
+
+- Two hourly publishes were held (23:00 UTC on 30 Nov, 00:00 UTC on 1 Dec). Causes and fixes:
+  `live.json` used to be removed when there was no base, which is every day at the 00:00 UTC publish, and the page's
+  request for it then failed (`17c809c`: the file is always written); and two tiles on Market Share printed the same
+  figure (`9f344a3`: the shared-markets tile is gone). After shipping anything that adds a step to the publish job
+  or a tile to a page, watch the next two hourly runs and the 00:00 UTC run.
+- Known gap: the live strip is absent from 00:00 UTC until the on-chain day is sealed at about 01:05 UTC.
+- `9f344a3` Every info popover rewritten to the standard in "Rules for anything a reader sees". The Protocol Treasury
+  and the Core OLP Vault are called addresses: neither has contract code on Arbitrum.
+- `df42b43` Protocol Treasury: the card setting reported inflow beside on-chain inflow is removed (the owner's call).
+- `b778dd8` Market Share: the five Hyperliquid by-market cards are removed (the owner's call).
+- `40e0ccc` The three revenue-by-account cards on Accounts say "Implied" in their titles.
+- `268c5b2` Cloudflare Web Analytics is on: the page's CSP allows `static.cloudflareinsights.com`, and the beacon
+  reports to the site's own `/cdn-cgi/rum`. No cookies.
+- Not on `main`, by the owner's decision: the `$VAR` launch-day state (branch `var-launch`) and a weekly active
+  users chart (branch `users`). Do not merge either.
 
 ## Checks before a push
 
@@ -222,6 +257,10 @@ only with tests and a rehearsal against a copy of the `data` branch, and say so 
 To rehearse a build against real data without touching anything live: clone the `data` branch to a scratch folder,
 `. ci/env.sh <clone>`, set `VM_SITE_DATA` to a scratch folder, run `pipeline/build.py --offline`, then
 `ci/live.py fetch --out <prev>` and `qa/gate.py --previous <prev> --render`.
+
+Push between minutes 06 and 22 or 36 and 52 of the hour, so the publish does not meet a reading being saved. Then
+watch the run to the end and read `https://varmonitor.xyz/data/meta.json`: a pass in rehearsal is not a pass on the
+runner.
 
 ## Working together
 
