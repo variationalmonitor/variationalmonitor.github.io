@@ -855,15 +855,10 @@ export const CATALOG = [
     series: [S('inflow', 'Inflow', 'blue')],
     toggles: ['cum'],
   },
+  // No card setting reported inflow beside on-chain inflow (owner, 1 Dec 2026): the two differ only by when the
+  // report was cut, and the daily on-chain card above already shows the inflow. The gate still ties them.
   {
-    id: 'tr.recon', tab: 'financials/treasury', span: 6, title: 'Protocol Treasury inflow, reported and on-chain',
-    info: "Protocol Treasury inflow as reported by Variational for each two-week period, compared with USDC received at the treasury address on-chain over the same days.",
-    source: 'Variational reports, Arbitrum', file: 'financials', shape: 'periods',
-    unit: 'usd', agg: 'sum', mark: 'bar', paired: true,
-    series: [S('treasury_inflow', 'Reported', 'grey'), S('treasury_inflow_onchain', 'On-chain', 'blue')],
-  },
-  {
-    id: 'tr.share', tab: 'financials/treasury', span: 6, title: 'Protocol Treasury share of gross revenue',
+    id: 'tr.share', tab: 'financials/treasury', span: 12, title: 'Protocol Treasury share of gross revenue',
     info: "Reported Protocol Treasury inflow divided by reported gross revenue in each two-week period. Variational describes this share as subject to change.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     unit: 'pct', agg: 'last', mark: 'line', step: true,
