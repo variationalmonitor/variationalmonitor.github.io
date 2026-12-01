@@ -113,7 +113,7 @@ test("missing: one GET of ci/capture.py's STATS_URL with curl's headers, the bod
   assert.equal(calls.head.length, 7);
   assert.equal(calls.get.length, 1);
   assert.equal(calls.get[0].url, STATS_URL);
-  assert.deepEqual(calls.get[0].init.headers, { "User-Agent": "curl/8.5.0", Accept: "*/*" });
+  assert.deepEqual(calls.get[0].init.headers, { "User-Agent": "variational-monitor-recorder (+https://varmonitor.xyz)", Accept: "*/*" });
   assert.equal(kv.puts.length, 1);
   const { key, value, opts } = kv.puts[0];
   assert.equal(key, "20261201T1006Z");                  // the minute the response ended, not the boundary
@@ -268,8 +268,8 @@ test("every named export is a function: workerd refuses to start on any other (f
 test("the Worker asks the API the collector asks; wrangler.toml has no route, no workers.dev address, no account id", () => {
   const capture = readFileSync(new URL("../ci/capture.py", import.meta.url), "utf8");
   assert.equal(capture.match(/^STATS_URL = "([^"]+)"/m)[1], STATS_URL);
-  assert.match(capture, /\["curl", "-sS", "-m", str\(timeout\), "--compressed", "-o", body, "-D", head,/,
-    "the collector still calls curl with no headers of its own; HEADERS copies curl's defaults");
+  // the recorder says who it is: it never passes for the collector's curl or for a browser
+  assert.match(HEADERS["User-Agent"], /^variational-monitor-recorder \(\+https:\/\/varmonitor\.xyz\)$/);
   assert.deepEqual(Object.keys(HEADERS).sort(), ["Accept", "User-Agent"]);
   const toml = readFileSync(new URL("../recorder/wrangler.toml", import.meta.url), "utf8");
   assert.match(toml, /^name = "variational-monitor-recorder"$/m);

@@ -127,7 +127,9 @@ How it works:
   (48 readings, 1 Dec 2026), and raw.githubusercontent.com served the 06:30 UTC snapshot of 1 Dec 2026 at its first
   look, 30 seconds after the boundary. Raw caches a 404 too and ignores a query string, so nothing else should ask
   for a snapshot's address before it exists.
-- When missing: one GET of `STATS_URL` with curl's headers. A 200 body is kept as it came (no parsing, no compression)
+- When missing: one GET of `STATS_URL`, under its own name (`User-Agent: variational-monitor-recorder
+  (+https://varmonitor.xyz)`). It never passes for the collector's curl or for a browser: if the API refuses it, it is
+  not to be disguised (rule 3), and the owner asks the team. A 200 body is kept as it came (no parsing, no compression)
   in the KV namespace bound as `RECORDS`, keyed by the UTC minute its response ended, with its boundary, start and end
   time, status and size, for 30 days. Any other answer stores nothing and logs one line. Nothing is retried.
 - A call from the Worker carries Cloudflare's `CF-Worker` header, which names the zone that owns the Worker, so the

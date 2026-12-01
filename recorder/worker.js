@@ -6,8 +6,8 @@
 // on the data branch, snapshots/<stamp>.json.gz on raw.githubusercontent.com (HEAD, no token), under every stamp the
 // collector can have given it by now: its stamp is the UTC minute its response ended, so the boundary's minute up to
 // the minute of this check. Only an HTTP 200 counts as present; a 404, any other status, a timeout or an error count
-// as missing. When missing: one GET of the stats API (ci/capture.py STATS_URL) with the headers the collector's curl
-// sends, and a 200 body is stored as it came (no parsing, no compression: the Free plan allows 10 ms of CPU) in the KV
+// as missing. When missing: one GET of the stats API (ci/capture.py STATS_URL) under the recorder's own name (HEADERS),
+// and a 200 body is stored as it came (no parsing, no compression: the Free plan allows 10 ms of CPU) in the KV
 // namespace RECORDS, keyed by the UTC minute its response ended (the collector's stamp rule), with its metadata and a
 // 30-day expiry. Any other answer stores nothing and logs one line. Nothing is retried, so the API is asked at most
 // once per run; a failed KV write throws, so it shows as a failed event in the dashboard.
@@ -21,11 +21,12 @@
 // against stubs (wrangler dev --var); the deployed Worker uses the constants below.
 
 const STATS_URL = "https://omni-client-api.prod.ap-northeast-1.variational.io/metadata/v2/stats";
-// what the collector's `curl -sS -m 60 --compressed` sends on GitHub's ubuntu-24.04 image (curl 8.5.0). The
-// Accept-Encoding is left to the Workers runtime, which asks for gzip (brotli only with a compatibility flag) and
-// decodes the body when it is read, as curl --compressed does; it is not documented to decode zstd or deflate, which
-// curl also offers.
-const HEADERS = { "User-Agent": "curl/8.5.0", Accept: "*/*" };
+// The recorder names itself and the site it works for: it does not pass for the collector's curl. If the API refuses
+// a caller that says who it is, the recorder is not to be disguised (AGENTS.md rule 3: the bot check is never worked
+// around); the owner asks the team instead. The Accept-Encoding is left to the Workers runtime, which asks for gzip
+// (brotli only with a compatibility flag) and decodes the body when it is read, as the collector's curl --compressed
+// does; it is not documented to decode zstd or deflate, which curl also offers.
+const HEADERS = { "User-Agent": "variational-monitor-recorder (+https://varmonitor.xyz)", Accept: "*/*" };
 const RAW_BASE = "https://raw.githubusercontent.com";
 const BRANCH = "data";
 const PERIOD_MS = 30 * 60e3;
