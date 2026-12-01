@@ -65,11 +65,13 @@ class DeployTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.addCleanup(self.tmp.cleanup)
 
-    def run_deploy(self, plan, live="same", store=True, dry=False):
+    def run_deploy(self, plan, live="same", store=True, dry=False, login=None):
         (self.bin / "plan.json").write_text(json.dumps(plan))
         args = types.SimpleNamespace(site=str(self.site), domain="example.com", store=str(self.store) if store else "",
                                      message="publish run 1", dry_run=dry, wrangler=str(self.wrangler),
                                      config=str(ROOT / "hosting" / "wrangler.toml"))
+        if login is not None:
+            args.login = login
 
         def fetch_live(domain):
             self.assertEqual(domain, "example.com")
@@ -150,6 +152,23 @@ class DeployTests(unittest.TestCase):
         (self.site / "data" / "meta.json").unlink()
         code, calls, _ = self.run_deploy([0])
         self.assertEqual((code, calls), (1, []))
+
+    def test_login_deploys_without_a_token(self):
+        # the standby on the owner's Mac: wrangler's own login, the account id from `wrangler whoami`
+        with mock.patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": ""}):
+            code, calls, _ = self.run_deploy([0], login=True)
+        self.assertEqual((code, [c["store"] for c in calls]), (0, [True]))
+
+    def test_login_still_needs_the_account(self):
+        with mock.patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": "", "CLOUDFLARE_ACCOUNT_ID": ""}):
+            code, calls, out = self.run_deploy([0], login=True)
+        self.assertEqual((code, calls), (1, []))
+        self.assertIn("CLOUDFLARE_ACCOUNT_ID is not set (from `wrangler whoami`)", out)
+
+    def test_login_refuses_while_a_token_is_set(self):
+        code, calls, out = self.run_deploy([0], login=True)       # setUp sets CLOUDFLARE_API_TOKEN
+        self.assertEqual((code, calls), (1, []))
+        self.assertIn("CLOUDFLARE_API_TOKEN must not be set", out)
 
     def test_dry_run_needs_no_secrets_and_passes_dry_run(self):
         with mock.patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": "", "CLOUDFLARE_ACCOUNT_ID": ""}):

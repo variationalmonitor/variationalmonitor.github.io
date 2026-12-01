@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deploy the site to Cloudflare (the assets-only Worker in hosting/wrangler.toml). Python standard library only.
 
-    ci/cf_deploy.py --site DIR --domain D [--store STORE] [--message M] [--dry-run]
+    ci/cf_deploy.py --site DIR --domain D [--store STORE] [--message M] [--dry-run] [--login]
 
 DIR is the folder packaged for GitHub Pages, unpacked. With --store (a checkout of the data branch) the store's files
 are added under DIR/store/ with a manifest (ci/store_copy.py), so the Cloudflare copy alone can rebuild the site.
@@ -17,6 +17,8 @@ Exit status: 1 when the site itself could not be deployed (the run turns red), e
 Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (repository secrets) and the pinned wrangler from
 `npm ci --prefix hosting`. wrangler's output passes through a filter that hides e-mail addresses (on an
 authentication error it may print the token owner's, and this repository's logs are public); Actions masks the secrets.
+--login deploys with wrangler's own login on the machine instead of a token (ci/standby.py on the owner's Mac): it needs
+CLOUDFLARE_ACCOUNT_ID and refuses to run while CLOUDFLARE_API_TOKEN is set, so the two ways never mix.
 """
 import argparse
 import json
@@ -134,9 +136,13 @@ def drop_store(site):
 def deploy(args, fetch_live=live_manifest):
     site, domain, dry = args.site, args.domain, args.dry_run
     if not dry:
-        for name in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"):
+        login = getattr(args, "login", False)
+        if login and os.environ.get("CLOUDFLARE_API_TOKEN"):
+            error("--login deploys with wrangler's own login; CLOUDFLARE_API_TOKEN must not be set")
+            return 1
+        for name in ("CLOUDFLARE_ACCOUNT_ID",) if login else ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"):
             if not os.environ.get(name):
-                error("%s is not set (a repository secret)" % name)
+                error("%s is not set (%s)" % (name, "from `wrangler whoami`" if login else "a repository secret"))
                 return 1
     if not domain:
         error("no domain: set the repository variable VM_DOMAIN")
@@ -183,6 +189,8 @@ def main():
     parser.add_argument("--store", default="", help="a checkout of the data branch; empty: no store copy")
     parser.add_argument("--message", default="")
     parser.add_argument("--dry-run", action="store_true", help="wrangler --dry-run; no secrets, no live manifest")
+    parser.add_argument("--login", action="store_true",
+                        help="wrangler's own login instead of CLOUDFLARE_API_TOKEN (the standby on the owner's Mac)")
     parser.add_argument("--wrangler", default=WRANGLER)
     parser.add_argument("--config", default=CONFIG)
     args = parser.parse_args()

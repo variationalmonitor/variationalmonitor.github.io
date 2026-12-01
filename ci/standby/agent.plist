@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The standby's launchd agent (ci/standby.py). ci/standby/install.sh fills the placeholders for this Mac with
+     `ci/standby.py plist` and loads it; nothing here names a user or a path. launchd starts it at minutes 8, 27, 38
+     and 57 of every hour while the Mac is awake, and once on waking for the slots it slept through. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>__LABEL__</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__PYTHON__</string>
+    <string>__HOME_DIR__/code/ci/standby.py</string>
+    <string>run</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>__PATH__</string>
+    <key>HOME</key>
+    <string>__USER_HOME__</string>
+    <key>VM_STANDBY_HOME</key>
+    <string>__HOME_DIR__</string>
+    <key>VM_BROWSER</key>
+    <string>chrome</string>
+    <key>LANG</key>
+    <string>en_US.UTF-8</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Minute</key><integer>8</integer></dict>
+    <dict><key>Minute</key><integer>27</integer></dict>
+    <dict><key>Minute</key><integer>38</integer></dict>
+    <dict><key>Minute</key><integer>57</integer></dict>
+  </array>
+  <key>RunAtLoad</key>
+  <false/>
+  <key>WorkingDirectory</key>
+  <string>__HOME_DIR__</string>
+  <key>StandardOutPath</key>
+  <string>__HOME_DIR__/launchd.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME_DIR__/launchd.log</string>
+</dict>
+</plist>

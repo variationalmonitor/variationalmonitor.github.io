@@ -22,15 +22,19 @@ description of the site; this file is for whoever changes the code.
 - `publish.yml`: builds the data files, runs the gate, deploys. It runs after every on-the-hour reading and on a push.
   If the gate fails nothing is deployed, the last good site stays up, and an issue labelled `qa-gate` opens.
   An issue labelled `report-alert` opens when a biweekly update is overdue or could not be fully read.
+- The standby (`ci/standby.py`): a launchd agent on the owner's Mac that runs the collector's and the publish job's
+  own code when GitHub runs neither, and only while the Mac is awake (see "The standby").
 
 ## Rules that must not be broken
 
 1. A push to `main` that touches `site/`, `pipeline/`, `qa/`, `ci/` or `publish.yml` builds, gates and deploys in
    about five minutes (a push also runs the layout-shift check; an hourly publish takes about three). Run both test
    suites first. Never weaken a gate check to get a pass.
-2. Never commit to `data` by hand, and never rewrite history on `main`.
-3. Only the collector calls the Omni stats API (`ci/capture.py`). Do not call it from tests, local scripts or new
-   jobs: tests use stored readings and stubs. Never use Omni's private API and never work around its bot check.
+2. Never commit to `data` by hand; only the jobs write it, the standby included when GitHub runs no jobs. Never
+   rewrite history on `main`.
+3. Only the collector calls the Omni stats API (`ci/capture.py`), on GitHub or, when GitHub does not run it, in the
+   standby on the owner's Mac. Do not call it from tests, local scripts or new jobs: tests use stored readings and
+   stubs. Never use Omni's private API and never work around its bot check.
 4. No figures, series or names taken from another analytics provider's dashboard. Rebuild from primary sources.
 5. No job that stays alive for hours or restarts itself, and no new `schedule:` trigger. A tick run waits about
    three minutes for its reading and exits. GitHub's own schedule fires about 2% of this repository's slots, so it
@@ -105,6 +109,51 @@ Going back to the loop: `gh variable delete VM_CAPTURE`; `gh workflow enable cap
 `tick.yml`, `ci/capture.py`, `ci/datastore.py`, `ci/tick_mode.sh`, `timer/` and the repository variables
 `VM_PUBLISH` and `VM_CAPTURE` decide whether readings are taken, and a missed reading is lost for good. Change them
 only with tests and a rehearsal against a copy of the `data` branch, and say so in the commit message.
+
+## The standby (1 Dec 2026)
+
+Why: GitHub flagged the owner's other organisation without notice and its jobs simply stopped, while the repository
+could still be read. If that happens here the readings and the hourly build stop. The owner's Mac takes over, best
+effort: a laptop sleeps for hours, so it is correct while awake and silent otherwise.
+
+What it is: `ci/standby.py`, started by a launchd agent at minutes 8, 27, 38 and 57 (local time, the same minutes in
+UTC on a whole-hour time zone). Everything lives in `~/variational-monitor-standby`: `code/` (its own clone of `main`,
+moved to `origin/main` at the start of each run), `store/` (its own depth-1 clone of `data`), `mode`, `state.json`,
+`standby.log` (plain lines with UTC times, rotated at 2 MB) and `output/` (the last full output of each step). It
+never touches the owner's working checkout.
+
+When it acts:
+- NORMAL. At :08 and :38 it judges the boundary just passed. GitHub is quiet when the live site answers, no `tick.yml`
+  run for the boundary reached in progress or completed (a run still queued after 8 minutes, a `startup_failure`, or a
+  hidden or unreachable organisation count as not started), the boundary's snapshot is not on `origin/data`, and no
+  `publish.yml` run started since the boundary (a failed gate on GitHub is not quiet). Not quiet: one log line. Quiet:
+  TAKEOVER, a notification, a catch-up. When `gh` cannot be used on the Mac, nothing is judged. At :27 and :57 it exits.
+- TAKEOVER. At :27 and :57, a minute before the boundary, it asks whether GitHub's tick run for it has started; if so
+  it does nothing. Otherwise it runs `ci/tick_mode.sh` and `ci/capture.py once --no-push`, commits the reading in
+  `store/` and pushes it, and after an on-the-hour reading builds, gates (page render, `--no-shift`) and deploys to
+  Cloudflare with the store copy on a pass. At :08 and :38 it catches up when the site lacks the last on-the-hour
+  reading or the boundary just passed has no snapshot: `ci/recorder.py restore` first once the recorder is on `main`
+  with its KV namespace id, a late reading only within 10 minutes of the boundary, then build, gate, deploy. Back to
+  NORMAL, with a second notification, when GitHub's tick runs succeeded for two boundaries in a row.
+- Every run holds a lock and stops at a hard deadline 26 minutes after its boundary, a minute before the next tick.
+  A push that GitHub refuses leaves the commits in `store/`; the next run pushes them, and lays them onto the branch's
+  new tip through `ci/datastore.py commit-push` when it moved meanwhile.
+- Not as on GitHub: no `qa-gate` or `report-alert` issue; Cloudflare only, with wrangler's own login on the Mac
+  (`ci/cf_deploy.py --login`; the account id comes from `wrangler whoami` at run time and is never written); the
+  installed Chrome for the page checks. `WORKFLOW_STEPS` in `ci/standby.py` lists every step of `tick.yml` and
+  `publish.yml` and what the standby does with it, and `tests/test_standby.py` fails when a workflow changes without
+  it. Change the standby only with its tests and a `rehearse`.
+
+Commands, from a checkout of `main` that has it:
+
+    bash ci/standby/install.sh                    folders, clones, the agent loaded in SHADOW mode
+    /usr/bin/python3 ~/variational-monitor-standby/code/ci/standby.py status
+    /usr/bin/python3 ~/variational-monitor-standby/code/ci/standby.py arm        live; disarm goes back to SHADOW
+    /usr/bin/python3 ~/variational-monitor-standby/code/ci/standby.py rehearse   build and gate now; --deploy deploys
+    bash ci/standby/install.sh uninstall          the agent removed, the folders kept
+
+SHADOW makes every decision and logs what it would do; it never takes a reading, commits, pushes, deploys or
+notifies. `arm` and `disarm` put the state back to NORMAL.
 
 ## Changes on 24 Nov 2026
 
@@ -259,6 +308,9 @@ only with tests and a rehearsal against a copy of the `data` branch, and say so 
   (`.lk` in `site/css/base.css`; `lockup()` and `drawLockup()` in `site/js/chart.js` for the plots' watermark and an
   exported image's footer; `qa/og/card.html` for `site/og.png`). The name shows with the page, no longer after a
   face of its own: Zalando Sans Expanded and `html.has-mark` are gone. `site/favicon.svg` stays blue.
+- The standby (see "The standby"): `ci/standby.py`, `ci/standby/` (the agent's template and `install.sh`),
+  `tests/test_standby.py`; `ci/cf_deploy.py --login` deploys with wrangler's own login. Not installed yet: nothing on
+  GitHub or Cloudflare changes until the owner runs `install.sh`, and it stays in SHADOW until he arms it.
 
 ## Checks before a push
 
