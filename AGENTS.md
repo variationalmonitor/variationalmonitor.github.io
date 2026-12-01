@@ -26,7 +26,8 @@ description of the site; this file is for whoever changes the code.
 ## Rules that must not be broken
 
 1. A push to `main` that touches `site/`, `pipeline/`, `qa/`, `ci/` or `publish.yml` builds, gates and deploys in
-   about two minutes. Run both test suites first. Never weaken a gate check to get a pass.
+   about five minutes (a push also runs the layout-shift check; an hourly publish takes about three). Run both test
+   suites first. Never weaken a gate check to get a pass.
 2. Never commit to `data` by hand, and never rewrite history on `main`.
 3. Only the collector calls the Omni stats API (`ci/capture.py`). Do not call it from tests, local scripts or new
    jobs: tests use stored readings and stubs. Never use Omni's private API and never work around its bot check.
@@ -54,13 +55,18 @@ description of the site; this file is for whoever changes the code.
   about 50 words at most, the same words for the same thing on every card. Nothing about how the page or the pipeline
   works (no "your browser", "reading", "pull", "the site's own"). The owner's standard: professional, accurate,
   descriptive, concise.
-- A figure derived from the Protocol Treasury's collections says "Implied" in its title, not only in the popover.
+- A figure backed out from another through an assumed relationship says "Implied" in its title, not only in the
+  popover: gross revenue from the Protocol Treasury's collections (its share of each spread), FDV from Polymarket
+  prices. Plain arithmetic on reported or observed figures (a ratio, a sum, an average, an annualised figure) does
+  not.
 - Navigation names in Title Case, card titles in sentence case. Figures in one colour: the currency sign and the
   magnitude suffix are never toned differently from the digits.
 - No icons beside navigation items, no countdown to the next update, no video, no sentence under a card title. The
   logo is not to be changed.
 - Two tiles or chart headlines on one page never print the same figure: the gate blocks it. Two cards that measure
-  nearly the same thing will collide sooner or later, so do not add the second one.
+  nearly the same thing will collide sooner or later, so do not add the second one. There is one waiver, granted by
+  the owner and listed in `qa/accept.json`: the on-chain and the reported Protocol Treasury holdings tiles. Only the
+  owner grants a waiver; never add one.
 - Comparisons with other venues stay symmetric: no block of cards about a single rival, and no card whose only point
   is to check one source against another.
 - The owner decides what is on the site. Nothing existing is removed, merged or replaced without his word, and a
