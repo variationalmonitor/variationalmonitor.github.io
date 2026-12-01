@@ -33,8 +33,9 @@ description of the site; this file is for whoever changes the code.
 2. Never commit to `data` by hand, and never rewrite history on `main`.
 3. Only the collector calls the Omni stats API (`ci/capture.py`), with one exception: the recorder
    (`recorder/worker.js`) calls it once for a boundary, and only when the collector's reading of that boundary is not
-   on `data` six minutes after it, or once when the owner sets its probe flag. Do not call it from tests, local scripts or new jobs: tests use stored readings
-   and stubs. Never use Omni's private API and never work around its bot check.
+   on `data` six minutes after it, or once when the owner sets its probe flag. Do not call it from tests, local
+   scripts or new jobs: tests use stored readings and stubs. Never use Omni's private API and never work around its
+   bot check.
 4. No figures, series or names taken from another analytics provider's dashboard. Rebuild from primary sources.
 5. No job that stays alive for hours or restarts itself, and no new `schedule:` trigger. A tick run waits about
    three minutes for its reading and exits. GitHub's own schedule fires about 2% of this repository's slots, so it
@@ -124,9 +125,9 @@ How it works:
   response ended). Only a 200 counts as present: a 404, any other status, a rate limit, a timeout or an error count
   as missing. Not the GitHub API: without a token it allows 60 requests an hour per address, shared with every other
   Worker on Cloudflare's addresses. Minute 6: the collector's commit lands 2 to 52 seconds after the boundary
-  (48 readings, 1 Dec 2026), and raw.githubusercontent.com served the 06:30 UTC snapshot of 1 Dec 2026 at its first
-  look, 30 seconds after the boundary. Raw caches a 404 too and ignores a query string, so nothing else should ask
-  for a snapshot's address before it exists.
+  (48 readings, 1 Dec 2026), and raw.githubusercontent.com served the 06:30 and 07:00 UTC snapshots of 1 Dec 2026 at
+  its first look, 30 seconds after each boundary. Raw caches a 404 too and ignores a query string, so nothing else
+  should ask for a snapshot's address before it exists.
 - When missing: one GET of `STATS_URL`, under its own name (`User-Agent: variational-monitor-recorder
   (+https://varmonitor.xyz)`). It never passes for the collector's curl or for a browser: if the API refuses it, it is
   not to be disguised (rule 3), and the owner asks the team. A 200 body is kept as it came (no parsing, no compression)
