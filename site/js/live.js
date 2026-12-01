@@ -140,7 +140,13 @@ export class LiveStrip {
   }
 
   openInfo() {
-    infoPop(this.infoBtn, ['Read from Arbitrum in your browser, about every 12 seconds. Implied gross revenue is each Protocol Treasury pull from an account\'s settlement pool divided by the treasury\'s share, fee sweeps excluded, over the UTC day. Accounts that traded had such a pull in the last 15 minutes. The latest pulls listed are those of $10 or more.'],
+    const pct = `${Math.round(this.share * 100)}%`;
+    infoPop(this.infoBtn, [
+      'Live on-chain figures from Arbitrum, updated about every 12 seconds.',
+      `Implied gross revenue: USDC collected by the Protocol Treasury from trading accounts during the current UTC day, divided by its ${pct} share of spreads. Deposit and withdrawal fees are excluded.`,
+      'Accounts that traded: accounts charged a spread in the last 15 minutes.',
+      `Latest implied gross revenue: individual charges of $${TAPE_MIN} or more.`,
+    ],
       [['Source', 'Arbitrum'], ['As of', this.headTs ? fmtStamp(new Date(this.headTs * 1000).toISOString().slice(0, 19) + 'Z') : '']]);
   }
 
