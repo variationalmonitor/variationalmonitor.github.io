@@ -6,6 +6,7 @@ test_venue_panel's stubs. The end-to-end cases check that with VM_COMPARE off, s
 raising or overrunning, and with a stale first Omni reading that the refresh replaces, the files the collector wrote
 before (snapshots/, exec/, capture/) are byte for byte the same, that no Omni request is added, and that only `on`
 writes compare/."""
+import contextlib
 import functools
 import gzip
 import json
@@ -382,6 +383,127 @@ class Read(unittest.TestCase):
         _, text, _ = self.run_reader("shadow", panel=FakePanel({}))
         self.assertIn("compare (shadow): 9 markets", text)
         self.assertIn("hyperliquid 0 requests, weight 0 of 300", text)
+
+
+def deep_book(usd, mid=100.0, coin=None):
+    """A finest book whose thinner side holds about `usd` (60 units of `size` at about `mid`)."""
+    return dict(book(mid, 0.01, usd / 60.0 / mid, 20, NOW * 1000 - 100, 2, 4), coin=coin)
+
+
+def quoted_listing(ticker, *sizes, mid=100.0):
+    """An Omni listing quoted at `sizes` ("1k", "100k", "1m") only; no sizes leaves `quotes` without a size."""
+    quotes = {"updated_at": "2026-11-24T10:00:01.000000000Z"}
+    for size in sizes:
+        quotes["size_" + size] = {"bid": "%.4f" % (mid * 0.9998), "ask": "%.4f" % (mid * 1.0002)}
+    return {"ticker": ticker, "contract_type": "perpetual", "volume_24h": "1", "mark_price": str(mid), "quotes": quotes}
+
+
+def market(key, coin):
+    return {"key": key, "omni": key, "hl": coin, "hl_dex": None, "taker_fee_bps": 4.5, "lighter": None, "pair": "symbol",
+            "group": "crypto"}
+
+
+class CoarseNeed(unittest.TestCase):
+    """The coarse view is asked only where the finest book cannot fill the largest size Omni quotes for the market."""
+
+    round_trip = staticmethod(capture_hl.hl.round_trip)
+
+    def test_the_need_follows_the_largest_size_omni_quotes(self):
+        self.assertEqual(capture_compare.largest_quoted(quoted_listing("A-PERP", "1k", "100k")), 100000)
+        self.assertEqual(capture_compare.largest_quoted(quoted_listing("A-PERP", "1k", "100k", "1m")), 1000000)
+        self.assertEqual(capture_compare.largest_quoted(quoted_listing("A-PERP")), 0)
+        markets = [market("MID-PERP", "MID"), market("BIG-PERP", "MID2"), market("THIN-PERP", "THIN"),
+                   market("DEEP-PERP", "DEEP"), market("TINY-PERP", "THIN2"), market("GONE-PERP", "FAILED")]
+        quotes = {"MID-PERP": quoted_listing("MID-PERP", "1k", "100k"),          # $1M not quoted: the finest fills $100K
+                  "BIG-PERP": quoted_listing("BIG-PERP", "1k", "100k", "1m"),    # the finest cannot fill $1M
+                  "THIN-PERP": quoted_listing("THIN-PERP", "1k", "100k"),        # the finest cannot fill $100K
+                  "DEEP-PERP": quoted_listing("DEEP-PERP", "1k", "100k", "1m"),  # the finest fills $1M
+                  "TINY-PERP": quoted_listing("TINY-PERP", "1k"),                # the finest fills $1K
+                  "GONE-PERP": quoted_listing("GONE-PERP", "1k", "100k", "1m")}  # its finest book failed
+        finest = {"MID": deep_book(3e5), "MID2": deep_book(3e5), "THIN": deep_book(3e4), "DEEP": deep_book(1.2e7),
+                  "THIN2": deep_book(3e4), "FAILED": None}
+        self.assertIsNone(self.round_trip(finest["MID"], 1000000))             # the old rule (cannot fill $1M) took it
+        self.assertEqual(capture_compare.coarse_needs(markets, quotes, finest, self.round_trip), ["MID2", "THIN"])
+
+    def test_a_market_omni_quotes_at_no_size_needs_none(self):
+        markets = [market("A-PERP", "A"), market("B-PERP", "B"), market("C-PERP", "C"), market("D-PERP", "D")]
+        quotes = {"A-PERP": quoted_listing("A-PERP"),                            # quotes without a size
+                  "B-PERP": dict(quoted_listing("B-PERP"), quotes=None),         # closed
+                  "C-PERP": dict(quoted_listing("C-PERP", "1k", "100k", "1m"), quotes={"updated_at": "bad",
+                                                                                     "size_1k": {"bid": "1", "ask": "1.1"}})}
+        finest = {k: deep_book(10.0) for k in "ABCD"}                            # D is not in the copy at all
+        self.assertEqual(capture_compare.coarse_needs(markets, quotes, finest, self.round_trip), [])
+
+    def test_a_shared_coin_takes_the_largest_need_of_its_markets(self):
+        markets = [market("X-SWAP", "X"), market("Y-PERP", "Y"), market("X-PERP", "X")]
+        finest = {"X": deep_book(3e5), "Y": deep_book(3e5)}
+        quotes = {"X-SWAP": quoted_listing("X-SWAP", "1k", "100k"), "Y-PERP": quoted_listing("Y-PERP", "1k", "100k", "1m"),
+                  "X-PERP": quoted_listing("X-PERP", "1k", "100k", "1m")}
+        # X keeps the place of X-SWAP, its largest market, ahead of Y; X-PERP's $1M is X's need
+        self.assertEqual(capture_compare.coarse_needs(markets, quotes, finest, self.round_trip), ["X", "Y"])
+        quotes["X-PERP"] = quoted_listing("X-PERP", "1k")
+        self.assertEqual(capture_compare.coarse_needs(markets, quotes, finest, self.round_trip), ["Y"])
+
+    def run_planned(self, markets, depth, quotes, cap=None, budget_s=8.0, finest_delay=0.0):
+        """Reader._run on `markets` as plan's answer, books from `depth` {coin: dollars on the thinner side of the
+        finest view; the coarse view always fills $1M}. Returns (jobs asked, log text, samples)."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        asked = []
+
+        def books(jobs, timeout=2.5):
+            asked.extend(jobs)
+            if jobs and jobs[0][1] == "finest":
+                time.sleep(finest_delay)
+            return {(c, agg): deep_book(depth[c] if agg == "finest" else 1.2e7, coin=c) for c, agg in jobs}
+        raw = json.dumps({"listings": list(quotes.values())}).encode()
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(capture_compare, "plan", return_value=(markets, {})))
+            if cap is not None:
+                stack.enter_context(mock.patch.object(capture_compare, "HL_WEIGHT_CAP", cap))
+            reader = capture_compare.Reader(tmp.name, raw, STAMP, FakePanel(panel_docs()), "on",
+                                            hl=types.SimpleNamespace(fetch_books=books, round_trip=self.round_trip),
+                                            lt_read=stub_lighter, budget_s=budget_s).start()
+            text = reader.finish()
+        with gzip.open(capture_compare.day_file(tmp.name, STAMP), "rt") as fh:
+            samples = [json.loads(l) for l in fh if '"kind":"funding"' not in l]
+        return asked, text, samples
+
+    def test_a_shared_coin_is_asked_once_a_view_and_both_markets_get_its_coarse_cost(self):
+        markets = [market("X-SWAP", "X"), market("Y-PERP", "Y"), market("X-PERP", "X")]
+        quotes = {"X-SWAP": quoted_listing("X-SWAP", "1k", "100k"), "Y-PERP": quoted_listing("Y-PERP", "1k", "100k"),
+                  "X-PERP": quoted_listing("X-PERP", "1k", "100k", "1m")}
+        asked, text, samples = self.run_planned(markets, {"X": 3e5, "Y": 3e5}, quotes)
+        self.assertEqual(asked, [("X", "finest"), ("Y", "finest"), ("X", "nsf4")])
+        self.assertIn("hyperliquid 3 requests, weight 6 of 300, 0 refused or failed, 1 coarse (0 more needed, cut by the cap), "
+                      "0 over the cap", text)
+        at_1m = {s["key"]: s for s in samples if s["size"] == "1m"}
+        self.assertEqual((at_1m["X-SWAP"]["hl_agg"], at_1m["X-PERP"]["hl_agg"]), ("nsf4", "nsf4"))
+        self.assertEqual(at_1m["Y-PERP"]["hl_status"], "insufficient_depth")   # Y is not quoted at $1M: no coarse book
+        both = sum(1 for s in samples if s["omni_bps"] is not None and s["hl_book_bps"] is not None)
+        self.assertEqual(both, 7)                                              # 3 at $1K, 3 at $100K, X-PERP at $1M
+        self.assertIn("matched hl %d lighter 0 of 9 samples (both costs hl %d lighter 0), against" % (
+            sum(1 for s in samples if s["matched"]), both), text)
+
+    def test_the_cap_cuts_the_needed_list_in_ranking_order_and_says_how_many(self):
+        keys = ["A", "B", "C", "D", "E", "F"]
+        markets = [market(k + "-PERP", k) for k in keys]
+        quotes = {k + "-PERP": quoted_listing(k + "-PERP", "1k", "100k") for k in keys}
+        quotes["B-PERP"] = quoted_listing("B-PERP", "1k")                      # B's finest fills $1K: it needs none
+        depth = {k: 3e4 for k in keys}                                         # every finest book fills $1K, not $100K
+        asked, text, _ = self.run_planned(markets, depth, quotes, cap=16)      # 6 finest (12), room for 2 coarse
+        self.assertEqual([c for c, agg in asked if agg == "nsf4"], ["A", "C"])
+        self.assertIn("8 requests, weight 16 of 16, 0 refused or failed, 2 coarse (3 more needed, cut by the cap), 0 over "
+                      "the cap", text)
+
+    def test_coarse_books_left_for_time_are_counted_apart_from_the_cap(self):
+        keys = ["A", "B", "C"]
+        markets = [market(k + "-PERP", k) for k in keys]
+        quotes = {k + "-PERP": quoted_listing(k + "-PERP", "1k", "100k") for k in keys}
+        asked, text, _ = self.run_planned(markets, {k: 3e4 for k in keys}, quotes, cap=10, budget_s=1.0, finest_delay=0.6)
+        self.assertEqual([agg for _, agg in asked], ["finest"] * 3)          # half the budget gone: no coarse request
+        self.assertIn("3 requests, weight 6 of 10, 0 refused or failed, 0 coarse (1 more needed, cut by the cap; 2 needed, "
+                      "not asked: out of time), 0 over the cap", text)
 
 
 class RefreshHandsOver(unittest.TestCase):

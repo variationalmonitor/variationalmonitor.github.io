@@ -24,10 +24,13 @@ What it reads
   24-hour notional volume); at most CAP a group (crypto perpetuals, TradFi perpetuals, swaps) by Omni's 24-hour volume.
   Market lists, settings, marks and funding come from the panel's own answers (metaAndAssetCtxs of every perp dex,
   Lighter's /orderBookDetails): no request of their own.
-  Hyperliquid: l2Book (weight 2) for each market, finest first, then the coarsest view (nSigFigs 4) where the finest
-  cannot fill $1M, largest markets first, never more than HL_WEIGHT_CAP weight in one reading (a quarter of the 1200
-  a minute an IP may spend; docs: hyperliquid.gitbook.io/.../rate-limits-and-user-limits). The tick's other reads
-  (the nine books, the panel) are not counted here.
+  Hyperliquid: l2Book (weight 2) for each coin, once even when several markets are priced on it, finest first, then
+  the coarsest view (nSigFigs 4) where the finest cannot fill the largest size Omni quotes, in the copy the read pairs
+  with, for a market on that coin (none when Omni quotes it at no size; coarse_needs), largest markets first, never
+  more than HL_WEIGHT_CAP weight in one reading (a quarter of the 1200 a minute an IP may spend; docs:
+  hyperliquid.gitbook.io/.../rate-limits-and-user-limits). The tick's other reads (the nine books, the panel) are not
+  counted here. The log line counts the coins that needed the coarse view and were cut by the cap, and beside the
+  matched samples those with both costs, the most that could match.
   Lighter, read beside Hyperliquid: first one websocket on the read-only path (lighter.STREAM; the plain path answers
   HTTP 400 on GitHub's runners), an order_book subscription per market and one market_stats subscription for all,
   for at most LT_WS_WAIT_S. For the markets it did not deliver (all of them when it is refused, the expected case on
@@ -170,6 +173,32 @@ def plan(listings, cls, venues, extra_pairs, hl_pairs, docs, details):
             per[m["group"]] = per.get(m["group"], 0) + 1
             kept.append(m)
     return kept, ctx
+
+
+def largest_quoted(listing):
+    """The largest size of SIZES, in dollars, at which Omni quotes `listing` by build_samples' own rule (omni_quote's
+    status "ok"); 0 when it quotes none."""
+    import capture_hl                         # noqa: E402  (omni_quote)
+    best = 0
+    for key, usd in SIZES.items():
+        try:
+            if capture_hl.omni_quote(listing, key)[3] == "ok":
+                best = max(best, usd)
+        except Exception:
+            continue
+    return best
+
+
+def coarse_needs(markets, quotes, finest, round_trip):
+    """[coin] that need the coarse view, each once, in `markets`' order (Omni volume, largest first; a coin takes the
+    place of its largest market). A coin needs it when its finest book was read (`finest` {coin: book or None}) and
+    cannot fill the largest size Omni quotes in `quotes` for any market priced on that coin. A coin none of whose
+    markets Omni quotes at any size needs none."""
+    need = {}
+    for m in markets:
+        if m.get("hl"):
+            need[m["hl"]] = max(need.get(m["hl"], 0), largest_quoted(quotes.get(m["omni"])))
+    return [c for c, usd in need.items() if usd and finest.get(c) and round_trip(finest[c], usd) is None]
 
 
 def ws_read(ids, timeout, socket_cls=None):
@@ -417,24 +446,25 @@ class Reader:
         lt_thread = threading.Thread(target=lighter_part, name="compare lighter", daemon=True) if lt_ids else None
         if lt_thread is not None:
             lt_thread.start()
-        # Hyperliquid books, finest first, then the coarse view where the finest cannot fill $1M, within the weight cap
-        coins = [m["hl"] for m in markets if m["hl"]]
+        # Hyperliquid books, finest first (each coin once, in its largest market's place), then the coarse view where the
+        # finest cannot fill the largest size Omni quotes in `quotes` (coarse_needs), within the weight cap
+        coins = list(dict.fromkeys(m["hl"] for m in markets if m["hl"]))
         weight, hl_failed = 0, 0
         finest = coins[: HL_WEIGHT_CAP // L2_WEIGHT]
         got = self.hl.fetch_books([(c, "finest") for c in finest], timeout=2.5) if finest else {}
         weight += L2_WEIGHT * len(finest)
         books = {c: {"finest": got.get((c, "finest"))} for c in finest}
         hl_failed += sum(1 for c in finest if not books[c]["finest"])
-        thin = [c for c in finest if books[c]["finest"] and self.hl.round_trip(books[c]["finest"], max(SIZES.values())) is None]
-        room = (HL_WEIGHT_CAP - weight) // L2_WEIGHT
-        coarse = thin[:max(0, room)]
+        needed = coarse_needs(markets, quotes, {c: b["finest"] for c, b in books.items()}, self.hl.round_trip)
+        room = max(0, (HL_WEIGHT_CAP - weight) // L2_WEIGHT)
+        coarse, cut, late = needed[:room], max(0, len(needed) - room), 0
         if coarse and self.clock() - t0 < self.budget_s / 2:
             for (c, agg), b in self.hl.fetch_books([(c, "nsf4") for c in coarse], timeout=2.5).items():
                 books[c][agg] = b
                 hl_failed += b is None
             weight += L2_WEIGHT * len(coarse)
         else:
-            coarse = []
+            coarse, late = [], len(coarse)
         hl_done = self.clock()
         if lt_thread is not None:
             lt_thread.join(max(0.0, base + self.budget_s - 0.5 - self.clock()))
@@ -496,10 +526,13 @@ class Reader:
             groups[m["group"]] = groups.get(m["group"], 0) + 1
         return {"markets": len(markets), "groups": groups, "samples": samples, "lines": lines, "omni": omni,
                 "hl": {"requests": len(finest) + len(coarse), "weight": weight, "failed": hl_failed, "coarse": len(coarse),
-                       "skipped": len(coins) - len(finest)},
+                       "cut": cut, "late": late, "skipped": len(coins) - len(finest)},
                 "lighter": dict(lt, markets=len(lt_ids), funded=funded, nexted=nexted, note=lt_note),
                 "matched": {"hl": sum(1 for r in samples if r.get("matched")),
                             "lighter": sum(1 for r in samples if r.get("lighter_matched"))},
+                "possible": {"hl": sum(1 for r in samples if r.get("omni_bps") is not None and r.get("hl_book_bps") is not None),
+                             "lighter": sum(1 for r in samples if r.get("omni_bps") is not None
+                                            and r.get("lighter_book_bps") is not None)},
                 "seconds": round(self.clock() - t0, 2)}
 
     def finish(self):
@@ -527,11 +560,15 @@ class Reader:
             omni = "the refresh's Omni copy" if r["omni"]["copy"] == "refresh" else "the tick's Omni %s" % r["omni"]["copy"]
             if r["omni"]["stale_s"] is not None:
                 omni += " (%.1fs stale)" % r["omni"]["stale_s"]
-            return ("compare (%s): %d markets %s; hyperliquid %d requests, weight %d of %d, %d refused or failed, %d coarse, %d over "
-                    "the cap; %s; matched hl %d lighter %d of %d samples, against %s; %.2fs, held the tick %.2fs; %s %d bytes" % (
+            coarse = "%d coarse (%d more needed, cut by the cap%s)" % (
+                h["coarse"], h["cut"], "; %d needed, not asked: out of time" % h["late"] if h["late"] else "")
+            return ("compare (%s): %d markets %s; hyperliquid %d requests, weight %d of %d, %d refused or failed, %s, %d over "
+                    "the cap; %s; matched hl %d lighter %d of %d samples (both costs hl %d lighter %d), against %s; %.2fs, "
+                    "held the tick %.2fs; %s %d bytes" % (
                         self.mode, r["markets"], json.dumps(r["groups"], sort_keys=True), h["requests"], h["weight"], HL_WEIGHT_CAP,
-                        h["failed"], h["coarse"], h["skipped"], lighter_text(r["lighter"]), r["matched"]["hl"],
-                        r["matched"]["lighter"], len(r["samples"]), omni, r["seconds"], held, wrote, len(member)))
+                        h["failed"], coarse, h["skipped"], lighter_text(r["lighter"]), r["matched"]["hl"],
+                        r["matched"]["lighter"], len(r["samples"]), r["possible"]["hl"], r["possible"]["lighter"], omni,
+                        r["seconds"], held, wrote, len(member)))
         except Exception as exc:
             return "compare (%s): finish failed, nothing kept: %s: %s" % (self.mode, type(exc).__name__, str(exc)[:160])
 
