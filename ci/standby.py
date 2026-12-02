@@ -58,7 +58,8 @@ fresh checkout on GitHub would be. Between runs store/ has no uncommitted change
 collector's files (a reading) committed at the start of the next run and anything else discarded.
 
 Each run holds a lock, keeps the Mac from idle sleep while it lasts (TAKEOVER only), and ends at a hard deadline: 26
-minutes after its boundary, which is one minute before the next tick slot it does not own.
+minutes after its boundary, which is one minute before the next tick slot it does not own. Before its first git
+command in code/ or store/ it removes the lock files a git process cut short left in that clone's .git/ (SHADOW too).
 
 Cloudflare: wrangler's own login on this Mac (no token anywhere). The account id comes from `wrangler whoami` at run
 time, is passed to the child that needs it and is never written or printed; every line logged passes a filter that
@@ -111,6 +112,8 @@ BASE_REF = "refs/standby/base"       # in store/: the origin/data commit the sto
 LOG_MAX = 2 * 1000 * 1000
 DECISIONS_KEPT = 20
 CAPTURE_PATHS = ("snapshots/", "capture/", "exec/", "books/", "panel/")    # what the collector writes (ci/datastore.py)
+GIT_LOCKS = ("index.lock", "shallow.lock", "HEAD.lock", "ORIG_HEAD.lock", "FETCH_HEAD.lock", "config.lock",
+             "packed-refs.lock")    # in a clone's .git/, with every *.lock under .git/refs/ (clear_git_locks)
 ENV_PASS = ("HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "SHELL", "SSH_AUTH_SOCK",
             "__CF_USER_TEXT_ENCODING", "VM_BROWSER")
 HEX32 = re.compile(r"\b[0-9a-f]{32}\b")
@@ -429,6 +432,7 @@ class Standby(object):
         self.secrets = []
         self.children = set()
         self.account = None
+        self.holding, self.unlocked = False, set()     # this run holds the standby's lock; clones already cleared
         self.mode = self.read_mode()
         self.state = self.read_state()
 
@@ -504,9 +508,11 @@ class Standby(object):
             except OSError:
                 yield False
                 return
+            self.holding, self.unlocked = True, set()
             try:
                 yield True
             finally:
+                self.holding = False
                 fcntl.flock(fd, fcntl.LOCK_UN)
         finally:
             os.close(fd)
@@ -571,8 +577,46 @@ class Standby(object):
 
     def git(self, *args, timeout=120, where=None):
         """One git call in store/ (or `where`); its output unfiltered (paths and hashes, never a secret) and unsaved:
-        anything of it that is logged passes hide() in log()."""
-        return self.sh(["git", "-C", where or self.store] + list(args), timeout, raw=True)
+        anything of it that is logged passes hide() in log(). The run's first one in each clone clears its locks."""
+        where = where or self.store
+        self.clear_git_locks(where)
+        return self.sh(["git", "-C", where] + list(args), timeout, raw=True)
+
+    def clear_git_locks(self, where):
+        """Once a run, before its first git command in code/ or store/: remove the lock files a git process cut short
+        left in that clone's .git/. On 1 Dec 2026 a run stopped at its hard deadline after the Mac slept left
+        store/.git/shallow.lock, and every fetch --depth 1 of data failed for 7.6 hours. Only while this run holds the
+        standby's lock (no git process of ours is running), only in the standby's own two clones, nowhere else.
+        SHADOW does it too: it is housekeeping of the standby's own clones, not a reading, commit, push or deploy."""
+        if not self.holding or where in self.unlocked:
+            return
+        self.unlocked.add(where)
+        name = {self.code: "code/", self.store: "store/"}.get(where)
+        gitdir = os.path.join(where, ".git")
+        if name is None or os.path.dirname(os.path.abspath(where)) != os.path.abspath(self.home) \
+                or os.path.islink(gitdir) or not os.path.isdir(gitdir):
+            return
+        found = list(GIT_LOCKS)
+        refs = os.path.join(gitdir, "refs")
+        if os.path.isdir(refs) and not os.path.islink(refs):
+            for top, _, files in os.walk(refs):         # symlinked folders are not followed
+                found += sorted(os.path.relpath(os.path.join(top, f), gitdir) for f in files if f.endswith(".lock"))
+        removed, failed = [], []
+        for rel in found:
+            try:
+                os.remove(os.path.join(gitdir, rel))
+                removed.append(rel)
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                failed.append("%s (%s)" % (rel, exc.strerror or exc))
+        said = []
+        if removed:
+            said.append("removed the lock files a run cut short left (%s)" % ", ".join(removed))
+        if failed:
+            said.append("could not remove %s" % ", ".join(failed))
+        if said:
+            self.log("%s: %s" % (name, "; ".join(said)))
 
     def rev(self, ref, where=None):
         code, out = self.git("rev-parse", "-q", "--verify", ref + "^{commit}", timeout=30, where=where)
@@ -781,11 +825,8 @@ class Standby(object):
 
     def tidy_store(self):
         """Between runs store/ has no uncommitted change. What a run cut short left: the collector's files (a reading)
-        are committed, anything else (an unchecked build) is discarded, as a fresh checkout on GitHub would be."""
-        lock = os.path.join(self.store, ".git", "index.lock")
-        if os.path.exists(lock):
-            os.remove(lock)             # this run holds the standby's lock: no git process of ours is running
-            self.log("store/: removed the index.lock a run cut short left")
+        are committed, anything else (an unchecked build) is discarded, as a fresh checkout on GitHub would be. The
+        index.lock and the other lock files it left in .git/ are removed before the first git call (clear_git_locks)."""
         present, deleted = self.changed()
         if not present and not deleted:
             return

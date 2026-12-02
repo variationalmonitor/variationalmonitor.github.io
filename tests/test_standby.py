@@ -761,5 +761,128 @@ class Store(unittest.TestCase):
         self.assertIn("snapshots/20261201T1000Z.json.gz", shown)
 
 
+class GitLocks(unittest.TestCase):
+    """The lock files a git process cut short leaves in code/.git/ or store/.git/ (1 Dec 2026: a run stopped at its
+    hard deadline after the Mac slept left store/.git/shallow.lock, and every fetch --depth 1 failed for 7.6 hours)
+    are removed before the run's first git command in that clone, only under the standby's lock, only in its own two
+    clones. A bare remote with main and data, depth-1 clones as ensure_code and ensure_store make them; SHADOW mode."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        empty = os.path.join(self.tmp.name, "gitconfig")
+        open(empty, "w").close()
+        env = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": empty, "GIT_CONFIG_NOSYSTEM": "1",
+                                           "GIT_TERMINAL_PROMPT": "0"})
+        env.start()
+        self.addCleanup(env.stop)
+        self.remote = os.path.join(self.tmp.name, "remote.git")
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "data", self.remote], check=True)
+        self.seed = {}
+        for branch, rel in (("main", "ci/standby.py"), ("data", "snapshots/20261201T1000Z.json.gz")):
+            seed = self.seed[branch] = os.path.join(self.tmp.name, "seed-" + branch)
+            subprocess.run(["git", "init", "-q", "-b", branch, seed], check=True)
+            write(seed, rel, branch)
+            git(seed, "add", "-A")
+            git(seed, "commit", "-q", "-m", "seed " + branch)
+            git(seed, "push", "-q", "file://" + self.remote, branch)
+        self.home = os.path.join(self.tmp.name, "home")
+        self.clock = FakeClock(HALF + 8 * MIN)                  # the :38 run that judges 10:30
+        self.s = sb.Standby(home=self.home, clock=self.clock, sleep=self.clock.sleep)
+        self.assertTrue(self.s.shadow)
+        self.s.env = lambda **extra: dict(os.environ, **{k: v for k, v in extra.items() if v is not None})
+        for branch, where in (("main", self.s.code), ("data", self.s.store)):
+            subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", branch, "--single-branch",
+                            "file://" + self.remote, where], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        git(self.s.store, "update-ref", sb.BASE_REF, "HEAD")
+
+    def advance(self, branch, rel):
+        """GitHub moves on: one new commit on the remote's branch; its hash."""
+        seed = self.seed[branch]
+        write(seed, rel, rel)
+        git(seed, "add", "-A")
+        git(seed, "commit", "-q", "-m", rel)
+        git(seed, "push", "-q", "file://" + self.remote, branch)
+        return git(seed, "rev-parse", "HEAD").strip()
+
+    def leave(self, clone, *names):
+        for name in names:
+            path = os.path.join(clone, ".git", name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "w").close()
+
+    def left(self, clone, *names):
+        return [n for n in names if os.path.exists(os.path.join(clone, ".git", n))]
+
+    def log_text(self):
+        with open(self.s.path("standby.log")) as fh:
+            return fh.read()
+
+    def test_a_shallow_lock_left_in_store_no_longer_stops_the_fetch_that_judges_a_boundary(self):
+        self.advance("data", "snapshots/20261201T1030Z.json.gz")
+        self.leave(self.s.store, "shallow.lock")
+        self.assertIsNone(self.s.branch_stamp(HALF))            # without the standby's lock: the defect, untouched
+        self.assertIn("origin/data could not be fetched", self.log_text())
+        self.assertEqual(self.left(self.s.store, "shallow.lock"), ["shallow.lock"])
+        self.s.site = lambda: ("ok", None)
+        self.s.read_vars = lambda: {}
+        self.s.gh_runs = lambda workflow, timeout=45: []
+        self.assertEqual(self.s.run(), 0)                       # a whole NORMAL run, as launchd starts it
+        self.assertEqual(self.s.read_state()["decisions"][-1].split(" ", 1)[1],
+                         "not quiet for 10:30: the 10:30 snapshot is on origin/data (20261201T1030Z)")
+        self.assertEqual(self.left(self.s.store, "shallow.lock"), [])
+        log = self.log_text()
+        self.assertEqual(log.count("store/: removed the lock files a run cut short left (shallow.lock)"), 1)
+        self.assertNotIn("could not remove", log)
+        self.assertEqual(self.s.rev("HEAD"), git(self.seed["data"], "rev-parse", "HEAD").strip())
+
+    def test_a_lock_left_in_code_no_longer_stops_refresh_code(self):
+        tip = self.advance("main", "ci/new.py")
+        stale = ("shallow.lock", "index.lock", "HEAD.lock", "refs/heads/main.lock")
+        self.leave(self.s.code, *stale)
+        before = self.s.rev("HEAD", self.s.code)
+        self.s.refresh_code(deps=False)                         # without the standby's lock: still stuck
+        self.assertEqual(self.s.rev("HEAD", self.s.code), before)
+        self.assertIn("code/: origin/main could not be fetched", self.log_text())
+        with self.s.locked() as got:
+            self.assertTrue(got)
+            self.s.refresh_code(deps=False)
+        self.assertEqual(self.s.rev("HEAD", self.s.code), tip)
+        self.assertTrue(os.path.exists(os.path.join(self.s.code, "ci", "new.py")))
+        self.assertEqual(self.left(self.s.code, *stale), [])
+        self.assertIn("code/: removed the lock files a run cut short left (index.lock, shallow.lock, HEAD.lock, "
+                      "refs/heads/main.lock)", self.log_text())
+
+    def test_nothing_outside_the_two_clones_is_touched(self):
+        every = sb.GIT_LOCKS + ("refs/heads/main.lock",)
+        outside = os.path.join(self.tmp.name, "checkout")      # say, the owner's working checkout
+        inside = os.path.join(self.home, "other")              # a repository in the standby's folder, not a clone of it
+        for repo in (outside, inside):
+            subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+            self.leave(repo, *every)
+        decoys = [os.path.join(self.home, "index.lock"), os.path.join(self.home, "shallow.lock"),
+                  os.path.join(self.s.code, "yarn.lock"), os.path.join(self.s.code, "refs", "heads", "main.lock"),
+                  os.path.join(self.s.store, "shallow.lock"), os.path.join(self.s.code, ".git", "objects", "x.lock")]
+        for path in decoys:
+            write(os.path.dirname(path), os.path.basename(path), "")
+        self.leave(self.s.code, "index.lock")
+        self.leave(self.s.store, "shallow.lock", "refs/standby/base.lock")
+        with self.s.locked() as got:
+            self.assertTrue(got)
+            self.s.refresh_code(deps=False)
+            self.s.branch_stamp(HALF)
+            for where in (outside, inside, self.home):          # not a clone of the standby: nothing, even here
+                self.s.git("status", where=where)
+                self.s.clear_git_locks(where)
+            self.s.code = outside                               # what the Store tests do with the real checkout
+            self.s.git("status", where=self.s.code)
+        self.assertEqual(self.left(os.path.join(self.home, "code"), "index.lock"), [])
+        self.assertEqual(self.left(self.s.store, "shallow.lock", "refs/standby/base.lock"), [])
+        for repo in (outside, inside):
+            self.assertEqual(self.left(repo, *every), list(every), repo)
+        for path in decoys:
+            self.assertTrue(os.path.exists(path), path)
+
+
 if __name__ == "__main__":
     unittest.main()

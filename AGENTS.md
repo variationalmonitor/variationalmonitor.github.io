@@ -142,6 +142,10 @@ When it acts:
 - Every run holds a lock and stops at a hard deadline 26 minutes after its boundary, a minute before the next tick.
   A push that GitHub refuses leaves the commits in `store/`; the next run pushes them, and lays them onto the branch's
   new tip through `ci/datastore.py commit-push` when it moved meanwhile.
+- Before its first git command in `code/` or `store/`, a run removes the lock files a git process cut short left in
+  that clone's `.git/` (`shallow.lock`, `index.lock`, `HEAD.lock`, any `*.lock` under `refs/` and the like) and logs
+  which: only while it holds the lock, only in those two clones, in SHADOW too. On 1 Dec 2026 a `shallow.lock` left by
+  a run stopped after the Mac slept made every depth-1 fetch of `data` fail for 7.6 hours.
 - Not as on GitHub: no `qa-gate` or `report-alert` issue; Cloudflare only, with wrangler's own login on the Mac
   (`ci/cf_deploy.py --login`; the account id comes from `wrangler whoami` at run time and is never written); the
   installed Chrome for the page checks. `WORKFLOW_STEPS` in `ci/standby.py` lists every step of `tick.yml` and
