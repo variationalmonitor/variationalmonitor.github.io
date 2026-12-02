@@ -490,7 +490,7 @@ def _run(k):
     on_disk = sorted(f[:-5] for f in os.listdir(os.path.join(OUT, "market")) if f.endswith(".json") and f != "index.json")
     k.ok(on_disk == sorted(tick), "market/: files on disk differ from index (%d vs %d)" % (len(on_disk), len(tick)))
     per_day, vols, tf_listed = {}, {}, {}
-    perp_series = {}                  # ticker: (dates, vol24h, funding_ann), for funding_map
+    perp_series, perp_group = {}, {}  # ticker: (dates, vol24h, funding_ann) and group, for funding_map
     # Tie rule. A finished day's volume, open interest and rates are its boundary snapshot (the one
     # nearest the day's end, normally stamped 00:00 of the next day): they must equal the intraday
     # point at that time. Its slippage is the median over the day's snapshots.
@@ -512,6 +512,7 @@ def _run(k):
         k.ok("fixture" not in f and f["ticker"] == t, "market/%s: ticker or fixture" % t)
         if f.get("type") == "perp" and f.get("dates"):
             perp_series[t] = (f["dates"], f["vol24h"], f["funding_ann"])
+            perp_group[t] = f.get("group")
         want_listed = latest_row[t]["listed"] if t in latest_row else None
         k.ok(f.get("listed", "absent") == want_listed, "market/%s: listed %s, markets_latest gives %s" % (t, f.get("listed", "absent"), want_listed))
         k.ok(f["type"] in ("perp", "swap") and f["group"] in GROUPS + ["unclassified"] and f["cls"] in CLASSES,
@@ -1013,8 +1014,11 @@ def _run(k):
         win_ = fm.get("window_days")
         since_ = (date.fromisoformat(last_) - timedelta(days=(win_ or 30) - 1)).isoformat()
         vol_ = {t: round(sum(v or 0 for d, v in zip(ds_, vs_) if since_ <= d <= last_), 2) for t, (ds_, vs_, _) in perp_series.items()}
-        want_ = sorted((t for t in vol_ if vol_[t] > 0), key=lambda t: (-vol_[t], t))[:15]
-        k.ok(win_ == 30 and fm["tickers"] == want_, "funding_map: tickers %s, the market files' 30-day leaders %s" % (fm["tickers"], want_))
+        ord_ = sorted((t for t in vol_ if vol_[t] > 0), key=lambda t: (-vol_[t], t))
+        grp_ = {"all": None, "crypto": ("crypto_majors", "other_crypto", "unclassified"), "tradfi_perp": ("tradfi_perp",)}
+        want_ = {g: [t for t in ord_ if m_ is None or perp_group.get(t) in m_][:15] for g, m_ in grp_.items()}
+        k.ok(win_ == 30 and fm.get("groups") == want_, "funding_map: groups %s, the market files' 30-day leaders %s" % (fm.get("groups"), want_))
+        k.ok(fm["tickers"] == [t for t in ord_ if any(t in v for v in want_.values())], "funding_map: tickers are not the groups' union by volume")
         k.ok(fm["vol_window"] == {t: vol_[t] for t in fm["tickers"] if t in vol_}, "funding_map: vol_window does not tie to the market files")
         k.dates("funding_map", fm["dates"], contiguous=True)
         k.ok(not fm["dates"] or fm["dates"][-1] == last_, "funding_map: last date %s, the market files end %s" % (fm["dates"][-1] if fm["dates"] else None, last_))

@@ -136,7 +136,7 @@ REQUIRED = {
     "var": ["as_of", "points", "genesis_share", "fdv", "per_point", "revenue", "inflow", "fdv_revenue", "inflow_fdv", "history",
             "calc", "unlock"],
     "flow": ["as_of", "monthly"],
-    "funding_map": ["as_of", "window_days", "tickers", "vol_window", "dates", "rate"],
+    "funding_map": ["as_of", "window_days", "groups", "tickers", "vol_window", "dates", "rate"],
     "execution_compare": ["as_of", "window_s", "sizes", "venues", "markets", "range", "readings"],
 }
 # Market Share (share.json, 30 Nov 2026): Omni against other venues. The other venues' figures are CoinGecko's, read by
@@ -502,7 +502,8 @@ def check_schema(rep, docs, now):
                     dates = node["ts"]                # intraday points: one per snapshot, their own calendar
                 for k, v in node.items():
                     if k in ("dates", "ts", "tickers") or (path == "" and k in ("monthly", "range", "match", "markets", "pairs", "anchors",
-                                                             "sources", "reported", "venues", "claimants", "top", "cohorts", "pieces")):
+                                                             "sources", "reported", "venues", "claimants", "top", "cohorts", "pieces",
+                                                             "groups")):
                         continue
                     walk(v, (path + "." + k) if path else k, dates)
             elif isinstance(node, list) and node and all(isinstance(v, dict) for v in node):
@@ -1872,7 +1873,7 @@ COMPARE_RANGES = (("7D", 7), ("30D", 30), ("90D", 90), ("180D", 180), ("YTD", "y
 
 def check_funding_map(rep, docs):
     """funding_map against the market files: the 15 perpetuals with the most volume over the last 30 days of the files,
-    and each one's end-of-day funding on every date."""
+    overall and among crypto and among TradFi perpetuals, and each one's end-of-day funding on every date."""
     fm, bad = docs.get("funding_map") or {}, []
     perps = {t: m for t, m in market_files(docs).items() if m.get("type") == "perp" and m.get("dates")}
     last = max((m["dates"][-1] for m in perps.values()), default=None)
@@ -1881,9 +1882,13 @@ def check_funding_map(rep, docs):
         return
     since = (dt.date.fromisoformat(last) - dt.timedelta(days=FUNDING_MAP_DAYS - 1)).isoformat()
     vol = {t: sum(v or 0 for d, v in zip(m["dates"], m["vol24h"]) if since <= d <= last) for t, m in perps.items()}
-    want = sorted((t for t in vol if vol[t] > 0), key=lambda t: (-vol[t], t))[:FUNDING_MAP_ROWS]
-    if fm.get("tickers") != want:
-        bad.append("tickers %s, the market files' leaders over %d days %s" % (fm.get("tickers"), FUNDING_MAP_DAYS, want))
+    ordered = sorted((t for t in vol if vol[t] > 0), key=lambda t: (-vol[t], t))
+    members = {"all": None, "crypto": ("crypto_majors", "other_crypto", "unclassified"), "tradfi_perp": ("tradfi_perp",)}
+    want = {g: [t for t in ordered if m is None or perps[t].get("group") in m][:FUNDING_MAP_ROWS] for g, m in members.items()}
+    if fm.get("groups") != want:
+        bad.append("groups %s, the market files' leaders over %d days %s" % (fm.get("groups"), FUNDING_MAP_DAYS, want))
+    if fm.get("tickers") != [t for t in ordered if any(t in v for v in want.values())]:
+        bad.append("tickers are not the groups' union by volume")
     dates = fm.get("dates") or []
     if dates and dates[0] < "2026-01-24":
         bad.append("dates start %s, before daily funding per market exists (24 Jan 2026)" % dates[0])
@@ -1897,7 +1902,7 @@ def check_funding_map(rep, docs):
             bad.append("%s: %d dates differ from market/%s.json (%s)" % (t, len(off), t, ", ".join(off[:3])))
         if abs((fm.get("vol_window") or {}).get(t, -1) - vol.get(t, 0)) > 0.05:
             bad.append("%s: vol_window %s, the market files give %.2f" % (t, (fm.get("vol_window") or {}).get(t), vol.get(t, 0)))
-    rep.check("ties", "funding_map against the market files (30-day leaders, end-of-day funding)", bad,
+    rep.check("ties", "funding_map against the market files (30-day leaders by group, end-of-day funding)", bad,
               "%d markets, %s to %s" % (len(fm.get("tickers") or []), dates[0] if dates else "-", dates[-1] if dates else "-"))
 
 
@@ -1915,7 +1920,8 @@ def _jsonl(path):
 def check_execution_compare(rep, docs):
     """execution_compare recomputed from the sample store: compare/ readings, the nine pairs' exec/ samples where a
     reading has no compare line; rows ranked by the latest table's 24-hour volume; medians per venue over the samples
-    whose book is within window_s of Omni's quote, Omni's over those where it quoted and a venue counts; funding means."""
+    whose book is within window_s of Omni's quote, Omni's over those where it quoted and a venue counts; funding means.
+    Rows: at most 50 in each group (crypto perpetuals, TradFi perpetuals, swaps)."""
     doc, bad = docs.get("execution_compare") or {}, []
     try:
         cfg = strict_load(os.path.join(ROOT, "pipeline", "config", "venues.json"))
@@ -1948,7 +1954,16 @@ def check_execution_compare(rep, docs):
                 held[r["snap"]] = (day, r, "exec")
     rows = {r.get("ticker"): r for r in (docs.get("markets_latest") or {}).get("rows", [])}
     have = {t for (t, _), v in cost.items() if v} | {t for t, v in fund.items() if v}
-    want = sorted((t for t in have if t in rows), key=lambda t: (-(rows[t].get("vol24h") or 0), t))[:COMPARE_CAP]
+    group = lambda r: {"tradfi_perp": "tradfi_perp", "tradfi_swap": "swap"}.get(r.get("group"), "crypto")
+    want, per = [], {}
+    for t in sorted((t for t in have if t in rows), key=lambda t: (-(rows[t].get("vol24h") or 0), t)):
+        g = group(rows[t])
+        if per.get(g, 0) < COMPARE_CAP:              # at most 50 in each group the page's Markets control offers
+            per[g] = per.get(g, 0) + 1
+            want.append(t)
+    off = [m.get("key") for m in doc.get("markets") or [] if m.get("key") in rows and m.get("group") != group(rows[m["key"]])]
+    if off:
+        bad.append("markets in another group than the latest table gives: %s" % ", ".join(off[:6]))
     keys = [m.get("key") for m in doc.get("markets") or []]
     if keys != want:
         bad.append("markets %s, the store's shared markets by 24-hour volume %s" % (keys[:6], want[:6]))

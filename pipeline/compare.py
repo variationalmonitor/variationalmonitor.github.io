@@ -13,8 +13,8 @@ Input, from the store
                                   and $1M (pipeline/capture_hl.py), mapped to their Omni tickers. No funding.
   One sample per reading (snap), market and size: a compare line where there is one, else the exec line.
 
-Rows: the Omni markets with at least one sample, listed in the latest table, ranked by its 24-hour volume; at most
-CAP. Crypto perpetuals are paired by symbol (pipeline/capture_panel.py's rule: Hyperliquid's main dex, "k" a thousand
+Rows: the Omni markets with at least one sample, listed in the latest table, ranked by its 24-hour volume; at most CAP
+in each group the page offers (`group`: crypto perpetuals, TradFi perpetuals, swaps). Crypto perpetuals are paired by symbol (pipeline/capture_panel.py's rule: Hyperliquid's main dex, "k" a thousand
 units; Lighter by symbol; mark prices within 2%); TradFi only where venues.json carries a reviewed pair.
 
 Figures, per range (7D to All, ending on the newest reading's day), market and size
@@ -39,6 +39,24 @@ GAP = {"hl": "gap_s", "lighter": "lighter_gap_s"}
 BOOK = {"hl": "hl_book_bps", "lighter": "lighter_book_bps"}
 FEE = {"hl": "hl_fee_side_bps", "lighter": "lighter_fee_side_bps"}
 RANGES = [("7D", 7), ("30D", 30), ("90D", 90), ("180D", 180), ("YTD", "ytd"), ("1Y", 365), ("All", None)]
+GROUP = {"crypto_majors": "crypto", "other_crypto": "crypto", "unclassified": "crypto", "tradfi_perp": "tradfi_perp",
+         "tradfi_swap": "swap"}       # the page's Markets control: crypto is one group
+
+
+def group_of(row):
+    return GROUP.get(row.get("group"), "crypto")
+
+
+def rank(tickers, rows):
+    """The tickers listed in the latest table, by its 24-hour volume, at most CAP in each group."""
+    ordered = sorted((tk for tk in tickers if tk in rows), key=lambda tk: (-(rows[tk].get("vol24h") or 0), tk))
+    seen, out = {}, []
+    for tk in ordered:
+        g = group_of(rows[tk])
+        if seen.get(g, 0) < CAP:
+            seen[g] = seen.get(g, 0) + 1
+            out.append(tk)
+    return out
 
 
 def _lines(path):
@@ -161,7 +179,7 @@ def build(config, store, latest):
     cost, funding, pairing, n_snaps = read(store, config)
     rows = {r["ticker"]: r for r in latest.get("rows", [])}
     with_data = {tk for (tk, _), s in cost.items() if s} | {tk for tk, s in funding.items() if s}
-    ranked = sorted((tk for tk in with_data if tk in rows), key=lambda tk: (-(rows[tk].get("vol24h") or 0), tk))[:CAP]
+    ranked = rank(with_data, rows)
     days = sorted({s["day"] for d in cost.values() for s in d.values()} | {f["day"] for d in funding.values() for f in d.values()})
     stamps = [s.get(k) for d in cost.values() for s in d.values() for k in ("omni_at", "hl_at", "lighter_at") if s.get(k)]
     stamps += [f.get(k) for d in funding.values() for f in d.values() for k in ("omni_at", "hl_at", "lighter_at") if f.get(k)]
@@ -170,7 +188,8 @@ def build(config, store, latest):
            "readings": dict(n_snaps, first=days[0] if days else None, last=days[-1] if days else None)}
     for tk in ranked:
         p = pairing.get(tk, {})
-        doc["markets"].append({"key": tk, "name": rows[tk].get("name"), "type": rows[tk].get("type"), "vol24h": rows[tk].get("vol24h"),
+        doc["markets"].append({"key": tk, "name": rows[tk].get("name"), "type": rows[tk].get("type"), "group": group_of(rows[tk]),
+                               "vol24h": rows[tk].get("vol24h"),
                                "hl": p.get("hl"), "lighter": p.get("lighter"), "pair": p.get("pair")})
     if not days:
         return doc
@@ -226,8 +245,11 @@ def check(config, store, doc, latest):
     if errors:
         return errors
     keys = [m["key"] for m in doc["markets"]]
-    if len(keys) != len(set(keys)) or len(keys) > CAP:
-        errors.append("execution_compare: market keys repeat or exceed %d" % CAP)
+    per = {}
+    for m in doc["markets"]:
+        per[m.get("group")] = per.get(m.get("group"), 0) + 1
+    if len(keys) != len(set(keys)) or any(n > CAP for n in per.values()) or not set(per) <= set(GROUP.values()):
+        errors.append("execution_compare: market keys repeat, a group exceeds %d or is unknown" % CAP)
     vols = [m.get("vol24h") or 0 for m in doc["markets"]]
     if vols != sorted(vols, reverse=True):
         errors.append("execution_compare: markets are not ranked by 24-hour volume")

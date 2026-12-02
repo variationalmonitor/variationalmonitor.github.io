@@ -344,31 +344,41 @@ FUNDING_MAP_FROM = "2026-01-24"   # the first day of daily funding per market (t
                                   # snapshot day stands before a day with no rows, so the map starts after it
 
 
+FUNDING_MAP_GROUPS = {"crypto": ("crypto_majors", "other_crypto", "unclassified"), "tradfi_perp": ("tradfi_perp",)}
+
+
 def funding_map_json(files, stamp):
     """funding_map.json: the end-of-day annualised funding of the FUNDING_MAP_ROWS perpetuals with the most volume over
-    the last FUNDING_MAP_WINDOW days, one row per market and one value per UTC day, from the market files.
+    the last FUNDING_MAP_WINDOW days, overall and in each group the page's Markets control offers (crypto perpetuals,
+    TradFi perpetuals), one value per UTC day, from the market files.
 
-    {as_of, window_days, tickers (by that volume, largest first), vol_window {ticker: USD}, dates (gap-free, from the
-    first day any row has a rate to the latest day of the market files), rate {ticker: [annualised funding | null]}}
+    {as_of, window_days, groups {all, crypto, tradfi_perp: [tickers by that volume, largest first]}, tickers (their
+    union, by volume), vol_window {ticker: USD}, dates (gap-free, from the first day any row has a rate, not before
+    FUNDING_MAP_FROM, to the latest day of the market files), rate {ticker: [annualised funding | null]}}
     """
     perps = {tk: f for tk, f in files.items() if f.get("type") == "perp" and f.get("dates")}
     last = max((f["dates"][-1] for f in perps.values()), default=None)
-    out = {"as_of": stamp, "window_days": FUNDING_MAP_WINDOW, "tickers": [], "vol_window": {}, "dates": [], "rate": {}}
+    out = {"as_of": stamp, "window_days": FUNDING_MAP_WINDOW, "groups": {"all": [], "crypto": [], "tradfi_perp": []},
+           "tickers": [], "vol_window": {}, "dates": [], "rate": {}}
     if last is None:
         return out
     since = (to_date(last) - timedelta(days=FUNDING_MAP_WINDOW - 1)).isoformat()
     vol = {tk: round(sum(v or 0 for d, v in zip(f["dates"], f["vol24h"]) if since <= d <= last), 2) for tk, f in perps.items()}
-    tickers = sorted((tk for tk in perps if vol[tk] > 0), key=lambda tk: (-vol[tk], tk))[:FUNDING_MAP_ROWS]
+    ordered = sorted((tk for tk in perps if vol[tk] > 0), key=lambda tk: (-vol[tk], tk))
+    groups = {"all": ordered[:FUNDING_MAP_ROWS]}
+    for g, members in FUNDING_MAP_GROUPS.items():
+        groups[g] = [tk for tk in ordered if perps[tk].get("group") in members][:FUNDING_MAP_ROWS]
+    tickers = [tk for tk in ordered if any(tk in v for v in groups.values())]
     at = {tk: dict(zip(perps[tk]["dates"], perps[tk]["funding_ann"])) for tk in tickers}
     firsts = [d for tk in tickers for d, v in at[tk].items() if v is not None and d >= FUNDING_MAP_FROM]
+    out.update({"groups": groups, "tickers": tickers, "vol_window": {tk: vol[tk] for tk in tickers}})
     if not firsts:
-        return dict(out, tickers=tickers, vol_window={tk: vol[tk] for tk in tickers})
+        return out
     day, end, dates = to_date(min(firsts)), to_date(last), []
     while day <= end:
         dates.append(day.isoformat())
         day += timedelta(days=1)
-    out.update({"tickers": tickers, "vol_window": {tk: vol[tk] for tk in tickers}, "dates": dates,
-                "rate": {tk: [at[tk].get(d) for d in dates] for tk in tickers}})
+    out.update({"dates": dates, "rate": {tk: [at[tk].get(d) for d in dates] for tk in tickers}})
     return out
 
 

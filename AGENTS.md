@@ -505,7 +505,8 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   funding heatmap); the builder's check and a gate tie hold each supplied day to the row.
 - Execution is two cards (preview on branch `exec`, 2 Dec 2026). `ex.venue`, "Cost and funding, Omni and other on-chain
   venues": every market Omni shares with Hyperliquid or Lighter, ranked by Omni's 24-hour volume, 15 shown and Show all
-  up to 50; Metric Round-trip cost or Funding; Size ($1K, $100K, $1M, default $100K) and Fees apply to cost only and
+  up to 50; Markets All, Crypto perpetuals, TradFi perpetuals, Swaps (a group with no compared market is not offered;
+  at most 50 a group in the file); Metric Round-trip cost or Funding; Size ($1K, $100K, $1M, default $100K) and Fees apply to cost only and
   are hidden under Funding (`only` on a control). It reads `execution_compare.json` (`pipeline/compare.py`, written by
   the execution builder after the market builder): per range, market and size the median of each venue's book cost
   over the samples whose book is within 45 s of Omni's quote, Omni's over those where it quoted and a venue counts,
@@ -514,8 +515,9 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   and the Metric control and $1K stay hidden. Crypto perpetuals pair by symbol (the venue panel's rule, Hyperliquid's
   main dex, mark prices within 2%); TradFi only where `venues.json` carries a reviewed pair. The gate recomputes the
   file from the store. `execution_venue.json` is still built, with its checks; no card reads it.
-- `ex.funding`, "Funding, annualised": the 15 perpetuals with the most volume over the last 30 days of the market files
-  (`funding_map.json`, market builder), end-of-day funding per UTC day from 24 Jan 2026, weekly means on ranges over 90
+- `ex.funding`, "Funding, annualised": the 15 perpetuals with the most volume over the last 30 days of the market files,
+  overall or within Crypto perpetuals or TradFi perpetuals (Markets control; no Swaps: swaps carry financing, not
+  funding) (`funding_map.json`, market builder), end-of-day funding per UTC day from 24 Jan 2026, weekly means on ranges over 90
   days, a diverging blue (longs pay) and coral (shorts pay) scale from a faint neutral at zero, capped at 30% either
   way. The builder's check and the gate tie it to the market files.
 - Tests of the supplied rows use a synthetic fixture (`tests/fixtures/variational/market_detail.csv`: invented

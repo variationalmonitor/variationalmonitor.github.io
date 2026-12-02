@@ -520,7 +520,7 @@ function buildHbar(cfg, file) {
 const venuesOf = file => (Array.isArray(file.venues) && file.venues.length ? file.venues : [{ key: 'hl', label: 'Hyperliquid' }]);
 const SIZE_LABEL = { '1k': '$1K', '100k': '$100K', '1m': '$1M' };
 function buildDots(cfg, file, st, app) {
-  const markets = file.markets || [];
+  const markets = (file.markets || []).filter(m => !cfg.group || cfg.group === 'all' || m.group === cfg.group).slice(0, 50);
   const block = (file.range || {})[RANGE_KEY[app.G.range]];
   if (!markets.length || !block) return null;
   const venues = venuesOf(file), funding = cfg.metric === 'funding', fees = !funding && cfg.fees === '1';
@@ -615,7 +615,8 @@ function buildMultiples(cfg, file, st, app) {
 // capped at plus and minus FUND_CAP, so one extreme market does not wash out the rest.
 const FUND_CAP = 0.3;
 function buildFundingHeat(cfg, file, st, app) {
-  const fr = frame(file), tickers = (file.tickers || []).filter(t => fr && fr.col(`rate.${t}`));
+  const list = (file.groups || {})[cfg.group || 'all'] || file.tickers || [];
+  const fr = frame(file), tickers = list.filter(t => fr && fr.col(`rate.${t}`));
   if (!fr || !fr.dates.length || !tickers.length) return null;
   const win = windowOf(fr, app.G.range);
   const weekly = rangeDays(app.G.range, fr.dates[fr.dates.length - 1]) > 90;
@@ -964,6 +965,7 @@ export class Card {
       ? anyCell(m => Object.values(m).some(s => s && Object.keys(s).some(k => k.endsWith('_fee') && s[k] != null)))
       : path === 'funding' ? anyCell(m => filled(m.funding))
       : path.startsWith('size:') ? anyCell(m => filled(m[path.slice(5)]))
+      : path.startsWith('group:') ? (file.markets || []).some(m => m.group === path.slice(6))
       : min > 1 ? (pick(file, path) || []).filter(x => x != null).length >= min : hasValue(pick(file, path)));
     // a card whose Cumulative view comes from the file offers it only once that series exists
     this.cumLock = !!(e.cumulative && st.cum && has(e.cumulative.col));

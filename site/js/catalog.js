@@ -475,8 +475,11 @@ export const CATALOG = [
     // perpetuals paired by symbol as the venue panel pairs them, TradFi only where venues.json carries a reviewed pair
     id: 'ex.venue', tab: 'omni/execution', span: 12, form: 'dots', dots: 'venue', title: 'Cost and funding, Omni and other on-chain venues',
     info: "Round-trip cost: basis points to open and immediately close a position of the selected size, from Omni's quoted spread and the other venues' order books, with base taker fees when included. Funding: the annualised rate longs pay. Markets Omni shares with either venue, ranked by Omni volume.",
-    source: 'Omni API and venue order books', file: 'execution_compare', unit: 'bps', keys: ['range'], showFirst: 15,
+    source: 'Omni API and venue order books', file: 'execution_compare', unit: 'bps', keys: ['range'], showFirst: 15, compactCtl: true,
     controls: [
+      // one group of markets at a time, as the Markets tabs: the 15 largest compared markets of the group, Show all for the rest
+      { key: 'group', label: 'Markets', default: 'all', options: [{ v: 'all', label: 'All' }, { v: 'crypto', label: 'Crypto perpetuals', needs: 'group:crypto' },
+        { v: 'tradfi_perp', label: 'TradFi perpetuals', needs: 'group:tradfi_perp' }, { v: 'swap', label: 'Swaps', needs: 'group:swap' }] },
       { key: 'metric', label: 'Metric', default: 'cost', options: [{ v: 'cost', label: 'Round-trip cost' }, { v: 'funding', label: 'Funding', needs: 'funding' }] },
       // Size and Fees apply to cost only (`only`): under Funding they are hidden
       { key: 'size', label: 'Size', default: '100k', only: { metric: 'cost' }, options: [{ v: '1k', label: '$1K', needs: 'size:1k' }, { v: '100k', label: '$100K', needs: 'size:100k' }, { v: '1m', label: '$1M', needs: 'size:1m' }] },
@@ -485,10 +488,14 @@ export const CATALOG = [
     headline: { rule: 'cheapest', label: 'markets cheapest on Omni', unit: 'count' },
   },
   {
-    // the most traded perpetuals over the last 30 days, a column per UTC day (weekly averages past 90 days): funding_map.json
+    // the most traded perpetuals over the last 30 days, overall or in one group, a column per UTC day (weekly averages past
+    // 90 days): funding_map.json
     id: 'ex.funding', tab: 'omni/execution', span: 12, form: 'heatmap', heat: 'funding', title: 'Funding, annualised',
     info: "Annualised funding rate of the most traded perpetuals at the end of each UTC day; weekly averages on ranges over 90 days. Positive means longs pay shorts. From 24 Jan 2026.",
     source: 'Omni API', file: 'funding_map', keys: ['rate'],
+    // perpetuals only: swaps carry financing, not funding
+    controls: [{ key: 'group', label: 'Markets', default: 'all', options: [{ v: 'all', label: 'All' }, { v: 'crypto', label: 'Crypto perpetuals', needs: 'groups.crypto' },
+      { v: 'tradfi_perp', label: 'TradFi perpetuals', needs: 'groups.tradfi_perp' }] }],
   },
 
   // ------------------------------------------------------------------ Products · Omni · Accounts

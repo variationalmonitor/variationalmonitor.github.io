@@ -94,6 +94,13 @@ class Compare(unittest.TestCase):
         self.assertEqual(len(doc["markets"]), C.CAP)
         self.assertEqual(doc["markets"][0]["key"], "AAA-PERP")
 
+    def test_groups(self):
+        write(self.store, "compare", "2026-12-02", [cost("20261202T0700Z", t, "100k", 1.0, hl=1.0) for t in ("BTC-PERP", "XAU-SWAP")])
+        latest = {"rows": [dict(r, group={"BTC-PERP": "crypto_majors", "XAU-SWAP": "tradfi_swap"}.get(r["ticker"], "other_crypto"))
+                           for r in self.latest["rows"]]}
+        doc = C.build(CONFIG, self.store, latest)
+        self.assertEqual([(m["key"], m["group"]) for m in doc["markets"]], [("BTC-PERP", "crypto"), ("XAU-SWAP", "swap")])
+
     def test_no_samples_no_rows(self):
         doc = C.build(CONFIG, self.store, self.latest)
         self.assertEqual(doc["markets"], [])
@@ -103,19 +110,25 @@ class Compare(unittest.TestCase):
 class FundingMap(unittest.TestCase):
     def files(self):
         days = ["2026-01-22", "2026-01-24", "2026-01-25", "2026-01-26"]
-        mk = lambda vol, rate, typ="perp": {"type": typ, "dates": days, "vol24h": [vol] * 4, "funding_ann": [rate, rate, None, rate]}
+        mk = lambda vol, rate, typ="perp", group="other_crypto": {"type": typ, "group": group, "dates": days, "vol24h": [vol] * 4,
+                                                                  "funding_ann": [rate, rate, None, rate]}
         out = {"P%02d-PERP" % i: mk(float(i + 1), 0.01 * i) for i in range(20)}
-        out["S-SWAP"] = mk(1e9, None, "swap")
+        out.update({"T%d-PERP" % i: mk(float(i), 0.02, group="tradfi_perp") for i in range(1, 4)})
+        out["S-SWAP"] = mk(1e9, None, "swap", "tradfi_swap")
         return out
 
     def test_top_fifteen_perpetuals_from_24_jan(self):
         fm = outputs.funding_map_json(self.files(), "2026-01-27T00:00:00Z")
         self.assertEqual(fm["tickers"][0], "P19-PERP")
-        self.assertEqual(len(fm["tickers"]), 15)
+        self.assertEqual(len(fm["groups"]["all"]), 15)
         self.assertNotIn("S-SWAP", fm["tickers"])
         self.assertEqual(fm["dates"], ["2026-01-24", "2026-01-25", "2026-01-26"])
         self.assertEqual(fm["rate"]["P19-PERP"], [0.19, None, 0.19])
         self.assertEqual(fm["vol_window"]["P19-PERP"], 80.0)
+        self.assertEqual(fm["groups"]["all"], fm["groups"]["crypto"])           # the TradFi ones trade less
+        self.assertEqual(fm["groups"]["tradfi_perp"], ["T3-PERP", "T2-PERP", "T1-PERP"])
+        self.assertEqual(len(fm["tickers"]), 18)                               # the union, by volume
+        self.assertIn("T1-PERP", fm["rate"])
 
 
 if __name__ == "__main__":
