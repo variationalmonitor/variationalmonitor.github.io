@@ -1,7 +1,7 @@
 // The generic card renderer. A card is: title, ⓘ, view controls, one headline figure,
 // plot, legend. Source and as-of time live in the ⓘ. Everything is driven by the catalog entry.
 
-import { load, loadScope, frame, windowOf, buckets, aggregate, barGran, sumRange, lastAt, firstIndex, snapshotBlock } from './data.js';
+import { load, loadScope, frame, windowOf, buckets, aggregate, barGran, sumRange, lastAt, firstIndex, snapshotBlock, sumCols } from './data.js';
 import { fmt, fmtDate, fmtDay, fmtPoint, fmtSpan, fmtMonth, fmtStamp, RANGE_LABEL, rangeDays, dayNum, isoDay } from './format.js';
 import { Chart, drawCharts, colorOf, ramp, rampAt, theme, lockup, drawLockup } from './chart.js';
 import { VENUE_COLOR, CLASSES } from './catalog.js';
@@ -85,8 +85,7 @@ function dynamicSeries(cfg, file) {
   if (cfg.dynamic === 'bandlines') {
     // one line per band of the scope's volume card (`bandLines`: a block keyed by band), named and coloured as the bands
     const obj = pick(file, cfg.bandLines) || {};
-    return BANDS.filter(([k]) => Array.isArray(obj[k])).filter(([k], i, all) => all.findIndex(([x]) => x === k) === i)
-      .map(([k, label, color]) => ({ col: `${cfg.bandLines}.${k}`, label, color }));
+    return uniqueBands(obj).map(([k, label, color]) => ({ col: `${cfg.bandLines}.${k}`, label, color }));
   }
   if (cfg.dynamic === 'tickers') {
     // the largest markets in the selection, named by the file. A swap scope carries two rates per ticker:
@@ -113,17 +112,23 @@ function dynamicSeries(cfg, file) {
   return [];
 }
 
-// The bands of a scoped stack: market groups or asset classes, whichever the scope carries.
+// The bands of a scoped stack: market groups or asset classes, whichever the scope carries. Crypto is one band: a
+// group scope's file keeps crypto majors and other crypto, and all crypto on the days before the first TradFi listing
+// whose crypto is not split, and the card adds them up (`sum`, via sumCols).
+const CRYPTO_PARTS = ['all_crypto', 'crypto_majors', 'other_crypto'];
 const BANDS = [
-  // all_crypto: a day before the first TradFi listing whose crypto is not split into majors and other (all crypto then)
-  ['all_crypto', 'All crypto', 'ramp:2'], ['crypto_majors', 'Crypto majors', 'blue'], ['other_crypto', 'Other crypto', 'sky'],
+  ['crypto', 'Crypto', 'blue'],
   ['tradfi_perp', 'TradFi perpetuals', 'coral'], ['tradfi_swap', 'Swaps', 'amber'], ['swap', 'Swaps', 'amber'], ['tradfi', 'TradFi', 'amber'],
 ].concat(CLASSES);
+// the BANDS entries a block holds, each key once (crypto is both a group band and an asset class)
+const uniqueBands = obj => BANDS.filter(([k], i) => Array.isArray(obj[k]) && BANDS.findIndex(([x]) => x === k) === i);
 function bandSeries(cfg, file) {
-  const obj = pick(file, `${cfg.bands}.bands`) || {};
-  const known = BANDS.filter(([k]) => Array.isArray(obj[k])).map(([k, label, color]) => ({ col: `${cfg.bands}.bands.${k}`, label, color }));
-  const rest = Object.keys(obj).filter(k => Array.isArray(obj[k]) && !BANDS.some(b => b[0] === k) && !k.includes('.')).map(k => ({ col: `${cfg.bands}.bands.${k}`, label: k, color: 'grey' }));
-  return known.concat(rest);
+  const obj = pick(file, `${cfg.bands}.bands`) || {}, at = k => `${cfg.bands}.bands.${k}`;
+  const parts = Array.isArray(obj.crypto) ? [] : CRYPTO_PARTS.filter(k => Array.isArray(obj[k]));
+  const crypto = parts.length ? [{ col: at('crypto'), sum: parts.map(at), label: 'Crypto', color: 'blue' }] : [];
+  const known = uniqueBands(obj).map(([k, label, color]) => ({ col: at(k), label, color }));
+  const rest = Object.keys(obj).filter(k => Array.isArray(obj[k]) && !BANDS.some(b => b[0] === k) && !CRYPTO_PARTS.includes(k) && !k.includes('.')).map(k => ({ col: at(k), label: k, color: 'grey' }));
+  return crypto.concat(known, rest);
 }
 
 // A total whose parts are known on some days only: the scope's bands (`bands: 'volume'`) or a named split
@@ -195,9 +200,10 @@ export function buildTime(cfg, file, st, app) {
   const canCum = (cfg.toggles || []).includes('cum'), canShare = (cfg.toggles || []).includes('share');
   let cumOn = st.cum && canCum;
   let defs = cfg.series || (cfg.dynamic ? dynamicSeries(cfg, file) : []);
-  defs = (defs || []).filter(d => fr.col(d.col));
-  // a series' values: a column of the file, or one derived here (Not split)
-  const colOf = d => d.arr || fr.col(d.col);
+  // a series' values: a column of the file, the sum of several (Crypto from the crypto bands), or one derived here
+  // (Not split)
+  const colOf = d => d.arr || (d.sum ? sumCols(d.sum.map(c => fr.col(c))) : fr.col(d.col));
+  defs = (defs || []).filter(d => colOf(d));
 
   // A total with parts (scope bands, the crypto and TradFi split): drawn as a stack of the parts on the days
   // that have them and one grey Not split bar on the days that do not. With no part known inside the range,
@@ -209,7 +215,7 @@ export function buildTime(cfg, file, st, app) {
     if (!tc && cfg.bands) return null;
     if (tc) {
       const w0 = windowOf(fr, range, cfg.minPoints), a = Math.max(w0.i0, firstIndex(tc)), z = Math.min(w0.i1, lastIndex(tc));
-      const parts = sp.parts.filter(d => fr.col(d.col)), pc = parts.map(d => fr.col(d.col));
+      const parts = sp.parts.filter(d => colOf(d)), pc = parts.map(colOf);
       let seen = false;
       for (let i = a; i <= z && !seen; i++) if (tc[i] != null && pc.some(c => c[i] != null)) seen = true;
       if (parts.length >= sp.min && seen) {
@@ -217,7 +223,9 @@ export function buildTime(cfg, file, st, app) {
         defs = parts.concat(rest.some(v => v != null) ? [{ col: NOT_SPLIT, label: 'Not split', color: 'slate', arr: rest }] : []);
         stackOn = true; totalCol = tc;
       } else if (cfg.bands) {
-        defs = [{ col: sp.total, label: cfg.valueName || 'Total', color: 'blue' }]; single = true;
+        // a scope of one band that holds the whole total on every day (Crypto on Crypto Perpetuals) names the series
+        const whole = parts.length === 1 && tc.every((t, i) => t == null || pc[0][i] != null);
+        defs = [{ col: sp.total, label: whole ? parts[0].label : cfg.valueName || 'Total', color: 'blue' }]; single = true;
       }
     }
   }
@@ -343,26 +351,6 @@ export function buildTime(cfg, file, st, app) {
   }
   let shareAxis = false, cumBars = false;
 
-  // Period averages rather than true daily values (a reported two-week total averaged per day): the bar series
-  // that hold those days (the one series, Not split beneath a stack, or else every part of the stack: before the
-  // first TradFi listing such a day is crypto in full) are drawn at 55% under one legend entry of their own.
-  if (cfg.averaged && !cumOn) {
-    const ns = series.find(s => s.id === NOT_SPLIT);
-    const bases = (ns ? [ns] : stacked ? series.filter(s => s.mark === 'bar') : series.length === 1 ? [series[0]] : []).filter(s => s.mark === 'bar');
-    const src = fr.col(cfg.averaged.col), code = cfg.averaged.code != null ? cfg.averaged.code : (file.sources || []).indexOf(cfg.averaged.source);
-    if (bases.length && src && code >= 0) {
-      const isAvg = bks.map(b => { let any = false; for (let i = b.i0; i <= b.i1; i++) { if (src[i] == null) continue; if (src[i] !== code) return false; any = true; } return any; });
-      if (isAvg.some(Boolean)) {
-        bases.forEach(base => {
-          series.splice(series.indexOf(base), 1, ...[
-            { ...base, values: base.values.map((v, b) => (isAvg[b] ? null : v)) },
-            { ...base, id: base.id + ':avg', lg: 'avg', label: cfg.averaged.label, lgLabel: cfg.averaged.label, opacity: 0.55, values: base.values.map((v, b) => (isAvg[b] ? v : null)) },
-          ].filter(s => s.values.some(v => v != null)));
-        });
-      }
-    }
-  }
-
   if (cumOn) {
     if (cfg.cumulative) {
       const c = cfg.cumulative;
@@ -441,14 +429,11 @@ export function buildTime(cfg, file, st, app) {
     if (mirror && s.mark === 'area') s.wash = 0.16;
   });
 
-  // legend: one entry per legend group; click isolates. The real bands first in their order, then All crypto, then the
-  // reported two-week averages
+  // legend: one entry per legend group, in the series' order; click isolates
   const legend = [];
   series.forEach(s => {
     if (!legend.some(l => l.id === s.lg)) legend.push({ id: s.lg, label: s.lgLabel || s.label, color: s.color, opacity: s.opacity, key: s.mark === 'marker' ? 'ring' : s.mark === 'line' ? 'line' : 'rect' });
   });
-  const lgRank = l => (l.id === 'avg' ? 2 : /(^|\.)all_crypto$/.test(String(l.id)) ? 1 : 0);
-  legend.sort((a, b) => lgRank(a) - lgRank(b));
   const iso = legend.some(l => l.id === st.iso) ? st.iso : null;
   series.forEach(s => { s.hidden = !!iso && s.lg !== iso; });
 

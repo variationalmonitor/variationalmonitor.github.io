@@ -1,6 +1,6 @@
 // Fetch and cache of data/*.json, plus the time helpers every card shares:
 // frames (dates + named columns), range windows and Granularity buckets.
-// The browser never derives a metric here; it only reshapes along time.
+// The browser never derives a metric here; it only reshapes along time, and adds up bands a card shows as one.
 
 import { dayNum, isoDay, weekStart, rangeDays } from './format.js';
 
@@ -118,6 +118,19 @@ export function frame(file, shape = 'columnar') {
       return daily(root.dates || [], path => { const v = pick(root, path); return Array.isArray(v) ? v : null; });
     }
   }
+}
+
+/** Columns of one frame added up per date, for bands a card shows as one (Crypto from a scope's crypto bands): the sum
+ *  of those that hold a value, in whole cents; null on a date where none does, and null when no column has a value. */
+export function sumCols(cols) {
+  const live = cols.filter(Boolean);
+  if (!live.length) return null;
+  const out = live[0].map((_, i) => {
+    let s = null;
+    for (const c of live) if (c[i] != null) s = (s || 0) + Math.round(c[i] * 100);
+    return s == null ? null : s / 100;
+  });
+  return hasValue(out) ? out : null;
 }
 
 function fixed(dates, get, grain, extra = {}) {
