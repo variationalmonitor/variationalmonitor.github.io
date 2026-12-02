@@ -117,7 +117,8 @@ function dynamicSeries(cfg, file) {
 // whose crypto is not split, and the card adds them up (`sum`, via sumCols).
 const CRYPTO_PARTS = ['all_crypto', 'crypto_majors', 'other_crypto'];
 const BANDS = [
-  ['crypto', 'Crypto', 'blue'],
+  // every crypto listing is a perpetual; named to match TradFi perpetuals (Overview's split keeps Crypto and TradFi)
+  ['crypto', 'Crypto perpetuals', 'blue'],
   ['tradfi_perp', 'TradFi perpetuals', 'coral'], ['tradfi_swap', 'Swaps', 'amber'], ['swap', 'Swaps', 'amber'], ['tradfi', 'TradFi', 'amber'],
 ].concat(CLASSES);
 // the BANDS entries a block holds, each key once (crypto is both a group band and an asset class)
@@ -125,7 +126,8 @@ const uniqueBands = obj => BANDS.filter(([k], i) => Array.isArray(obj[k]) && BAN
 function bandSeries(cfg, file) {
   const obj = pick(file, `${cfg.bands}.bands`) || {}, at = k => `${cfg.bands}.bands.${k}`;
   const parts = Array.isArray(obj.crypto) ? [] : CRYPTO_PARTS.filter(k => Array.isArray(obj[k]));
-  const crypto = parts.length ? [{ col: at('crypto'), sum: parts.map(at), label: 'Crypto', color: 'blue' }] : [];
+  const [, label, color] = BANDS[0];
+  const crypto = parts.length ? [{ col: at('crypto'), sum: parts.map(at), label, color }] : [];
   const known = uniqueBands(obj).map(([k, label, color]) => ({ col: at(k), label, color }));
   const rest = Object.keys(obj).filter(k => Array.isArray(obj[k]) && !BANDS.some(b => b[0] === k) && !CRYPTO_PARTS.includes(k) && !k.includes('.')).map(k => ({ col: at(k), label: k, color: 'grey' }));
   return crypto.concat(known, rest);
@@ -200,15 +202,17 @@ export function buildTime(cfg, file, st, app) {
   const canCum = (cfg.toggles || []).includes('cum'), canShare = (cfg.toggles || []).includes('share');
   let cumOn = st.cum && canCum;
   let defs = cfg.series || (cfg.dynamic ? dynamicSeries(cfg, file) : []);
-  // a series' values: a column of the file, the sum of several (Crypto from the crypto bands), or one derived here
+  // a series' values: a column of the file, the sum of several (the crypto bands as one), or one derived here
   // (Not split)
   const colOf = d => d.arr || (d.sum ? sumCols(d.sum.map(c => fr.col(c))) : fr.col(d.col));
   defs = (defs || []).filter(d => colOf(d));
 
   // A total with parts (scope bands, the crypto and TradFi split): drawn as a stack of the parts on the days
   // that have them and one grey Not split bar on the days that do not. With no part known inside the range,
-  // the total is drawn alone. A split never falls back to a cross-section.
-  let stackOn = !!cfg.stack, totalCol = null, single = false;
+  // the total is drawn alone. A split never falls back to a cross-section. A scope of one band that holds the whole
+  // total on every day (crypto, on Crypto Perpetuals) is drawn as that band alone, in the stack's marks, with no Share
+  // view (`oneBand`).
+  let stackOn = !!cfg.stack, totalCol = null, single = false, oneBand = false;
   const sp = splitOf(cfg, file);
   if (sp) {
     const tc = fr.col(sp.total);
@@ -218,14 +222,13 @@ export function buildTime(cfg, file, st, app) {
       const parts = sp.parts.filter(d => colOf(d)), pc = parts.map(colOf);
       let seen = false;
       for (let i = a; i <= z && !seen; i++) if (tc[i] != null && pc.some(c => c[i] != null)) seen = true;
-      if (parts.length >= sp.min && seen) {
+      oneBand = !!cfg.bands && parts.length === 1 && tc.every((t, i) => t == null || pc[0][i] != null);
+      if ((parts.length >= sp.min || oneBand) && seen) {
         const rest = tc.map((t, i) => (t != null && !pc.some(c => c[i] != null) ? t : null));
         defs = parts.concat(rest.some(v => v != null) ? [{ col: NOT_SPLIT, label: 'Not split', color: 'slate', arr: rest }] : []);
         stackOn = true; totalCol = tc;
       } else if (cfg.bands) {
-        // a scope of one band that holds the whole total on every day (Crypto on Crypto Perpetuals) names the series
-        const whole = parts.length === 1 && tc.every((t, i) => t == null || pc[0][i] != null);
-        defs = [{ col: sp.total, label: whole ? parts[0].label : cfg.valueName || 'Total', color: 'blue' }]; single = true;
+        defs = [{ col: sp.total, label: cfg.valueName || 'Total', color: 'blue' }]; single = true;
       }
     }
   }
@@ -374,8 +377,9 @@ export function buildTime(cfg, file, st, app) {
     const v = series[0].values.map((x, b) => (x == null || !den[b] ? null : x / den[b]));
     series = [{ id: 'share', label: "Omni's share", lgLabel: "Omni's share", lg: 'share', color: 'blue', mark: 'line', values: v }];
     unit = 'pct';
-  } else if ((st.share && canShare || cfg.shares) && (stacked || mirror)) {
-    // `shares`: a stack the file already holds as shares of the whole, always drawn on the share axis (no toggle)
+  } else if ((st.share && canShare && !oneBand || cfg.shares) && (stacked || mirror)) {
+    // `shares`: a stack the file already holds as shares of the whole, always drawn on the share axis (no toggle); a
+    // Share view left on in another scope does not apply to one band, which offers none
     const den = bks.map((_, b) => series.reduce((a, s) => a + (s.values[b] || 0), 0));
     series.forEach(s => { s.values = s.values.map((v, b) => (v == null || !den[b] ? null : v / den[b])); });
     unit = 'pct'; shareAxis = true; // shares of a whole tick in quarters
@@ -461,7 +465,8 @@ export function buildTime(cfg, file, st, app) {
   const approx = fr.grain === 'd' ? fr.col('approx') : null;
   return {
     type: 'time', grain: gran, unit, stacked, total, share: shareAxis, absAxis: mirror && !stacked, yMin, yMax,
-    paired: !!cfg.paired, single, tipExtra, range, cat: !!sampled, sampled, scattered, unitLabel,
+    // `single`: one series, so no Share view
+    paired: !!cfg.paired, single: single || oneBand, tipExtra, range, cat: !!sampled, sampled, scattered, unitLabel,
     x: bks.map(b => ({
       key: b.key, from: b.from, to: b.to,
       label: bucketLabel(b, gran, fr) + (approx && b.i0 === b.i1 && approx[b.i0] === true ? ', approximate' : ''),
@@ -966,6 +971,9 @@ export class Card {
     if (view.type === 'stat' && !this.headline) { this.empty(true); return; }
     this.renderHeadline(view);
     if (view.type === 'stat') this.renderSpark(file);
+    // `legendRow`: a card whose legend comes and goes with the selection keeps its height; with no legend (one series)
+    // its plot takes the legend's row (`.lg-held`), set before the plot is drawn
+    this.el.classList.toggle('lg-held', !!e.legendRow && !(view.legend || []).length && !st.table);
     this.renderBody(cfg, view);
     this.renderLegend(view);
   }

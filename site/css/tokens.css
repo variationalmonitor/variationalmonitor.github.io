@@ -145,6 +145,7 @@
   --plot-6: 280px;
   --plot-4: 220px;
   --plot-sm: 180px;
+  --lg-row: calc(var(--sp-3) + var(--lh-12) + 4px); /* one row of legend: 12 above it, a 16px line in 2px padding */
   --spark-h: 14px; /* a tile's sparkline, inside its bottom padding */
 }
 

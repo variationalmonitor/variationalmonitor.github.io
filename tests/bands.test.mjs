@@ -28,5 +28,12 @@ test('no card draws reported two-week averages apart, and the bands name crypto 
   for (const id of ['ov.volume', 'mk.volume']) assert.equal(CATALOG.find(c => c.id === id).averaged, undefined, id);
   const card = await readFile(new URL('../site/js/card.js', import.meta.url), 'utf8');
   for (const gone of ['Crypto majors', 'Other crypto', 'All crypto', 'Two-week average', 'cfg.averaged']) assert.ok(!card.includes(gone), gone);
-  assert.match(card, /\['crypto', 'Crypto', 'blue'\]/);
+  // on Markets crypto is named to match TradFi perpetuals; Overview's split keeps Crypto and TradFi
+  assert.match(card, /\['crypto', 'Crypto perpetuals', 'blue'\]/);
+  assert.deepEqual(CATALOG.find(c => c.id === 'ov.volume').splitBy.parts.map(p => p.label), ['Crypto', 'TradFi']);
+});
+
+test('the Markets segment cards keep their height when one band leaves them without a legend', () => {
+  const held = CATALOG.filter(c => c.legendRow).map(c => c.id).sort();
+  assert.deepEqual(held, ['mk.oi', 'mk.volume']);
 });

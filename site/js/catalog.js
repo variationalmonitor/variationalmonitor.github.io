@@ -250,9 +250,10 @@ export const CATALOG = [
     id: 'mk.volume', tab: 'omni/markets', span: 6, scoped: true, title: 'Trading volume',
     info: "USD notional traded per UTC day in the selected markets; every market was crypto before 19 May 2026. Market-level splits come from Omni API snapshots from 24 Jan 2026. Earlier totals are Variational's reported two-week totals averaged per day.",
     source: 'Omni API, Variational reports', file: 'markets_scope', keys: ['volume'],
-    // a flow: always bars, stacked by band (crypto is one band, Crypto); a day whose total is known without its split
-    // is one grey Not split bar
-    unit: 'usd', agg: 'sum', mark: 'bar', bands: 'volume', valueName: 'Volume',
+    // a flow: always bars, stacked by band (crypto is one band, Crypto perpetuals); a day whose total is known without
+    // its split is one grey Not split bar. `legendRow`: with one band (Crypto Perpetuals) there is no legend and the
+    // plot takes its row
+    unit: 'usd', agg: 'sum', mark: 'bar', bands: 'volume', valueName: 'Volume', legendRow: true,
     toggles: ['share', 'cum'],
     headline: { rule: 'sum', col: 'volume.total', label: '{range} total', delta: 'pct' },
   },
@@ -260,8 +261,9 @@ export const CATALOG = [
     id: 'mk.oi', tab: 'omni/markets', span: 6, scoped: true, title: 'Open interest, one-sided',
     info: "Traders' long and short positions in the selected markets at the end of each UTC day; OLP holds the opposite side. Market-level splits come from Omni API snapshots from 24 Jan 2026; every market was crypto before 19 May 2026. Earlier totals are Variational's reported figures.",
     source: 'Omni API, Variational reports', file: 'markets_scope', keys: ['oi'],
-    // stacked bars by band, with Not split where the total is known without its split; one series is a line
-    unit: 'usd', agg: 'last', mark: 'bar', singleMark: 'line', bands: 'oi', valueName: 'Open interest',
+    // stacked bars by band, with Not split where the total is known without its split; one series is a line (one band
+    // that holds the whole total, crypto on Crypto Perpetuals, stays bars)
+    unit: 'usd', agg: 'last', mark: 'bar', singleMark: 'line', bands: 'oi', valueName: 'Open interest', legendRow: true,
     toggles: ['share'],
     headline: { rule: 'last', col: 'oi.total', label: 'Latest', delta: 'pct' },
   },
@@ -344,7 +346,8 @@ export const CATALOG = [
     id: 'mk.turnover', tab: 'omni/markets', span: 4, spanIn: { 'tradfi.swap': 12, 'all.swap': 12 }, scoped: true, title: 'Volume to open interest',
     info: "Average daily volume over the trailing seven days divided by average one-sided open interest over the same days, for each group of markets in the selection. A group appears once its open interest exceeds $1 million.",
     source: 'Omni API', file: 'markets_scope', keys: ['turnover'],
-    // one line per band of the scope's volume card, named and coloured as the bands (`crypto`: the crypto bands as one)
+    // one line per band of the scope's volume card, named and coloured as the bands (`crypto`: the crypto bands as one);
+    // two or more lines carry their names at their ends, so this card never has a legend row to keep
     unit: 'times', agg: 'last', mark: 'line', unitLabel: '7-day average', dynamic: 'bandlines', bandLines: 'turnover', valueName: 'Volume to open interest',
   },
   {

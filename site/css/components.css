@@ -118,6 +118,11 @@
 .is-md > .card-body > .plot { min-height: var(--plot-6); }
 .is-xs > .card-body > .plot { min-height: var(--plot-4); }
 .is-sm > .card-body > .plot { min-height: var(--plot-sm); }
+/* a card whose legend comes and goes with the selection, showing none: the plot takes the legend's row, so the card
+   keeps its height and nothing beneath it moves */
+.card.lg-held > .card-body > .plot { min-height: calc(var(--plot-6) + var(--lg-row)); }
+.span-12.lg-held > .card-body > .plot { min-height: calc(var(--plot-12) + var(--lg-row)); }
+.span-4.lg-held > .card-body > .plot { min-height: calc(var(--plot-4) + var(--lg-row)); }
 .plot-canvas { position: absolute; inset: 0; border-radius: var(--r-sm); }
 .plot-canvas:focus-visible { outline-offset: var(--sp-1); }
 .xhair { position: absolute; pointer-events: none; opacity: 0; transition: opacity var(--t-fast) var(--ease); }

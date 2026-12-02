@@ -120,8 +120,8 @@ export function frame(file, shape = 'columnar') {
   }
 }
 
-/** Columns of one frame added up per date, for bands a card shows as one (Crypto from a scope's crypto bands): the sum
- *  of those that hold a value, in whole cents; null on a date where none does, and null when no column has a value. */
+/** Columns of one frame added up per date, for bands a card shows as one (a scope's crypto bands): the sum of those
+ *  that hold a value, in whole cents; null on a date where none does, and null when no column has a value. */
 export function sumCols(cols) {
   const live = cols.filter(Boolean);
   if (!live.length) return null;
