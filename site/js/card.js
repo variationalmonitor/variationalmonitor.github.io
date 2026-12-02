@@ -540,8 +540,21 @@ function buildDots(cfg, file, st, app) {
   const rows = cfg.showFirst && !st.all ? all.slice(0, cfg.showFirst) : all;
   const unit = funding ? 'rate' : 'bps';
   const unitLabel = funding ? 'Funding, annualised' : `Round-trip cost at ${SIZE_LABEL[cfg.size] || cfg.size}, bps`;
+  // A few outliers must not squash the rest: cost on a log axis; funding on a linear axis over where most values sit, a dot
+  // beyond it pinned at the edge with its figure printed beside it (chart.js). Where most values sit: the 10th to 90th
+  // percentile, but never wider than the quartiles' fences (1.5 interquartile ranges out), padded by a quarter of that
+  // span and never narrower than -20% to +20%. The fences matter when a few markets hold more than a tenth of the values:
+  // on 2 Dec 2026 TRUMP and WLFI held 5 of the 43 values shown and the 10th percentile alone sat at -130%.
+  let axis = { kind: 'log' };
+  if (funding) {
+    const vals = rows.flatMap(r => [r.omni, ...r.other.map(o => o.value)]).filter(v => v != null).sort((a, b) => a - b);
+    const q = p => { if (!vals.length) return 0; const k = (vals.length - 1) * p, a = Math.floor(k), b = Math.ceil(k); return vals[a] + (vals[b] - vals[a]) * (k - a); };
+    const iqr = q(0.75) - q(0.25);
+    const a = Math.max(q(0.1), q(0.25) - 1.5 * iqr), b = Math.min(q(0.9), q(0.75) + 1.5 * iqr), pad = (b - a) / 4;
+    axis = { kind: 'clip', lo: Math.min(a - pad, -0.2), hi: Math.max(b + pad, 0.2) };
+  }
   const model = {
-    type: 'dots', unit, unitLabel, cats: rows.map(r => r.label), tipTitles: rows.map(r => r.title),
+    type: 'dots', unit, unitLabel, axis, cats: rows.map(r => r.label), tipTitles: rows.map(r => r.title),
     rowOk: rows.map(r => r.ok), missing: funding ? 'No funding reading' : 'No matched quotes',
     series: [{ label: 'Omni', color: 'blue', values: rows.map(r => r.omni) }].concat(venues.map((v, k) => ({
       label: String(v.label), labels: rows.map(r => r.other[k].label), color: VENUE_COLOR[v.key] || 'coral',

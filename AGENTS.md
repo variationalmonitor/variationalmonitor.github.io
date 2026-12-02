@@ -503,7 +503,7 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   check and its gate checks. The day files keep their `quoted_1m` count; nothing reads it.
 - Perpetual funding reaches back to 24 Jan 2026 from the supplied rows (the market pages' funding panel, Execution's
   funding heatmap); the builder's check and a gate tie hold each supplied day to the row.
-- Execution is two cards (preview on branch `exec`, 2 Dec 2026). `ex.venue`, "Cost and funding, Omni and other on-chain
+- Execution is two cards (preview on branch `exec`, 2 Dec 2026). `ex.venue`, "Cost and funding, Omni and other
   venues": every market Omni shares with Hyperliquid or Lighter, ranked by Omni's 24-hour volume, 15 shown and Show all
   up to 50; Markets All, Crypto perpetuals, TradFi perpetuals, Swaps (a group with no compared market is not offered;
   at most 50 a group in the file); Metric Round-trip cost or Funding; Size ($1K, $100K, $1M, default $100K) and Fees apply to cost only and
@@ -513,8 +513,12 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   base taker fees, and the mean of each venue's annualised funding. Its store input is `compare/<day>.jsonl[.gz]`,
   which no collector writes yet; until one does the file holds the nine pairs from `exec/` ($100K and $1M, no funding),
   and the Metric control and $1K stay hidden. Crypto perpetuals pair by symbol (the venue panel's rule, Hyperliquid's
-  main dex, mark prices within 2%); TradFi only where `venues.json` carries a reviewed pair. The gate recomputes the
-  file from the store. `execution_venue.json` is still built, with its checks; no card reads it.
+  main dex, mark prices within 2%); TradFi swaps where `venues.json` carries a reviewed pair, TradFi perpetuals where
+  `hl_pairs.json` does (its builder-dex markets named by the deployer's docs; of several, the one with the most 24-hour
+  volume at the reading). A trade[XYZ] fee is the documented formula checked against `venues.json`'s verified rates;
+  another builder dex shows no fee. Cost is drawn on a logarithmic axis (ticks 1, 2, 5 per decade); funding on a linear
+  axis over the 10th to 90th percentile of the values shown, padded, never narrower than -20% to +20%, with a dot
+  beyond it pinned at the edge and its value printed beside it. The gate recomputes the file from the store. `execution_venue.json` is still built, with its checks; no card reads it.
 - `ex.funding`, "Funding, annualised": the 15 perpetuals with the most volume over the last 30 days of the market files,
   overall or within Crypto perpetuals or TradFi perpetuals (Markets control; no Swaps: swaps carry financing, not
   funding) (`funding_map.json`, market builder), end-of-day funding per UTC day from 24 Jan 2026, weekly means on ranges over 90

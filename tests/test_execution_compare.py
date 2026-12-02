@@ -101,6 +101,20 @@ class Compare(unittest.TestCase):
         doc = C.build(CONFIG, self.store, latest)
         self.assertEqual([(m["key"], m["group"]) for m in doc["markets"]], [("BTC-PERP", "crypto"), ("XAU-SWAP", "swap")])
 
+    def test_tradfi_perpetual_fees_follow_the_dex_priced(self):
+        rows = [dict(cost("20261202T0730Z", "NVDA-PERP", "100k", 2.0, hl=1.0, hl_fee=0.9), hl="xyz:NVDA"),
+                dict(cost("20261202T0730Z", "AAPL-PERP", "100k", 2.0, hl=1.0, hl_fee=1.3), hl="io:AAPL")]
+        write(self.store, "compare", "2026-12-02", rows)
+        latest = {"rows": [{"ticker": "NVDA-PERP", "group": "tradfi_perp", "vol24h": 9.0}, {"ticker": "AAPL-PERP", "group": "tradfi_perp", "vol24h": 8.0}]}
+        doc = C.build(CONFIG, self.store, latest)
+        self.assertEqual([m["group"] for m in doc["markets"]], ["tradfi_perp", "tradfi_perp"])
+        self.assertEqual(doc["range"]["All"]["NVDA-PERP"]["100k"]["hl_fee"], 1.8)    # trade[XYZ] growth mode, verified
+        self.assertIsNone(doc["range"]["All"]["AAPL-PERP"]["100k"]["hl_fee"])         # a dex venues.json has not verified
+        note = doc["venues"][0]["fee_note"]
+        self.assertIn("on trade[XYZ] 0.9 bps (NVDA)", note)
+        self.assertIn("not verified (AAPL)", note)
+        self.assertEqual(C.check(CONFIG, self.store, doc, latest), [])
+
     def test_no_samples_no_rows(self):
         doc = C.build(CONFIG, self.store, self.latest)
         self.assertEqual(doc["markets"], [])

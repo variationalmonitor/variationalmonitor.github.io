@@ -14,8 +14,11 @@ Input, from the store
   One sample per reading (snap), market and size: a compare line where there is one, else the exec line.
 
 Rows: the Omni markets with at least one sample, listed in the latest table, ranked by its 24-hour volume; at most CAP
-in each group the page offers (`group`: crypto perpetuals, TradFi perpetuals, swaps). Crypto perpetuals are paired by symbol (pipeline/capture_panel.py's rule: Hyperliquid's main dex, "k" a thousand
-units; Lighter by symbol; mark prices within 2%); TradFi only where venues.json carries a reviewed pair.
+in each group the page offers (`group`: crypto perpetuals, TradFi perpetuals, swaps). Crypto perpetuals are paired by
+symbol (pipeline/capture_panel.py's rule: Hyperliquid's main dex, "k" a thousand units; Lighter by symbol; mark prices
+within 2%); TradFi swaps only where venues.json carries a reviewed pair, TradFi perpetuals where
+pipeline/config/hl_pairs.json does (Hyperliquid builder-dex markets whose deployer's docs name the same security; of
+several, the one with the most 24-hour volume at the reading is priced).
 
 Figures, per range (7D to All, ending on the newest reading's day), market and size
   A venue counts in a sample when its book cost exists and its book was read within window_s (45) of Omni's quote.
@@ -124,15 +127,19 @@ def counts(row, venue, window=WINDOW_S):
     return row.get(BOOK[venue]) is not None and gap is not None and abs(gap) <= window
 
 
-def spec(config, ticker):
-    """Fee settings for one market: venues.json's reviewed pair, else a validator-operated perpetual and a Lighter
-    Standard account (one schedule each)."""
+def spec(config, ticker, coin=None):
+    """Fee settings for one market: venues.json's reviewed pair; else by the Hyperliquid market priced (`coin`): a
+    validator-operated perpetual at the base rate, a builder dex whose rates venues.json has verified (the documented
+    formula on the dex's live settings, checked against them), or no fee for any other dex. Lighter: the Standard account."""
     for m in config["markets"]:
         if m["omni"] == ticker:
             return {"hl": m.get("taker_fee_bps"), "hl_rates": config["hyperliquid"]["verified_taker_bps"][m["hl_dex"] or "core"],
                     "lighter": (m.get("lighter") or {}).get("taker_fee_bps"), "lighter_rates": config["lighter"]["verified_taker_bps"]}
-    return {"hl": config["hyperliquid"]["base_taker_bps"], "hl_rates": config["hyperliquid"]["verified_taker_bps"]["core"],
-            "lighter": config["lighter"]["taker_fee_bps"], "lighter_rates": config["lighter"]["verified_taker_bps"]}
+    rates = config["hyperliquid"]["verified_taker_bps"]
+    dex = coin.split(":", 1)[0] if coin and ":" in coin else None
+    hl, hl_rates = ((config["hyperliquid"]["base_taker_bps"], rates["core"]) if dex is None
+                    else ("formula", rates[dex]) if dex in rates else (None, []))
+    return {"hl": hl, "hl_rates": hl_rates, "lighter": config["lighter"]["taker_fee_bps"], "lighter_rates": config["lighter"]["verified_taker_bps"]}
 
 
 def fee(sp, venue, rows):
@@ -184,7 +191,7 @@ def build(config, store, latest):
     stamps = [s.get(k) for d in cost.values() for s in d.values() for k in ("omni_at", "hl_at", "lighter_at") if s.get(k)]
     stamps += [f.get(k) for d in funding.values() for f in d.values() for k in ("omni_at", "hl_at", "lighter_at") if f.get(k)]
     doc = {"as_of": (max(stamps)[:19] + "Z") if stamps else latest.get("as_of"), "window_s": WINDOW_S, "sizes": SIZES,
-           "venues": notes(config, ranked, cost), "markets": [], "range": {label: {} for label, _ in RANGES},
+           "venues": notes(config, ranked, cost, pairing), "markets": [], "range": {label: {} for label, _ in RANGES},
            "readings": dict(n_snaps, first=days[0] if days else None, last=days[-1] if days else None)}
     for tk in ranked:
         p = pairing.get(tk, {})
@@ -198,7 +205,7 @@ def build(config, store, latest):
         start = start_of(label, span, last)
         block = doc["range"][label]
         for tk in ranked:
-            sp = spec(config, tk)
+            sp = spec(config, tk, pairing.get(tk, {}).get("hl"))
             m = {}
             for size in SIZES:
                 rs = [s for s in (cost.get((tk, size)) or {}).values() if start is None or s["day"] >= start]
@@ -208,25 +215,35 @@ def build(config, store, latest):
     return doc
 
 
-def notes(config, ranked, cost):
+def notes(config, ranked, cost, pairing):
     """[{key, label, fee_note}]: the fee each venue's dots carry, in one sentence each."""
-    hl_groups, out = {}, []
+    core, dexes, unverified = False, {}, []
     for tk in ranked:
-        sp = spec(config, tk)
-        if not any(s.get("hl_book_bps") is not None for size in SIZES for s in (cost.get((tk, size)) or {}).values()):
+        rows = [r for size in SIZES for r in (cost.get((tk, size)) or {}).values() if r.get("hl_book_bps") is not None]
+        if not rows:
             continue
-        reviewed = next((m for m in config["markets"] if m["omni"] == tk and m.get("hl_dex")), None)
-        hl_groups.setdefault(sp["hl"], []).append(reviewed["label"] if reviewed else None)
-    parts = []
-    for rate, labels in sorted(hl_groups.items(), key=lambda kv: -len(kv[1])):
-        named = [x for x in labels if x]
-        if len(named) < len(labels):
-            parts.append("%g bps on validator-operated perpetuals" % rate)
-        if named:
-            parts.append("%g bps on trade[XYZ] (%s)" % (rate, ", ".join(named)))
+        coin = pairing.get(tk, {}).get("hl") or ""
+        if ":" not in coin:
+            core = True
+            continue
+        rate = fee(spec(config, tk, coin), "hl", rows)
+        reviewed = next((m["label"] for m in config["markets"] if m["omni"] == tk), None)
+        name = reviewed or tk.rsplit("-", 1)[0]
+        if rate is None:
+            unverified.append(name)
+        else:
+            dexes.setdefault(coin.split(":")[0], {}).setdefault(rate / 2, []).append(name)
+    names = lambda xs: ", ".join(xs[:6]) + (" and %d more" % (len(xs) - 6) if len(xs) > 6 else "")
+    parts = ["%g bps on validator-operated perpetuals" % config["hyperliquid"]["base_taker_bps"]] if core else []
+    for dex, by_rate in sorted(dexes.items()):
+        venue = "trade[XYZ]" if dex == "xyz" else dex
+        parts.append("on %s %s" % (venue, " and ".join("%g bps (%s)" % (r, names(sorted(xs))) for r, xs in sorted(by_rate.items()))))
+    if unverified:
+        parts.append("not verified (%s)" % names(sorted(unverified)))
+    out = []
     for v in config["venues"]:
         if v["key"] == "hl":
-            text = ("Hyperliquid base-tier taker fee per side: %s; volume, staking and referral discounts not applied." % ", ".join(parts)
+            text = ("Hyperliquid base-tier taker fee per side: %s; volume, staking and referral discounts not applied." % "; ".join(parts)
                     if parts else "Hyperliquid taker fee not verified.")
         else:
             delay = (config.get("lighter") or {}).get("taker_latency_ms")
@@ -265,9 +282,10 @@ def check(config, store, doc, latest):
                         errors.append("execution_compare %s %s %s: %s must be null exactly where its count is 0" % (label, tk, size, k))
                     if v is not None and (v < 0 or round(v, 2) != v):
                         errors.append("execution_compare %s %s %s: %s is not a non-negative bps figure" % (label, tk, size, k))
+                coin = next((m.get("hl") for m in doc["markets"] if m["key"] == tk), None)
                 for v in VENUES:
                     f = c.get(v + "_fee")
-                    if f is not None and (not c.get(v + "_n") or not any(abs(f - 2 * r) < 0.005 for r in spec(config, tk)[v + "_rates"])):
+                    if f is not None and (not c.get(v + "_n") or not any(abs(f - 2 * r) < 0.005 for r in spec(config, tk, coin)[v + "_rates"])):
                         errors.append("execution_compare %s %s %s: %s fee is not two verified taker fees" % (label, tk, size, v))
             fu = m.get("funding") or {}
             if any(fu.get(k) is not None and abs(fu[k]) > 50 for k in ("omni", "hl", "lighter")):

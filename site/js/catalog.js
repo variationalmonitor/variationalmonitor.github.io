@@ -472,8 +472,9 @@ export const CATALOG = [
   // ------------------------------------------------------------------ Products · Omni · Execution
   {
     // every market Omni shares with Hyperliquid or Lighter (execution_compare.json, pipeline/compare.py): crypto
-    // perpetuals paired by symbol as the venue panel pairs them, TradFi only where venues.json carries a reviewed pair
-    id: 'ex.venue', tab: 'omni/execution', span: 12, form: 'dots', dots: 'venue', title: 'Cost and funding, Omni and other on-chain venues',
+    // perpetuals paired by symbol as the venue panel pairs them, TradFi swaps where venues.json carries a reviewed pair,
+    // TradFi perpetuals where hl_pairs.json does
+    id: 'ex.venue', tab: 'omni/execution', span: 12, form: 'dots', dots: 'venue', title: 'Cost and funding, Omni and other venues',
     info: "Round-trip cost: basis points to open and immediately close a position of the selected size, from Omni's quoted spread and the other venues' order books, with base taker fees when included. Funding: the annualised rate longs pay. Markets Omni shares with either venue, ranked by Omni volume.",
     source: 'Omni API and venue order books', file: 'execution_compare', unit: 'bps', keys: ['range'], showFirst: 15, compactCtl: true,
     controls: [

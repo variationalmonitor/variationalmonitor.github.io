@@ -390,21 +390,49 @@ function hbarOption(m, W) {
   };
 }
 
+// A logarithmic value axis for the dot plot (`axis: { kind: 'log' }`): round ticks 1, 2 and 5 in each decade, as far as
+// the data reaches; the plot draws log10 of each value and its own grid lines and labels (overlays).
+const LOG_TICKS = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
+function logRange(values) {
+  const pos = values.filter(v => v != null && v > 0);
+  if (!pos.length) return { lo: 1, hi: 10, ticks: [1, 2, 5, 10] };
+  const a = Math.min(...pos), b = Math.max(...pos);
+  const lo = [...LOG_TICKS].reverse().find(x => x <= a) ?? LOG_TICKS[0];
+  let hi = LOG_TICKS.find(x => x >= b) ?? LOG_TICKS[LOG_TICKS.length - 1];
+  if (hi <= lo) hi = LOG_TICKS[LOG_TICKS.indexOf(lo) + 1] || lo * 2;
+  return { lo, hi, ticks: LOG_TICKS.filter(x => x >= lo && x <= hi) };
+}
+
 function dotsOption(m, W) {
   const t = theme();
   const font = `500 12px ${t.sans}`;
   const labW = Math.ceil(Math.max(...m.cats.map(c => textWidth(c, font)))) + 20;
-  const hi = Math.max(0, ...m.series.flatMap(s => s.values).map(v => v || 0));
-  const lo = Math.min(0, ...m.series.flatMap(s => s.values).map(v => v || 0));
-  // the value axis: three or four round steps
-  const sc = scaleOf(lo, Math.max(hi, lo + 1e-9));
-  const xFmt = axisFmt(m.unit, sc.lo, sc.hi, sc.step);
+  const all = m.series.flatMap(s => s.values);
+  const ax = m.axis || {};
+  // log: the plot draws log10 of each value (a value at or below the lowest tick sits on it); clip: a linear axis over
+  // the given range, a value beyond it pinned at the edge (its figure is printed beside it, overlays)
+  let sc, toX = v => v;
+  if (ax.kind === 'log') {
+    const r = logRange(all);
+    m.logTicks = r.ticks;
+    sc = { lo: Math.log10(r.lo), hi: Math.log10(r.hi), step: null };
+    toX = v => Math.log10(Math.max(v, r.lo));
+  } else if (ax.kind === 'clip') {
+    sc = scaleOf(ax.lo, ax.hi);
+    toX = v => Math.max(sc.lo, Math.min(sc.hi, v));
+    m.clip = { lo: sc.lo, hi: sc.hi };
+  } else {
+    const hi = Math.max(0, ...all.map(v => v || 0)), lo = Math.min(0, ...all.map(v => v || 0));
+    // the value axis: three or four round steps
+    sc = scaleOf(lo, Math.max(hi, lo + 1e-9));
+  }
+  const xFmt = ax.kind === 'log' ? v => fmt(10 ** v, m.unit, { axis: true }) : axisFmt(m.unit, sc.lo, sc.hi, sc.step);
   const tickR = Math.ceil(textWidth(xFmt(sc.hi), `400 11px ${t.mono}`) / 2) + 8;
   const dot = (s, z) => ({
     type: 'scatter', name: s.label, silent: true, z, symbol: 'circle', symbolSize: 11,
     itemStyle: { color: colorOf(s.color), borderColor: t.card, borderWidth: 2, opacity: 1 },
     emphasis: { scale: false },
-    data: s.values.map((v, i) => (v == null ? null : [v, i])),
+    data: s.values.map((v, i) => (v == null ? null : [toX(v), i])),
   });
   return {
     backgroundColor: 'transparent', textStyle: { fontFamily: t.sans },
@@ -415,7 +443,10 @@ function dotsOption(m, W) {
       axisLabel: { color: t.text2, fontFamily: t.sans, fontSize: 12, fontWeight: 500, align: 'left', margin: labW },
       splitLine: { show: false },
     },
-    xAxis: {
+    xAxis: ax.kind === 'log' ? {
+      // the ticks, grid lines and labels of a log axis are drawn by overlays (round 1, 2, 5 values, not powers alone)
+      type: 'value', min: sc.lo, max: sc.hi, axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false }, axisLabel: { show: false },
+    } : {
       type: 'value', min: sc.lo, max: sc.hi, interval: sc.step,
       axisLine: { show: false }, axisTick: { show: false },
       splitLine: { lineStyle: { color: GRID, width: 1, type: 'solid' } },
@@ -426,7 +457,7 @@ function dotsOption(m, W) {
         // the hairline runs from the cheapest venue to the dearest on each row
         type: 'custom', silent: true, z: 2, name: 'link',
         data: m.cats.map((_, i) => {
-          const v = m.series.map(s => s.values[i]).filter(x => x != null);
+          const v = m.series.map(s => s.values[i]).filter(x => x != null).map(toX);
           return v.length > 1 ? [Math.min(...v), Math.max(...v), i] : [null, null, i];
         }),
         renderItem(params, api) {
@@ -636,6 +667,35 @@ export class Chart {
     const g = [];
     // what is drawn at a series' end fades in as the marks arrive there
     const late = entering ? { enterFrom: { style: { opacity: 0 } }, enterAnimation: { duration: t.mid, delay: t.slow * 0.8, easing: 'cubicOut' } } : {};
+    if (m && m.type === 'dots' && r && m.logTicks) {
+      // a log axis: a label for every tick that has room, powers of ten first, then 5s, then 2s; a grid line under each
+      const font = `400 11px ${t.mono}`, at = v => this.ec.convertToPixel({ xAxisIndex: 0 }, Math.log10(v));
+      const rank = v => { const d = v / 10 ** Math.floor(Math.log10(v) + 1e-9); return Math.abs(d - 1) < 1e-6 ? 0 : Math.abs(d - 5) < 1e-6 ? 1 : 2; };
+      const kept = [];
+      [...m.logTicks].sort((a, b) => rank(a) - rank(b) || a - b).forEach(v => {
+        const x = at(v), w = textWidth(fmt(v, m.unit, { axis: true }), font), box = [x - w / 2 - 6, x + w / 2 + 6];
+        if (kept.every(k => box[1] < k.box[0] || box[0] > k.box[1])) kept.push({ v, x, box });
+      });
+      kept.forEach(k => {
+        const x = Math.round(k.x) + 0.5;
+        g.push({ type: 'line', silent: true, z: 0, shape: { x1: x, y1: r.y, x2: x, y2: r.y + r.height }, style: { stroke: GRID, lineWidth: 1 } });
+        g.push({ type: 'text', silent: true, z: 1, x: k.x, y: r.y + r.height + 12, style: { text: fmt(k.v, m.unit, { axis: true }), fill: t.text3, font, textAlign: 'center' } });
+      });
+    }
+    if (m && m.type === 'dots' && r && m.clip) {
+      // a value beyond a clipped axis: its dot sits on the edge, its figure beside it in the muted text colour
+      const font = `400 11px ${t.mono}`;
+      m.cats.forEach((_, i) => {
+        const y = this.ec.convertToPixel({ yAxisIndex: 0 }, i);
+        [['lo', v => v < m.clip.lo], ['hi', v => v > m.clip.hi]].forEach(([side, beyond]) => {
+          const vals = m.series.map(s => s.values[i]).filter(v => v != null && beyond(v));
+          if (!vals.length) return;
+          const edge = this.ec.convertToPixel({ xAxisIndex: 0 }, side === 'lo' ? m.clip.lo : m.clip.hi);
+          const text = vals.sort((a, b) => a - b).map(v => fmt(v, m.unit)).join(', ');
+          g.push({ type: 'text', silent: true, z: 8, x: side === 'lo' ? edge + 10 : edge - 10, y: y - 6, style: { text, fill: t.text3, font, textAlign: side === 'lo' ? 'left' : 'right' } });
+        });
+      });
+    }
     if (m && m.type === 'dots' && r && m.missing) {
       // a market without matched quotes in the range keeps its row, with a quiet note in place of the dots
       m.cats.forEach((_, i) => {
