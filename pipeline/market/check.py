@@ -8,7 +8,7 @@ import re
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from . import classify, history, listings, store
+from . import classify, history, listings, outputs, store
 from sources import defillama, variational
 from .common import (OUT, CONFIG, STORE, GROUPS, CLASSES, TOP, TRADFI_CLASSES, TRADFI_GROUPS, RANGES, span_of, MAX_SPREAD_BPS,
                      SIZES, SIZE_FIELD, cents, median, read_json, spread_bps)
@@ -1088,9 +1088,10 @@ def _run(k):
     # ---- meta
     me = data["meta.json"]
     k.ok("fixture" not in me, "meta: fixture file still in place")
-    base_keys = ["built_at", "data_as_of", "publication_date", "article_url", "split_start",
+    base_keys = ["built_at", "code", "data_as_of", "publication_date", "article_url", "split_start",
                  "continuous_start", "stale_after_minutes", "sources"]
     k.ok(list(me) == base_keys, "meta: keys %s" % list(me))
+    k.ok(me.get("code") == outputs.code_stamp(), "meta: code is the stamp of the page's code (%s)" % me.get("code"))
     for name, d_ in (("olp_market", olp), ("tradfi", tf)):
         k.ok("sources" not in d_ and "src" not in d_, "%s: source tags present" % name)
     k.ok(sorted(me["sources"]) == sorted(["omni", "onchain", "onchain_block", "reports",

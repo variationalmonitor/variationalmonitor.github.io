@@ -428,12 +428,15 @@ async function loadMeta() {
   drawAsOf();
 }
 
-// A new build replaces the data in place; cards hold their previous frame while it reloads.
+// A new build replaces the data in place; cards hold their previous frame while it reloads. A build that carries other
+// page code (meta.code, a stamp of index.html, js/ and css/) reloads the page instead: new data drawn by old code
+// showed a band it did not know by its raw key.
 async function refresh() {
   try {
     const res = await fetch('data/meta.json', { cache: 'no-cache' });
     if (res.ok) {
       const meta = await res.json();
+      if (app.meta && app.meta.code && meta.code && meta.code !== app.meta.code) { location.reload(); return; }
       if (app.meta && meta.built_at && meta.built_at !== app.meta.built_at) {
         cards.forEach(c => c.hold());
         reset();

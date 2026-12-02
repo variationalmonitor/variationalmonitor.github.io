@@ -103,7 +103,7 @@ RECONCILE_MAX_SHARE = 1e-4        # on-chain ledger against balanceOf: unexplain
 
 # Contract keys per file (extra keys are allowed and listed as information).
 REQUIRED = {
-    "meta": ["built_at", "data_as_of", "publication_date", "article_url", "split_start", "continuous_start",
+    "meta": ["built_at", "code", "data_as_of", "publication_date", "article_url", "split_start", "continuous_start",
              "stale_after_minutes", "sources"],
     "volume_daily": ["as_of", "sources", "dates", "total", "cumulative", "src", "group", "cls", "top", "split", "approx"],
     "oi_daily": ["as_of", "sources", "dates", "total", "src", "group", "cls", "top", "long", "short", "dual"],

@@ -4,13 +4,14 @@ Every derived figure is computed here, in integer cents where it is money, and r
 the way out. Extra key beyond the contract: `approx` (one flag per date) on every daily file built
 from snapshots, true where the day's boundary snapshot was not taken at 00:00 UTC.
 """
+import hashlib
 import os
 import re
 from datetime import timedelta
 
 from . import history, store
 from .listings import listed_date
-from .common import (OUT, CONFIG, GROUPS, CLASSES, TRADFI_CLASSES, RANGES, span_of, to_date, SIZES, PUBLICATION_DATE, CONTINUOUS_START,
+from .common import (ROOT, OUT, CONFIG, GROUPS, CLASSES, TRADFI_CLASSES, RANGES, span_of, to_date, SIZES, PUBLICATION_DATE, CONTINUOUS_START,
                      STALE_AFTER_MINUTES, cents, iso, median, read_json, r2, r4, r6, usd, utcnow)
 
 # The API annualises swap financing as the payment's rate times 360 and perpetual funding on 365
@@ -442,6 +443,24 @@ def swaps_launch_date():
     return None
 
 
+def code_stamp(site=None):
+    """Twelve hex characters that name the page's own code: index.html and every file under js/ and css/, by path and
+    content. A page that is already open compares it with the stamp it started with and reloads itself when a new
+    build carries different code (site/js/app.js `refresh`); with the same code it only replaces its data in place.
+    Without this, a tab left open across a deploy drew new data with old code (2 Dec 2026: a new band's key shown raw)."""
+    site = site or os.path.join(ROOT, "site")
+    files = [os.path.join(site, "index.html")]
+    for folder in ("js", "css"):
+        for top, _, names in os.walk(os.path.join(site, folder)):
+            files += [os.path.join(top, n) for n in names]
+    digest = hashlib.sha256()
+    for path in sorted(f for f in files if os.path.isfile(f)):
+        digest.update(os.path.relpath(path, site).replace(os.sep, "/").encode() + b"\0")
+        with open(path, "rb") as fh:
+            digest.update(fh.read() + b"\0")
+    return digest.hexdigest()[:12]
+
+
 def meta_json(omni_as_of, dl_as_of, split_start):
     """meta.json. Keys owned by other packages stay null unless a previous non-fixture file set them.
     `defillama` is the as-of of DefiLlama's open-interest API (the daily volume export ends where our own
@@ -459,7 +478,7 @@ def meta_json(omni_as_of, dl_as_of, split_start):
         except ValueError:
             pass
     sources.update({"omni": omni_as_of, "defillama": dl_as_of})
-    return {"built_at": iso(utcnow()), "data_as_of": omni_as_of, "publication_date": PUBLICATION_DATE,
+    return {"built_at": iso(utcnow()), "code": code_stamp(), "data_as_of": omni_as_of, "publication_date": PUBLICATION_DATE,
             "article_url": article_url, "split_start": split_start,
             "continuous_start": CONTINUOUS_START, "stale_after_minutes": STALE_AFTER_MINUTES,
             "sources": sources}
