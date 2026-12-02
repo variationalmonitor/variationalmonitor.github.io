@@ -41,7 +41,6 @@ export function buildTreemap(cfg, file, st, app) {
     return {
       cols: [{ label: 'Market' }, { label: 'Class' }, { label: 'Volume, 24h', num: true }, { label: 'Open interest', num: true }, { label: 'Long share', num: true }],
       rows: all.map(it => [it.ticker, it.cls, fmt(it.vol, 'usd'), fmt(it.oi, 'usd'), fmt(it.long, 'pct')]),
-      raw: [['ticker', 'class', 'volume_24h_usd', 'oi_usd', 'long_share']].concat(all.map(it => [it.ticker, it.cls, it.vol, it.oi, it.long])),
     };
   };
   return model;

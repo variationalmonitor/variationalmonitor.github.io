@@ -163,12 +163,3 @@ export async function copyText(text) {
     ta.remove();
   }
 }
-
-export const csvCell = v => {
-  if (v == null) return '';
-  const s = String(v);
-  // neutralise spreadsheet formulas in untrusted names
-  const safe = /^[=+\-@\t\r]/.test(s) && Number.isNaN(Number(s)) ? "'" + s : s;
-  return /[",\n]/.test(safe) ? '"' + safe.replace(/"/g, '""') + '"' : safe;
-};
-export const toCsv = rows => rows.map(r => r.map(csvCell).join(',')).join('\n') + '\n';

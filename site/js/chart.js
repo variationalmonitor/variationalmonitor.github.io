@@ -1,5 +1,5 @@
 // ECharts theme and the chart forms in the design file. A chart is drawn from a
-// plain model built by card.js; the same model feeds the tooltip, the table view and CSV.
+// plain model built by card.js; the same model feeds the tooltip and the table view.
 //
 // model.type 'time'     { x:[{key,label}], series:[…], unit, total?, absAxis?, yMin?, yMax?, scale?, events? }
 // model.type 'hbar'     { cats:[label], values:[…], colors:[…], unit, name }

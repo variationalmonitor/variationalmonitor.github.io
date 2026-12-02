@@ -5,7 +5,7 @@ import { load, loadScope, frame, windowOf, buckets, aggregate, barGran, sumRange
 import { fmt, fmtDate, fmtDay, fmtPoint, fmtSpan, fmtMonth, fmtStamp, RANGE_LABEL, RANGE_DAYS, dayNum, isoDay } from './format.js';
 import { Chart, drawCharts, colorOf, ramp, rampAt, theme, lockup, drawLockup } from './chart.js';
 import { VENUE_COLOR, CLASSES } from './catalog.js';
-import { h, icon, infoPop, menu, toast, download, copyText, toCsv } from './ui.js';
+import { h, icon, infoPop, menu, toast, download, copyText } from './ui.js';
 import { renderTable } from './table.js';
 import { parseAmount, perPoint, balanceValue, fdvChoices, pointsChoices } from './calc.js';
 
@@ -175,7 +175,6 @@ function latestBars(cfg, fr, defs, cols, li) {
     table: () => ({
       cols: [{ label: cfg.category || 'Market' }].concat((names || [name]).map(n => ({ label: n, num: true }))),
       rows: rows.map(r => [r.label].concat(r.parts.map(p => fmt(p.v, cfg.unit)))),
-      raw: [['date', (cfg.category || 'Market').toLowerCase()].concat((names || [name]).map(n => n.toLowerCase().replace(/ /g, '_')))].concat(rows.map(r => [date, r.label].concat(r.parts.map(p => p.v)))),
     }),
   };
 }
@@ -257,13 +256,10 @@ export function buildTime(cfg, file, st, app) {
         return {
           type: 'hbar', cats: sides.map(s => s.label), values: sides.map(s => s.v), colors: sides.map(s => colorOf(s.color)), unit: tb.unit, name: tb.name,
           extra: [], legend: [], headline, plotH: sides.length * 36 + 12, fit: true,
-          table: () => ({
-            cols: [{ label: 'Side' }, { label: tb.name, num: true }], rows: sides.map(s => [s.label, fmt(s.v, tb.unit)]),
-            raw: [['date', defs[0].label].concat(sides.map(s => s.label.toLowerCase()))].concat([[date, v].concat(sides.map(s => s.v))]),
-          }),
+          table: () => ({ cols: [{ label: 'Side' }, { label: tb.name, num: true }], rows: sides.map(s => [s.label, fmt(s.v, tb.unit)]) }),
         };
       }
-      return { type: 'figure', legend: [], headline, table: () => ({ cols: [], rows: [], raw: [['date', defs[0].label], [date, v]] }) };
+      return { type: 'figure', legend: [], headline };
     }
     if (defs.length > 1 && li >= 0 && dated < THIN) return latestBars(cfg, fr, defs, cs, li);
   }
@@ -480,14 +476,13 @@ export function buildTime(cfg, file, st, app) {
 function timeTable({ gran, unit, series, total, x }) {
   const first = gran === 'p' ? 'Period end' : gran === 'w' || gran === 'wk' ? 'Week' : gran === 'm' ? 'Month' : gran === 'i' ? 'Time, UTC' : 'Date';
   const cols = [{ label: first }].concat(series.map(s => ({ label: s.label, num: true })), total ? [{ label: total.label, num: true }] : []);
-  const rows = [], raw = [];
+  const rows = [];
   for (let b = x.length - 1; b >= 0; b--) {
     const vals = series.map(s => s.values[b]).concat(total ? [total.values[b]] : []);
     if (vals.every(v => v == null)) continue; // days without an observation are not rows
     rows.push([gran === 'm' ? fmtMonth(x[b].key) : gran === 'i' ? fmtPoint(x[b].key).replace(' UTC', '') : fmtDate(x[b].key)].concat(vals.map(v => fmt(v, unit))));
-    raw.push([x[b].key].concat(vals));
   }
-  return { cols, rows, raw: [cols.map(c => c.label)].concat(raw.reverse()) };
+  return { cols, rows };
 }
 
 // ---------- category forms ----------
@@ -504,14 +499,10 @@ function buildHbar(cfg, file) {
     max: cfg.unit === 'pct' ? 1 : undefined, extra: other ? [other] : [], ref: cfg.ref,
     plotH: list.length * (list.length > 7 ? 30 : 40) + 12 + (cfg.ref != null ? 14 : 0), fit: list.length < 5 || cfg.ref != null, legend: [],
   };
-  model.table = () => {
-    const cols = [{ label: cfg.category || 'Bucket' }, { label: cfg.name, num: true }].concat(other ? [{ label: other.label, num: true }] : []);
-    return {
-      cols,
-      rows: cats.map((c, i) => [c, fmt(values[i], cfg.unit)].concat(other ? [fmt(other.values[i], other.unit)] : [])),
-      raw: [cols.map(c => c.label)].concat(cats.map((c, i) => [c, values[i]].concat(other ? [other.values[i]] : []))),
-    };
-  };
+  model.table = () => ({
+    cols: [{ label: cfg.category || 'Bucket' }, { label: cfg.name, num: true }].concat(other ? [{ label: other.label, num: true }] : []),
+    rows: cats.map((c, i) => [c, fmt(values[i], cfg.unit)].concat(other ? [fmt(other.values[i], other.unit)] : [])),
+  });
   return model;
 }
 
@@ -552,15 +543,10 @@ function buildDots(cfg, file, st, app) {
   // a venue with no value in this range and size has no dots, so it has no legend entry either
   model.series = model.series.filter((s, i) => i === 0 || s.values.some(v => v != null));
   model.legend = model.series.map((s, i) => ({ id: 's' + i, label: s.label, color: s.color, key: 'dot', fixed: true }));
-  model.table = () => {
-    const cols = [{ label: 'Market' }, { label: 'Omni, bps', num: true }].concat(venues.map(v => ({ label: `${v.label}, bps`, num: true })), [{ label: 'Matched samples', num: true }]);
-    return {
-      cols,
-      rows: rows.map(r => [r.label, bare(r.omni)].concat(r.other.map(o => bare(r.ok ? o.value : null)), [fmt(r.n, 'count')])),
-      raw: [['market', 'omni_market', 'range', 'size', 'omni_bps'].concat(venues.flatMap(v => [`${v.key}_book_bps`, `${v.key}_fees_bps`]), ['matched_samples'])]
-        .concat(markets.map((m, i) => [m.label, m.omni, RANGE_KEY[app.G.range], cfg.size, rows[i].omni].concat(rows[i].other.flatMap(o => [rows[i].ok ? o.book : null, o.fee]), [rows[i].n]))),
-    };
-  };
+  model.table = () => ({
+    cols: [{ label: 'Market' }, { label: 'Omni, bps', num: true }].concat(venues.map(v => ({ label: `${v.label}, bps`, num: true })), [{ label: 'Matched samples', num: true }]),
+    rows: rows.map(r => [r.label, bare(r.omni)].concat(r.other.map(o => bare(r.ok ? o.value : null)), [fmt(r.n, 'count')])),
+  });
   return model;
 }
 
@@ -574,7 +560,6 @@ function buildSegmented(cfg, file) {
     table: () => ({
       cols: [{ label: 'Allocation' }, { label: 'Share of supply', num: true }],
       rows: segs.map(s => [s.label, fmt(s.pct, 'pct')]),
-      raw: [['allocation', 'share']].concat(segs.map(s => [s.label, s.pct])),
     }),
   };
 }
@@ -592,7 +577,6 @@ function buildStat(cfg, file) {
   return {
     type: 'stat', legend: [], fit: true,
     headline: { value: v, text: f.of ? `${fmt(v, 'count')} of ${fmt(n, 'count')}` : null, unit: f.unit, label, delta: null },
-    table: () => ({ cols: [], rows: [], raw: [[cfg.title, 'label'], [f.of ? `${v} of ${n}` : v, label]] }),
   };
 }
 
@@ -617,10 +601,6 @@ function buildHeatmap(cfg, file) {
   const width = Math.max(...rows.map(c => c.active.length));
   return {
     type: 'heatmap', rows, width, legend: [], fit: true,
-    table: () => ({
-      cols: [], rows: [],
-      raw: [['first_funded', 'accounts'].concat(Array.from({ length: width }, (_, i) => `month_${i}`))].concat(rows.map(c => [c.month, c.size].concat(Array.from({ length: width }, (_, i) => c.active[i] ?? null)))),
-    }),
   };
 }
 
@@ -631,10 +611,6 @@ function buildRows(cfg, file) {
   if (cfg.latestFirst) list = [...list].reverse();
   return {
     type: 'rows', list, legend: [], fit: true,
-    table: () => ({
-      cols: [], rows: [],
-      raw: [cfg.columns.map(c => c.label)].concat(list.map((r, i) => cfg.columns.map(c => (c.kind === 'rank' ? i + 1 : r[c.field])))),
-    }),
   };
 }
 
@@ -651,8 +627,6 @@ function pairModel(cfg, labels, titles, points, values, extra) {
   model.table = () => ({
     cols: [{ label: 'Market' }].concat(points.map(p => ({ label: p.label + u, num: true })), (extra || []).map(x => ({ label: x.label, num: true }))),
     rows: labels.map((l, i) => [l].concat(values.map(v => (cfg.unit === 'bps' ? bare(v[i]) : fmt(v[i], cfg.unit))), (extra || []).map(x => fmt(x.values[i], x.unit)))),
-    raw: [['market'].concat(points.map(p => p.label.toLowerCase().replace(/ /g, '_')), (extra || []).map(x => x.label.toLowerCase().replace(/ /g, '_')))]
-      .concat(labels.map((l, i) => [l].concat(values.map(v => v[i]), (extra || []).map(x => x.values[i])))),
   });
   return model;
 }
@@ -685,10 +659,10 @@ function buildWaterfall(cfg, file, st, app) {
   let level = 0, at = 0;
   const bars = steps.map((sp, k) => {
     const v = sum(sp.field), next = steps[k + 1];
-    if (sp.kind === 'total') { level = v; at = 0; return { x0: 0, x1: v, color: colorOf('blue'), text: fmt(v, cfg.unit), link: next && next.kind === 'minus' ? v : null, raw: v }; }
-    if (sp.kind === 'minus') { const b = { x0: level - v, x1: level, color: colorOf('grey'), text: fmt(-v, cfg.unit), link: level - v, raw: -v }; return b; }
-    if (v < 0) return { x0: 0, x1: v, color: colorOf(sp.color), text: fmt(v, cfg.unit), link: null, raw: v };
-    const b = { x0: at, x1: at + v, color: colorOf(sp.color), text: fmt(v, cfg.unit), link: next && next.kind === 'part' && sum(next.field) >= 0 ? at + v : null, raw: v };
+    if (sp.kind === 'total') { level = v; at = 0; return { x0: 0, x1: v, color: colorOf('blue'), text: fmt(v, cfg.unit), link: next && next.kind === 'minus' ? v : null }; }
+    if (sp.kind === 'minus') { const b = { x0: level - v, x1: level, color: colorOf('grey'), text: fmt(-v, cfg.unit), link: level - v }; return b; }
+    if (v < 0) return { x0: 0, x1: v, color: colorOf(sp.color), text: fmt(v, cfg.unit), link: null };
+    const b = { x0: at, x1: at + v, color: colorOf(sp.color), text: fmt(v, cfg.unit), link: next && next.kind === 'part' && sum(next.field) >= 0 ? at + v : null };
     at += v;
     return b;
   });
@@ -701,7 +675,6 @@ function buildWaterfall(cfg, file, st, app) {
   model.table = () => ({
     cols: [{ label: 'Line' }, { label: 'USD', num: true }],
     rows: steps.map((sp, k) => [sp.label, bars[k].text]),
-    raw: [['from', 'to', 'line', 'usd']].concat(steps.map((sp, k) => [a.start || a.end, z.end, sp.label, bars[k].raw])),
   });
   return model;
 }
@@ -718,13 +691,12 @@ function buildStatement(cfg, file, st, app) {
     const of = p => (p[l.field] != null ? p[l.field] : l.ratio ? ratio(l, p[l.ratio[0]], p[l.ratio[1]]) : null);
     const inRange = l.ratio ? ratio(l, add(l.ratio[0], w.idx), add(l.ratio[1], w.idx)) : add(l.field, w.idx);
     const annual = l.ratio ? of(last) : ann[l.field] != null ? ann[l.field] : last[l.field] != null ? last[l.field] * 26 : null;
-    const raw = [inRange, annual].concat(rev.map(of));
-    return { label: l.label, strong: !!l.strong, rule: !!l.rule, raw, cells: raw.map(v => (l.unit === 'bare' ? bare(v) : fmt(v, l.unit))) };
+    const vals = [inRange, annual].concat(rev.map(of));
+    return { label: l.label, strong: !!l.strong, rule: !!l.rule, cells: vals.map(v => (l.unit === 'bare' ? bare(v) : fmt(v, l.unit))) };
   });
   const cols = [{ label: 'Selected range' }, { label: 'Latest \u00d7 26' }].concat(rev.map(p => ({ label: fmtDate(p.end), href: typeof p.source_url === 'string' && /^https:\/\//.test(p.source_url) ? p.source_url : null })));
   return {
     type: 'statement', cols, rows, legend: [], fit: true, headline: null,
-    table: () => ({ cols: [], rows: [], raw: [['line', 'selected_range', 'latest_x26'].concat(rev.map(p => p.end))].concat(rows.map(r => [r.label].concat(r.raw))) }),
   };
 }
 
@@ -769,7 +741,6 @@ function buildUnlock(cfg, file) {
     table: () => ({
       cols: [{ label: 'Allocation' }, { label: 'Share of supply', num: true }, { label: 'Unlock' }],
       rows: rows.map(r => [r.label, fmt(r.pct, 'pct'), r.note || '']),
-      raw: [['allocation', 'share', 'unlock']].concat(rows.map(r => [r.label, r.pct, r.note || ''])),
     }),
   };
 }
@@ -1069,14 +1040,12 @@ export class Card {
     const plotted = PLOTTED.includes(v.type);
     const items = [];
     if (plotted && v.table) items.push({ label: st.table ? 'View as chart' : 'View as table', value: 'table' });
-    if (v.table) items.push({ label: 'Download CSV', value: 'csv' });
     if (plotted && !st.table) items.push({ label: 'Download PNG', value: 'png' });
     items.push({ label: 'Copy link', value: 'link' });
     if (v.type === 'time' && this.app.events && this.app.events.length) items.push({ sep: true }, { label: 'Events', value: 'events', kind: 'check', checked: st.events });
     menu(anchor, items, it => {
       if (it.value === 'table') this.set({ table: !st.table });
       else if (it.value === 'events') this.set({ events: !st.events });
-      else if (it.value === 'csv') download(`variational-monitor_${this.entry.id}_${this.app.G.range}.csv`, new Blob([toCsv(v.table().raw)], { type: 'text/csv' }));
       else if (it.value === 'png') exportPng(this);
       else if (it.value === 'link') copyText(this.app.link(this.entry)).then(() => toast('Link copied'));
     }, { align: 'right' });

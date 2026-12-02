@@ -5,7 +5,7 @@ import { load, snapshotsOnly } from './data.js';
 import { fmt, fmtStamp, fmtDate, dayNum } from './format.js';
 import { Card } from './card.js';
 import { CLASSES, TYPES } from './catalog.js';
-import { h, icon, infoPop, menu, toast, download, copyText, toCsv } from './ui.js';
+import { h, icon, infoPop, menu, toast, copyText } from './ui.js';
 import { renderTable } from './table.js';
 
 const PAGE = 25, NEW_DAYS = 14;
@@ -42,9 +42,8 @@ export class MarketsTable {
     this.search.value = this.st.q;
     this.search.addEventListener('input', () => { this.st.q = this.search.value.trim(); this.st.page = 0; this.render(); });
     this.more = h('button', { class: 'icon-btn more', type: 'button', 'aria-label': `More: ${entry.title}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, icon('more'));
-    this.more.addEventListener('click', () => menu(this.more, [{ label: 'Download CSV', value: 'csv' }, { label: 'Copy link', value: 'link' }], it => {
-      if (it.value === 'csv') download(`variational-monitor_${entry.id}.csv`, new Blob([toCsv(this.csv())], { type: 'text/csv' }));
-      else copyText(this.app.link(this.entry)).then(() => toast('Link copied'));
+    this.more.addEventListener('click', () => menu(this.more, [{ label: 'Copy link', value: 'link' }], () => {
+      copyText(this.app.link(this.entry)).then(() => toast('Link copied'));
     }, { align: 'right' }));
     head(this, entry, entry.title, [this.chips, h('label', { class: 'search' }, icon('search'), this.search), this.more]);
     this.pager = h('div', { class: 'pager' });
@@ -97,11 +96,6 @@ export class MarketsTable {
         if (y == null) return -1;
         return (typeof x === 'string' ? x.localeCompare(y) : x - y) * st.sort.dir || String(a.ticker).localeCompare(String(b.ticker));
       });
-  }
-
-  csv() {
-    const head = ['ticker', 'name', 'type', 'group', 'class', 'listed', 'volume_24h_usd', 'oi_usd', 'oi_long_usd', 'oi_short_usd', 'long_share', 'volume_to_open_interest', 'funding_ann', 'financing_long_ann', 'financing_short_ann', 'slippage_1k_bps', 'slippage_100k_bps', 'slippage_1m_bps', 'bid_ask_1k_bps', 'bid_ask_100k_bps', 'bid_ask_1m_bps', 'quote_at'];
-    return [head].concat(this.rows().map(r => [r.ticker, r.name, r.type, r.group, r.cls, r.listed, r.vol24h, oi(r), r.oi_long, r.oi_short, longShare(r), r.turnover, r.funding_ann, r.fin_long_ann, r.fin_short_ann, r.slip1k_bps, r.slip100k_bps, r.slip1m_bps, r.ba1k_bps, r.ba100k_bps, r.ba1m_bps, r.quote_at]));
   }
 
   render() {
