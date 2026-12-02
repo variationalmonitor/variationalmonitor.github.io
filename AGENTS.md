@@ -400,6 +400,16 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   `restore.yml` reads it through Cloudflare's API and brings it home (see "The recorder"). Rule 3 names it as the one
   exception. Deployed on 1 Dec 2026 (07:15 UTC). The collector's files are unchanged.
 
+## Changes on 2 Dec 2026 (the owner's calls)
+
+- Quick search sits at the top of the rail, under the logo, across the rail's width; the rail's foot holds the Data
+  link alone. On a phone it stays in the top bar. `start()` in `site/js/app.js` puts the control in before the first
+  route draws the navigation beneath it, so nothing moves.
+- Data shows only Definitions: each card's title, definition and source, from the catalog. The Datasets list (every
+  data file with JSON and CSV buttons) is gone, and with it `DATASETS` in `site/js/catalog.js`.
+- No card and no table offers Download CSV any more; Download PNG and Copy link stay. The site offers no download of
+  a data file: the files under `data/` are only what the page reads.
+
 ## Checks before a push
 
     /usr/bin/python3 -m unittest discover -s tests -p "test_*.py"
