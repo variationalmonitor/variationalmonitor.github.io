@@ -1,4 +1,4 @@
-// Quick search: Cmd K or Ctrl K anywhere, or the Search control (the rail's foot; the top bar on a phone). Finds pages,
+// Quick search: Cmd K or Ctrl K anywhere, or the Search control (the top of the rail; the top bar on a phone). Finds pages,
 // cards by title and every listed market, and jumps there. Text only, no icons: a box, a list, a key hint. The shell
 // (app.js) draws the control and owns the shortcut; this module loads the first time either is used.
 

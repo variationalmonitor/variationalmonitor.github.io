@@ -253,8 +253,7 @@ function drawNav() {
     g.section ? h('h2', { class: 'nav-h', text: g.section }) : null,
     ...g.pages.flatMap(navItem),
   ]).filter(Boolean));
-  $('foot').replaceChildren(h('a', { class: 'nav-a', href: `#/${FOOT.id}`, 'aria-current': FOOT.id === tab ? 'page' : null }, h('span', { class: 'nav-l', text: FOOT.label })),
-    searchButton('in-rail'));
+  $('foot').replaceChildren(h('a', { class: 'nav-a', href: `#/${FOOT.id}`, 'aria-current': FOOT.id === tab ? 'page' : null }, h('span', { class: 'nav-l', text: FOOT.label })));
 }
 
 function setRail(on) {
@@ -459,10 +458,12 @@ function fixtureBar() {
 
 async function start() {
   assertResidency();
-  // quick search: Cmd K or Ctrl K, the rail's foot, and the phone's top bar beside the menu button
+  // quick search: Cmd K or Ctrl K, the top of the rail, and the phone's top bar beside the menu button. The rail's
+  // control goes in before the first route draws the navigation beneath it, so nothing it could push has been drawn.
   document.addEventListener('keydown', e => {
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && String(e.key).toLowerCase() === 'k') { e.preventDefault(); openSearch(true); }
   });
+  $('nav').before(searchButton('in-rail'));
   $('menu').before(searchButton('in-bar'));
   onFixture(fixtureBar);
   // meta and events load beside the first page's files; a card waits for them before it draws

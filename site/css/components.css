@@ -548,11 +548,13 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
 .qs-btn:hover { color: var(--text); background: var(--fill-hover); }
 .qs-btn:active { background: var(--fill-press); }
 .qs-k { padding: 1px var(--sp-1); border: 1px solid var(--line-strong); border-radius: var(--r-sm); font: var(--fw-label) var(--fs-11)/14px var(--sans); color: var(--text-3); }
-.rail-foot .qs-btn { width: 104px; margin-left: var(--sp-2); }
+/* the rail's control, at its top: the rail's full width, its label on the navigation labels' 8px inset (the 1px border
+   counted). The lockup row keeps main's 10px beneath it; -2px sets the control 8px under that row, on the 4px grid */
+.rail > .qs-btn { align-self: stretch; margin: -2px 0 var(--sp-4); padding-left: calc(var(--sp-2) - 1px); }
 /* a card that waits to be read (card.js `lazy`) keeps its place, quiet */
 .card.is-lazy > .card-body, .card.is-lazy > .legend, .card.is-lazy > .hl { visibility: hidden; }
 .mbar .qs-btn { display: none; }
 @media (max-width: 760px) {
   .mbar .qs-btn { display: inline-flex; width: 72px; justify-content: center; margin-left: auto; margin-right: var(--sp-1); }
-  .mbar .qs-btn .qs-k, .rail-foot .qs-btn { display: none; }
+  .mbar .qs-btn .qs-k, .rail > .qs-btn { display: none; }
 }
