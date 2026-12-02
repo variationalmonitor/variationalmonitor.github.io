@@ -79,7 +79,14 @@ function dynamicSeries(cfg, file) {
     // asset classes: the keys come from the file, in the catalog's base-to-top order; names and colours from CLASSES
     const root = cfg.shape && cfg.shape.startsWith('sub:') ? file[cfg.shape.slice(4)] || {} : file;
     const obj = cfg.classes ? pick(root, cfg.classes) || {} : root;
-    return CLASSES.filter(([k]) => Array.isArray(obj[k])).map(([k, label, color]) => ({ col: cfg.classes ? `${cfg.classes}.${k}` : k, label, color }));
+    // a class with no figure above zero anywhere (FX, which has no listing) has no series and no legend entry
+    return CLASSES.filter(([k]) => Array.isArray(obj[k]) && obj[k].some(v => v)).map(([k, label, color]) => ({ col: cfg.classes ? `${cfg.classes}.${k}` : k, label, color }));
+  }
+  if (cfg.dynamic === 'bandlines') {
+    // one line per band of the scope's volume card (`bandLines`: a block keyed by band), named and coloured as the bands
+    const obj = pick(file, cfg.bandLines) || {};
+    return BANDS.filter(([k]) => Array.isArray(obj[k])).filter(([k], i, all) => all.findIndex(([x]) => x === k) === i)
+      .map(([k, label, color]) => ({ col: `${cfg.bandLines}.${k}`, label, color }));
   }
   if (cfg.dynamic === 'tickers') {
     // the largest markets in the selection, named by the file. A swap scope carries two rates per ticker:
@@ -108,7 +115,8 @@ function dynamicSeries(cfg, file) {
 
 // The bands of a scoped stack: market groups or asset classes, whichever the scope carries.
 const BANDS = [
-  ['crypto_majors', 'Crypto majors', 'blue'], ['other_crypto', 'Other crypto', 'sky'],
+  // all_crypto: a day before the first TradFi listing whose crypto is not split into majors and other (all crypto then)
+  ['all_crypto', 'All crypto', 'ramp:2'], ['crypto_majors', 'Crypto majors', 'blue'], ['other_crypto', 'Other crypto', 'sky'],
   ['tradfi_perp', 'TradFi perpetuals', 'coral'], ['tradfi_swap', 'Swaps', 'amber'], ['swap', 'Swaps', 'amber'], ['tradfi', 'TradFi', 'amber'],
 ].concat(CLASSES);
 function bandSeries(cfg, file) {
@@ -336,17 +344,21 @@ export function buildTime(cfg, file, st, app) {
   let shareAxis = false, cumBars = false;
 
   // Period averages rather than true daily values (a reported two-week total averaged per day): the bar series
-  // that holds those days (the one series, or Not split beneath a stack) is drawn at 55% under its own legend entry.
+  // that hold those days (the one series, Not split beneath a stack, or else every part of the stack: before the
+  // first TradFi listing such a day is crypto in full) are drawn at 55% under one legend entry of their own.
   if (cfg.averaged && !cumOn) {
-    const base = series.find(s => s.id === NOT_SPLIT) || (!stacked && series.length === 1 ? series[0] : null);
+    const ns = series.find(s => s.id === NOT_SPLIT);
+    const bases = (ns ? [ns] : stacked ? series.filter(s => s.mark === 'bar') : series.length === 1 ? [series[0]] : []).filter(s => s.mark === 'bar');
     const src = fr.col(cfg.averaged.col), code = cfg.averaged.code != null ? cfg.averaged.code : (file.sources || []).indexOf(cfg.averaged.source);
-    if (base && base.mark === 'bar' && src && code >= 0) {
+    if (bases.length && src && code >= 0) {
       const isAvg = bks.map(b => { let any = false; for (let i = b.i0; i <= b.i1; i++) { if (src[i] == null) continue; if (src[i] !== code) return false; any = true; } return any; });
       if (isAvg.some(Boolean)) {
-        series.splice(series.indexOf(base), 1, ...[
-          { ...base, values: base.values.map((v, b) => (isAvg[b] ? null : v)) },
-          { ...base, id: base.id + ':avg', lg: 'avg', label: cfg.averaged.label, lgLabel: cfg.averaged.label, opacity: 0.55, values: base.values.map((v, b) => (isAvg[b] ? v : null)) },
-        ].filter(s => s.values.some(v => v != null)));
+        bases.forEach(base => {
+          series.splice(series.indexOf(base), 1, ...[
+            { ...base, values: base.values.map((v, b) => (isAvg[b] ? null : v)) },
+            { ...base, id: base.id + ':avg', lg: 'avg', label: cfg.averaged.label, lgLabel: cfg.averaged.label, opacity: 0.55, values: base.values.map((v, b) => (isAvg[b] ? v : null)) },
+          ].filter(s => s.values.some(v => v != null)));
+        });
       }
     }
   }
@@ -429,11 +441,14 @@ export function buildTime(cfg, file, st, app) {
     if (mirror && s.mark === 'area') s.wash = 0.16;
   });
 
-  // legend: one entry per legend group; click isolates
+  // legend: one entry per legend group; click isolates. The real bands first in their order, then All crypto, then the
+  // reported two-week averages
   const legend = [];
   series.forEach(s => {
     if (!legend.some(l => l.id === s.lg)) legend.push({ id: s.lg, label: s.lgLabel || s.label, color: s.color, opacity: s.opacity, key: s.mark === 'marker' ? 'ring' : s.mark === 'line' ? 'line' : 'rect' });
   });
+  const lgRank = l => (l.id === 'avg' ? 2 : /(^|\.)all_crypto$/.test(String(l.id)) ? 1 : 0);
+  legend.sort((a, b) => lgRank(a) - lgRank(b));
   const iso = legend.some(l => l.id === st.iso) ? st.iso : null;
   series.forEach(s => { s.hidden = !!iso && s.lg !== iso; });
 
@@ -625,7 +640,7 @@ function pairModel(cfg, labels, titles, points, values, extra) {
   model.legend = model.series.map((s, i) => ({ id: 's' + i, label: s.label, color: s.color, key: 'dot', fixed: true }));
   const u = cfg.unit === 'bps' ? ', bps' : '';
   model.table = () => ({
-    cols: [{ label: 'Market' }].concat(points.map(p => ({ label: p.label + u, num: true })), (extra || []).map(x => ({ label: x.label, num: true }))),
+    cols: [{ label: cfg.category || 'Market' }].concat(points.map(p => ({ label: p.label + u, num: true })), (extra || []).map(x => ({ label: x.label, num: true }))),
     rows: labels.map((l, i) => [l].concat(values.map(v => (cfg.unit === 'bps' ? bare(v[i]) : fmt(v[i], cfg.unit))), (extra || []).map(x => fmt(x.values[i], x.unit)))),
   });
   return model;
@@ -641,7 +656,19 @@ function buildPairDots(cfg, file, st, app) {
     [{ label: 'Snapshots', unit: 'count', values: pairs.map(x => (block[x.key] || {}).n ?? null) }]);
 }
 
-const buildDotForm = (cfg, file, st, app) => (cfg.dots === 'pairs' ? buildPairDots : buildDots)(cfg, file, st, app);
+// Market segments: share of volume and share of implied gross revenue, one row per segment (segments.json). A file
+// that says it is not published (too few days, or a fit below its threshold) has no rows, and the card is hidden.
+function buildSegmentDots(cfg, file) {
+  const segs = file.published ? file.segments || [] : [];
+  if (!segs.length) return null;
+  const values = cfg.points.map(p => segs.map(x => (x[p.field] == null ? null : x[p.field])));
+  const model = pairModel({ ...cfg, unit: 'pct' }, segs.map(x => String(x.label)), segs.map(x => String(x.label)), cfg.points, values,
+    [{ label: 'Rate, bps', unit: 'bps', values: segs.map(x => x.rate_bps ?? null) }]);
+  model.plotH = segs.length * 40 + 26;      // a full-width row of three: the waterfall card's row pitch
+  return model;
+}
+
+const buildDotForm = (cfg, file, st, app) => (cfg.dots === 'pairs' ? buildPairDots : cfg.dots === 'segments' ? buildSegmentDots : buildDots)(cfg, file, st, app);
 
 // Spreads paid to net profit as a horizontal waterfall. Totals are full bars from zero; deductions float from
 // one total down to the next; the two parts of net profit sit beneath it (a negative part runs left of zero).
@@ -759,6 +786,8 @@ function change(v, p, kind) {
 function headlineOf(entry, cfg, file, app, opts = {}) {
   let hd = entry.headline;
   if (!hd) return null;
+  // `at`: another rule and label for one range (ov.volume's daily average at All)
+  if (hd.at && hd.at[app.G.range]) hd = { ...hd, ...hd.at[app.G.range] };
   const range = app.G.range, label = hd.label.replace('{range}', RANGE_LABEL[range]);
   const unit = hd.unit || cfg.unit;
   const out = (value, prev, lab = label) => {
@@ -771,7 +800,8 @@ function headlineOf(entry, cfg, file, app, opts = {}) {
     const L = arr && lastAt(arr, arr.length - 1);
     return L ? { value: L.v, unit: entry.unit, label: entry.cumulative.headline, delta: null } : null;
   }
-  if (hd.rule === 'value') return out(pick(file, hd.path));
+  // `{range}` in a path picks the file's figure for the selected range (`share_volume_range.{range}`)
+  if (hd.rule === 'value') return out(pick(file, hd.path.replace('{range}', RANGE_KEY[range])));
   if (hd.rule === 'listLast') {
     const list = file[hd.list], it = Array.isArray(list) && list.length ? list[list.length - 1] : null;
     return it ? out(it[hd.value], null, label.replace('{date}', it[hd.date] ? fmtDate(String(it[hd.date]).slice(0, 10)) : '')) : null;
@@ -845,20 +875,6 @@ function headlineOf(entry, cfg, file, app, opts = {}) {
     let pi = hasPrev ? win.i0 - 1 : -1;
     while (pi >= 0 && at(pi) == null) pi--;
     return out(at(li), pi >= 0 && win.i0 - 1 - pi <= len ? at(pi) : null, label.replace('{date}', fmtPoint(fr.dates[li])));
-  }
-  if (hd.rule === 'rangeShare') {
-    // the numerator's stack over the range, divided by another file's total on the same days
-    const den = opts.extra && frame(opts.extra), denCol = den && den.col(hd.denCol);
-    const num = Object.keys(pick(file, hd.num) || {}).map(k => fr.col(`${hd.num}.${k}`)).filter(Boolean);
-    if (!denCol || !num.length) return null;
-    const at = new Map(den.dates.map((d, i) => [d, i]));
-    let a = 0, b = 0;
-    for (let i = win.i0; i <= win.i1; i++) {
-      const parts = num.map(c => c[i]).filter(v => v != null), j = at.get(fr.dates[i]);
-      if (!parts.length || j === undefined || denCol[j] == null) continue;
-      a += parts.reduce((s, v) => s + v, 0); b += denCol[j];
-    }
-    return b > 0 ? out(a / b) : null;
   }
   if (hd.rule === 'peersShare') {
     const cols = ['variational'].concat((file.venues || []).map((_, i) => `venues.${i}`)).map(c => fr.col(c)).filter(Boolean);

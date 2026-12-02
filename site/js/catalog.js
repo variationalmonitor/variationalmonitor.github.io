@@ -140,8 +140,8 @@ export const CATALOG = [
   },
   {
     id: 'ov.volume', tab: 'overview', span: 12, title: 'Trading volume', pointer: 'mk.volume',
-    info: "USD notional traded per UTC day across all products, split into crypto and TradFi where the split is available. Sources by period: the Omni API from 17 Oct 2026, DefiLlama from 29 Dec 2025, and Variational's reported two-week averages before that.",
-    source: 'Omni API, DefiLlama, Variational reports', file: 'volume_daily',
+    info: "USD notional traded per UTC day across all products, crypto and TradFi; every market was crypto before 19 May 2026. Sources by period: the Omni API from 24 Jan 2026 and Variational's reported two-week averages before that.",
+    source: 'Omni API, Variational reports', file: 'volume_daily',
     unit: 'usd', agg: 'sum', mark: 'bar',
     series: [S('total', 'Volume', 'blue')],
     // stacked by the file's crypto and TradFi split where it has one; other days are one grey Not split bar.
@@ -151,12 +151,13 @@ export const CATALOG = [
     // Cumulative draws the pipeline's own running total, never a sum made in the browser
     cumulative: { col: 'cumulative', label: 'Cumulative volume', headline: 'All time' },
     toggles: ['cum'],
-    headline: { rule: 'sum', col: 'total', label: '{range} total', delta: 'pct' },
+    // at All the total would be the cumulative tile's figure again, so the headline is the daily average there
+    headline: { rule: 'sum', col: 'total', label: '{range} total', delta: 'pct', at: { all: { rule: 'mean', label: '{range} daily average' } } },
   },
   {
     id: 'ov.oi', tab: 'overview', span: 6, title: 'Open interest', pointer: 'mk.oi',
-    info: "USD notional of open positions. One-sided counts traders' long and short positions; dual-sided, the basis Variational reports, also counts OLP's opposite side and is twice as large. Sources by period: the Omni API, DefiLlama's daily history from 4 Jan 2026, and Variational's reports before that.",
-    source: 'Omni API, DefiLlama, Variational reports', file: 'oi_daily',
+    info: "USD notional of open positions. One-sided counts traders' long and short positions; dual-sided, the basis Variational reports, also counts OLP's opposite side and is twice as large. Sources by period: the Omni API from 24 Jan 2026 and, before that, Variational's reports on their publication dates.",
+    source: 'Omni API, Variational reports', file: 'oi_daily',
     unit: 'usd', agg: 'last', mark: 'line',
     controls: [{
       key: 'basis', label: 'Basis', default: 'one', options: [
@@ -208,7 +209,7 @@ export const CATALOG = [
     // Variational among other venues: a platform-level chart, so it lives here rather than on a product page
     id: 'mk.peers', tab: 'overview', span: 6, title: "Omni's share of on-chain open interest",
     info: "Omni's one-sided open interest as a share of the combined total for Omni and the six largest other on-chain derivatives venues, per DefiLlama. Hyperliquid includes its HIP-3 markets, such as trade[XYZ], which DefiLlama reports from 26 Jan 2026, the start of the chart.",
-    source: 'DefiLlama', file: 'peers_oi', shape: 'peers',
+    source: 'Omni API, DefiLlama', file: 'peers_oi', shape: 'peers',
     unit: 'usd', agg: 'last', mark: 'line', dynamic: 'peers', keys: ['variational', 'venues'],
     toggles: ['venues'], // alternate view: venue levels, Omni blue, others grey
     headline: { rule: 'peersShare', label: 'Latest', unit: 'pct', delta: 'pp' },
@@ -248,8 +249,8 @@ export const CATALOG = [
   // and is identical in every scope; three cards appear only in the scope they belong to.
   {
     id: 'mk.volume', tab: 'omni/markets', span: 6, scoped: true, title: 'Trading volume',
-    info: "USD notional traded per UTC day in the selected markets. Market-level splits come from Omni API snapshots, continuous from 17 Oct 2026 and available on selected earlier dates. Earlier all-market totals are DefiLlama's daily figures and, before 29 Dec 2025, Variational's reported two-week totals averaged per day.",
-    source: 'Omni API, DefiLlama, Variational reports', file: 'markets_scope', keys: ['volume'],
+    info: "USD notional traded per UTC day in the selected markets; every market was crypto before 19 May 2026. Market-level splits come from Omni API snapshots from 24 Jan 2026. Earlier totals are Variational's reported two-week totals averaged per day.",
+    source: 'Omni API, Variational reports', file: 'markets_scope', keys: ['volume'],
     // a flow: always bars, stacked by band; a day whose total is known without its split is one grey Not split bar
     unit: 'usd', agg: 'sum', mark: 'bar', bands: 'volume', valueName: 'Volume',
     // days whose figure is a reported two-week total averaged per day are drawn lighter (the scope's `avg` flags)
@@ -259,8 +260,8 @@ export const CATALOG = [
   },
   {
     id: 'mk.oi', tab: 'omni/markets', span: 6, scoped: true, title: 'Open interest, one-sided',
-    info: "Traders' long and short positions in the selected markets at the end of each UTC day; OLP holds the opposite side. Market-level splits come from Omni API snapshots, continuous from 17 Oct 2026 and available on selected earlier dates. Earlier all-market totals are DefiLlama's daily figures.",
-    source: 'Omni API, DefiLlama, Variational reports', file: 'markets_scope', keys: ['oi'],
+    info: "Traders' long and short positions in the selected markets at the end of each UTC day; OLP holds the opposite side. Market-level splits come from Omni API snapshots from 24 Jan 2026; every market was crypto before 19 May 2026. Earlier totals are Variational's reported figures.",
+    source: 'Omni API, Variational reports', file: 'markets_scope', keys: ['oi'],
     // stacked bars by band, with Not split where the total is known without its split; one series is a line
     unit: 'usd', agg: 'last', mark: 'bar', singleMark: 'line', bands: 'oi', valueName: 'Open interest',
     toggles: ['share'],
@@ -316,7 +317,8 @@ export const CATALOG = [
     unit: 'pct', agg: 'last', mark: 'line', unitLabel: '7-day average',
     series: [S('share_volume_7d', 'Volume', 'blue'), S('share_oi_7d', 'Open interest', 'teal')],
     // TradFi volume over the range divided by all volume on the same days
-    headline: { rule: 'rangeShare', num: 'volume_cls', denFile: 'volume_daily', denCol: 'total', label: '{range} share of volume', unit: 'pct' },
+    // TradFi volume over the range divided by ALL volume over it; zero before the first TradFi listing (tradfi.json)
+    headline: { rule: 'value', path: 'share_volume_range.{range}', label: '{range} share of volume', unit: 'pct' },
   },
   {
     id: 'sw.pairs', tab: 'omni/markets', span: 12, few: { span: 8 }, only: { inst: 'swap' }, form: 'dots', dots: 'pairs', title: 'Perpetual and swap on the same underlying',
@@ -327,6 +329,60 @@ export const CATALOG = [
       key: 'metric', label: 'Metric', default: 'ba', options: [
         { v: 'ba', label: 'Bid-ask at $100K', set: { field: 'ba100k', unit: 'bps' } },
         { v: 'carry', label: 'Long carry', set: { field: 'carry', unit: 'rate' } },
+      ],
+    }],
+  },
+  // Between the small-card row and the table. Every scope keeps whole 12-column rows: All Markets 4 + 4 + 4 (breadth,
+  // turnover, young), then 4 + 4 + 4 (TradFi volume by asset class, weekend, flow); every other scope 6 + 6 (the swap
+  // scopes' row above is listed 4 + pairs 8).
+  {
+    id: 'mk.breadth', tab: 'omni/markets', span: 6, spanIn: { 'all.all': 4 }, scoped: true, title: 'Markets over $1M a day',
+    info: "Number of markets in the selection with more than $1 million of volume in a UTC day, averaged over the trailing seven days.",
+    source: 'Omni API', file: 'markets_scope', keys: ['breadth'],
+    unit: 'count', agg: 'last', mark: 'line', unitLabel: '7-day average',
+    series: [S('breadth', 'Markets over $1M', 'blue')],
+    headline: { rule: 'last', col: 'breadth', label: 'Latest' },
+  },
+  {
+    id: 'mk.turnover', tab: 'omni/markets', span: 6, spanIn: { 'all.all': 4 }, scoped: true, title: 'Volume to open interest',
+    info: "Average daily volume over the trailing seven days divided by average one-sided open interest over the same days, for each group of markets in the selection. A group appears once its open interest exceeds $1 million.",
+    source: 'Omni API', file: 'markets_scope', keys: ['turnover'],
+    // one line per band of the scope's volume card, named and coloured as the bands
+    unit: 'times', agg: 'last', mark: 'line', unitLabel: '7-day average', dynamic: 'bandlines', bandLines: 'turnover', valueName: 'Volume to open interest',
+  },
+  {
+    id: 'mk.young', tab: 'omni/markets', span: 4, only: { scope: 'all.all' }, title: 'Volume from newly listed markets',
+    info: "Share of total volume traded in markets listed within the previous 90 days, measured over the trailing seven days. Listing dates are known for markets listed after 3 Apr 2026, so the series begins in July 2026.",
+    source: 'Omni API', file: 'young',
+    unit: 'pct', agg: 'last', mark: 'line', unitLabel: 'Listed within 90 days, 7-day average',
+    series: [S('share_7d', 'Markets listed in the past 90 days', 'blue')],
+    headline: { rule: 'last', col: 'share_7d', label: 'Latest' },
+  },
+  {
+    // perpetuals and swaps together, so on All Markets rather than a TradFi tab
+    id: 'tf.classes', tab: 'omni/markets', span: 4, only: { scope: 'all.all' }, title: 'TradFi volume, by asset class',
+    info: "Share of TradFi volume by asset class, perpetuals and swaps combined, from 19 May 2026.",
+    source: 'Omni API', file: 'tradfi',
+    // tradfi.json's class volumes, stacked to 100% in each bar; FX, with no listing, draws nothing
+    unit: 'pct', agg: 'sum', mark: 'bar', stack: true, shares: true, dynamic: 'classes', classes: 'volume_cls',
+  },
+  {
+    id: 'mk.weekend', tab: 'omni/markets', span: 4, only: { scope: 'all.all' }, title: 'Weekend to weekday volume',
+    info: "Average daily volume on Saturdays and Sundays as a percentage of average daily volume on weekdays, over the trailing four calendar weeks in UTC. TradFi swaps are excluded because their markets are closed for most of the weekend.",
+    source: 'Omni API', file: 'weekend', shape: 'periods',
+    unit: 'pct', agg: 'last', mark: 'line',
+    series: [S('crypto', 'Crypto', 'blue'), S('tradfi_perp', 'TradFi perpetuals', 'coral')],
+  },
+  {
+    id: 'mk.flow', tab: 'omni/markets', span: 4, only: { scope: 'all.all' }, title: 'Markets listed and removed',
+    info: "Markets added to and removed from Omni in each calendar month, dated by the first and last day each appears in the daily market data, from May 2026. First 30 days is the median volume a month's new markets traded in their first 30 days.",
+    source: 'Omni API', file: 'flow', shape: 'monthly', keyPrefix: 'monthly.',
+    unit: 'count', agg: 'sum', mark: 'bar', mirror: true,
+    series: [S('listed', 'Listed', 'blue'), S('removed', 'Removed', 'grey', { neg: true })],
+    controls: [{
+      key: 'metric', label: 'Metric', default: 'markets', options: [
+        { v: 'markets', label: 'Markets' },
+        { v: 'first30', label: 'First 30 days', needs: 'first30_median', set: { series: [S('first30_median', 'Median volume, first 30 days', 'blue')], unit: 'usd', mirror: false } },
       ],
     }],
   },
@@ -346,19 +402,19 @@ export const CATALOG = [
   {
     // the market page, `#/<page>/<TICKER>`: not a card on the grid, opened from a row of the table
     id: 'mk.market', tab: 'omni/markets', span: 12, form: 'market', page: true, title: 'Market history',
-    info: "Daily values for this market from Omni API snapshots, in UTC. Volume is the trailing 24 hours as of 00:00. Slippage is the daily median of half the indicative bid-ask spread at each order size, in basis points from the mid price. History begins 17 Oct 2026.",
+    info: "Daily values for this market from Omni API snapshots, in UTC. Volume is the trailing 24 hours as of 00:00. Slippage is the daily median of half the indicative bid-ask spread at each order size, in basis points from the mid price. History begins 24 Jan 2026.",
     source: 'Omni API', file: 'market/<TICKER>', keys: ['*'],
     // the same five as the Markets page, in the same order; each is a card with the latest value as its headline
     panels: [
       { key: 'volume', title: 'Trading volume, trailing 24h', unit: 'usd', agg: 'last', mark: 'bar', series: [S('vol24h', 'Volume, trailing 24h', 'blue')],
-        info: "USD notional traded in this market over the trailing 24 hours, as of 00:00 UTC each day, from Omni API snapshots. History begins 17 Oct 2026.",
+        info: "USD notional traded in this market over the trailing 24 hours, as of 00:00 UTC each day, from Omni API snapshots. History begins 24 Jan 2026.",
         headline: { rule: 'last', col: 'vol24h', label: '{date}' } },
       { key: 'oi', title: 'Open interest, long and short', unit: 'usd', agg: 'last', mark: 'area', mirror: true, series: [S('oi_long', 'Long', 'long'), S('oi_short', 'Short', 'short', { neg: true })],
-        info: "Traders' long and short positions in this market, in USD notional. Daily values from Omni API snapshots, in UTC. History begins 17 Oct 2026.",
+        info: "Traders' long and short positions in this market, in USD notional. Daily values from Omni API snapshots, in UTC. History begins 24 Jan 2026.",
         // the file's one-sided total; until it carries one, the two sides are added here
         headline: { rule: 'last', col: 'oi', or: 'lastStack', label: 'One-sided, {date}' } },
       { key: 'ls', title: 'Long/short ratio', unit: 'ratio', agg: 'last', mark: 'line', series: [S('ls_ratio', 'Long/short ratio', 'blue')], tip: [{ label: 'Long', col: 'oi_long' }, { label: 'Short', col: 'oi_short' }, { label: 'Long minus short', minus: ['oi_long', 'oi_short'] }],
-        info: "Traders' long open interest divided by their short open interest in this market. Daily values from Omni API snapshots, in UTC. History begins 17 Oct 2026.",
+        info: "Traders' long open interest divided by their short open interest in this market. Daily values from Omni API snapshots, in UTC. History begins 24 Jan 2026.",
         headline: { rule: 'last', col: 'ls_ratio', label: '{date}' } },
       { key: 'funding', title: 'Funding, annualised', only: 'perp', unit: 'rate', agg: 'last', mark: 'line', series: [S('funding_ann', 'Funding', 'blue')],
         info: "Funding rate applied in this market, annualised. Daily values from Omni API snapshots, in UTC. History begins 17 Oct 2026.",
@@ -368,14 +424,14 @@ export const CATALOG = [
         headline: { rule: 'last', col: 'fin_long_ann', label: 'Longs pay, {date}' } },
       // slippage is one way from mid; the file carries it at each size
       { key: 'slippage', title: 'Slippage by order size, quoted', unit: 'bps', agg: 'last', mark: 'line', series: [S('slip1k_bps', '$1K', 'ramp:1'), S('slip100k_bps', '$100K', 'ramp:3'), S('slip1m_bps', '$1M', 'ramp:5')],
-        info: "Daily median of half the indicative bid-ask spread at each order size, in basis points from the mid price, from Omni API snapshots. History begins 17 Oct 2026.",
+        info: "Daily median of half the indicative bid-ask spread at each order size, in basis points from the mid price, from Omni API snapshots. History begins 24 Jan 2026 at $100K and 17 Oct 2026 at the other sizes.",
         headline: { rule: 'last', col: 'slip100k_bps', label: '$100K, {date}' } },
     ],
   },
 
   // ------------------------------------------------------------------ Products · Omni · Market Share
   // Omni's figure as a percentage of each named venue's, never a share of a total market. Omni's own figures are the
-  // site's (Omni API, DefiLlama before 17 Oct 2026); the other venues' are CoinGecko's (owner, 30 Nov 2026), and the
+  // site's (Omni API, with Variational's reports before 24 Jan 2026); the other venues' are CoinGecko's (owner, 30 Nov 2026), and the
   // perp DEXs' open interest history DefiLlama's (peers_oi). Four tiles at the latest hourly reading, then the ratios.
   {
     id: 'sh.t_vol_hl', tab: 'omni/share', span: 3, form: 'stat', title: 'Volume against Hyperliquid',
@@ -404,14 +460,14 @@ export const CATALOG = [
   {
     id: 'sh.vol_ex', tab: 'omni/share', span: 6, title: 'Volume against exchanges, 7-day average',
     info: "Omni's volume over the trailing seven UTC days as a percentage of each exchange's futures volume over the same days. Exchange volumes are CoinGecko's daily figures in BTC, converted to USD at CoinGecko's BTC price.",
-    source: 'Omni API, DefiLlama, CoinGecko', file: 'share',
+    source: 'Omni API, CoinGecko', file: 'share',
     unit: 'pct', agg: 'last', mark: 'line',
     series: [S('volume_7d.binance', 'Binance', 'amber'), S('volume_7d.okx', 'OKX', 'grey2'), S('volume_7d.bybit', 'Bybit', 'coral')],
   },
   {
     id: 'sh.vol_dex', tab: 'omni/share', span: 6, title: 'Volume against perp DEXs, 7-day average',
     info: "Omni's volume over the trailing seven UTC days as a percentage of Hyperliquid's, Aster's and Lighter's over the same days. Venue volumes are from CoinGecko. Hyperliquid includes its HIP-3 markets and Lighter its Robinhood Chain markets.",
-    source: 'Omni API, DefiLlama, CoinGecko', file: 'share',
+    source: 'Omni API, CoinGecko', file: 'share',
     unit: 'pct', agg: 'last', mark: 'line',
     series: [S('volume_7d.hyperliquid', 'Hyperliquid', 'teal'), S('volume_7d.aster', 'Aster', 'rose'), S('volume_7d.lighter', 'Lighter', 'sky')],
   },
@@ -738,6 +794,14 @@ export const CATALOG = [
     source: 'Variational reports', file: 'financials', shape: 'periods',
     unit: 'bps', agg: 'last', mark: 'line',
     series: [S('spreads_bps', 'Gross revenue', 'blue'), S('net_revenue_bps', 'Net revenue', 'teal'), S('net_profit_bps', 'Net profit', 'amber')],
+  },
+  {
+    // a full-width row of its own below margins and per dollar, three compact rows; hidden while segments.json is not
+    // published (fewer than 80 days, or R squared below 0.8)
+    id: 'fin.segments', tab: 'financials/results', span: 12, form: 'dots', dots: 'segments', hideEmpty: true, title: 'Implied gross revenue, by market segment',
+    info: "Share of volume and of implied gross revenue by market segment over the trailing 90 days. Daily gross revenue, implied from Protocol Treasury inflow, is regressed on each segment's daily volume; a segment's estimated rate times its volume gives its revenue. Other markets are other crypto and TradFi perpetuals.",
+    source: 'Arbitrum, Variational reports, Omni API', file: 'segments', keys: ['segments'], category: 'Segment',
+    points: [{ label: 'Share of volume', color: 'grey', field: 'volume_share' }, { label: 'Share of revenue', color: 'blue', field: 'revenue_share' }],
   },
   {
     id: 'fin.daily', tab: 'financials/results', span: 12, title: 'Gross revenue, daily, implied from treasury inflow',
