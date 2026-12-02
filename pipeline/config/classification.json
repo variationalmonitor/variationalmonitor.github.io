@@ -1082,9 +1082,9 @@
       "name": "BlackBerry Limited",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-06-19",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-06-19"
       }
     },
     "BCH-PERP": {
@@ -1115,9 +1115,9 @@
       "name": "Bloom Energy Corporation",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-10-08",
+        "date": "2026-10-01",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20261009T0854Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-10-01"
       }
     },
     "BEAM-PERP": {
@@ -1401,9 +1401,9 @@
       "name": "Block Street",
       "basis": "funding_floor",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-04-22",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-04-22"
       }
     },
     "BSP-PERP": {
@@ -1522,9 +1522,9 @@
       "name": "Cap",
       "basis": "funding_floor",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-07-27",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-07-27"
       }
     },
     "CARV-PERP": {
@@ -1544,9 +1544,9 @@
       "name": "Cash Cat",
       "basis": "funding_floor",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-08-07",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-08-07"
       }
     },
     "CAT-PERP": {
@@ -1654,9 +1654,9 @@
       "name": "CHIP",
       "basis": "funding_floor",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-04-21",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-04-21"
       }
     },
     "CHR-PERP": {
@@ -1709,9 +1709,9 @@
       "name": "WTI Crude Oil",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-06-12",
-        "evidence": "report",
-        "source": "https://t.me/variational_io/326"
+        "date": "2026-05-19",
+        "evidence": "snapshot",
+        "source": "market_detail.csv.xz, first row 2026-05-19"
       }
     },
     "CLANKER-PERP": {
@@ -1764,9 +1764,9 @@
       "name": "Coinbase Global, Inc.",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-06-18",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-06-18"
       }
     },
     "COMMON-PERP": {
@@ -1830,9 +1830,9 @@
       "name": "Copper",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-06-12",
-        "evidence": "report",
-        "source": "https://t.me/variational_io/326"
+        "date": "2026-05-19",
+        "evidence": "snapshot",
+        "source": "market_detail.csv.xz, first row 2026-05-19"
       }
     },
     "CORE-PERP": {
@@ -1885,9 +1885,9 @@
       "name": "Circle Internet Group",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-06-18",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-06-18"
       }
     },
     "CRDO-PERP": {
@@ -2567,9 +2567,9 @@
       "name": "iShares MSCI Japan ETF",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-06-12",
-        "evidence": "report",
-        "source": "https://t.me/variational_io/326"
+        "date": "2026-06-08",
+        "evidence": "snapshot",
+        "source": "market_detail.csv.xz, first row 2026-06-08"
       }
     },
     "EWT-PERP": {
@@ -2589,9 +2589,9 @@
       "name": "iShares MSCI South Korea ETF",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-06-12",
-        "evidence": "report",
-        "source": "https://t.me/variational_io/326"
+        "date": "2026-06-08",
+        "evidence": "snapshot",
+        "source": "market_detail.csv.xz, first row 2026-06-08"
       }
     },
     "EWZ-PERP": {
@@ -2776,9 +2776,9 @@
       "name": "FOLKS",
       "basis": "funding_floor",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-08-26",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-08-26"
       }
     },
     "FUN-PERP": {
@@ -2853,9 +2853,9 @@
       "name": "Genius",
       "basis": "funding_floor",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-04-27",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-04-27"
       }
     },
     "GHST-PERP": {
@@ -2985,9 +2985,9 @@
       "name": "Alphabet Inc.",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-06-24",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-06-24"
       }
     },
     "GPRO-PERP": {
@@ -2996,9 +2996,9 @@
       "name": "GoPro, Inc.",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-09-10",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-09-10"
       }
     },
     "GPS-PERP": {
@@ -3040,9 +3040,9 @@
       "name": "GRVT Token",
       "basis": "funding_floor",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-08-03",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-08-03"
       }
     },
     "GTLB-PERP": {
@@ -3469,9 +3469,9 @@
       "name": "Intel Corporation",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-06-12",
-        "evidence": "report",
-        "source": "https://t.me/variational_io/326"
+        "date": "2026-06-05",
+        "evidence": "snapshot",
+        "source": "market_detail.csv.xz, first row 2026-06-05"
       }
     },
     "IO-PERP": {
@@ -3722,9 +3722,9 @@
       "name": "KLA Corporation",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-09-11",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-09-11"
       }
     },
     "KMNO-PERP": {
@@ -3755,9 +3755,9 @@
       "name": "The Coca-Cola Company",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-10-08",
+        "date": "2026-10-01",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20261009T0854Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-10-01"
       }
     },
     "KOMA-PERP": {
@@ -3997,9 +3997,9 @@
       "name": "MemeCore",
       "basis": "funding_floor",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-04-07",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-04-07"
       }
     },
     "MAGIC-PERP": {
@@ -4063,9 +4063,9 @@
       "name": "MarsCoin",
       "basis": "funding_floor",
       "listed": {
-        "date": "2026-10-08",
+        "date": "2026-09-30",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20261009T0854Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-09-30"
       }
     },
     "MASK-PERP": {
@@ -4151,9 +4151,9 @@
       "name": "MegaETH",
       "basis": "funding_floor",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-04-30",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-04-30"
       }
     },
     "MELANIA-PERP": {
@@ -4184,9 +4184,9 @@
       "name": "Meta Platforms, Inc.",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-06-24",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-06-24"
       }
     },
     "METEORA-PERP": {
@@ -4360,9 +4360,9 @@
       "name": "Microsoft Corporation",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-06-24",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-06-24"
       }
     },
     "MSTR-PERP": {
@@ -4371,9 +4371,9 @@
       "name": "Strategy Inc",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-06-18",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-06-18"
       }
     },
     "MU-PERP": {
@@ -4426,9 +4426,9 @@
       "name": "Natural Gas",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-05-29",
-        "evidence": "report",
-        "source": "https://t.me/variational_io/317"
+        "date": "2026-05-28",
+        "evidence": "snapshot",
+        "source": "market_detail.csv.xz, first row 2026-05-28"
       }
     },
     "NBIS-PERP": {
@@ -4470,9 +4470,9 @@
       "name": "Netflix, Inc.",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-06-25",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-06-25"
       }
     },
     "NFP-PERP": {
@@ -4525,9 +4525,9 @@
       "name": "Nokia Oyj",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-06-19",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-06-19"
       }
     },
     "NOT-PERP": {
@@ -4613,9 +4613,9 @@
       "name": "o1 exchange",
       "basis": "funding_floor",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-06-30",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-06-30"
       }
     },
     "OBT-PERP": {
@@ -4701,9 +4701,9 @@
       "name": "Ondas Holdings Inc.",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-10-08",
+        "date": "2026-09-29",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20261009T0854Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-09-29"
       }
     },
     "ONE-PERP": {
@@ -4756,9 +4756,9 @@
       "name": "OpenAI",
       "basis": "pre_ipo_rate",
       "listed": {
-        "date": "2026-06-12",
-        "evidence": "report",
-        "source": "https://t.me/variational_io/326"
+        "date": "2026-06-01",
+        "evidence": "snapshot",
+        "source": "market_detail.csv.xz, first row 2026-06-01"
       }
     },
     "OPG-PERP": {
@@ -4767,9 +4767,9 @@
       "name": "OpenGradient",
       "basis": "funding_floor",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-05-12",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-05-12"
       }
     },
     "OPN_OPINION-PERP": {
@@ -4778,9 +4778,9 @@
       "name": "Opinion",
       "basis": "funding_floor",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-04-24",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-04-24"
       }
     },
     "ORBS-PERP": {
@@ -5086,9 +5086,9 @@
       "name": "Pons",
       "basis": "funding_floor",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-08-31",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-08-31"
       }
     },
     "POPCAT-PERP": {
@@ -5262,9 +5262,9 @@
       "name": "Quantinuum Inc. Class A Common Stock",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-06-12",
-        "evidence": "report",
-        "source": "https://t.me/variational_io/326"
+        "date": "2026-06-04",
+        "evidence": "snapshot",
+        "source": "market_detail.csv.xz, first row 2026-06-04"
       }
     },
     "QQQ-PERP": {
@@ -5273,9 +5273,9 @@
       "name": "Invesco QQQ Trust, Series 1",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-06-12",
-        "evidence": "report",
-        "source": "https://t.me/variational_io/326"
+        "date": "2026-06-05",
+        "evidence": "snapshot",
+        "source": "market_detail.csv.xz, first row 2026-06-05"
       }
     },
     "QTUM-PERP": {
@@ -5306,9 +5306,9 @@
       "name": "RaveDAO",
       "basis": "funding_floor",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-04-14",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-04-14"
       }
     },
     "RAY-PERP": {
@@ -5416,9 +5416,9 @@
       "name": "RE",
       "basis": "funding_floor",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-06-20",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-06-20"
       }
     },
     "RIVER-PERP": {
@@ -5449,9 +5449,9 @@
       "name": "Rocket Lab USA, Inc.",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-06-12",
-        "evidence": "report",
-        "source": "https://t.me/variational_io/326"
+        "date": "2026-06-10",
+        "evidence": "snapshot",
+        "source": "market_detail.csv.xz, first row 2026-06-10"
       }
     },
     "RLC-PERP": {
@@ -5757,9 +5757,9 @@
       "name": "Shopify Inc.",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-10-08",
+        "date": "2026-10-02",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20261009T0854Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-10-02"
       }
     },
     "SIGN-PERP": {
@@ -5999,9 +5999,9 @@
       "name": "Direxion Daily Semiconductor Bull 3X ETF",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-06-05",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-06-05"
       }
     },
     "SOXS-PERP": {
@@ -6021,9 +6021,9 @@
       "name": "SPAC and New Issue ETF",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-05-22",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-05-22"
       }
     },
     "SPELL-PERP": {
@@ -6593,9 +6593,9 @@
       "name": "Tesla, Inc.",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-06-12",
-        "evidence": "report",
-        "source": "https://t.me/variational_io/326"
+        "date": "2026-06-05",
+        "evidence": "snapshot",
+        "source": "market_detail.csv.xz, first row 2026-06-05"
       }
     },
     "TSM-PERP": {
@@ -6604,9 +6604,9 @@
       "name": "Taiwan Semiconductor Manufacturing Company Limited",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-06-12",
-        "evidence": "report",
-        "source": "https://t.me/variational_io/326"
+        "date": "2026-06-08",
+        "evidence": "snapshot",
+        "source": "market_detail.csv.xz, first row 2026-06-08"
       }
     },
     "TTWO-PERP": {
@@ -6769,9 +6769,9 @@
       "name": "Sprott Uranium Miners ETF",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-06-22",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-06-22"
       }
     },
     "US-PERP": {
@@ -6791,9 +6791,9 @@
       "name": "Swap on US Non-Financial 100",
       "basis": "swap",
       "listed": {
-        "date": "2026-09-01",
-        "evidence": "announcement",
-        "source": "https://t.me/variational_io/395"
+        "date": "2026-08-31",
+        "evidence": "snapshot",
+        "source": "market_detail.csv.xz, first row 2026-08-31"
       }
     },
     "US2K-SWAP": {
@@ -6835,9 +6835,9 @@
       "name": "State Street SPDR S&P 500 ETF Trust",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-06-12",
-        "evidence": "report",
-        "source": "https://t.me/variational_io/326"
+        "date": "2026-06-05",
+        "evidence": "snapshot",
+        "source": "market_detail.csv.xz, first row 2026-06-05"
       }
     },
     "US500-SWAP": {
@@ -6857,9 +6857,9 @@
       "name": "USA Rare Earth Inc",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-09-12",
+        "date": "2026-06-22",
         "evidence": "snapshot",
-        "source": "snapshots_seed/20260913T0538Z.json.gz"
+        "source": "market_detail.csv.xz, first row 2026-06-22"
       }
     },
     "USELESS-PERP": {
@@ -7220,9 +7220,9 @@
       "name": "Silver",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-06-12",
-        "evidence": "report",
-        "source": "https://t.me/variational_io/326"
+        "date": "2026-05-19",
+        "evidence": "snapshot",
+        "source": "market_detail.csv.xz, first row 2026-05-19"
       }
     },
     "XAG-SWAP": {
@@ -7253,9 +7253,9 @@
       "name": "Gold",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-06-12",
-        "evidence": "report",
-        "source": "https://t.me/variational_io/326"
+        "date": "2026-05-19",
+        "evidence": "snapshot",
+        "source": "market_detail.csv.xz, first row 2026-05-19"
       }
     },
     "XAU-SWAP": {
@@ -7264,9 +7264,9 @@
       "name": "Swap on Gold Spot",
       "basis": "swap",
       "listed": {
-        "date": "2026-09-01",
-        "evidence": "announcement",
-        "source": "https://t.me/variational_io/395"
+        "date": "2026-08-31",
+        "evidence": "snapshot",
+        "source": "market_detail.csv.xz, first row 2026-08-31"
       }
     },
     "XAUT-PERP": {
@@ -7429,9 +7429,9 @@
       "name": "Platinum",
       "basis": "funding_zero",
       "listed": {
-        "date": "2026-05-29",
-        "evidence": "report",
-        "source": "https://t.me/variational_io/317"
+        "date": "2026-05-26",
+        "evidence": "snapshot",
+        "source": "market_detail.csv.xz, first row 2026-05-26"
       }
     },
     "XRP-PERP": {

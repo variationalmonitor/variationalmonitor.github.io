@@ -29,7 +29,7 @@ from sources import coingecko
 
 PAIR_MIN = 40                   # a reading pairs with the newest Omni snapshot at most this many minutes before it
 DAY_END_WINDOW_MIN = 60         # the reading for a day's end is taken in this many minutes after 00:00 UTC
-OMNI_SRC_DAILY = (0, 1)         # volume_daily src codes that are daily figures: omni, defillama
+OMNI_SRC_DAILY = (0, 3)         # volume_daily src codes that are daily figures: omni, variational
 KIND_LABEL = {"exchange": "Exchange", "dex": "DEX"}
 
 

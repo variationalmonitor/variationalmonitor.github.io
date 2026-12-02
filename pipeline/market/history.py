@@ -1,18 +1,22 @@
 """Long histories that mix sources: daily volume, one-sided open interest, markets listed, peers.
 
 Source order, best first, per UTC day:
-  volume  omni (exact day from the Omni API) > defillama (the owner's export of DefiLlama's daily
-          Perp Volume, from 29 Dec 2025) > report_avg (the reported two-week total averaged per day)
-  OI      omni (sealed day) > defillama (daily from 4 Jan 2026) > report_half (report dates only)
+  volume  omni (exact day from the Omni API) > variational (the daily rows per market Variational's team
+          supplied, 24 Jan to 16 Oct 2026, sources/variational.py: archived readings of the same API) > omni
+          (an approximate sealed day: its own trailing 24 hours, so 22 Jan 2026) > report_avg (the reported
+          two-week total averaged per day)
+  OI      omni (exact sealed day) > variational > omni (approximate sealed day) > report_half (report
+          dates only)
   listed  report (until the first Omni day) > omni
+DefiLlama is not a source of Omni's own volume or open interest (owner, 2 Dec 2026); code 1 stays reserved
+for it in `sources` so that the other codes keep their meaning. On a variational day the day's total is the
+sum of the supplied rows, so the listings sum to the day; an approximate sealed day the rows cover takes their
+volume and open interest and keeps its own bid-ask and rates (`team_days`).
 
-Reconciling DefiLlama with the counter. A report period runs from one report's publication time to
-the next (the counter in a report is read at publication: 13 Nov 2026 18:51 UTC reads $475.77B and
-the API counter was $471.31B at 19:00 UTC two days earlier, on a run rate of about $2.2B a day).
-DefiLlama's days are used as published: `total` is never rescaled. They are summed over each period,
-weighting the two boundary days by the hours inside it, and compared with the change in the reported
-counter; the residual is logged per period (the days after the last report are compared with the
-Omni API counter the same way). The cumulative series does not add up the daily totals: between two
+Report periods. A report period runs from one report's publication time to the next (the counter in a
+report is read at publication: 13 Nov 2026 18:51 UTC reads $475.77B and the API counter was $471.31B at
+19:00 UTC two days earlier, on a run rate of about $2.2B a day); a day the periods cover and no daily source
+reaches takes the period's average rate. The cumulative series does not add up the daily totals: between two
 consecutive counter readings (reports and Omni snapshots) the daily totals give only the shape, and
 one scale factor per interval makes the line meet both readings exactly (`build_cumulative`).
 """
@@ -22,8 +26,8 @@ from decimal import Decimal
 
 from . import store
 from .classify import sum_group
-from .common import (ROOT, STORE, GROUPS, CLASSES, TRADFI_CLASSES, TRADFI_GROUPS, MIDNIGHT_TOLERANCE, allocate, cents, day_start, daterange,
-                     parse_iso, read_json, to_date)
+from .common import (ROOT, STORE, GROUPS, CLASSES, TRADFI_CLASSES, TRADFI_GROUPS, MIDNIGHT_TOLERANCE, MAX_SPREAD_BPS, allocate, cents,
+                     day_start, daterange, parse_iso, read_json, to_date)
 
 SPLIT_TOLERANCE = 0.01            # exact days: listing 24h volumes must sum to within 1% of the day
 COVER_TOLERANCE = timedelta(minutes=30)
@@ -63,61 +67,24 @@ def load_reports():
     return out, used
 
 
-# ---------- report periods and DefiLlama residuals ----------
+# ---------- report periods ----------
 
-def _overlap_days(a, b):
-    """[(date, fraction of that UTC day inside [a, b))]."""
-    out = []
-    for d in daterange(a.date(), b.date()):
-        lo, hi = max(a, day_start(d)), min(b, day_start(d) + timedelta(days=1))
-        if hi > lo:
-            out.append((d, (hi - lo).total_seconds() / 86400.0))
-    return out
-
-
-def _weighted(daily, a, b):
-    s = 0.0
-    for d, w in _overlap_days(a, b):
-        v = daily.get(d.isoformat())
-        if v is None:
-            return None
-        s += w * v
-    return s
-
-
-def report_periods(reports, daily, omni_close):
-    """One row per report period (plus the open period closed by the Omni counter), with DefiLlama's
-    sum over it and the residual against the reported change in the counter (None where DefiLlama does
-    not cover every day the period touches)."""
+def report_periods(reports, omni_close):
+    """One row per report period, plus the open period closed by the newest Omni counter reading:
+    {start, end, closed_by, reported (the change in the counter), days}."""
     counters = [(r["t"], r["cum"], "report") for r in reports if r["cum"] is not None]
     if omni_close and counters and omni_close[0] > counters[-1][0]:
         counters.append((omni_close[0], omni_close[1], "omni"))
-    daily_end = day_start(to_date(max(daily))) + timedelta(days=1) if daily else None
-    periods = []
-    for (ta, ca, _), (tb, cb, kind) in zip(counters, counters[1:]):
-        reported = float(cb - ca)
-        # an Omni snapshot stamped a few minutes after DefiLlama's last midnight still closes the period
-        tw = _weighted(daily, ta, min(tb, daily_end) if kind == "omni" and daily_end else tb)
-        whole = [daily.get(d.isoformat()) for d in daterange(ta.date(), tb.date() - timedelta(days=1))]
-        whole = sum(whole) if whole and all(v is not None for v in whole) else None
-        periods.append({
-            "start": ta, "end": tb, "closed_by": kind, "reported": reported,
-            "days": (tb - ta).total_seconds() / 86400.0,
-            "defillama": tw,
-            "residual": (tw / reported - 1) if tw is not None and reported > 0 else None,
-            "residual_whole_days": (whole / reported - 1) if whole is not None and reported > 0 else None,
-        })
-    return periods
+    return [{"start": ta, "end": tb, "closed_by": kind, "reported": float(cb - ca), "days": (tb - ta).total_seconds() / 86400.0}
+            for (ta, ca, _), (tb, cb, kind) in zip(counters, counters[1:])]
 
 
-def omni_counter_for(daily, platform_rows):
-    """The Omni cumulative-volume reading that closes the open period: the newest one DefiLlama's days
-    reach, or the newest of all when there is no DefiLlama series."""
-    limit = (day_start(to_date(max(daily))) + timedelta(days=1) + MIDNIGHT_TOLERANCE) if daily else None
+def omni_counter_for(platform_rows):
+    """The newest Omni cumulative-volume reading (a repeated response is not one)."""
     best = None
     for k, r in platform_rows.items():
         t = parse_iso(k)
-        if not r.get("dup") and (limit is None or t <= limit) and (best is None or t > best[0]):
+        if not r.get("dup") and (best is None or t > best[0]):
             best = (t, Decimal(r["cumulative_volume"]))
     return best
 
@@ -159,61 +126,148 @@ def _by(rows, key, field, keys):
     return out
 
 
+# ---------- the supplied daily rows per market ----------
+
+def ba100k(slip_median):
+    """The $100K bid-ask in bps from a supplied day's median slippage (half the width): twice it, or None outside
+    the two-sided range, where a median above a third of the mid means a day of placeholder quotes that
+    common.spread_bps would refuse."""
+    if slip_median is None:
+        return None
+    ba = 2.0 * slip_median
+    return ba if 0 <= ba <= MAX_SPREAD_BPS else None
+
+
+def team_days(supplied, days, classifier, names=None):
+    """Per-market days from Variational's supplied rows ({date: {ticker: row}}, sources/variational.py).
+
+    Returns ({date: day}, notes). A day is shaped as load_days shapes a sealed day (rows with integer-cent figures and
+    the current classification), with `team` True and no `raw`. Our own exact days are never replaced. An approximate
+    sealed day the rows cover is merged: the supplied listings, each with the supplied volume and open interest and
+    our own row's name, rates and bid-ask; it is no longer approximate, and keeps its `raw`. Any other supplied day
+    takes everything from the rows: the $100K bid-ask is twice the day's median slippage (none outside the two-sided
+    range), the $1K and $1M bid-ask and every rate are unknown. `names`: {ticker: name} for listings our snapshots
+    never named.
+    """
+    names = names or {}
+    out, notes = {}, {"merged": [], "dropped": {}, "added": 0}
+    for ds in sorted(supplied):
+        own = days.get(ds)
+        if own and not own["approx"]:
+            continue
+        end = day_start(to_date(ds)) + timedelta(days=1)
+        rows = {}
+        for tk, s in supplied[ds].items():
+            lc, sc, vc = cents(s["oi_long"]), cents(s["oi_short"]), cents(s["vol24h"])
+            mine = own["rows"].get(tk) if own else None
+            if mine is not None:
+                rows[tk] = dict(mine, vol24h=s["vol24h"], oi_long=s["oi_long"], oi_short=s["oi_short"],
+                                vol_c=vc, long_c=lc, short_c=sc)
+                continue
+            typ = "swap" if tk.endswith("-SWAP") else "perp"
+            name = names.get(tk)
+            group, cls = classifier.get(tk, typ, name)[:2]
+            ba = ba100k(s["slip_med"])
+            rows[tk] = {"name": name, "type": typ, "group": group, "cls": cls, "sgroup": sum_group(group),
+                        "vol24h": s["vol24h"], "oi_long": s["oi_long"], "oi_short": s["oi_short"],
+                        "vol_c": vc, "long_c": lc, "short_c": sc,
+                        "funding_ann": None, "fin_long_ann": None, "fin_short_ann": None,
+                        "ba": {"100k": [round(ba, 6), None, None, None]} if ba is not None else {}}
+            notes["added"] += 1
+        if own:
+            notes["merged"].append(ds)
+            gone = sorted(set(own["rows"]) - set(rows))
+            if gone:
+                notes["dropped"][ds] = gone
+        out[ds] = {"rows": rows, "approx": False, "boundary": end, "raw": own["raw"] if own else None,
+                   "team": True, "merged": bool(own)}
+    return out, notes
+
+
+def per_market_days(days, team):
+    """Our sealed days with the supplied days laid over them: every day that has per-market rows."""
+    out = dict(days)
+    out.update(team or {})
+    return {d: out[d] for d in sorted(out)}
+
+
+def _cuts(rows, field):
+    """(groups, classes, TradFi classes) of one cent field, summed over a day's rows."""
+    g = {x: 0 for x in GROUPS}
+    c = {x: 0 for x in CLASSES}
+    tf = {x: 0 for x in TRADFI_CLASSES}
+    for r in rows.values():
+        v = r[field] if isinstance(field, str) else field(r)
+        g[r["sgroup"]] += v
+        c[r["cls"]] += v
+        if r["sgroup"] in TRADFI_GROUPS:
+            tf[r["cls"]] += v
+    return g, c, tf
+
+
 # ---------- volume ----------
 
-VOLUME_SOURCES = ["omni", "defillama", "report_avg"]
+VOLUME_SOURCES = ["omni", "defillama", "report_avg", "variational"]
+OI_SOURCES = ["omni", "defillama", "report_half", "variational"]
+TEAM = VOLUME_SOURCES.index("variational")
+assert OI_SOURCES.index("variational") == TEAM
 
 
-def build_volume(reports, dl, days, platform_rows, log=print):
-    """Daily volume in integer cents. `dl` is DefiLlama's daily volume {date: usd} (the stored export)."""
+def build_volume(reports, days, platform_rows, log=print, team=None):
+    """Daily volume in integer cents. `team`: the supplied days (team_days), whose rows sum to the day."""
+    team = team or {}
     last_store = max(days) if days else None
-    periods = report_periods(reports, dl, omni_counter_for(dl, platform_rows))
+    periods = report_periods(reports, omni_counter_for(platform_rows))
 
     first = (reports[0]["t"] + timedelta(days=1)).date()
     candidates = [first]
     if last_store:
         candidates.append(to_date(last_store))
-    if dl:
-        candidates.append(to_date(max(dl)))
+    if team:
+        candidates.append(to_date(max(team)))
     last = max(candidates)
 
     out = {"dates": [], "total": [], "src": [], "approx": [], "tradfi_cls": [],
            "group": {g: [] for g in GROUPS}, "cls": {c: [] for c in CLASSES}}
-    notes = {"split_days": [], "split_dropped": [], "gaps": [], "provisional": []}
+    notes = {"split_days": [], "split_dropped": [], "gaps": [], "provisional": [], "team_days": []}
     newest = None
     for d in daterange(first, last):
         ds = d.isoformat()
-        sd = days.get(ds)
+        sd, td = days.get(ds), team.get(ds)
         total_c, src, tf = None, None, None
         method = sd["raw"]["platform"]["vol_method"] if sd else None
         if sd and method in ("cumulative_diff", "trailing24h_at_close"):
             total_c, src = cents(sd["raw"]["platform"]["volume_utc_day"]), 0
             stamp = sd["boundary"]
-        elif ds in dl:
-            total_c, src = cents(dl[ds]), 1
+        elif td:
+            # the supplied rows: their sum is the day, so the listings sum to it
+            total_c, src = sum(r["vol_c"] for r in td["rows"].values()), TEAM
             stamp = day_start(d) + timedelta(days=1)
+            notes["team_days"].append(ds)
+        elif sd:
+            # our own approximate snapshot (22 Jan 2026), or a snapshot day no daily figure reaches yet: the snapshot's
+            # own trailing 24 hours, ahead of a report's average (owner, 2 Dec 2026)
+            total_c, src = sum(r["vol_c"] for r in sd["rows"].values()), 0
+            stamp = sd["boundary"]
+            notes["provisional"].append(ds)
         else:
             v = _avg_day(d, periods)
             if v is not None:
                 total_c, src = cents(repr(v)), 2
                 stamp = day_start(d) + timedelta(days=1)
-        if total_c is None and sd:
-            # a snapshot day that no daily series reaches yet: the snapshot's own trailing 24 hours
-            total_c, src = sum(r["vol_c"] for r in sd["rows"].values()), 0
-            stamp = sd["boundary"]
-            notes["provisional"].append(ds)
         if total_c is None:
             # no source at all: the series stops here until the day can be filled
             notes["gaps"] = [x.isoformat() for x in daterange(d, last)]
             break
         newest = stamp if newest is None or stamp > newest else newest
         split = None
-        if sd:
-            weights = {tk: r["vol_c"] for tk, r in sd["rows"].items() if r["vol_c"] > 0}
+        rows_day = td if src == TEAM else sd
+        if rows_day:
+            weights = {tk: r["vol_c"] for tk, r in rows_day["rows"].items() if r["vol_c"] > 0}
             wsum = sum(weights.values())
             if wsum > 0:
                 k = total_c / float(wsum)
-                if src == 0 and abs(k - 1) > SPLIT_TOLERANCE:
+                if src in (0, TEAM) and abs(k - 1) > SPLIT_TOLERANCE:
                     notes["split_dropped"].append((ds, k))
                 else:
                     alloc = allocate(total_c, weights)
@@ -221,19 +275,21 @@ def build_volume(reports, dl, days, platform_rows, log=print):
                     c = {x: 0 for x in CLASSES}
                     tf = {x: 0 for x in TRADFI_CLASSES}
                     for tk, v in alloc.items():
-                        g[sd["rows"][tk]["sgroup"]] += v
-                        c[sd["rows"][tk]["cls"]] += v
-                        if sd["rows"][tk]["sgroup"] in TRADFI_GROUPS:
-                            tf[sd["rows"][tk]["cls"]] += v
+                        r = rows_day["rows"][tk]
+                        g[r["sgroup"]] += v
+                        c[r["cls"]] += v
+                        if r["sgroup"] in TRADFI_GROUPS:
+                            tf[r["cls"]] += v
                     split = (g, c)
-                    notes["split_days"].append({"date": ds, "boundary": sd["raw"]["boundary"],
-                                                "approx": sd["approx"], "snapshot_24h": wsum / 100.0,
-                                                "total": total_c / 100.0, "factor": k,
-                                                "src": VOLUME_SOURCES[src]})
+                    if src != TEAM:
+                        notes["split_days"].append({"date": ds, "boundary": sd["raw"]["boundary"],
+                                                    "approx": sd["approx"], "snapshot_24h": wsum / 100.0,
+                                                    "total": total_c / 100.0, "factor": k,
+                                                    "src": VOLUME_SOURCES[src]})
         out["dates"].append(ds)
         out["total"].append(total_c)
         out["src"].append(src)
-        out["approx"].append(bool(sd and sd["approx"] and split))
+        out["approx"].append(bool(src != TEAM and sd and sd["approx"] and split))
         out["tradfi_cls"].append(tf if split else None)
         for x in GROUPS:
             out["group"][x].append(split[0][x] if split else None)
@@ -352,15 +408,19 @@ def build_cumulative(dates, total_c, reports, platform_rows):
 
 # ---------- open interest ----------
 
-def build_oi(reports, dl_var, days):
+def build_oi(reports, days, team=None):
+    """One-sided open interest per UTC day in integer cents. `team`: the supplied days (team_days), which come
+    before an approximate sealed day; an exact sealed day comes before them. Elsewhere the reported dual-sided
+    figure, halved, on the day of the report: only on a day before the last sealed or supplied day, so a report
+    posted today adds no unfinished day. Returns (series, checks: our days against the API's dual-sided figure)."""
+    team = team or {}
     rep = {}
     for r in reports:
         if r["oi"] is not None:
             rep[r["t"].date().isoformat()] = cents(r["oi"] / 2)
-    dl_first = min(dl_var) if dl_var else "9999-12-31"
-    # a report dates the series only before DefiLlama's first day, so only those report days may stretch the range:
-    # a report posted today would otherwise add today, an unfinished day with no figure, as the last row
-    keys = sorted({ds for ds in rep if ds < dl_first} | set(dl_var) | set(days))
+    covered = set(days) | set(team)
+    last_cov = max(covered) if covered else "0000-00-00"
+    keys = sorted({ds for ds in rep if ds < last_cov} | covered)
     rep_dual = {r["t"].date().isoformat(): cents(r["oi"]) for r in reports if r["oi"] is not None}
     out = {"dates": [], "total": [], "src": [], "long": [], "short": [], "approx": [], "tradfi_cls": [], "dual": [],
            "group": {g: [] for g in GROUPS}, "cls": {c: [] for c in CLASSES}}
@@ -368,32 +428,24 @@ def build_oi(reports, dl_var, days):
     if not keys:
         return out, checks
     newest = None
+    side = lambda r: r["long_c"] + r["short_c"]
     for d in daterange(to_date(keys[0]), to_date(keys[-1])):
         ds = d.isoformat()
-        sd = days.get(ds)
+        sd, td = days.get(ds), team.get(ds)
         g = c = tf = None
         lg = sh = None
-        if sd:
-            lg = sum(r["long_c"] for r in sd["rows"].values())
-            sh = sum(r["short_c"] for r in sd["rows"].values())
-            total, src = lg + sh, 0
-            g = {x: 0 for x in GROUPS}
-            c = {x: 0 for x in CLASSES}
-            tf = {x: 0 for x in TRADFI_CLASSES}
-            for r in sd["rows"].values():
-                g[r["sgroup"]] += r["long_c"] + r["short_c"]
-                c[r["cls"]] += r["long_c"] + r["short_c"]
-                if r["sgroup"] in TRADFI_GROUPS:
-                    tf[r["cls"]] += r["long_c"] + r["short_c"]
-            stamp = sd["boundary"]
-            checks.append({"date": ds, "omni": total / 100.0,
-                           "api_dual_half": float(Decimal(sd["raw"]["platform"]["dual_sided_oi"]) / 2),
-                           "defillama": dl_var.get(ds), "approx": sd["approx"],
-                           "offset_min": sd["raw"]["offset_minutes"]})
-        elif ds in dl_var:
-            total, src = cents(dl_var[ds]), 1
-            stamp = day_start(d) + timedelta(days=1)
-        elif ds in rep and ds < dl_first:
+        rows_day = sd if sd and (not sd["approx"] or not td) else td
+        if rows_day:
+            lg = sum(r["long_c"] for r in rows_day["rows"].values())
+            sh = sum(r["short_c"] for r in rows_day["rows"].values())
+            total, src = lg + sh, (0 if rows_day is sd else TEAM)
+            g, c, tf = _cuts(rows_day["rows"], side)
+            stamp = sd["boundary"] if src == 0 else day_start(d) + timedelta(days=1)
+            if src == 0:
+                checks.append({"date": ds, "omni": total / 100.0,
+                               "api_dual_half": float(Decimal(sd["raw"]["platform"]["dual_sided_oi"]) / 2),
+                               "approx": sd["approx"], "offset_min": sd["raw"]["offset_minutes"]})
+        elif ds in rep:
             total, src = rep[ds], 2
             stamp = [r["t"] for r in reports if r["t"].date() == d][-1]
         else:
@@ -407,7 +459,7 @@ def build_oi(reports, dl_var, days):
         out["dual"].append(None if total is None else rep_dual[ds] if src == 2 else 2 * total)
         out["long"].append(lg)
         out["short"].append(sh)
-        out["approx"].append(bool(sd and sd["approx"]))
+        out["approx"].append(bool(src == 0 and sd["approx"]))
         out["tradfi_cls"].append(tf)
         for x in GROUPS:
             out["group"][x].append(g[x] if g else None)

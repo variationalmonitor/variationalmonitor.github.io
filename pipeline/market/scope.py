@@ -5,13 +5,15 @@ Asset (all, crypto, tradfi) x instrument (all, perp, swap). Every swap is TradFi
 each pair are written so the page needs no special case.
 
 The file is assembled from the files already built (volume_daily, oi_daily, tradfi, spread_majors)
-and from the sealed snapshot days for whatever only our own snapshots can give: class bands inside an instrument, long and short below
-the whole platform, listings, concentration, funding and per-listing slippage.
+and from the days with per-market rows (our sealed snapshot days, and Variational's supplied daily rows from 24 Jan to
+16 Oct 2026: history.team_days) for class bands inside an instrument, long and short below the whole platform,
+concentration, funding and per-listing slippage. Listings and the choice of tickers come from our own days only.
 
 Rules
   * A scope's total is written wherever it is known; its bands only where the split is known too
     (a day with a total but no split has none at all).
   * `all.perp` before swaps existed is the platform total: nothing else was listed.
+  * A scope starts on the first day one of its markets has a row; the leading days before it are left out.
   * long and short below `all.all` come from our own snapshot days; `all.perp`
     also takes the platform's long and short on dates where the swap side is zero.
   * `listed`: listings in scope on each snapshot day. For TradFi scopes before the first snapshot
@@ -24,6 +26,7 @@ Rules
     `long` and `short`.
   * slippage is half the full quoted bid-ask at $100K (one way from mid), daily median.
 """
+from . import extra
 from .common import TRADFI_CLASSES, TRADFI_GROUPS, allocate, iso, r2, r4, r6, usd
 from .listings import listing_dates
 
@@ -40,12 +43,15 @@ MEMBERS = {
     "tradfi.swap": ("tradfi_swap",),
 }
 GROUP_BANDS = {
-    "all.all": ["crypto_majors", "other_crypto", "tradfi_perp", "swap"],
-    "all.perp": ["crypto_majors", "other_crypto", "tradfi_perp"],
-    "crypto.all": ["crypto_majors", "other_crypto"],
-    "crypto.perp": ["crypto_majors", "other_crypto"],
+    "all.all": ["all_crypto", "crypto_majors", "other_crypto", "tradfi_perp", "swap"],
+    "all.perp": ["all_crypto", "crypto_majors", "other_crypto", "tradfi_perp"],
+    "crypto.all": ["all_crypto", "crypto_majors", "other_crypto"],
+    "crypto.perp": ["all_crypto", "crypto_majors", "other_crypto"],
     "tradfi.all": ["tradfi_perp", "swap"],
 }
+# `all_crypto`: the whole total on a day before the first TradFi listing whose split of crypto into majors and other
+# crypto is not known (no per-market rows): every market was crypto then. Null on every other day, and the other
+# bands are null on its days.
 NOTES = [
     "crypto.all and crypto.perp are identical: every crypto listing is a perpetual.",
     "all.swap and tradfi.swap are identical: every swap is a TradFi listing.",
@@ -70,10 +76,13 @@ def _four(doc, tf, key_inst, i, j):
     return None
 
 
-def _scope_money(scope, total, four, pre_swaps):
-    """(scope total in cents, group bands or None) from the platform total and the four-way cut."""
+def _scope_money(scope, total, four, pre_swaps, all_crypto=False):
+    """(scope total in cents, group bands or None) from the platform total and the four-way cut. `all_crypto`: the day
+    comes before the first TradFi listing, so a scope holding every crypto market has the platform total."""
+    if four is None and all_crypto and total is not None and scope in ("all.all", "all.perp", "crypto.all", "crypto.perp"):
+        return total, {"all_crypto": total}
     if scope == "all.all":
-        return total, (dict(zip(GROUP_BANDS[scope], four)) if four else None)
+        return total, (dict(zip(["crypto_majors", "other_crypto", "tradfi_perp", "swap"], four)) if four else None)
     if four is None:
         return (total if scope == "all.perp" and pre_swaps else None), None
     maj, oth, tp, sw = four
@@ -108,7 +117,10 @@ def _intraday(intra, members, tickers, swap_scope):
             "funding": funding, "slippage": {"tickers": tickers, "series": series("slip100k_bps")}}
 
 
-def build(vj, oj, tj, sj, days, classifier, seen, swaps_launch, intra=None):
+def build(vj, oj, tj, sj, days, classifier, seen, swaps_launch, intra=None, rows_days=None, team_ev=None, first_tradfi=None):
+    """`days`: our sealed days; `rows_days`: every day with per-market rows (history.per_market_days), our days
+    included, where a supplied day replaces an approximate one; `team_ev`: listing evidence from the supplied rows."""
+    rows_days = days if rows_days is None else rows_days
     _vsrc = dict(zip(vj["dates"], vj["src"]))
     _avg_src = vj["sources"].index("report_avg") if "report_avg" in vj["sources"] else None
     listings = classifier.listings
@@ -119,15 +131,15 @@ def build(vj, oj, tj, sj, days, classifier, seen, swaps_launch, intra=None):
     oi = {d: i for i, d in enumerate(oj["dates"])}
     ti = {d: i for i, d in enumerate(tj["dates"])}
     first_snap = snap_days[0] if snap_days else "9999-12-31"
-    every, ev = listing_dates(classifier, days, seen)[:2]
+    every, ev = listing_dates(classifier, days, seen, team_ev)[:2]
 
-    # per own day: each listing's volume as allocated in volume_daily (same totals, same weights)
+    # per day with rows: each listing's volume as allocated in volume_daily (same totals, same weights)
     alloc = {}
-    for d in own_days:
+    for d in rows_days:
         i = vi.get(d)
         if i is None or vj["group"]["crypto_majors"][i] is None:
             continue
-        weights = {tk: r["vol_c"] for tk, r in days[d]["rows"].items() if r["vol_c"] > 0}
+        weights = {tk: r["vol_c"] for tk, r in rows_days[d]["rows"].items() if r["vol_c"] > 0}
         alloc[d] = allocate(_c(vj["total"][i]), weights)
 
     out = {}
@@ -151,17 +163,18 @@ def build(vj, oj, tj, sj, days, classifier, seen, swaps_launch, intra=None):
         swap_scope = members == ("tradfi_swap",)
 
         rows = {}
-        for d in sorted(set(vj["dates"]) | set(oj["dates"]) | set(snap_days)):
+        for d in sorted(set(vj["dates"]) | set(oj["dates"]) | set(snap_days) | set(rows_days)):
             rec = {}
             pre_swaps = bool(swaps_launch) and d < swaps_launch
+            crypto_only = bool(first_tradfi) and d < first_tradfi
             # volume
             i = vi.get(d)
             if i is not None:
-                tot, bands = _scope_money(scope, _c(vj["total"][i]), _four(vj, tj, "volume_inst", i, ti.get(d)), pre_swaps)
+                tot, bands = _scope_money(scope, _c(vj["total"][i]), _four(vj, tj, "volume_inst", i, ti.get(d)), pre_swaps, crypto_only)
                 if tot is not None and class_scope and d in alloc:
                     bands = {c: 0 for c in classes}
                     for tk, v in alloc[d].items():
-                        r = days[d]["rows"][tk]
+                        r = rows_days[d]["rows"][tk]
                         if in_scope(r):
                             bands[r["cls"]] += v
                     assert sum(bands.values()) == tot, (scope, d, sum(bands.values()), tot)
@@ -169,12 +182,12 @@ def build(vj, oj, tj, sj, days, classifier, seen, swaps_launch, intra=None):
             # open interest
             j = oi.get(d)
             if j is not None and oj["total"][j] is not None:
-                tot, bands = _scope_money(scope, _c(oj["total"][j]), _four(oj, tj, "oi_inst", j, ti.get(d)), pre_swaps)
+                tot, bands = _scope_money(scope, _c(oj["total"][j]), _four(oj, tj, "oi_inst", j, ti.get(d)), pre_swaps, crypto_only)
                 lg = sh = None
                 if scope == "all.all":
                     lg, sh = _c(oj["long"][j]), _c(oj["short"][j])
-                elif d in own_days and tot is not None:
-                    sel = [r for r in days[d]["rows"].values() if in_scope(r)]
+                elif d in rows_days and tot is not None:
+                    sel = [r for r in rows_days[d]["rows"].values() if in_scope(r)]
                     lg, sh = sum(r["long_c"] for r in sel), sum(r["short_c"] for r in sel)
                     assert lg + sh == tot, (scope, d, lg + sh, tot)
                     if class_scope:
@@ -193,21 +206,27 @@ def build(vj, oj, tj, sj, days, classifier, seen, swaps_launch, intra=None):
                 rec["listed"] = n if n else None
             if rec.get("vol") is None and rec.get("oi") is None and rec.get("listed") is None:
                 continue
-            # only our own snapshots give these
-            if d in days:
-                sel = sorted((r["vol_c"] for r in days[d]["rows"].values() if in_scope(r)), reverse=True)
+            # only days with per-market rows give these
+            if d in rows_days:
+                sel = sorted((r["vol_c"] for r in rows_days[d]["rows"].values() if in_scope(r)), reverse=True)
                 rec["top10"] = r4(sum(sel[:10]) / float(sum(sel))) if sum(sel) > 0 else None
             rows[d] = rec
 
+        # A scope starts on the first day one of its markets has a row (TradFi on 19 May 2026, swaps on 31 Aug 2026):
+        # the days before it hold only zeros for the scope and are left out. A day without per-market rows (a total
+        # from DefiLlama or a report) counts when the scope has volume, open interest or listings on it.
+        def holds(d):
+            if d in rows_days:
+                return any(in_scope(r) for r in rows_days[d]["rows"].values())
+            return bool(rows[d].get("vol") or rows[d].get("oi") or rows[d].get("listed"))
         dates = sorted(rows)
-        if swap_scope:       # before the first swap traded the scope has nothing to show: start where it starts
-            while dates and not rows[dates[0]].get("vol") and not rows[dates[0]].get("oi") and rows[dates[0]].get("listed") is None:
-                dates.pop(0)
+        start = next((d for d in dates if holds(d)), None)
+        dates = [d for d in dates if start is not None and d >= start]
         col = lambda k: [rows[d].get(k) for d in dates]
         bands_of = lambda k: {b: [usd((rows[d].get(k) or {}).get(b)) if rows[d].get(k) else None for d in dates] for b in band_keys}
 
         def per_ticker(fn):
-            return {tk: [fn(days[d]["rows"].get(tk)) if d in days and days[d]["rows"].get(tk) else None for d in dates]
+            return {tk: [fn(rows_days[d]["rows"].get(tk)) if d in rows_days and rows_days[d]["rows"].get(tk) else None for d in dates]
                     for tk in tickers}
 
         if swap_scope:
@@ -220,7 +239,7 @@ def build(vj, oj, tj, sj, days, classifier, seen, swaps_launch, intra=None):
         out[scope] = {
             "dates": dates,
             "src": [0] * len(dates),             # every date is from this site's own sources
-            "approx": [bool(d in own_days and days[d]["approx"]) for d in dates],
+            "approx": [bool(d in rows_days and rows_days[d]["approx"]) for d in dates],
             # 1 where the day's volume is a reported two-week total averaged per day (volume_daily's `report_avg`),
             # so the page can draw those bars lighter, as it does on the all-products chart
             "avg": [1 if (x is not None and _avg_src is not None and _vsrc.get(d) == _avg_src) else 0 for d, x in zip(dates, col("vol"))],
@@ -235,6 +254,8 @@ def build(vj, oj, tj, sj, days, classifier, seen, swaps_launch, intra=None):
             "slippage": {"tickers": tickers, "series": slip},
             "intraday": _intraday(intra, members, tickers, swap_scope),
         }
+        # markets over $1M a day and volume to open interest per band (extra.py)
+        extra.add_scope_series(out[scope], rows_days, members, band_keys)
     newest = max((days[d]["boundary"] for d in days), default=None)
     notes = NOTES
     return {"as_of": iso(newest) if newest else vj["as_of"], "sources": sources, "notes": notes, "scopes": out}

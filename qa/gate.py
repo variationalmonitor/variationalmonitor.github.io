@@ -23,8 +23,9 @@ Blocking
                the two-sided rule), monthly volume against volume_daily, swap_pairs against the listings,
                tradfi against the group and class splits, dual-sided open interest, every venue of
                execution_venue against the sample store, on-chain treasury inflow against the reported
-               two-week inflow, volume_daily's DefiLlama days against the stored export (with DefiLlama's
-               residual against each reported two-week total), research.json against its configs, share.json
+               two-week inflow, no Omni volume or open interest from DefiLlama, volume_daily's and oi_daily's Variational days
+               against the daily rows per market Variational supplied (pipeline/supplied/variational, re-read
+               here), research.json against its configs, share.json
                (Market Share) against volume_daily, oi_daily, peers_oi, the raw snapshot and the stored CoinGecko copies
   freshness    newest snapshot under 90 minutes old, on-chain under 26 hours, reports parsed; the intraday window
                (markets_scope.json, scope all.all) ends within 90 minutes of the data time and, once capture has
@@ -33,7 +34,6 @@ Blocking
                source changed is a restatement the contract defines: reported, not blocked); no date may vanish
   page         qa/render.mjs: every route, range and width; console errors; empty cards; horizontal scroll; residency
 Warnings: word budgets, banned words, colons in titles, non-monotone Polymarket strikes, stale external caches,
-          a reported two-week period where DefiLlama's daily volume is more than 7% off the reported total,
           a venue without a matched sample in 48 hours (a venue that refuses the runner's location is expected),
           a report post newer than the newest full report that is not full, or no full report for over 16 days
           (ci/report_alert.py; the publish job also keeps a report-alert issue from it), CoinGecko copies past their
@@ -43,12 +43,15 @@ Paths: VM_SITE_DATA, VM_STORE, VM_SNAPSHOTS, VM_ONCHAIN_DATA (see ci/env.sh), wi
 """
 import argparse
 import calendar
+import csv
 import datetime as dt
 import glob
 import gzip
 import hashlib
 import importlib.util
+import io
 import json
+import lzma
 import os
 import re
 import subprocess
@@ -126,6 +129,10 @@ REQUIRED = {
     "share": ["as_of", "sources", "venues", "latest", "dates", "volume_7d", "oi"],
     "var": ["as_of", "points", "genesis_share", "fdv", "per_point", "revenue", "inflow", "fdv_revenue", "inflow_fdv", "history",
             "calc", "unlock"],
+    "young": ["as_of", "start", "dates", "share_7d"],
+    "weekend": ["as_of", "periods"],
+    "flow": ["as_of", "monthly"],
+    "segments": ["as_of", "method", "window", "days", "r2", "published", "reason", "segments"],
 }
 # Market Share (share.json, 30 Nov 2026): Omni against other venues. The other venues' figures are CoinGecko's, read by
 # the publish job into <store>/coingecko/; a stale copy is a warning past these ages, never a block.
@@ -138,7 +145,17 @@ SHARE_PAIR_MIN = 40                # a reading pairs with the newest Omni snapsh
 SHARE_BASIS = {"hyperliquid": (0.97, 1.25), "lighter": (0.97, 1.40), "omni": 0.10}
 RESEARCH_KEYS = ["slug", "title", "author", "publisher", "date", "url", "status"]        # research.json: one entry per piece
 RESEARCH_CONFIG_KEYS = {"title", "author", "publisher", "published_at", "scheduled_for", "url"}
-VOLUME_SOURCES = ["omni", "defillama", "report_avg"]
+VOLUME_SOURCES = ["omni", "defillama", "report_avg", "variational"]
+OI_SOURCES = ["omni", "defillama", "report_half", "variational"]
+SUPPLIED = os.path.join(ROOT, "pipeline", "supplied", "variational")      # Variational's daily rows per market, sealed on main
+
+
+def _seal():
+    """pipeline/supplied/seal.py, the one implementation of the sealed format (standard library only)."""
+    spec = importlib.util.spec_from_file_location("vm_seal", os.path.join(ROOT, "pipeline", "supplied", "seal.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 SPLIT_KEYS = ["crypto", "tradfi"]                          # volume_daily.split: crypto majors + other crypto, TradFi perps + swaps
 DEFILLAMA_RESIDUAL_WARN = 0.07                             # DefiLlama's daily volume against a reported two-week total
 ROW_KEYS = ["ticker", "name", "type", "group", "cls", "vol24h", "oi_long", "oi_short", "funding_ann", "fin_long_ann",
@@ -589,6 +606,17 @@ def check_schema(rep, docs, now):
     rep.check("schema", "money to cents, shares to four decimals in 0..1, bps to two decimals", problems)
 
 
+def first_tradfi():
+    """The first TradFi listing date: the earliest `listed` date of a TradFi entry in classification.json, the one place
+    the builder reads it from too (pipeline/market/classify.py, first_tradfi). Before it every market was crypto."""
+    try:
+        cfg = strict_load(os.path.join(ROOT, "pipeline", "config", "classification.json"))["listings"]
+    except (OSError, ValueError, KeyError):
+        return None
+    dates = [e["listed"]["date"] for e in cfg.values() if e.get("group") in ("tradfi_perp", "tradfi_swap") and (e.get("listed") or {}).get("date")]
+    return min(dates) if dates else None
+
+
 # ---------------------------------------------------------------- C. identities
 
 def check_identities(rep, docs):
@@ -631,12 +659,21 @@ def check_identities(rep, docs):
     rep.check("identities", "volume_daily.top and oi_daily.top: three groups sum to the total and tie to the market groups", bad,
               "%d split dates across both files" % n_top)
 
-    # crypto against TradFi: crypto majors + other crypto, TradFi perpetuals + swaps; null together where the groups are null
-    bad, n_sp = [], 0
+    # crypto against TradFi: crypto majors + other crypto, TradFi perpetuals + swaps; null together where the groups are null,
+    # except before the first TradFi listing, when every market was crypto: crypto is the total and TradFi zero exactly
+    bad, n_sp, n_pre = [], 0, 0
     sp, group = vol.get("split") or {}, vol.get("group") or {}
+    ftf = first_tradfi()
     for i, day in enumerate(vol.get("dates", [])):
         cr, tf = [(sp.get(k) or [None] * (i + 1))[i] for k in SPLIT_KEYS]
         g = [(group.get(k) or [None] * (i + 1))[i] for k in GROUPS]
+        if ftf and day < ftf:
+            n_pre += 1
+            if cr is None or tf != 0 or round(cr * 100) != round(vol["total"][i] * 100):
+                bad.append("volume_daily %s: before the first TradFi listing (%s) crypto %s and TradFi %s, total %s" % (day, ftf, cr, tf, vol["total"][i]))
+            elif all(v is not None for v in g) and (round(g[2] * 100) or round(g[3] * 100)):
+                bad.append("volume_daily %s: TradFi groups %s before the first TradFi listing" % (day, g[2:]))
+            continue
         if cr is None and tf is None and all(v is None for v in g):
             continue
         n_sp += 1
@@ -647,7 +684,7 @@ def check_identities(rep, docs):
         elif round(cr * 100) != round(g[0] * 100) + round(g[1] * 100) or round(tf * 100) != round(g[2] * 100) + round(g[3] * 100):
             bad.append("volume_daily %s: split %s differs from the market groups %s" % (day, [cr, tf], g))
     rep.check("identities", "volume_daily.split: crypto + TradFi = total on every split date, and ties to the market groups", bad,
-              "%d split dates" % n_sp)
+              "%d split dates; %d days before the first TradFi listing (%s), crypto the whole total" % (n_sp, n_pre, ftf))
 
     bad = []
     for i, day in enumerate(oi.get("dates", [])):
@@ -998,20 +1035,21 @@ def check_ties(rep, docs):
                 agg["ba"].setdefault(m.get("group"), []).append(m["ba100k_bps"][j])
 
     omni = (oi.get("sources") or []).index("omni") if "omni" in (oi.get("sources") or []) else None
+    team = (oi.get("sources") or []).index("variational") if "variational" in (oi.get("sources") or []) else None
     bad, n = [], 0
     for i, day in enumerate(oi.get("dates", [])):
-        if oi["src"][i] != omni or omni is None:
+        if oi["src"][i] is None or oi["src"][i] not in (omni, team):
             continue
         agg = by_date.get(day)
         if agg is None:
-            bad.append("%s: oi_daily is sourced from Omni but no listing has that date" % day)
+            bad.append("%s: oi_daily is sourced from %s but no listing has that date" % (day, oi["sources"][oi["src"][i]]))
             continue
         n += 1
         if not close(oi["total"][i], agg["long"] + agg["short"], 0.02):
             bad.append("%s: oi_daily total %.2f, listings' long + short %.2f" % (day, oi["total"][i], agg["long"] + agg["short"]))
         if oi["long"][i] is not None and (not close(oi["long"][i], agg["long"], 0.02) or not close(oi["short"][i], agg["short"], 0.02)):
             bad.append("%s: oi_daily long or short differs from the listings' sums" % day)
-    rep.check("ties", "oi_daily against the sum of long and short in each day's listings", bad, "%d Omni-sourced dates" % n)
+    rep.check("ties", "oi_daily against the sum of long and short in each day's listings", bad, "%d Omni- or Variational-sourced dates" % n)
 
     bad = []
     oi_at = {d: i for i, d in enumerate(oi.get("dates", []))}
@@ -1329,7 +1367,33 @@ def check_v2(rep, docs):
                 if sum(listed[k][i] for k in TRADFI_CLASSES) != sum(v[i] for v in listed["evidence"].values()):
                     bad.append("listed %s: classes and evidence counts disagree" % listed["dates"][i])
                     break
-        results.append(("tradfi: shares, class sums and instrument pairs against volume_daily and oi_daily", bad, "%d dates" % len(tf.get("dates", []))))
+        # the headline's share per range: TradFi volume over the range (zero before the first TradFi listing) over ALL
+        # volume in the range, volume_daily.total on every day of it
+        ftf, vd = first_tradfi(), vol.get("dates", [])
+        last = dt.date.fromisoformat(vd[-1]) if vd else None
+        got = tf.get("share_volume_range") or {}
+        if sorted(got) != sorted(RANGE_KEYS):
+            bad.append("share_volume_range keys are %s" % sorted(got))
+        for label, span in (("7D", 7), ("30D", 30), ("90D", 90), ("180D", 180), ("1Y", 365), ("All", None)):
+            num_c = den_c = 0
+            known = True
+            for i, day in enumerate(vd):
+                if span is not None and (last - dt.date.fromisoformat(day)).days >= span:
+                    continue
+                den_c += round(vol["total"][i] * 100)
+                if ftf and day < ftf:
+                    continue
+                p_, s_ = vol["group"]["tradfi_perp"][i], vol["group"]["tradfi_swap"][i]
+                if p_ is None or s_ is None:
+                    known = False
+                else:
+                    num_c += round(p_ * 100) + round(s_ * 100)
+            want = round(num_c / den_c, 4) if known and den_c else None
+            have = got.get(label)
+            if (have is None) != (want is None) or (have is not None and abs(have - want) > 0.00011):
+                bad.append("share_volume_range %s: %s, volume_daily gives %s" % (label, have, want))
+        results.append(("tradfi: shares, class sums and instrument pairs against volume_daily and oi_daily; the share per range recomputed",
+                        bad, "%d dates; All %s" % (len(tf.get("dates", [])), got.get("All"))))
 
     conc = docs.get("concentration")
     if isinstance(conc, dict):
@@ -2029,81 +2093,290 @@ def check_research(rep, docs):
 
 # ---- daily volume: DefiLlama days against the stored export, and DefiLlama against the reported two-week totals
 
-def check_defillama_volume(rep, docs):
-    vol = docs.get("volume_daily") or {}
-    folder = os.path.join(STORE, "defillama")
-    csv_path, note_path = os.path.join(folder, "perp_volume_export.csv"), os.path.join(folder, "perp_volume_export.json")
-    sources = vol.get("sources") or []
-    code = sources.index("defillama") if "defillama" in sources else None
-    used = [d for d, s in zip(vol.get("dates", []), vol.get("src", [])) if code is not None and s == code]
-    if not os.path.exists(csv_path):
-        rep.check("ties", "volume_daily: DefiLlama days against the stored export",
-                  ["volume_daily uses DefiLlama on %d days, the store has no defillama/perp_volume_export.csv" % len(used)] if used else [],
-                  "the store has no DefiLlama export: every day before our counter days is a reported average")
+def check_supplied(rep, docs):
+    """volume_daily and oi_daily on Variational's days against the daily rows per market Variational supplied,
+    re-read here from pipeline/supplied/variational: the sealed file opened with VM_SUPPLIED_KEY or the key file (the
+    tag checked first), then its plaintext checked against its note."""
+    name = "volume_daily and oi_daily: Variational days against the supplied daily rows per market; none from DefiLlama"
+    vol, oi = docs.get("volume_daily") or {}, docs.get("oi_daily") or {}
+    vcode = (vol.get("sources") or []).index("variational") if "variational" in (vol.get("sources") or []) else None
+    ocode = (oi.get("sources") or []).index("variational") if "variational" in (oi.get("sources") or []) else None
+    used = [d for d, s in zip(vol.get("dates", []), vol.get("src", [])) if vcode is not None and s == vcode]
+    path, note_path = os.path.join(SUPPLIED, "market_detail.csv.xz.enc"), os.path.join(SUPPLIED, "market_detail.json")
+    if not os.path.exists(path):
+        rep.add("ties", name, "fail", ["%s is not there (volume_daily uses Variational on %d days)" % (path, len(used))])
         return
     bad = []
     try:
         note = strict_load(note_path)
-        with open(csv_path, "rb") as fh:
-            raw = fh.read()
-        if hashlib.sha256(raw).hexdigest() != note.get("sha256"):
-            bad.append("perp_volume_export.csv is not the file its note describes (SHA-256 differs)")
-        lines = raw.decode("utf-8-sig").strip().splitlines()
-        if [c.strip() for c in lines[0].split(",")] != ["Timestamp", "Date", "Perp Volume"]:
-            bad.append("export header %r" % lines[0])
-        export = {}
-        for line in lines[1:]:
-            ts, day, v = [c.strip() for c in line.split(",")]
-            if dt.datetime.utcfromtimestamp(int(ts) / 1000).strftime("%Y-%m-%d") != day:
-                bad.append("export row %s: timestamp %s" % (day, ts))
-            if day < note["exported_on"]:              # the export day itself is still in progress
-                export[day] = int(v)
-    except (OSError, ValueError, KeyError, IndexError) as exc:
-        rep.add("ties", "volume_daily: DefiLlama days against the stored export", "fail", ["export unreadable: %s" % exc])
+        seal = _seal()
+        try:
+            packed = seal.open_file(path)
+        except seal.KeyError_ as exc:
+            rep.add("ties", name, "fail", ["supplied rows not opened: %s" % exc])
+            return
+        if hashlib.sha256(packed).hexdigest() != note.get("sha256"):
+            bad.append("market_detail.csv.xz.enc does not hold the file its note describes (SHA-256 differs)")
+        raw = lzma.decompress(packed)
+        if hashlib.sha256(raw).hexdigest() != note.get("csv_sha256"):
+            bad.append("the CSV inside market_detail.csv.xz is not the one its note describes")
+        use = note["use"]
+        sums = {}                                   # day: [volume, long, short] in cents
+        for r in csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))):
+            day = r["date"]
+            if not use["from"] <= day <= use["until"] or day in use.get("never", []):
+                continue
+            a = sums.setdefault(day, [0, 0, 0, 0])
+            a[0] += round(float(r["volume_24h"]) * 100)
+            a[1] += round(float(r["long_oi"]) * 100)
+            a[2] += round(-float(r["short_oi_negative"]) * 100)
+            a[3] += 1
+    except (OSError, ValueError, KeyError, lzma.LZMAError) as exc:
+        rep.add("ties", name, "fail", ["supplied rows unreadable: %s" % exc])
         return
-    dates, total, src = vol.get("dates", []), vol.get("total", []), vol.get("src", [])
-    omni = sources.index("omni") if "omni" in sources else None
-    for i, day in enumerate(dates):
-        if src[i] == code:
-            if day not in export:
-                bad.append("%s: tagged defillama, the export has no such day" % day)
-            elif round(total[i] * 100) != export[day] * 100:
-                bad.append("%s: volume_daily %.2f, the export %d" % (day, total[i], export[day]))
-        elif day in export and src[i] != omni:
-            bad.append("%s: the export has %d, volume_daily uses %s" % (day, export[day], sources[src[i]] if src[i] is not None else None))
-    rep.check("ties", "volume_daily: DefiLlama days against the stored export", bad,
-              "%d days from DefiLlama (export of %s, %s to %s)" % (len(used), note.get("exported_on"), min(export), max(export)))
+    own_exact = set()
+    for p in glob.glob(os.path.join(STORE, "days", "*.json")):
+        try:
+            if not strict_load(p).get("approx"):
+                own_exact.add(os.path.basename(p)[:10])
+        except (OSError, ValueError):
+            pass
+    # each row rounded to a cent here (binary floats) and in the builder (decimal, half-even) may differ by a cent
+    for label, doc, code, fields in (("volume_daily", vol, vcode, [("total", 0)]), ("oi_daily", oi, ocode, [("long", 1), ("short", 2)])):
+        sources = doc.get("sources") or []
+        # DefiLlama is never a source of Omni's own volume or open interest (owner, 2 Dec 2026)
+        bad += ["%s %s: sourced from DefiLlama" % (label, d) for d, x in zip(doc.get("dates", []), doc.get("src", []))
+                if x is not None and x < len(sources) and sources[x] == "defillama"][:5]
+        for i, day in enumerate(doc.get("dates", [])):
+            s_ = doc["src"][i]
+            if s_ is not None and s_ == code:
+                if day not in sums:
+                    bad.append("%s %s: tagged variational, the supplied rows have no such day" % (label, day))
+                    continue
+                for key, j in fields:
+                    have = doc[key][i]
+                    if have is None or abs(round(have * 100) - sums[day][j]) > sums[day][3]:
+                        bad.append("%s %s: %s %s, the supplied rows sum to %.2f" % (label, day, key, have, sums[day][j] / 100.0))
+                if label == "volume_daily" and doc["group"]["crypto_majors"][i] is None:
+                    bad.append("volume_daily %s: a Variational day without its split" % day)
+            elif day in sums and day not in own_exact:
+                bad.append("%s %s: the supplied rows cover it, the file uses %s" % (label, day, sources[s_] if s_ is not None else None))
+    rep.check("ties", name, bad, "%d days from the supplied rows (%s to %s), supplied by %s on %s"
+              % (len(used), min(used) if used else "-", max(used) if used else "-", note.get("supplied_by"), note.get("supplied_on")))
 
-    # DefiLlama summed over each report period (boundary days weighted by the hours inside it) against the reported change
-    reports = []
+
+# ---- the later Markets cards and the revenue segments, recomputed here from the files they come from
+
+SCOPE_MEMBERS = {"all.all": GROUPS, "all.perp": GROUPS[:3], "all.swap": ["tradfi_swap"], "crypto.all": GROUPS[:2],
+                 "crypto.perp": GROUPS[:2], "tradfi.all": GROUPS[2:], "tradfi.perp": ["tradfi_perp"], "tradfi.swap": ["tradfi_swap"]}
+
+
+def _day(s, k=0):
+    return (dt.date.fromisoformat(s) + dt.timedelta(days=k)).isoformat()
+
+
+def check_markets_extra(rep, docs):
+    """young.json, weekend.json, flow.json and every scope's breadth and turnover, against the market files,
+    classification.json, markets_latest, volume_daily and the scopes' own bands."""
+    markets = market_files(docs)
+    latest = {r["ticker"]: r for r in (docs.get("markets_latest") or {}).get("rows", [])}
     try:
-        reports = sorted((parse_time(r["published_at"]), r["cumulative_volume"]) for r in strict_load(os.path.join(STORE, "reports.json"))
-                         if r.get("cumulative_volume") is not None)
+        cfg = strict_load(os.path.join(ROOT, "pipeline", "config", "classification.json"))["listings"]
     except (OSError, ValueError, KeyError):
-        pass
-    rows, soft = [], []
-    for (ta, ca), (tb, cb) in zip(reports, reports[1:]):
-        s_, d_ = 0.0, ta.date()
-        while d_ <= tb.date():
-            lo = max(ta, dt.datetime(d_.year, d_.month, d_.day))
-            hi = min(tb, dt.datetime(d_.year, d_.month, d_.day) + dt.timedelta(days=1))
-            if hi > lo:
-                if d_.isoformat() not in export:
-                    s_ = None
-                    break
-                s_ += (hi - lo).total_seconds() / 86400.0 * export[d_.isoformat()]
-            d_ += dt.timedelta(days=1)
-        if s_ is None or cb <= ca:
-            continue
-        r_ = s_ / (cb - ca) - 1
-        rows.append(r_)
-        if abs(r_) > DEFILLAMA_RESIDUAL_WARN:
-            soft.append("period %s to %s: DefiLlama %.2fB against the reported %.2fB (%+.2f%%)"
-                        % (ta.strftime("%Y-%m-%d"), tb.strftime("%Y-%m-%d"), s_ / 1e9, (cb - ca) / 1e9, r_ * 100))
-    note_ = ("%d report periods: DefiLlama against the reported two-week total, median %+.2f%%, largest %+.2f%%"
-             % (len(rows), median(rows) * 100, max(rows, key=abs) * 100)) if rows else "no report period covered by the export"
-    rep.check("ties", "volume_daily: DefiLlama's daily volume against each reported two-week total (within %.0f%%)"
-              % (DEFILLAMA_RESIDUAL_WARN * 100), soft, note_, warn=True)
+        cfg = {}
+    vol = {}                                   # day: {ticker: cents}
+    for t, m in markets.items():
+        for d, v in zip(m.get("dates", []), m.get("vol24h", [])):
+            vol.setdefault(d, {})[t] = round((v or 0) * 100)
+    first = {t: m["dates"][0] for t, m in markets.items() if m.get("dates")}
+    last = {t: m["dates"][-1] for t, m in markets.items() if m.get("dates")}
+
+    # young: listed = the earliest of classification.json's date, the latest table's and the first daily row
+    bad = []
+    y = docs.get("young") or {}
+    listed = {t: min([d] + [x for x in (((cfg.get(t) or {}).get("listed") or {}).get("date"), (latest.get(t) or {}).get("listed")) if x])
+              for t, d in first.items()}
+    start = y.get("start")
+    if start != _day("2026-04-03", 90):
+        bad.append("start %s, the day every market's age is known is %s" % (start, _day("2026-04-03", 90)))
+    daily = {}
+    for d in sorted(vol):
+        if start and d >= start:
+            yv = sum(c for t, c in vol[d].items() if 0 <= (dt.date.fromisoformat(d) - dt.date.fromisoformat(listed[t])).days < 90)
+            daily[d] = (yv, sum(vol[d].values()))
+    want = {}
+    for d in daily:
+        win = [_day(d, -k) for k in range(7)]
+        if all(x in daily for x in win):
+            t_ = sum(daily[x][1] for x in win)
+            want[d] = round(sum(daily[x][0] for x in win) / t_, 4) if t_ else None
+    if sorted(want) != y.get("dates"):
+        bad.append("dates %s to %s (%d), the market files give %d" % ((y.get("dates") or [None])[0], (y.get("dates") or [None])[-1], len(y.get("dates") or []), len(want)))
+    else:
+        bad += ["%s: share %s, the market files give %s" % (d, g, want[d]) for d, g in zip(y["dates"], y["share_7d"])
+                if (g is None) != (want[d] is None) or (g is not None and abs(g - want[d]) > 0.00011)][:10]
+    rep.check("ties", "young: share of volume in markets listed within 90 days, against the market files and listing dates", bad,
+              "%d dates, latest %s" % (len(y.get("dates") or []), (y.get("share_7d") or [None])[-1]))
+
+    # weekend: per complete Monday-to-Sunday week, the trailing four complete weeks of daily figures in volume_daily
+    bad = []
+    v = docs.get("volume_daily") or {}
+    ftf = first_tradfi()
+    srcname = {d: (v["sources"][x] if x is not None else None) for d, x in zip(v.get("dates", []), v.get("src", []))}
+    cr = dict(zip(v.get("dates", []), (v.get("split") or {}).get("crypto", [])))
+    tp = dict(zip(v.get("dates", []), (v.get("group") or {}).get("tradfi_perp", [])))
+    want = []
+    if v.get("dates"):
+        d = dt.date.fromisoformat(v["dates"][0])
+        d += dt.timedelta(days=(7 - d.weekday()) % 7)
+        while (d + dt.timedelta(days=27)).isoformat() <= v["dates"][-1]:
+            four = [(d + dt.timedelta(days=k)).isoformat() for k in range(28)]
+            if all(srcname.get(x) in ("omni", "variational") for x in four):
+                def r(col, ok=True):
+                    vals = [col.get(x) for x in four]
+                    if not ok or any(x is None for x in vals):
+                        return None
+                    sat_sun = [x for x in four if dt.date.fromisoformat(x).weekday() >= 5]
+                    a = sum(round(col[x] * 100) for x in four if x not in sat_sun) / 20.0
+                    b = sum(round(col[x] * 100) for x in sat_sun) / 8.0
+                    return round(b / a, 4) if a else None
+                want.append({"start": four[21], "end": four[27], "from": four[0], "crypto": r(cr), "tradfi_perp": r(tp, bool(ftf) and four[0] >= ftf)})
+            d += dt.timedelta(days=7)
+    got = (docs.get("weekend") or {}).get("periods") or []
+    if [(p["start"], p["end"], p.get("from")) for p in got] != [(p["start"], p["end"], p["from"]) for p in want]:
+        bad.append("%d weeks, volume_daily gives %d" % (len(got), len(want)))
+    else:
+        for g_, w_ in zip(got, want):
+            for k in ("crypto", "tradfi_perp"):
+                if (g_[k] is None) != (w_[k] is None) or (g_[k] is not None and abs(g_[k] - w_[k]) > 0.00011):
+                    bad.append("week %s %s: %s, volume_daily gives %s" % (g_["start"], k, g_[k], w_[k]))
+    rep.check("ties", "weekend: weekend over weekday average daily volume over the trailing four complete weeks, against volume_daily", bad[:10],
+              "%d weeks, latest %s" % (len(got), {k: got[-1][k] for k in ("crypto", "tradfi_perp")} if got else None))
+
+    # flow: first and last day in the market files, removal against the latest table, median of the first 30 days
+    bad = []
+    mo = ((docs.get("flow") or {}).get("monthly") or {})
+    months, end = mo.get("months") or [], max(vol) if vol else None
+    for i, m_ in enumerate(months):
+        new = [t for t, d in first.items() if d[:7] == m_]
+        gone = [t for t, d in last.items() if d[:7] == m_ and t not in latest]
+        if mo["listed"][i] != len(new) or mo["removed"][i] != len(gone):
+            bad.append("%s: listed %s, removed %s; the market files give %d and %d" % (m_, mo["listed"][i], mo["removed"][i], len(new), len(gone)))
+        vols = []
+        for t in new:
+            span = [_day(first[t], k) for k in range(30)]
+            if span[-1] > end:
+                vols = None
+                break
+            vols.append(sum(vol.get(x, {}).get(t, 0) for x in span))
+        want_m = None
+        if vols:
+            vols.sort()
+            k = len(vols) // 2
+            want_m = round((vols[k] if len(vols) % 2 else (vols[k - 1] + vols[k]) // 2) / 100.0, 2)
+        if mo["first30_median"][i] != want_m and not (want_m is not None and mo["first30_median"][i] is not None and abs(mo["first30_median"][i] - want_m) <= 0.011):
+            bad.append("%s: median first 30 days %s, the market files give %s" % (m_, mo["first30_median"][i], want_m))
+    if months and months[0] != "2026-05":
+        bad.append("months start %s, not 2026-05" % months[0])
+    rep.check("ties", "flow: markets listed and removed per month and their first 30 days, against the market files and the latest table", bad,
+              "%s: listed %s, removed %s" % (months[-1] if months else None, (mo.get("listed") or [None])[-1], (mo.get("removed") or [None])[-1]))
+
+    # breadth and turnover in every scope
+    bad = []
+    for name, sc in ((docs.get("markets_scope") or {}).get("scopes") or {}).items():
+        members = SCOPE_MEMBERS.get(name, [])
+        grp = {t: ("other_crypto" if m.get("group") == "unclassified" else m.get("group")) for t, m in markets.items()}
+        cnt = {d: sum(1 for t, c in vol[d].items() if grp.get(t) in members and c > 100000000) for d in vol}
+        at = {d: i for i, d in enumerate(sc["dates"])}
+        for i, d in enumerate(sc["dates"]):
+            win = [_day(d, -k) for k in range(7)]
+            w_ = round(sum(cnt[x] for x in win) / 7.0, 1) if all(x in cnt for x in win) else None
+            if sc["breadth"][i] != w_ and not (w_ is not None and sc["breadth"][i] is not None and abs(sc["breadth"][i] - w_) < 0.051):
+                bad.append("%s %s: breadth %s, the market files give %s" % (name, d, sc["breadth"][i], w_))
+        for band, arr in (sc.get("turnover") or {}).items():
+            vb, ob = sc["volume"]["bands"].get(band), sc["oi"]["bands"].get(band)
+            begun = False                      # from the first day the seven-day average open interest reaches $1M
+            for i, d in enumerate(sc["dates"]):
+                idx = [at.get(_day(d, -k)) for k in range(7)]
+                if vb is None or ob is None or any(j is None or vb[j] is None or ob[j] is None for j in idx):
+                    w_ = None
+                else:
+                    o_ = sum(round(ob[j] * 100) for j in idx)
+                    begun = begun or o_ / 7.0 >= 1e8
+                    w_ = round(sum(round(vb[j] * 100) for j in idx) / o_, 2) if o_ and begun else None
+                if arr[i] != w_ and not (w_ is not None and arr[i] is not None and abs(arr[i] - w_) < 0.0051):
+                    bad.append("%s %s: turnover %s %s, the bands give %s" % (name, d, band, arr[i], w_))
+    rep.check("ties", "markets_scope breadth (markets over $1M a day) against the market files, turnover against each scope's bands from $1M of open interest",
+              bad[:12], "all.all latest breadth %s" % (((docs.get("markets_scope") or {}).get("scopes") or {}).get("all.all", {}).get("breadth") or [None])[-1])
+
+
+def _nnls_cd(xs, y, sweeps=20000):
+    """Non-negative least squares by cyclic coordinate descent (a method of its own, not the builder's subsets)."""
+    k, n = len(xs), len(y)
+    b = [0.0] * k
+    xx = [sum(v * v for v in x) for x in xs]
+    r = list(y)
+    for _ in range(sweeps):
+        moved = 0.0
+        for j in range(k):
+            if not xx[j]:
+                continue
+            g = sum(xs[j][t] * r[t] for t in range(n))
+            nb = max(0.0, b[j] + g / xx[j])
+            if nb != b[j]:
+                for t in range(n):
+                    r[t] -= (nb - b[j]) * xs[j][t]
+                moved = max(moved, abs(nb - b[j]) / (abs(nb) + 1e-18))
+                b[j] = nb
+        if moved < 1e-12:
+            break
+    return b, sum(v * v for v in r)
+
+
+def check_segments(rep, docs):
+    """segments.json against spreads_daily.json and volume_daily.json: the window, NNLS refitted here, R squared, shares."""
+    sg, sp, v = docs.get("segments"), docs.get("spreads_daily") or {}, docs.get("volume_daily") or {}
+    if not isinstance(sg, dict):
+        return
+    bad = []
+    rev = {d: x for d, x in zip(sp.get("dates", []), sp.get("implied", [])) if x is not None}
+    g = v.get("group") or {}
+    seg = {}
+    for i, d in enumerate(v.get("dates", [])):
+        p_ = [g["crypto_majors"][i], g["tradfi_swap"][i], g["other_crypto"][i], g["tradfi_perp"][i]]
+        if all(x is not None for x in p_):
+            seg[d] = (p_[0], p_[1], p_[2] + p_[3])
+    both = sorted(set(rev) & set(seg))
+    if not both:
+        bad.append("no day has both implied gross revenue and the segments' volume")
+    else:
+        lo = _day(both[-1], -89)
+        days = [d for d in both if d >= lo]
+        if sg.get("window") != {"from": lo, "to": both[-1]} or sg.get("days") != len(days):
+            bad.append("window %s, %s days; the files give %s to %s, %d days" % (sg.get("window"), sg.get("days"), lo, both[-1], len(days)))
+        y = [rev[d] for d in days]
+        xs = [[seg[d][j] for d in days] for j in range(3)]
+        b, ssr = _nnls_cd(xs, y)
+        mean = sum(y) / len(y)
+        sst = sum((x - mean) ** 2 for x in y)
+        r2 = 1 - ssr / sst if sst else None
+        if r2 is None or sg.get("r2") is None or abs(sg["r2"] - r2) > 0.002:
+            bad.append("R squared %s, refitted %s" % (sg.get("r2"), round(r2, 4) if r2 is not None else None))
+        vols = [sum(x) for x in xs]
+        fit = [b[j] * vols[j] for j in range(3)]
+        published = len(days) >= 80 and r2 is not None and r2 >= 0.8
+        if bool(sg.get("published")) != published:
+            bad.append("published %s, the rule (80 days, R squared 0.8) gives %s" % (sg.get("published"), published))
+        for j, s_ in enumerate(sg.get("segments") or []):
+            if abs((s_.get("rate_bps") or 0) - b[j] * 1e4) > 0.02:
+                bad.append("%s: rate %s bps, refitted %.2f" % (s_.get("label"), s_.get("rate_bps"), b[j] * 1e4))
+            if published:
+                wv, wr = vols[j] / sum(vols), fit[j] / sum(fit)
+                if s_.get("volume_share") is None or abs(s_["volume_share"] - wv) > 0.00011 or s_.get("revenue_share") is None or abs(s_["revenue_share"] - wr) > 0.0011:
+                    bad.append("%s: shares %s / %s, refitted %.4f / %.4f" % (s_.get("label"), s_.get("volume_share"), s_.get("revenue_share"), wv, wr))
+    rep.check("ties", "segments: implied gross revenue by market segment refitted from spreads_daily and volume_daily (NNLS, no intercept)", bad,
+              "%s to %s, R squared %s, %s" % ((sg.get("window") or {}).get("from"), (sg.get("window") or {}).get("to"), sg.get("r2"),
+                                              "published" if sg.get("published") else "not published: %s" % sg.get("reason")))
 
 
 # ---------------------------------------------------------------- E. freshness
@@ -2172,7 +2445,7 @@ def check_share(rep, docs, now):
     dates = s.get("dates") or []
     if [v.get("key") for v in s.get("venues") or []] != [v["key"] for v in cfg["venues"]]:
         bad.append("venues %s, config/share.json %s" % ([v.get("key") for v in s.get("venues") or []], [v["key"] for v in cfg["venues"]]))
-    codes = [(vol.get("sources") or []).index(x) for x in ("omni", "defillama") if x in (vol.get("sources") or [])]
+    codes = [(vol.get("sources") or []).index(x) for x in ("omni", "variational") if x in (vol.get("sources") or [])]
     omni_vol = {d: t for d, t, c in zip(vol.get("dates", []), vol.get("total", []), vol.get("src", [])) if t is not None and c in codes}
     oi_at = {d: t for d, t in zip(oi.get("dates", []), oi.get("total", [])) if t is not None}
     ends = {}
@@ -2683,7 +2956,9 @@ def main():
         ("ties", lambda: check_v31(rep, docs)),
         ("freshness", lambda: check_intraday(rep, docs)),
         ("ties", lambda: check_research(rep, docs)),
-        ("ties", lambda: check_defillama_volume(rep, docs)),
+        ("ties", lambda: check_supplied(rep, docs)),
+        ("ties", lambda: check_markets_extra(rep, docs)),
+        ("ties", lambda: check_segments(rep, docs)),
         ("ties", lambda: check_share(rep, docs, now)),
         ("freshness", lambda: check_freshness(rep, docs, now)),
         ("history", lambda: check_history(rep, docs, args.previous, accept, now)),

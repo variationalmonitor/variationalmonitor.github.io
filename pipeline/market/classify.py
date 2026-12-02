@@ -82,11 +82,14 @@ def entry_by_rule(ticker, s):
 
 
 class Classifier:
-    def __init__(self, seen):
+    def __init__(self, seen, extra_marks=None):
+        """`extra_marks`: {ticker: [mark]} for listings our snapshots never saw, from Variational's supplied daily rows
+        (variational.marks): a market that has since closed is classified by the same rules from its funding prints."""
         cfg = read_json(PATH) if os.path.exists(PATH) else {"listings": {}, "swap_financing": {}}
         self.listings = cfg.get("listings", {})
         self.fin_cfg = cfg.get("swap_financing", {})
         self.seen = seen
+        self.extra_marks = extra_marks or {}
         self.not_in_file = {}
         self.unclassified = set()
         self.class_unresolved = set()
@@ -96,7 +99,7 @@ class Classifier:
         if e:
             group, cls, basis = e["group"], e["cls"], e.get("basis")
         else:
-            marks = (self.seen.get(ticker) or {}).get("marks", [])
+            marks = self.seen[ticker].get("marks", []) if ticker in self.seen else self.extra_marks.get(ticker, [])
             group, cls, basis = by_rule(ticker, typ, name, marks)
             self.not_in_file[ticker] = (group, cls, basis)
             if group in ("tradfi_perp", "tradfi_swap") and basis != "pre_ipo_rate" and name_class(name) is None:
@@ -114,6 +117,24 @@ class Classifier:
             if tk not in out:
                 out[tk] = entry_by_rule(tk, self.seen[tk])
         return out
+
+
+def first_tradfi(cfg=None):
+    """The first day a TradFi market was listed: the earliest `listed` date of a TradFi entry in classification.json
+    (19 May 2026). Before it every market was crypto, so a day's crypto figure is its total and TradFi is zero, even
+    where no per-market rows exist. One place for the builder, the gate and the TradFi share.
+
+    Evidence (2 Dec 2026): Variational's posts call the RWA release upcoming on 6 and 17 Feb 2026 and put RWA markets
+    on testnet on 15 May 2026; on 9 Jun 2026 MU is "the 21st RWA listing over the past 20 days" (events.json, "First
+    RWA perpetuals"). The supplied daily rows count 2 TradFi markets until 18 May 2026 and 6 on 19 May, when TradFi
+    volume goes from $16.9K to $15.5M; the two before it are ZETA (ZetaChain) and QNT (Quant), crypto tokens labelled
+    as equities there and crypto here. Our own 22 Jan 2026 snapshot lists 491 perpetuals, all crypto.
+    """
+    if cfg is None:
+        cfg = read_json(PATH) if os.path.exists(PATH) else {"listings": {}}
+    dates = [e["listed"]["date"] for e in cfg.get("listings", {}).values()
+             if e.get("group") in ("tradfi_perp", "tradfi_swap") and (e.get("listed") or {}).get("date")]
+    return min(dates) if dates else None
 
 
 def sum_group(group):

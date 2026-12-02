@@ -17,6 +17,11 @@ or a report whose wording merely fits (the 29 May 2026 report names a "SpaceX" m
 Before continuous capture the store holds only scattered seed and archived snapshots, so a first snapshot there
 is a late bound and the order of preference above stands, with the snapshot day being the day that snapshot closes.
 
+Variational's supplied daily rows (sources/variational.py) are readings of the same API, one a day. A market whose
+first row comes after the day those rows became complete (COMPLETE_FROM, 3 Apr 2026), and which no snapshot of ours
+lists earlier, is dated as a listing first seen by the half-hourly capture is, with that row's day as its snapshot
+evidence: the earliest of the row and a post from the POST_LEAD_DAYS before it.
+
 Crypto listings are dated the same way from their own announcement and their snapshots (reports name
 TradFi markets only). A listing not yet in `config/classification.json` is dated at build time by the same
 function, with the entry `--classify` would add for it (see `listing_dates`).
@@ -143,14 +148,16 @@ def report_mentions(listings, announced):
     return out
 
 
-def evidence(listings, days, seen):
+def evidence(listings, days, seen, team_ev=None):
     """{ticker: {date, evidence, source}} for every listing, by the rule in the module docstring.
 
     Crypto listings get the same treatment (their own announcement, else the first snapshot day),
     which is what the markets table shows as the listing date; only TradFi listings are counted
     in `tradfi.json`. `seen` is the store's listing register (listings_seen.json): `first` is the
-    first stored raw snapshot that listed each ticker.
+    first stored raw snapshot that listed each ticker. `team_ev`: {ticker: evidence} from the supplied daily rows
+    (variational.listing_evidence), a market's first row where it dates the listing.
     """
+    team_ev = team_ev or {}
     ann, _ = announcements(listings)
     by_ann = {}
     for a in ann:
@@ -172,7 +179,13 @@ def evidence(listings, days, seen):
         posted = [{"date": p["date"], "evidence": k, "source": POST_URL % p["id"]}
                   for k, p in (("announcement", by_ann.get(tk)), ("report", by_rep.get(tk))) if p]
         first = (seen.get(tk) or {}).get("first")
-        if first and first >= CONTINUOUS_START:
+        te = team_ev.get(tk)
+        if te and (not first or first[:10] >= te["date"]):
+            # first in Variational's daily rows once they were complete, before any snapshot of ours: the earliest of
+            # that row and a post from the POST_LEAD_DAYS before it, as for a listing first seen by the capture
+            floor = (to_date(te["date"]) - timedelta(days=POST_LEAD_DAYS)).isoformat()
+            out[tk] = min([p for p in posted if p["date"] >= floor] + [te], key=lambda x: x["date"])
+        elif first and first >= CONTINUOUS_START:
             # first seen by the half-hourly capture: the earliest evidence, a tie going to the post; a post older
             # than POST_LEAD_DAYS before that snapshot is not about this listing (see the module's note)
             if platform is None:
@@ -191,7 +204,7 @@ def evidence(listings, days, seen):
     return out, ann, reports
 
 
-def listing_dates(classifier, days, seen):
+def listing_dates(classifier, days, seen, team_ev=None):
     """Every listing seen and the evidence that dates it: one function for the build and for --classify.
 
     Returns (listings, dated, computed, announcements, reports). `listings` is classification.json's
@@ -200,14 +213,14 @@ def listing_dates(classifier, days, seen):
     else the computed evidence, which is what --classify stores.
     """
     listings = classifier.every_listing()
-    computed, ann, reports = evidence(listings, days, seen)
+    computed, ann, reports = evidence(listings, days, seen, team_ev)
     dated = {tk: e.get("listed") or computed.get(tk) for tk, e in listings.items()}
     return listings, {tk: v for tk, v in dated.items() if v}, computed, ann, reports
 
 
-def build_listed(days, classifier, seen):
+def build_listed(days, classifier, seen, team_ev=None):
     """`listed` for tradfi.json, the figures the build report prints and the listing evidence of every listing."""
-    listings, every_ev, computed, ann, reports = listing_dates(classifier, days, seen)
+    listings, every_ev, computed, ann, reports = listing_dates(classifier, days, seen, team_ev)
     ev = {tk: every_ev[tk] for tk in computed if listings[tk]["group"] in TRADFI_GROUPS}
     stale = sorted(tk for tk in ev if listings[tk].get("listed") not in (None, computed[tk]))
     not_in_config = sorted(tk for tk in ev if tk in classifier.listings and not listings[tk].get("listed"))

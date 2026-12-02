@@ -8,7 +8,7 @@ import re
 from datetime import date, datetime, timedelta
 
 from . import classify, history, listings, store
-from sources import defillama
+from sources import defillama, variational
 from .common import (OUT, CONFIG, STORE, GROUPS, CLASSES, TOP, TRADFI_CLASSES, TRADFI_GROUPS, RANGES, MAX_SPREAD_BPS,
                      SIZES, SIZE_FIELD, cents, median, read_json, spread_bps)
 
@@ -175,6 +175,7 @@ def run(k=None):
 
 
 def _run(k):
+    first_tf = classify.first_tradfi()          # before it every market was crypto (classify.first_tradfi)
     data = {}
     for f in FILES:
         p = os.path.join(OUT, f)
@@ -190,7 +191,7 @@ def _run(k):
     # ---- volume_daily
     v = data["volume_daily.json"]
     k.as_of("volume_daily", v)
-    k.ok(v["sources"] == ["omni", "defillama", "report_avg"], "volume_daily: sources")
+    k.ok(v["sources"] == history.VOLUME_SOURCES, "volume_daily: sources")
     n = len(v["dates"])
     k.dates("volume_daily", v["dates"], contiguous=True)
     k.same_len("volume_daily", n, dict({"total": v["total"], "src": v["src"], "approx": v["approx"]},
@@ -216,21 +217,39 @@ def _run(k):
         for i, ds in enumerate(v["dates"]):
             cr, tf_ = sp["crypto"][i], sp["tradfi"][i]
             if v["group"]["crypto_majors"][i] is None:
-                k.ok(cr is None and tf_ is None, "volume_daily %s: split present without a group split" % ds)
+                if first_tf and ds < first_tf:
+                    # every market was crypto: crypto is the day's total and TradFi zero, whatever the total's source
+                    k.ok(cr is not None and tf_ == 0 and c(cr) == c(v["total"][i]),
+                         "volume_daily %s: before the first TradFi listing (%s) crypto %s is not the total %s" % (ds, first_tf, cr, v["total"][i]))
+                else:
+                    k.ok(cr is None and tf_ is None, "volume_daily %s: split present without a group split" % ds)
                 continue
+            if first_tf and ds < first_tf:
+                k.ok(tf_ == 0, "volume_daily %s: TradFi %s before the first TradFi listing (%s)" % (ds, tf_, first_tf))
             k.ok(cr is not None and tf_ is not None and c(cr) + c(tf_) == c(v["total"][i]),
                  "volume_daily %s: split crypto %s + tradfi %s != total %s" % (ds, cr, tf_, v["total"][i]))
             k.ok(cr is not None and c(cr) == c(v["group"]["crypto_majors"][i]) + c(v["group"]["other_crypto"][i])
                  and tf_ is not None and c(tf_) == c(v["group"]["tradfi_perp"][i]) + c(v["group"]["tradfi_swap"][i]),
                  "volume_daily %s: split does not match the groups" % ds)
-    # DefiLlama days are the stored export's figure to the cent, on every export day that is not an Omni day
-    dl_vol = defillama.load_volume_export(STORE)[0]
+    # Variational's days are the sum of its supplied rows for the day, to the cent; and every supplied day used is one
+    supplied = variational.load()[0]
+    team_tot = variational.day_totals(supplied)
+    own_exact = {ds for ds in store.sealed_days() if not store.load_day(ds)["approx"]}
+    TEAM = history.TEAM
+    # DefiLlama is never a source of Omni's own volume (code 1 is reserved); a reported average only before the first
+    # day the supplied rows or our own exact days reach
+    first_daily = min(set(team_tot) | own_exact) if (team_tot or own_exact) else "9999-12-31"
     for i, ds in enumerate(v["dates"]):
-        if v["src"][i] == 1:
-            k.ok(ds in dl_vol and c(v["total"][i]) == cents(dl_vol[ds]),
-                 "volume_daily %s: defillama total %s, the stored export has %s" % (ds, v["total"][i], dl_vol.get(ds)))
-        elif v["src"][i] == 2:
-            k.ok(ds not in dl_vol, "volume_daily %s: report average on a day the DefiLlama export covers" % ds)
+        k.ok(v["src"][i] != 1, "volume_daily %s: a DefiLlama day" % ds)
+        if v["src"][i] == 2:
+            k.ok(ds < first_daily, "volume_daily %s: a reported average after the first daily figure (%s)" % (ds, first_daily))
+    for i, ds in enumerate(v["dates"]):
+        if v["src"][i] == TEAM:
+            k.ok(ds in team_tot and c(v["total"][i]) == team_tot[ds][0],
+                 "volume_daily %s: variational total %s, the supplied rows sum to %s" % (ds, v["total"][i], team_tot.get(ds, [None])[0]))
+            k.ok(v["group"]["crypto_majors"][i] is not None and not v["approx"][i], "volume_daily %s: a supplied day without its split" % ds)
+        elif ds in team_tot:
+            k.ok(v["src"][i] == 0 and ds in own_exact, "volume_daily %s: the supplied rows cover it, the file uses %s" % (ds, v["sources"][v["src"][i]]))
     for i, ds in enumerate(v["dates"]):
         has = v["group"]["crypto_majors"][i] is not None
         k.ok(has == (v["cls"]["crypto"][i] is not None), "volume_daily %s: group and cls split differ in presence" % ds)
@@ -296,7 +315,7 @@ def _run(k):
     # ---- oi_daily
     o = data["oi_daily.json"]
     k.as_of("oi_daily", o)
-    k.ok(o["sources"] == ["omni", "defillama", "report_half"], "oi_daily: sources")
+    k.ok(o["sources"] == history.OI_SOURCES, "oi_daily: sources")
     n = len(o["dates"])
     k.dates("oi_daily", o["dates"], contiguous=True)
     k.same_len("oi_daily", n, dict({"total": o["total"], "src": o["src"], "long": o["long"], "short": o["short"],
@@ -322,9 +341,15 @@ def _run(k):
         k.ok((lg is None) == (sh is None), "oi_daily %s: long and short disagree on null" % ds)
         if lg is not None:
             k.ok(t is not None and c(lg) + c(sh) == c(t), "oi_daily %s: long + short != total" % ds)
-            k.ok(s == 0, "oi_daily %s: long/short on a day that is not an Omni day" % ds)
+            k.ok(s in (0, TEAM), "oi_daily %s: long/short on a day that is neither an Omni nor a Variational day" % ds)
             k.ok(lg >= 0 and sh >= 0, "oi_daily %s: negative long or short" % ds)
-        k.ok((s == 0) == (o["group"]["crypto_majors"][i] is not None), "oi_daily %s: split presence != Omni day" % ds)
+        k.ok((s in (0, TEAM)) == (o["group"]["crypto_majors"][i] is not None), "oi_daily %s: split presence != Omni or Variational day" % ds)
+        k.ok(s != 1, "oi_daily %s: a DefiLlama day" % ds)
+        if s == TEAM:
+            k.ok(ds in team_tot and lg is not None and (c(lg), c(sh)) == team_tot[ds][1:],
+                 "oi_daily %s: variational long %s and short %s, the supplied rows sum to %s" % (ds, lg, sh, team_tot.get(ds, [None])[1:]))
+        elif ds in team_tot:
+            k.ok(s == 0 and ds in own_exact, "oi_daily %s: the supplied rows cover it, the file uses %s" % (ds, o["sources"][s] if s is not None else None))
     k.ok(o["total"][-1] is not None, "oi_daily: last date is null")
     if k.ok(isinstance(o.get("dual"), list) and len(o["dual"]) == n, "oi_daily: dual missing or wrong length"):
         for ds, t, s_, dl_ in zip(o["dates"], o["total"], o["src"], o["dual"]):
@@ -376,7 +401,7 @@ def _run(k):
         # a listing not in the file yet is dated from the store by the rule --classify stores
         seen_ = store.load_seen()
         clf_ = classify.Classifier(seen_)
-        dated_ = listings.listing_dates(clf_, history.load_days(clf_), seen_)[1]
+        dated_ = listings.listing_dates(clf_, history.load_days(clf_), seen_, variational.listing_evidence(variational.load()[0]))[1]
         for t_ in unfiled:
             listed_cfg[t_] = listings.listed_date(dated_.get(t_), first_day)
     k.ok(all(e_["cls"] in CLASSES for e_ in cfg_all.values()), "classification: a class outside %s" % CLASSES)
@@ -568,14 +593,15 @@ def _run(k):
     net_at = dict(zip(olp["dates"], olp["net_long"]["total"]))
     listed_at = {d: t for d, t, s in zip(ml["dates"], ml["total"], ml["src"]) if s == 1}
     for i, ds in enumerate(o["dates"]):
-        if o["src"][i] != 0:
+        if o["src"][i] not in (0, TEAM):
             continue
         a = per_day.get(ds)
-        if not k.ok(a is not None, "oi_daily %s: Omni day with no per-market files" % ds):
+        if not k.ok(a is not None, "oi_daily %s: Omni or Variational day with no per-market files" % ds):
             continue
         k.ok(a[0] == c(o["long"][i]) and a[1] == c(o["short"][i]), "oi_daily %s: long/short do not tie to market files" % ds)
-        k.ok(ds in net_at and c(net_at[ds]) == a[0] - a[1], "olp_market %s: net long does not tie to oi_daily" % ds)
-        k.ok(listed_at.get(ds) == a[2], "markets_listed %s: %s listed, %d market files" % (ds, listed_at.get(ds), a[2]))
+        if o["src"][i] == 0 or ds in net_at:        # olp_market and markets_listed hold our own snapshot days
+            k.ok(ds in net_at and c(net_at[ds]) == a[0] - a[1], "olp_market %s: net long does not tie to oi_daily" % ds)
+            k.ok(listed_at.get(ds) == a[2], "markets_listed %s: %s listed, %d market files" % (ds, listed_at.get(ds), a[2]))
 
     # ---- quote_depth
     q = data["quote_depth.json"]
@@ -688,7 +714,10 @@ def _run(k):
     for label, cls_key, share_key, src in (("volume", "volume_cls", "share_volume", v), ("oi", "oi_cls", "share_oi", o)):
         at = {ds: i for i, ds in enumerate(src["dates"])}
         split_dates = {ds for ds, g in zip(src["dates"], src["group"]["tradfi_perp"]) if g is not None}
-        k.ok(split_dates <= set(tf["dates"]), "tradfi: %s split dates missing from the file" % label)
+        # split days before the first TradFi listing hold only zeros and may be left out; every later one is there
+        missing = split_dates - set(tf["dates"])
+        k.ok(all(first_tf and d_ < first_tf and c(src["group"]["tradfi_perp"][at[d_]]) + c(src["group"]["tradfi_swap"][at[d_]]) == 0
+                 for d_ in missing), "tradfi: %s split dates missing from the file: %s" % (label, sorted(missing)[-3:]))
         for i, ds in enumerate(tf["dates"]):
             vals = [tf[cls_key][x][i] for x in TRADFI_CLASSES]
             share = tf[share_key][i]
@@ -711,21 +740,30 @@ def _run(k):
                  "tradfi %s: %s by instrument does not sum to the TradFi total" % (ds, label))
             k.ok(share is not None and 0 <= share <= 1 and ratio_ok(share, part, c(src["total"][j])),
                  "tradfi %s: share of %s %s" % (ds, label, share))
-    # seven-day shares: recomputed from the daily figures, null unless all seven calendar days are present
+    # seven-day shares: recomputed from the daily figures, null unless all seven calendar days have one; a day before the
+    # first TradFi listing counts with TradFi at zero (volume_daily's total, a share of zero where oi_daily has a total)
     if k.ok(isinstance(tf.get("share_volume_7d"), list) and isinstance(tf.get("share_oi_7d"), list)
             and len(tf["share_volume_7d"]) == n == len(tf["share_oi_7d"]), "tradfi: seven-day shares missing or wrong length"):
         tf_at = {ds: i for i, ds in enumerate(tf["dates"])}
         v_total = dict(zip(v["dates"], v["total"]))
+        o_total = dict(zip(o["dates"], o["total"]))
+        before = lambda x: bool(first_tf) and x < first_tf
         for i, ds in enumerate(tf["dates"]):
             d0 = date.fromisoformat(ds)
             win = [(d0 - timedelta(days=x)).isoformat() for x in range(7)]
             js = [tf_at.get(x) for x in win]
-            full = all(j is not None for j in js)
+            full = not before(ds) and all(j is not None or before(x) for x, j in zip(win, js))
             num = den = 0
             okv = oko = full
             sh = []
             if full:
                 for x, j in zip(win, js):
+                    if before(x):
+                        okv = okv and v_total.get(x) is not None
+                        den += c(v_total.get(x))
+                        oko = oko and o_total.get(x) is not None
+                        sh.append(0.0)
+                        continue
                     if tf["volume_inst"]["perp"][j] is None or v_total.get(x) is None:
                         okv = False
                     else:
@@ -818,9 +856,10 @@ def _run(k):
     if k.ok(list(sc) == want_scopes, "markets_scope: scopes %s" % list(sc)):
         k.ok(sc["crypto.all"] == sc["crypto.perp"], "markets_scope: crypto.all and crypto.perp differ")
         k.ok(sc["all.swap"] == sc["tradfi.swap"], "markets_scope: all.swap and tradfi.swap differ")
-        group_bands = {"all.all": ["crypto_majors", "other_crypto", "tradfi_perp", "swap"],
-                       "all.perp": ["crypto_majors", "other_crypto", "tradfi_perp"],
-                       "crypto.all": ["crypto_majors", "other_crypto"], "crypto.perp": ["crypto_majors", "other_crypto"],
+        group_bands = {"all.all": ["all_crypto", "crypto_majors", "other_crypto", "tradfi_perp", "swap"],
+                       "all.perp": ["all_crypto", "crypto_majors", "other_crypto", "tradfi_perp"],
+                       "crypto.all": ["all_crypto", "crypto_majors", "other_crypto"],
+                       "crypto.perp": ["all_crypto", "crypto_majors", "other_crypto"],
                        "tradfi.all": ["tradfi_perp", "swap"]}
         members = {"all.all": GROUPS, "all.perp": GROUPS[:3], "all.swap": ["tradfi_swap"], "crypto.all": GROUPS[:2],
                    "crypto.perp": GROUPS[:2], "tradfi.all": GROUPS[2:], "tradfi.perp": ["tradfi_perp"], "tradfi.swap": ["tradfi_swap"]}
@@ -858,9 +897,14 @@ def _run(k):
             for i, ds in enumerate(s_["dates"]):
                 for part in ("volume", "oi"):
                     tot = s_[part]["total"][i]
-                    vals = [s_[part]["bands"][b_][i] for b_ in bands]
+                    vals = [s_[part]["bands"][b_][i] for b_ in bands if b_ != "all_crypto"]
                     k.ok(tot is None or tot >= 0, "markets_scope %s %s: negative %s" % (name, ds, part))
-                    if any(x is not None for x in vals):
+                    ac = s_[part]["bands"]["all_crypto"][i] if "all_crypto" in bands else None
+                    if ac is not None:
+                        # before the first TradFi listing, with no split of crypto: the whole total, the other bands null
+                        k.ok(first_tf and ds < first_tf and tot is not None and c(ac) == c(tot) and all(x is None for x in vals),
+                             "markets_scope %s %s: %s all_crypto %s on a day it does not hold the whole total" % (name, ds, part, ac))
+                    elif any(x is not None for x in vals):
                         k.ok(tot is not None and all(x is not None and x >= 0 for x in vals) and sum(c(x) for x in vals) == c(tot),
                              "markets_scope %s %s: %s bands do not sum to the total" % (name, ds, part))
                 lg, sh, ot = s_["long"][i], s_["short"][i], s_["oi"]["total"][i]
@@ -914,9 +958,20 @@ def _run(k):
                          and s_["ls_ratio"][i] == si_["ls_ratio"][j],
                          "markets_scope %s %s: daily open interest, long, short or ratio differs from the intraday point at %s" % (name, ds, rc["bts"]))
             # our snapshot days: listings, concentration, funding and slippage repeat the market files
+            # a scope starts on the first day one of its markets has a row, or (with no rows) the first day it has volume,
+            # open interest or listings; a snapshot day may be absent only before that day, holding none of its markets
+            files_in = [f_ for f_ in mfiles.values() if f_["group"] in members[name] and f_["dates"]]
+            first_row = min((f_["dates"][0] for f_ in files_in), default=None)
+            if s_["dates"]:
+                d0 = s_["dates"][0]
+                k.ok(first_row is None or d0 <= first_row, "markets_scope %s: starts %s, after its first market's row %s" % (name, d0, first_row))
+                k.ok(any(d0 in f_["dates"] for f_ in files_in) or bool(s_["volume"]["total"][0] or s_["oi"]["total"][0] or s_["listed"][0]),
+                     "markets_scope %s: its first day %s holds none of its markets" % (name, d0))
             for ds in q["dates"]:
                 i = at[name].get(ds)
-                if not k.ok(i is not None, "markets_scope %s: snapshot day %s missing" % (name, ds)):
+                if i is None:
+                    k.ok(bool(s_["dates"]) and ds < s_["dates"][0] and not any(ds in f_["dates"] for f_ in files_in),
+                         "markets_scope %s: snapshot day %s missing" % (name, ds))
                     continue
                 inscope = [f_ for f_ in mfiles.values() if f_["group"] in members[name] and ds in f_["dates"]]
                 k.ok(s_["listed"][i] == len(inscope), "markets_scope %s %s: listed %s, market files %d" % (name, ds, s_["listed"][i], len(inscope)))
@@ -964,9 +1019,15 @@ def _run(k):
         tfj = {ds: i for i, ds in enumerate(tf["dates"])}
         for ds, i in tfj.items():
             for part, inst in (("volume", "volume_inst"), ("oi", "oi_inst")):
-                if tf[inst]["perp"][i] is not None:
-                    k.ok(val("tradfi.perp", part, ds) == c(tf[inst]["perp"][i]) and (val("tradfi.swap", part, ds) or 0) == c(tf[inst]["swap"][i]),
-                         "markets_scope %s: TradFi %s by instrument differs from tradfi.json" % (ds, part))
+                if tf[inst]["perp"][i] is None:
+                    continue
+                if val("tradfi.perp", part, ds) is None and first_tf and ds < first_tf:
+                    # our own day before the first TradFi listing: tradfi.json keeps its zeros, the TradFi scopes start later
+                    k.ok(c(tf[inst]["perp"][i]) == 0 and c(tf[inst]["swap"][i]) == 0,
+                         "markets_scope %s: TradFi %s before the first TradFi listing is not zero in tradfi.json" % (ds, part))
+                    continue
+                k.ok(val("tradfi.perp", part, ds) == c(tf[inst]["perp"][i]) and (val("tradfi.swap", part, ds) or 0) == c(tf[inst]["swap"][i]),
+                     "markets_scope %s: TradFi %s by instrument differs from tradfi.json" % (ds, part))
         cc_at = dict(zip(data["concentration.json"]["dates"], data["concentration.json"]["top10_share"]))
         for ds, x in cc_at.items():
             k.ok(aa["top10_share"][at["all.all"][ds]] == x, "markets_scope all.all %s: top10_share differs from concentration.json" % ds)

@@ -54,11 +54,15 @@ def slip(ba):
     return None if ba is None else r2(ba / 2.0)
 
 
-def tradfi_json(volume, oi, days, listed):
-    """tradfi.json: TradFi (perpetuals plus swaps) share of volume and OI, class cuts, listings."""
+def tradfi_json(volume, oi, days, listed, start=None):
+    """tradfi.json: TradFi (perpetuals plus swaps) share of volume and OI, class cuts, listings.
+
+    Dates: the split days from the first TradFi listing (`start`, classify.first_tradfi); earlier split days hold
+    only zeros and are left out, except our own sealed days, which were published before."""
     vi = {d: i for i, d in enumerate(volume["dates"]) if volume["tradfi_cls"][i] is not None}
     oi_i = {d: i for i, d in enumerate(oi["dates"]) if oi["tradfi_cls"][i] is not None}
-    dates = sorted(set(vi) | set(oi_i))
+    start = start or "0000-00-00"
+    dates = sorted(d for d in set(vi) | set(oi_i) if d >= start or (d in days and not days[d].get("team")))
     out = {"dates": dates, "share_volume": [], "share_oi": [],
            "volume_cls": {c: [] for c in TRADFI_CLASSES}, "oi_cls": {c: [] for c in TRADFI_CLASSES},
            "volume_inst": {"perp": [], "swap": []}, "oi_inst": {"perp": [], "swap": []},
@@ -99,25 +103,43 @@ def spread_majors_json(days):
     return dict({"as_of": iso(newest) if newest else None}, **out)
 
 
-def add_trailing_shares(tj, vj, window=7):
+def add_trailing_shares(tj, vj, window=7, start=None, oj=None):
     """Seven-day TradFi shares for tradfi.json, which smooth the weekend gap left by closed swaps.
 
     share_volume_7d: TradFi volume summed over the trailing seven calendar days over total volume
     summed over the same days. share_oi_7d: the mean of the daily share_oi over the same days.
-    Each is null unless all seven days are present with a figure.
+    Each is null unless all seven days have a figure. A day before `start` (classify.first_tradfi) has TradFi at zero, no
+    TradFi market having existed, and counts with volume_daily's total and a share of zero (where `oj` has a total),
+    so both lines start on the first TradFi day.
     """
     at = {d: i for i, d in enumerate(tj["dates"])}
     total = dict(zip(vj["dates"], vj["total"]))
+    oi_total = dict(zip(oj["dates"], oj["total"])) if oj else {}
     vol7, oi7 = [], []
     for d in tj["dates"]:
+        if start and d < start:          # our own day before TradFi existed: no window
+            vol7.append(None)
+            oi7.append(None)
+            continue
         days_ = [(to_date(d) - timedelta(days=k)).isoformat() for k in range(window)]
         idx = [at.get(x) for x in days_]
         tf_c = tot_c = 0
-        ok_v = ok_o = all(i is not None for i in idx)
+        before = lambda x: bool(start) and x < start
+        ok_v = ok_o = all(i is not None or before(x) for x, i in zip(days_, idx))
         shares = []
         for x, i in zip(days_, idx):
-            if i is None:
-                break
+            if i is None or before(x):
+                if not before(x):
+                    break
+                if total.get(x) is None:
+                    ok_v = False
+                else:
+                    tot_c += int(round(total[x] * 100))
+                if oi_total.get(x) is None:
+                    ok_o = False
+                else:
+                    shares.append(0.0)
+                continue
             p_, s_ = tj["volume_inst"]["perp"][i], tj["volume_inst"]["swap"][i]
             if p_ is None or s_ is None or total.get(x) is None:
                 ok_v = False
@@ -131,6 +153,32 @@ def add_trailing_shares(tj, vj, window=7):
         vol7.append(r4(tf_c / float(tot_c)) if ok_v and tot_c > 0 else None)
         oi7.append(r4(sum(shares) / window) if ok_o else None)
     tj["share_volume_7d"], tj["share_oi_7d"] = vol7, oi7
+
+
+def add_range_share(tj, vj, start):
+    """share_volume_range: for each range of the page, TradFi volume over the range divided by all volume over the
+    range (volume_daily.total on every day of it). TradFi volume is zero on every day before `start` (first_tradfi),
+    no TradFi market having existed; a range with a TradFi day of unknown volume has no figure."""
+    at = {d: i for i, d in enumerate(tj["dates"])}
+    last = to_date(vj["dates"][-1])
+    out = {}
+    for label, span in RANGES:
+        num = den = 0
+        known = True
+        for d, t in zip(vj["dates"], vj["total"]):
+            if span is not None and (last - to_date(d)).days >= span:
+                continue
+            den += int(round(t * 100))
+            if start and d < start:
+                continue
+            i = at.get(d)
+            p_, s_ = (tj["volume_inst"]["perp"][i], tj["volume_inst"]["swap"][i]) if i is not None else (None, None)
+            if p_ is None or s_ is None:
+                known = False
+                continue
+            num += int(round(p_ * 100)) + int(round(s_ * 100))
+        out[label] = r4(num / float(den)) if known and den > 0 else None
+    tj["share_volume_range"] = out
 
 
 def concentration_json(days):
@@ -148,28 +196,33 @@ def concentration_json(days):
     return dict({"as_of": iso(newest) if newest else None}, **out)
 
 
-def _split(group):
+def _split(group, dates=None, total=None, first_tradfi=None):
     """Two-way cut from the four groups, in cents: crypto (majors plus other crypto) and TradFi (perpetuals plus
-    swaps). Null on both where the group split is not known."""
+    swaps). Before the first TradFi listing (classify.first_tradfi) every market was crypto: where the group split
+    is not known, crypto is the day's total and TradFi zero. Otherwise null on both where the group split is not known."""
     crypto = [None if a is None else a + b for a, b in zip(group["crypto_majors"], group["other_crypto"])]
     tradfi = [None if a is None else a + b for a, b in zip(group["tradfi_perp"], group["tradfi_swap"])]
+    if first_tradfi and dates:
+        for i, d in enumerate(dates):
+            if crypto[i] is None and total[i] is not None and d < first_tradfi:
+                crypto[i], tradfi[i] = total[i], 0
     return {"crypto": _usd_list(crypto), "tradfi": _usd_list(tradfi)}
 
 
-def volume_json(v):
+def volume_json(v, first_tradfi=None):
     return {"as_of": iso(v["as_of"]), "sources": list(history.VOLUME_SOURCES),
             "dates": v["dates"], "total": _usd_list(v["total"]), "src": v["src"],
             "cumulative": _usd_list(v["cumulative"]),
             "anchors": [{"t": iso(t), "value": usd(c), "src": k} for t, c, k in v["anchors"]],
             "group": {k: _usd_list(v["group"][k]) for k in GROUPS},
             "top": _top(v["group"]),
-            "split": _split(v["group"]),
+            "split": _split(v["group"], v["dates"], v["total"], first_tradfi),
             "cls": {k: _usd_list(v["cls"][k]) for k in CLASSES},
             "approx": v["approx"]}
 
 
 def oi_json(o):
-    return {"as_of": iso(o["as_of"]), "sources": ["omni", "defillama", "report_half"],
+    return {"as_of": iso(o["as_of"]), "sources": list(history.OI_SOURCES),
             "dates": o["dates"], "total": _usd_list(o["total"]), "src": o["src"],
             "group": {k: _usd_list(o["group"][k]) for k in GROUPS},
             "top": _top(o["group"]),
