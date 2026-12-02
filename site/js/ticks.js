@@ -1,6 +1,32 @@
-// Time-axis ticks: which positions carry a label and what it reads. Pure (no DOM): chart.js passes the plot's geometry
-// and a text measure, and tests/ticks.test.mjs runs it in node.
-import { fmtDay, fmtMonth } from './format.js';
+// Axis ticks. The time axis: which positions carry a label and what it reads; the value axis: its round bounds and
+// step. Pure (no DOM): chart.js passes the plot's geometry and a text measure, and tests/ticks.test.mjs runs it in node.
+import { fmtDay, fmtMonth, niceSteps } from './format.js';
+
+// ---------- value axis ----------
+/** Round bounds and a round step for a value axis over a..b: of the round steps that give three or four intervals
+ *  (four or five grid lines), the one that leaves the least empty room. When that leaves the top tick more than about a
+ *  quarter of the span above b (a $20B maximum on a $30B axis), five intervals are allowed too, and the least-room
+ *  scale in steps of 1, 2 or 5 whose top tick sits within that quarter is drawn ($25B in $5B steps); where none does,
+ *  the first stands. */
+export const TOP_ROOM = 0.25;
+export function scaleOf(a, b) {
+  const fix = v => +v.toPrecision(12);
+  const span = b - a || 1;
+  const pick = (kMax, room) => {
+    let best = null;
+    for (const { v: st, cost: c } of niceSteps(b - a)) {
+      const lo = Math.floor(a / st + 1e-9) * st, hi = Math.ceil(b / st - 1e-9) * st, k = Math.round((hi - lo) / st);
+      if (k > kMax || k < 3) continue;
+      if (room != null && (c > 0 || hi - b > room + 1e-9 * span)) continue;     // the alternative: 1, 2 or 5 steps only
+      const cost = (hi - lo) / span + c;
+      if (!best || cost < best.cost) best = { lo: fix(lo), hi: fix(hi), step: fix(st), cost };
+    }
+    return best;
+  };
+  let best = pick(4);
+  if (best && best.hi - b > TOP_ROOM * span + 1e-9 * span) best = pick(5, TOP_ROOM * span) || best;
+  return best || { lo: a, hi: b, step: undefined };
+}
 
 // ---------- x ticks ----------
 // The tick unit comes from the span the plot shows: month starts once it runs past about 80 days (each with its year at

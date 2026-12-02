@@ -48,3 +48,34 @@ test('three months on a card with room for two labels: two month labels, not Mon
   assert.equal(labels.length, 2);
   assert.ok(labels.every(l => /^[A-Z][a-z]{2}$/.test(l)), labels.join(','));
 });
+
+test('a value axis: the top tick within about a quarter above the maximum when five steps allow it, else as before', async () => {
+  const { scaleOf } = await import('../site/js/ticks.js');
+  const B = 1e9;
+  // Overview volume at 1Y: bars to about $20B drew on a $30B axis in $10B steps; now $25B in $5B steps
+  const v = scaleOf(0, 20.1 * B);
+  assert.deepEqual([v.lo, v.hi, v.step], [0, 25 * B, 5 * B]);
+  // a scale that already sits within a quarter keeps its three or four steps
+  for (const [b, want] of [[0.95, [0, 1, 0.25]], [38, [0, 40, 10]], [16, [0, 20, 5]], [750, [0, 750, 250]], [3.2, [0, 4, 1]]]) {
+    const s = scaleOf(0, b);
+    assert.deepEqual([s.lo, s.hi, s.step], want, `0..${b}`);
+  }
+  // no five-step scale within a quarter (0..15.5: $20B stands)
+  const w = scaleOf(0, 15.5);
+  assert.deepEqual([w.lo, w.hi, w.step], [0, 20, 5]);
+  // 0..41 had a $60 top in $20 steps: $50 in $10 steps
+  const x = scaleOf(0, 41);
+  assert.deepEqual([x.lo, x.hi, x.step], [0, 50, 10]);
+  // never more than five intervals, never fewer than three
+  for (let b = 0.7; b < 1000; b *= 1.37) {
+    const s = scaleOf(0, b), k = Math.round((s.hi - s.lo) / s.step);
+    assert.ok(k >= 3 && k <= 5 && s.hi >= b, `0..${b}: ${s.lo}..${s.hi} by ${s.step}`);
+  }
+});
+
+test('the headroom alternative uses steps of 1, 2 or 5 only', async () => {
+  const { scaleOf } = await import('../site/js/ticks.js');
+  // 0..10.4 drew 0..15 by 5; 0..12.5 by 2.5 would sit within a quarter, but 2.5 is not such a step: 0..15 stands
+  const s = scaleOf(0, 10.4);
+  assert.deepEqual([s.lo, s.hi, s.step], [0, 15, 5]);
+});

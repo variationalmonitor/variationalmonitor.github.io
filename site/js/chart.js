@@ -11,7 +11,7 @@
 
 /* global echarts */
 import { fmt, axisFmt, niceSteps } from './format.js';
-import { xTicks } from './ticks.js';
+import { xTicks, scaleOf } from './ticks.js';
 
 // ---------- theme (read once from tokens.css: colours, faces, motion) ----------
 let T = null;
@@ -80,19 +80,7 @@ export function rampAt(t) {
 
 export function textWidth(text, font) { mctx.font = font; return mctx.measureText(text).width; }
 
-/** Round bounds and a round step for a value axis over a..b, in three or four steps (four or five grid lines): of the
- *  round steps that fit, the one that leaves the least empty room. */
-export function scaleOf(a, b) {
-  const fix = v => +v.toPrecision(12);
-  let best = null;
-  for (const { v: st, cost: c } of niceSteps(b - a)) {
-    const lo = Math.floor(a / st + 1e-9) * st, hi = Math.ceil(b / st - 1e-9) * st, k = Math.round((hi - lo) / st);
-    if (k > 4 || k < 3) continue;
-    const cost = (hi - lo) / (b - a || 1) + c;
-    if (!best || cost < best.cost) best = { lo: fix(lo), hi: fix(hi), step: fix(st), cost };
-  }
-  return best || { lo: a, hi: b, step: undefined };
-}
+export { scaleOf };
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
