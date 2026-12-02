@@ -622,7 +622,7 @@ function buildFundingHeat(cfg, file, st, app) {
   const bks = buckets(fr, win, weekly ? 'w' : 'd');
   const mean = (arr, b) => { let t = 0, k = 0; for (let i = b.i0; i <= b.i1; i++) if (arr[i] != null) { t += arr[i]; k++; } return k ? t / k : null; };
   const rows = tickers.map(t => { const arr = fr.col(`rate.${t}`); return { label: t, cells: bks.map(b => mean(arr, b)) }; });
-  const cols = bks.map(b => ({ key: b.key, label: weekly ? `Week of ${fmtDate(b.key)}` : fmtDate(b.key), tick: weekly ? fmtDay(b.key) : fmtDay(b.key) }));
+  const cols = bks.map(b => ({ key: b.key, label: weekly ? `Week of ${fmtDate(b.key)}` : fmtDate(b.key), tick: fmtDay(b.key) }));
   return {
     type: 'heatmap', heat: 'funding', rows, cols, weekly, cap: FUND_CAP, legend: [], fit: true,
     table: () => ({ cols: [{ label: 'Market' }].concat(cols.map(c => ({ label: c.label, num: true }))), rows: rows.map(r => [r.label].concat(r.cells.map(v => fmt(v, 'rate')))) }),
