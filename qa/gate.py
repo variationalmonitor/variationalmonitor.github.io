@@ -2241,14 +2241,28 @@ def check_markets_extra(rep, docs):
     rep.check("ties", "flow: markets listed and removed per month and their first 30 days, against the market files and the latest table", bad,
               "%s: listed %s, removed %s" % (months[-1] if months else None, (mo.get("listed") or [None])[-1], (mo.get("removed") or [None])[-1]))
 
-    # turnover in every scope
+    # turnover in every scope; `crypto` is the page's one Crypto band: per day the sum of the scope's crypto bands that
+    # hold a value (all crypto before the split is known, crypto majors and other crypto after)
+    def band_of(bands, band):
+        if band != "crypto" or "crypto" in bands:
+            return bands.get(band)
+        parts = [bands[k] for k in ("all_crypto", "crypto_majors", "other_crypto") if bands.get(k) is not None]
+        if not parts:
+            return None
+        held = [[round(x * 100) for x in vals if x is not None] for vals in zip(*parts)]
+        return [sum(h) / 100.0 if h else None for h in held]
+
     bad = []
     for name, sc in ((docs.get("markets_scope") or {}).get("scopes") or {}).items():
         at = {d: i for i, d in enumerate(sc["dates"])}
         if "breadth" in sc:
             bad.append("%s: a breadth series, which the owner removed" % name)
-        for band, arr in (sc.get("turnover") or {}).items():
-            vb, ob = sc["volume"]["bands"].get(band), sc["oi"]["bands"].get(band)
+        turn = sc.get("turnover") or {}
+        crypto_bands = [k for k in ("all_crypto", "crypto_majors", "other_crypto") if k in sc["volume"]["bands"]]
+        if crypto_bands and ("crypto" not in turn or any(k in turn for k in crypto_bands)):
+            bad.append("%s: turnover lines %s, the crypto bands make one line, crypto" % (name, sorted(turn)))
+        for band, arr in turn.items():
+            vb, ob = band_of(sc["volume"]["bands"], band), band_of(sc["oi"]["bands"], band)
             begun = False                      # from the first day the seven-day average open interest reaches $1M
             for i, d in enumerate(sc["dates"]):
                 idx = [at.get(_day(d, -k)) for k in range(7)]

@@ -56,31 +56,58 @@ class Flow(unittest.TestCase):
 
 
 class ScopeSeries(unittest.TestCase):
-    def test_turnover_sums_seven_days_and_skips_the_fill_in_band(self):
+    def test_turnover_sums_seven_days_per_band(self):
         dates = [day("2026-09-01", k) for k in range(10)]
         block = {"dates": dates,
-                 "volume": {"bands": {"all_crypto": [None] * 10, "crypto_majors": [1e8] * 10, "other_crypto": [1e7] * 10}},
-                 "oi": {"bands": {"all_crypto": [None] * 10, "crypto_majors": [5e7] * 10, "other_crypto": [None] + [5e6] * 9}}}
-        extra.add_scope_series(block, ["all_crypto", "crypto_majors", "other_crypto"])
+                 "volume": {"bands": {"tradfi_perp": [1e8] * 10, "swap": [1e7] * 10}},
+                 "oi": {"bands": {"tradfi_perp": [5e7] * 10, "swap": [None] + [5e6] * 9}}}
+        extra.add_scope_series(block, ["tradfi_perp", "swap"])
         self.assertNotIn("breadth", block)                                               # removed by the owner
-        self.assertEqual(sorted(block["turnover"]), ["crypto_majors", "other_crypto"])   # no line for the fill-in band
-        self.assertEqual(block["turnover"]["crypto_majors"][6], 2.0)
-        self.assertEqual(block["turnover"]["other_crypto"][6], None)                    # a day without open interest
-        self.assertEqual(block["turnover"]["other_crypto"][7], 2.0)
+        self.assertEqual(sorted(block["turnover"]), ["swap", "tradfi_perp"])
+        self.assertEqual(block["turnover"]["tradfi_perp"][6], 2.0)
+        self.assertEqual(block["turnover"]["swap"][6], None)                            # a day without open interest
+        self.assertEqual(block["turnover"]["swap"][7], 2.0)
+
+    def test_the_crypto_bands_make_one_crypto_line(self):
+        # all crypto on the first three days (before the split is known), majors and other after
+        dates = [day("2026-01-21", k) for k in range(12)]
+        vol = {"all_crypto": [3e7] * 3 + [None] * 9, "crypto_majors": [None] * 3 + [2e7] * 9, "other_crypto": [None] * 3 + [1e7] * 9,
+               "tradfi_perp": [None] * 3 + [4e6] * 9}
+        oi = {"all_crypto": [1.5e7] * 3 + [None] * 9, "crypto_majors": [None] * 3 + [1e7] * 9, "other_crypto": [None] * 3 + [5e6] * 9,
+              "tradfi_perp": [None] * 3 + [2e6] * 9}
+        block = {"dates": dates, "volume": {"bands": vol}, "oi": {"bands": oi}}
+        extra.add_scope_series(block, ["all_crypto", "crypto_majors", "other_crypto", "tradfi_perp"])
+        self.assertEqual(sorted(block["turnover"]), ["crypto", "tradfi_perp"])           # no line per crypto band
+        self.assertEqual(extra.crypto_band(vol), [3e7] * 12)
+        self.assertIsNone(extra.crypto_band({"tradfi_perp": [1.0]}))
+        line = block["turnover"]["crypto"]
+        self.assertEqual(line[:6], [None] * 6)
+        self.assertEqual(line[6:], [2.0] * 6)                                           # windows across both forms count
+        self.assertEqual(block["turnover"]["tradfi_perp"][9:], [2.0] * 3)
+        # a day where none of the crypto bands holds a value breaks the window
+        vol["all_crypto"][1] = None
+        extra.add_scope_series(block, ["all_crypto", "crypto_majors", "other_crypto", "tradfi_perp"])
+        self.assertEqual(block["turnover"]["crypto"][6:9], [None] * 2 + [2.0])
 
     def test_a_turnover_line_begins_once_seven_day_average_open_interest_reaches_a_million(self):
         dates = [day("2026-09-01", k) for k in range(14)]
         # open interest climbs from $0.2M by $0.2M a day; the seven-day average first reaches $1M on the eighth day (0.4..1.6)
         oi = [200000.0 * (k + 1) for k in range(14)]
-        block = {"dates": dates, "volume": {"bands": {"crypto_majors": [5e6] * 14}}, "oi": {"bands": {"crypto_majors": oi}}}
-        extra.add_scope_series(block, ["crypto_majors"])
-        line = block["turnover"]["crypto_majors"]
+        block = {"dates": dates, "volume": {"bands": {"tradfi_perp": [5e6] * 14}}, "oi": {"bands": {"tradfi_perp": oi}}}
+        extra.add_scope_series(block, ["tradfi_perp"])
+        line = block["turnover"]["tradfi_perp"]
         self.assertEqual(line[:7], [None] * 7)
         self.assertEqual(line[7], round(5e6 * 7 / sum(oi[1:8]), 2))
         # once begun, a fall below $1M keeps the line
-        block["oi"]["bands"]["crypto_majors"] = oi[:10] + [1.0] * 4
-        extra.add_scope_series(block, ["crypto_majors"])
-        self.assertIsNotNone(block["turnover"]["crypto_majors"][13])
+        block["oi"]["bands"]["tradfi_perp"] = oi[:10] + [1.0] * 4
+        extra.add_scope_series(block, ["tradfi_perp"])
+        self.assertIsNotNone(block["turnover"]["tradfi_perp"][13])
+        # the crypto line follows the same rule
+        block = {"dates": dates, "volume": {"bands": {"crypto_majors": [4e6] * 14, "other_crypto": [1e6] * 14}},
+                 "oi": {"bands": {"crypto_majors": [x * 0.5 for x in oi], "other_crypto": [x * 0.5 for x in oi]}}}
+        extra.add_scope_series(block, ["crypto_majors", "other_crypto"])
+        self.assertEqual(block["turnover"]["crypto"][:7], [None] * 7)
+        self.assertEqual(block["turnover"]["crypto"][7], round(5e6 * 7 / sum(oi[1:8]), 2))
 
 
 if __name__ == "__main__":

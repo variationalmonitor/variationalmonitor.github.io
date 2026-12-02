@@ -15,6 +15,7 @@ FLOW_FROM = "2026-05"
 FIRST_DAYS = 30
 MILLION_C = 100000000            # $1,000,000 in cents
 TURNOVER_FROM_C = MILLION_C      # a turnover line begins once the band's seven-day average open interest reaches this
+CRYPTO_PARTS = ("all_crypto", "crypto_majors", "other_crypto")   # a group scope's crypto bands: one line, `crypto`
 
 
 def flow_json(rows_days, latest_tickers, as_of):
@@ -55,20 +56,30 @@ def flow_json(rows_days, latest_tickers, as_of):
     return {"as_of": as_of, "monthly": {"months": months, "listed": listed, "removed": removed, "first30_median": med}}
 
 
+def crypto_band(bands):
+    """The page's one Crypto band from a group scope's crypto bands (CRYPTO_PARTS: `all_crypto` on the days before the
+    first TradFi listing whose crypto is not split, crypto majors and other crypto on the others): per day the sum of
+    those that hold a value, None where none does. None when the scope has no crypto band."""
+    parts = [bands[k] for k in CRYPTO_PARTS if bands.get(k) is not None]
+    if not parts:
+        return None
+    out = []
+    for vals in zip(*parts):
+        held = [int(round(x * 100)) for x in vals if x is not None]
+        out.append(usd(sum(held)) if held else None)
+    return out
+
+
 def add_scope_series(block, band_keys):
-    """turnover in one markets_scope block: per band of the scope's volume card (not the `all_crypto` fill-in), volume
-    summed over the trailing seven days over one-sided open interest summed over the same days, when every day has
-    both; two decimals. A band's line begins on the first day its seven-day average
-    open interest reaches $1M (TURNOVER_FROM_C): a launch week's ratios of 10 and more would flatten the rest."""
+    """turnover in one markets_scope block: per band of the scope's volume card, volume summed over the trailing seven
+    days over one-sided open interest summed over the same days, when every day has both; two decimals. The crypto
+    bands make one line, `crypto` (crypto_band), as the page draws them. A band's line begins on the first day its
+    seven-day average open interest reaches $1M (TURNOVER_FROM_C): a launch week's ratios of 10 and more would flatten
+    the rest."""
     dates = block["dates"]
     at = {d: i for i, d in enumerate(dates)}
-    turn = {}
-    for b in band_keys:
-        if b == "all_crypto":
-            continue
-        vb, ob = block["volume"]["bands"].get(b), block["oi"]["bands"].get(b)
-        if vb is None or ob is None:
-            continue
+
+    def line(vb, ob):
         out, begun = [], False
         for d in dates:
             win = [(to_date(d) - timedelta(days=k)).isoformat() for k in range(WINDOW)]
@@ -80,5 +91,19 @@ def add_scope_series(block, band_keys):
             o = sum(int(round(ob[i] * 100)) for i in idx)
             begun = begun or o >= WINDOW * TURNOVER_FROM_C
             out.append(r2(v / float(o)) if begun and o > 0 else None)
-        turn[b] = out
+        return out
+
+    turn = {}
+    vbands, obands = block["volume"]["bands"], block["oi"]["bands"]
+    if any(b in CRYPTO_PARTS for b in band_keys):
+        vb, ob = crypto_band(vbands), crypto_band(obands)
+        if vb is not None and ob is not None:
+            turn["crypto"] = line(vb, ob)
+    for b in band_keys:
+        if b in CRYPTO_PARTS:
+            continue
+        vb, ob = vbands.get(b), obands.get(b)
+        if vb is None or ob is None:
+            continue
+        turn[b] = line(vb, ob)
     block["turnover"] = turn
