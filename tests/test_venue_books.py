@@ -113,5 +113,18 @@ class SamplesUnchanged(unittest.TestCase):
         self.assertEqual(books, [])
 
 
+class LighterWebsocketPath(unittest.TestCase):
+    def test_the_nine_pairs_connect_on_the_read_only_path_and_a_refusal_leaves_them_to_rest(self):
+        lighter, paths = capture_hl.lighter, []
+
+        class Refused:
+            def __init__(self, host, path, deadline):
+                paths.append(path)
+                raise OSError("websocket refused: HTTP/1.1 400 Bad Request")
+        with mock.patch.object(lighter, "_Socket", Refused):
+            self.assertEqual(lighter.ws_books([1, 0], timeout=1.0), {})     # fetch_lighter then asks REST
+        self.assertEqual(paths, ["/stream?readonly=true"])
+
+
 if __name__ == "__main__":
     unittest.main()

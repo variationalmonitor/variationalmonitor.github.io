@@ -149,7 +149,8 @@ an overrun, a read that cannot start, a refused Lighter websocket and a stale fi
 for byte). Its Hyperliquid books are capped at 300 weight a reading, a quarter of the 1200 a minute an IP may spend; the
 tick's own books and panel come on top (about 80 and 240). Lighter, beside Hyperliquid: one websocket on the read-only
 path `/stream?readonly=true` (Lighter's documented connection for restricted regions; the plain `/stream` answered
-HTTP 400 on GitHub's runners on every reading, so the nine pairs' Lighter books there have always come by REST), an
+HTTP 400 on GitHub's runners on every reading, so the nine pairs' Lighter books there have always come by REST;
+`lighter.ws_books`, the nine pairs' socket, connects on the same path, with its REST fallback unchanged), an
 order_book subscription per market and one market_stats subscription; for what it does not deliver, REST
 orderBookOrders, the largest markets by Omni volume first, at most 20 a reading (`LT_REST_CAP`, the rest left out and
 counted in the line), and one funding-rates request when no market_stats came. Lighter allows a Standard account 60

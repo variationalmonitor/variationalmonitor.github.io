@@ -14,8 +14,8 @@ Websocket (primary)
   STREAM is the read-only path, `/stream?readonly=true`: Lighter documents it for clients "connecting from a
   restricted region" (docs.lighter.xyz/api/websocket, Connection). The plain `/stream` answered HTTP 400 on GitHub's
   runners on every reading of 1 and 2 Dec 2026, while it answered from the owner's Mac; the read-only path answered
-  from the Mac too (2 Dec 2026). Every channel read here is public market data. The comparison read
-  (pipeline/capture_compare.py) connects on STREAM; `ws_books` (the nine pairs) still on the plain path.
+  from the Mac too (2 Dec 2026). Every channel read here is public market data. `ws_books` (the nine pairs) and
+  the comparison read (pipeline/capture_compare.py) both connect on STREAM.
 
 REST (fallback, used only when the socket fails)
   GET /api/v1/orderBookOrders?market_id=<id>&limit=250 returns the best 250 resting orders per side (the
@@ -156,7 +156,7 @@ def ws_books(market_ids, timeout=4.0):
         return books
     connection = None
     try:
-        connection = _Socket(HOST, "/stream", time.time() + timeout)
+        connection = _Socket(HOST, STREAM, time.time() + timeout)
         subscribed = False
         while len(books) < len(wanted):
             raw = connection.message()
