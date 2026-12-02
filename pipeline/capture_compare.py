@@ -26,11 +26,14 @@ What it reads
   Lighter's /orderBookDetails): no request of their own.
   Hyperliquid: l2Book (weight 2) for each coin, once even when several markets are priced on it, finest first, then
   the coarsest view (nSigFigs 4) where the finest cannot fill the largest size Omni quotes, in the copy the read pairs
-  with, for a market on that coin (none when Omni quotes it at no size; coarse_needs), largest markets first, never
-  more than HL_WEIGHT_CAP weight in one reading (a quarter of the 1200 a minute an IP may spend; docs:
-  hyperliquid.gitbook.io/.../rate-limits-and-user-limits). The tick's other reads (the nine books, the panel) are not
-  counted here. The log line counts the coins that needed the coarse view and were cut by the cap, and beside the
-  matched samples those with both costs, the most that could match.
+  with, for a market on that coin (none when Omni quotes it at no size; coarse_needs), never more than HL_WEIGHT_CAP
+  weight in one reading (a quarter of the 1200 a minute an IP may spend; docs:
+  hyperliquid.gitbook.io/.../rate-limits-and-user-limits). When more coins need the coarse view than the cap leaves
+  room for, those needed at $1M come first, largest markets first, and the others take turns by the reading's
+  half-hour (coarse_pick), so each is served in an equal share of readings rather than the smallest never. The
+  tick's other reads (the nine books, the panel) are not counted here. The log line counts the coins that needed the
+  coarse view and were cut by the cap (", rotated" when they took turns), and beside the matched samples those with
+  both costs, the most that could match.
   Lighter, read beside Hyperliquid: first one websocket on the read-only path (lighter.STREAM; the plain path answers
   HTTP 400 on GitHub's runners), an order_book subscription per market and one market_stats subscription for all,
   for at most LT_WS_WAIT_S. For the markets it did not deliver (all of them when it is refused, the expected case on
@@ -190,15 +193,44 @@ def largest_quoted(listing):
 
 
 def coarse_needs(markets, quotes, finest, round_trip):
-    """[coin] that need the coarse view, each once, in `markets`' order (Omni volume, largest first; a coin takes the
-    place of its largest market). A coin needs it when its finest book was read (`finest` {coin: book or None}) and
-    cannot fill the largest size Omni quotes in `quotes` for any market priced on that coin. A coin none of whose
-    markets Omni quotes at any size needs none."""
+    """[(coin, need in dollars)] for the coins that need the coarse view, each once, in `markets`' order (Omni volume,
+    largest first; a coin takes the place of its largest market). A coin needs it when its finest book was read
+    (`finest` {coin: book or None}) and cannot fill its need, the largest size Omni quotes in `quotes` for any market
+    priced on that coin. A coin none of whose markets Omni quotes at any size needs none."""
     need = {}
     for m in markets:
         if m.get("hl"):
             need[m["hl"]] = max(need.get(m["hl"], 0), largest_quoted(quotes.get(m["omni"])))
-    return [c for c, usd in need.items() if usd and finest.get(c) and round_trip(finest[c], usd) is None]
+    return [(c, usd) for c, usd in need.items() if usd and finest.get(c) and round_trip(finest[c], usd) is None]
+
+
+def half_hour(stamp):
+    """The reading's absolute half-hour index (UTC seconds since 1970 // 1800) from its stamp ("20261202T1430Z"; a
+    stamp a minute late stays in its half hour, and the index runs on across days); 0 when the stamp cannot be read."""
+    try:
+        return int(datetime.strptime(stamp, "%Y%m%dT%H%MZ").replace(tzinfo=timezone.utc).timestamp()) // 1800
+    except Exception:
+        return 0
+
+
+def coarse_pick(needed, room, stamp):
+    """(coins to ask the coarse view for, in rank order; rotated) from coarse_needs' answer and the room the cap leaves.
+    All of them when they fit. Otherwise the coins whose need is $1M first, in rank order, then the others in turns: a
+    window as wide as the slots left, over the others in rank order, starting at half_hour(stamp) x slots, so the
+    windows of consecutive readings run on end to end and, while the list holds, each coin is served in an equal share
+    of readings (within one). No state is kept."""
+    coins = [c for c, _ in needed]
+    if len(coins) <= room:
+        return coins, False
+    top = max(SIZES.values())
+    first = [c for c, usd in needed if usd >= top][:max(0, room)]
+    rest = [c for c, usd in needed if usd < top]
+    slots = room - len(first)
+    if slots <= 0 or not rest:
+        return first, False
+    start = half_hour(stamp) * slots % len(rest)
+    chosen = set(first) | {rest[(start + i) % len(rest)] for i in range(slots)}
+    return [c for c in coins if c in chosen], True
 
 
 def ws_read(ids, timeout, socket_cls=None):
@@ -457,7 +489,8 @@ class Reader:
         hl_failed += sum(1 for c in finest if not books[c]["finest"])
         needed = coarse_needs(markets, quotes, {c: b["finest"] for c, b in books.items()}, self.hl.round_trip)
         room = max(0, (HL_WEIGHT_CAP - weight) // L2_WEIGHT)
-        coarse, cut, late = needed[:room], max(0, len(needed) - room), 0
+        coarse, rotated = coarse_pick(needed, room, self.stamp)      # $1M needs first, the rest in turns by the stamp
+        cut, late = len(needed) - len(coarse), 0
         if coarse and self.clock() - t0 < self.budget_s / 2:
             for (c, agg), b in self.hl.fetch_books([(c, "nsf4") for c in coarse], timeout=2.5).items():
                 books[c][agg] = b
@@ -526,7 +559,7 @@ class Reader:
             groups[m["group"]] = groups.get(m["group"], 0) + 1
         return {"markets": len(markets), "groups": groups, "samples": samples, "lines": lines, "omni": omni,
                 "hl": {"requests": len(finest) + len(coarse), "weight": weight, "failed": hl_failed, "coarse": len(coarse),
-                       "cut": cut, "late": late, "skipped": len(coins) - len(finest)},
+                       "cut": cut, "rotated": rotated, "late": late, "skipped": len(coins) - len(finest)},
                 "lighter": dict(lt, markets=len(lt_ids), funded=funded, nexted=nexted, note=lt_note),
                 "matched": {"hl": sum(1 for r in samples if r.get("matched")),
                             "lighter": sum(1 for r in samples if r.get("lighter_matched"))},
@@ -560,8 +593,9 @@ class Reader:
             omni = "the refresh's Omni copy" if r["omni"]["copy"] == "refresh" else "the tick's Omni %s" % r["omni"]["copy"]
             if r["omni"]["stale_s"] is not None:
                 omni += " (%.1fs stale)" % r["omni"]["stale_s"]
-            coarse = "%d coarse (%d more needed, cut by the cap%s)" % (
-                h["coarse"], h["cut"], "; %d needed, not asked: out of time" % h["late"] if h["late"] else "")
+            coarse = "%d coarse (%d more needed, cut by the cap%s%s)" % (
+                h["coarse"], h["cut"], ", rotated" if h["rotated"] else "",
+                "; %d needed, not asked: out of time" % h["late"] if h["late"] else "")
             return ("compare (%s): %d markets %s; hyperliquid %d requests, weight %d of %d, %d refused or failed, %s, %d over "
                     "the cap; %s; matched hl %d lighter %d of %d samples (both costs hl %d lighter %d), against %s; %.2fs, "
                     "held the tick %.2fs; %s %d bytes" % (

@@ -7,6 +7,7 @@ raising or overrunning, and with a stale first Omni reading that the refresh rep
 before (snapshots/, exec/, capture/) are byte for byte the same, that no Omni request is added, and that only `on`
 writes compare/."""
 import contextlib
+import datetime
 import functools
 import gzip
 import json
@@ -423,7 +424,8 @@ class CoarseNeed(unittest.TestCase):
         finest = {"MID": deep_book(3e5), "MID2": deep_book(3e5), "THIN": deep_book(3e4), "DEEP": deep_book(1.2e7),
                   "THIN2": deep_book(3e4), "FAILED": None}
         self.assertIsNone(self.round_trip(finest["MID"], 1000000))             # the old rule (cannot fill $1M) took it
-        self.assertEqual(capture_compare.coarse_needs(markets, quotes, finest, self.round_trip), ["MID2", "THIN"])
+        self.assertEqual(capture_compare.coarse_needs(markets, quotes, finest, self.round_trip),
+                         [("MID2", 1000000), ("THIN", 100000)])
 
     def test_a_market_omni_quotes_at_no_size_needs_none(self):
         markets = [market("A-PERP", "A"), market("B-PERP", "B"), market("C-PERP", "C"), market("D-PERP", "D")]
@@ -440,11 +442,11 @@ class CoarseNeed(unittest.TestCase):
         quotes = {"X-SWAP": quoted_listing("X-SWAP", "1k", "100k"), "Y-PERP": quoted_listing("Y-PERP", "1k", "100k", "1m"),
                   "X-PERP": quoted_listing("X-PERP", "1k", "100k", "1m")}
         # X keeps the place of X-SWAP, its largest market, ahead of Y; X-PERP's $1M is X's need
-        self.assertEqual(capture_compare.coarse_needs(markets, quotes, finest, self.round_trip), ["X", "Y"])
+        self.assertEqual(capture_compare.coarse_needs(markets, quotes, finest, self.round_trip), [("X", 1000000), ("Y", 1000000)])
         quotes["X-PERP"] = quoted_listing("X-PERP", "1k")
-        self.assertEqual(capture_compare.coarse_needs(markets, quotes, finest, self.round_trip), ["Y"])
+        self.assertEqual(capture_compare.coarse_needs(markets, quotes, finest, self.round_trip), [("Y", 1000000)])
 
-    def run_planned(self, markets, depth, quotes, cap=None, budget_s=8.0, finest_delay=0.0):
+    def run_planned(self, markets, depth, quotes, cap=None, budget_s=8.0, finest_delay=0.0, stamp=STAMP):
         """Reader._run on `markets` as plan's answer, books from `depth` {coin: dollars on the thinner side of the
         finest view; the coarse view always fills $1M}. Returns (jobs asked, log text, samples)."""
         tmp = tempfile.TemporaryDirectory()
@@ -461,11 +463,11 @@ class CoarseNeed(unittest.TestCase):
             stack.enter_context(mock.patch.object(capture_compare, "plan", return_value=(markets, {})))
             if cap is not None:
                 stack.enter_context(mock.patch.object(capture_compare, "HL_WEIGHT_CAP", cap))
-            reader = capture_compare.Reader(tmp.name, raw, STAMP, FakePanel(panel_docs()), "on",
+            reader = capture_compare.Reader(tmp.name, raw, stamp, FakePanel(panel_docs()), "on",
                                             hl=types.SimpleNamespace(fetch_books=books, round_trip=self.round_trip),
                                             lt_read=stub_lighter, budget_s=budget_s).start()
             text = reader.finish()
-        with gzip.open(capture_compare.day_file(tmp.name, STAMP), "rt") as fh:
+        with gzip.open(capture_compare.day_file(tmp.name, stamp), "rt") as fh:
             samples = [json.loads(l) for l in fh if '"kind":"funding"' not in l]
         return asked, text, samples
 
@@ -485,16 +487,23 @@ class CoarseNeed(unittest.TestCase):
         self.assertIn("matched hl %d lighter 0 of 9 samples (both costs hl %d lighter 0), against" % (
             sum(1 for s in samples if s["matched"]), both), text)
 
-    def test_the_cap_cuts_the_needed_list_in_ranking_order_and_says_how_many(self):
+    def test_the_cap_serves_the_1m_need_every_reading_and_rotates_the_rest_by_the_stamp(self):
         keys = ["A", "B", "C", "D", "E", "F"]
         markets = [market(k + "-PERP", k) for k in keys]
         quotes = {k + "-PERP": quoted_listing(k + "-PERP", "1k", "100k") for k in keys}
         quotes["B-PERP"] = quoted_listing("B-PERP", "1k")                      # B's finest fills $1K: it needs none
+        quotes["D-PERP"] = quoted_listing("D-PERP", "1k", "100k", "1m")        # D's need is $1M
         depth = {k: 3e4 for k in keys}                                         # every finest book fills $1K, not $100K
-        asked, text, _ = self.run_planned(markets, depth, quotes, cap=16)      # 6 finest (12), room for 2 coarse
-        self.assertEqual([c for c, agg in asked if agg == "nsf4"], ["A", "C"])
-        self.assertIn("8 requests, weight 16 of 16, 0 refused or failed, 2 coarse (3 more needed, cut by the cap), 0 over "
-                      "the cap", text)
+        served = []
+        for stamp in ("20261124T2300Z", "20261124T2331Z", "20261125T0000Z", "20261125T0030Z"):   # four half-hours
+            asked, text, _ = self.run_planned(markets, depth, quotes, cap=16, stamp=stamp)       # room for 2 coarse
+            coarse = [c for c, agg in asked if agg == "nsf4"]
+            self.assertEqual(len(coarse), 2)
+            self.assertIn("D", coarse)                                         # the $1M need, in every reading
+            served += [c for c in coarse if c != "D"]
+            self.assertIn("8 requests, weight 16 of 16, 0 refused or failed, 2 coarse (3 more needed, cut by the cap, "
+                          "rotated), 0 over the cap", text)
+        self.assertEqual(sorted(served), ["A", "C", "E", "F"])                 # each of the four once in four readings
 
     def test_coarse_books_left_for_time_are_counted_apart_from_the_cap(self):
         keys = ["A", "B", "C"]
@@ -502,8 +511,59 @@ class CoarseNeed(unittest.TestCase):
         quotes = {k + "-PERP": quoted_listing(k + "-PERP", "1k", "100k") for k in keys}
         asked, text, _ = self.run_planned(markets, {k: 3e4 for k in keys}, quotes, cap=10, budget_s=1.0, finest_delay=0.6)
         self.assertEqual([agg for _, agg in asked], ["finest"] * 3)          # half the budget gone: no coarse request
-        self.assertIn("3 requests, weight 6 of 10, 0 refused or failed, 0 coarse (1 more needed, cut by the cap; 2 needed, "
-                      "not asked: out of time), 0 over the cap", text)
+        self.assertIn("3 requests, weight 6 of 10, 0 refused or failed, 0 coarse (1 more needed, cut by the cap, rotated; "
+                      "2 needed, not asked: out of time), 0 over the cap", text)
+
+
+def stamps(first, count):
+    """`count` consecutive half-hour stamps from `first` ("20261124T2200Z")."""
+    start = datetime.datetime.strptime(first, "%Y%m%dT%H%MZ")
+    return [(start + datetime.timedelta(minutes=30 * i)).strftime("%Y%m%dT%H%MZ") for i in range(count)]
+
+
+class CoarseRotation(unittest.TestCase):
+    """coarse_pick: everything when it fits; past the cap the $1M needs first and the rest in turns by the stamp."""
+
+    NEEDED = [("M1", 1000000), ("A", 100000), ("B", 100000), ("M2", 1000000), ("C", 100000), ("D", 1000),
+              ("E", 100000), ("F", 100000), ("G", 100000)]
+
+    def test_the_half_hour_index_runs_on_across_days_and_a_late_stamp_keeps_its_half_hour(self):
+        hh = capture_compare.half_hour
+        self.assertEqual(hh("20261202T1431Z"), hh("20261202T1430Z"))
+        self.assertEqual(hh("20261202T1430Z"), hh("20261202T1400Z") + 1)
+        self.assertEqual(hh("20261203T0000Z"), hh("20261202T2330Z") + 1)
+        self.assertEqual(hh("20261202T1430Z"), 1796221800 // 1800)             # 2026-12-02 14:30 UTC
+        self.assertEqual(hh("not a stamp"), 0)
+
+    def test_when_the_needed_coins_fit_nothing_changes(self):
+        coins = [c for c, _ in self.NEEDED]
+        for room in (9, 10, 75):
+            for stamp in stamps("20261124T2200Z", 5):
+                self.assertEqual(capture_compare.coarse_pick(self.NEEDED, room, stamp), (coins, False))
+        self.assertEqual(capture_compare.coarse_pick([], 0, STAMP), ([], False))
+
+    def test_over_consecutive_readings_every_rotated_coin_is_served_the_same_number_of_times_within_one(self):
+        rotated = ["A", "B", "C", "D", "E", "F", "G"]                           # 7 coins, 5 - 2 = 3 slots
+        for count in (7, 20, 61):                                              # runs that cross midnight
+            served = {c: 0 for c in rotated}
+            for stamp in stamps("20261124T2200Z", count):
+                picked, turned = capture_compare.coarse_pick(self.NEEDED, 5, stamp)
+                self.assertTrue(turned)
+                self.assertEqual(len(picked), 5)
+                self.assertEqual([c for c in picked if c in ("M1", "M2")], ["M1", "M2"])     # every reading
+                self.assertEqual(picked, [c for c, _ in self.NEEDED if c in picked])          # rank order kept
+                for c in picked:
+                    if c in served:
+                        served[c] += 1
+            self.assertLessEqual(max(served.values()) - min(served.values()), 1, (count, served))
+            self.assertEqual(sum(served.values()), 3 * count)
+            if count == 7:
+                self.assertEqual(set(served.values()), {3})                    # one full turn: exactly 3 each
+
+    def test_more_1m_needs_than_room_serves_the_largest_and_rotates_nothing(self):
+        self.assertEqual(capture_compare.coarse_pick(self.NEEDED, 1, STAMP), (["M1"], False))
+        self.assertEqual(capture_compare.coarse_pick(self.NEEDED, 2, STAMP), (["M1", "M2"], False))
+        self.assertEqual(capture_compare.coarse_pick(self.NEEDED, 0, STAMP), ([], False))
 
 
 class RefreshHandsOver(unittest.TestCase):
