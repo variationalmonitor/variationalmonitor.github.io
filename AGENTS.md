@@ -483,7 +483,7 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 - Markets layout, every row 4 + 4 + 4: All Markets listed, ten largest, TradFi share, then turnover, TradFi volume by
   asset class, flow; Crypto Perpetuals and TradFi Perpetuals listed, ten largest, turnover. Swaps lists fewer than
   30 markets, so ten largest is left out (`few`): listed 4 + pairs 8, then turnover across the row. Ten largest is
-  titled "Ten largest markets' share" so that no title wraps at 1280 px. Operating Results is main's layout.
+  titled "Ten largest markets", with "Share of volume" as its unit label, so that no title wraps at 1280 px. Operating Results is main's layout.
 - Slippage on Markets has a Size control ($1K, $100K, $1M, default $100K), the three sizes the Omni API quotes:
   `slippage` ($100K, from 24 Jan 2026), `slippage_1k` and `slippage_1m` (our exact days only, from 17 Oct 2026) in
   each scope and its intraday block; $1M draws the largest listings in scope quoted at $1M on our newest day. No size

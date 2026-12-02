@@ -311,10 +311,10 @@ export const CATALOG = [
     headline: { rule: 'last', col: 'listed', label: 'Latest', delta: 'abs' },
   },
   {
-    id: 'mk.concentration', tab: 'omni/markets', span: 4, few: 'hide', scoped: true, title: "Ten largest markets' share",
+    id: 'mk.concentration', tab: 'omni/markets', span: 4, few: 'hide', scoped: true, title: 'Ten largest markets',
     info: "Share of each day's total volume traded in the ten most active markets.",
     source: 'Omni API', file: 'markets_scope',
-    unit: 'pct', agg: 'last', mark: 'line',
+    unit: 'pct', agg: 'last', mark: 'line', unitLabel: 'Share of volume',
     series: [S('top10_share', 'Ten largest markets', 'blue')],
     headline: { rule: 'last', col: 'top10_share', label: 'Latest', delta: 'pp' },
   },
