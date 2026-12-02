@@ -542,7 +542,7 @@ function buildDots(cfg, file, st, app) {
   const unitLabel = funding ? 'Funding, annualised' : `Round-trip cost at ${SIZE_LABEL[cfg.size] || cfg.size}, bps`;
   const model = {
     type: 'dots', unit, unitLabel, cats: rows.map(r => r.label), tipTitles: rows.map(r => r.title),
-    rowOk: rows.map(r => r.ok), missing: funding ? 'No funding reading' : 'No quote at this size',
+    rowOk: rows.map(r => r.ok), missing: funding ? 'No funding reading' : 'No matched quotes',
     series: [{ label: 'Omni', color: 'blue', values: rows.map(r => r.omni) }].concat(venues.map((v, k) => ({
       label: String(v.label), labels: rows.map(r => r.other[k].label), color: VENUE_COLOR[v.key] || 'coral',
       values: rows.map(r => r.other[k].value),
@@ -1422,8 +1422,17 @@ function fundingHeat(view, caption) {
   const scale = h('div', { class: 'fh-scale', 'aria-hidden': 'true' },
     h('span', { class: 'fh-k', text: `\u2212${pct} or less` }), h('span', { class: 'fh-bar', style: { background: `linear-gradient(90deg, ${stops})` } }),
     h('span', { class: 'fh-k', text: `${pct} or more` }));
-  // a narrow card scrolls the columns sideways: it opens on the latest days
-  requestAnimationFrame(() => { table.scrollLeft = table.scrollWidth; });
+  // a narrow card scrolls the columns sideways: it opens on the latest days. Column labels that would touch the next one
+  // to their right are hidden (the last always shows), so the dates never run into each other at any width.
+  requestAnimationFrame(() => {
+    table.scrollLeft = table.scrollWidth;
+    let left = Infinity;
+    [...table.querySelectorAll('.fh-t')].reverse().forEach(t => {
+      const r = t.getBoundingClientRect();
+      if (r.right + 8 > left) t.style.visibility = 'hidden';
+      else left = r.left;
+    });
+  });
   return [table, scale];
 }
 
