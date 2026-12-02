@@ -14,7 +14,7 @@ from .common import (OUT, CONFIG, STORE, GROUPS, CLASSES, TOP, TRADFI_CLASSES, T
                      SIZES, SIZE_FIELD, cents, median, read_json, spread_bps)
 
 FILES = ["meta.json", "events.json", "volume_daily.json", "oi_daily.json", "peers_oi.json",
-         "markets_latest.json", "markets_listed.json", "market/index.json", "quote_depth.json",
+         "markets_latest.json", "markets_listed.json", "market/index.json",
          "swap_pairs.json", "olp_market.json", "tradfi.json", "concentration.json", "spread_majors.json",
          "markets_scope.json", "share.json"]
 TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
@@ -386,7 +386,7 @@ def _run(k):
     check_share(k, data["share.json"], v, o, p)
 
     # ---- markets_latest
-    olp_dates = data["quote_depth.json"]["dates"]      # our own snapshot days
+    olp_dates = data["olp_market.json"]["dates"]      # our own snapshot days
     m = data["markets_latest.json"]
     k.as_of("markets_latest", m)
     rows = m["rows"]
@@ -489,7 +489,7 @@ def _run(k):
     k.ok(len(set(tick)) == len(tick), "market/index: duplicate tickers")
     on_disk = sorted(f[:-5] for f in os.listdir(os.path.join(OUT, "market")) if f.endswith(".json") and f != "index.json")
     k.ok(on_disk == sorted(tick), "market/: files on disk differ from index (%d vs %d)" % (len(on_disk), len(tick)))
-    per_day, q1m, vols, tf_listed = {}, {}, {}, {}
+    per_day, vols, tf_listed = {}, {}, {}
     # Tie rule. A finished day's volume, open interest and rates are its boundary snapshot (the one
     # nearest the day's end, normally stamped 00:00 of the next day): they must equal the intraday
     # point at that time. Its slippage is the median over the day's snapshots.
@@ -534,7 +534,6 @@ def _run(k):
                     k.ok(f["fin_long_ann"][i] is None and f["fin_short_ann"][i] is None, "market/%s %s: swap financing on a supplied day" % (t, ds))
             k.ok(all(f[x][i] is None or 0 <= f[x][i] <= MAX_SPREAD_BPS + 0.01 for x in ("ba1k_bps", "ba100k_bps", "ba1m_bps")),
                  "market/%s %s: bid-ask outside the two-sided range" % (t, ds))
-            q1m.setdefault(ds, {"perp": 0, "swap": 0})[f["type"]] += f["ba1m_bps"][i] is not None
             k.ok(f["oi"][i] is not None and c(f["oi"][i]) == c(f["oi_long"][i]) + c(f["oi_short"][i]),
                  "market/%s %s: oi is not long plus short" % (t, ds))
             oi_c = c(f["oi_long"][i]) + c(f["oi_short"][i])
@@ -613,25 +612,6 @@ def _run(k):
             k.ok(ds in net_at and c(net_at[ds]) == a[0] - a[1], "olp_market %s: net long does not tie to oi_daily" % ds)
             k.ok(listed_at.get(ds) == a[2], "markets_listed %s: %s listed, %d market files" % (ds, listed_at.get(ds), a[2]))
 
-    # ---- quote_depth
-    q = data["quote_depth.json"]
-    k.as_of("quote_depth", q)
-    n = len(q["dates"])
-    k.dates("quote_depth", q["dates"])
-    k.same_len("quote_depth", n, dict({"q." + x: q["quoted_1m"][x] for x in ("total", "perp", "swap")},
-               **{"m." + g: q["median_ba100k"][g] for g in GROUPS}, approx=q["approx"]))
-    k.ok(sorted(q["median_ba100k"]) == sorted(GROUPS), "quote_depth: median_ba100k keys")
-    for i, ds in enumerate(q["dates"]):
-        k.ok(q["quoted_1m"]["perp"][i] + q["quoted_1m"]["swap"][i] == q["quoted_1m"]["total"][i],
-             "quote_depth %s: perp + swap != total" % ds)
-        k.ok(all(q["median_ba100k"][g][i] is None or 0 < q["median_ba100k"][g][i] <= MAX_SPREAD_BPS + 0.01 for g in GROUPS),
-             "quote_depth %s: median outside the two-sided range" % ds)
-        # quoted on any snapshot of the day: the per-market daily median at $1M is non-null for exactly those listings
-        got = q1m.get(ds, {"perp": 0, "swap": 0})
-        k.ok(q["quoted_1m"]["perp"][i] >= got["perp"] and q["quoted_1m"]["swap"][i] >= got["swap"]
-             and q["quoted_1m"]["total"][i] - got["perp"] - got["swap"] <= 2,
-             "quote_depth %s: quoted_1m %s does not match the market files %s" % (ds, q["quoted_1m"]["total"][i], got))
-
     # ---- swap_pairs
     e = data["swap_pairs.json"]
     k.as_of("swap_pairs", e)
@@ -708,7 +688,7 @@ def _run(k):
         ms = olp["matched_share"][i]
         k.ok(ms is not None and 0 <= ms <= 1, "olp_market %s: matched_share %s" % (ds, ms))
     # the snapshot-daily files share their dates
-    k.ok(own_dates == q["dates"] and q["dates"] == e["dates"], "olp_market, quote_depth and swap_pairs dates differ")
+    k.ok(own_dates == e["dates"], "olp_market and swap_pairs dates differ")
 
     # ---- tradfi
     tf = data["tradfi.json"]
@@ -827,7 +807,7 @@ def _run(k):
         vs = sorted(vols.get(ds, []), reverse=True)
         k.ok(ratio_ok(share, sum(vs[:10]), sum(vs)) and (share is None or 0 < share <= 1),
              "concentration %s: top10_share %s, market files give %s" % (ds, share, sum(vs[:10]) / float(sum(vs)) if sum(vs) else None))
-    k.ok(cc["dates"] == q["dates"], "concentration: dates differ from the other snapshot-daily files")
+    k.ok(cc["dates"] == olp_dates, "concentration: dates differ from the other snapshot-daily files")
 
     # ---- spread_majors
     sm = data["spread_majors.json"]
@@ -848,7 +828,7 @@ def _run(k):
             k.ok(val is None or 0 < val <= MAX_SPREAD_BPS + 0.01, "spread_majors %s %s: %s outside the two-sided range" % (x, ds, val))
             # our own dates repeat the market file's daily median
             k.ok(sm["src"][i] == 0 and val == own.get(ds), "spread_majors %s %s: %s, market file gives %s" % (x, ds, val, own.get(ds)))
-    k.ok(sm["dates"] == q["dates"], "spread_majors: own dates differ from the snapshot days")
+    k.ok(sm["dates"] == olp_dates, "spread_majors: own dates differ from the snapshot days")
 
     # ---- markets_scope
     ms_ = data["markets_scope.json"]
@@ -992,7 +972,7 @@ def _run(k):
                 k.ok(first_row is None or d0 <= first_row, "markets_scope %s: starts %s, after its first market's row %s" % (name, d0, first_row))
                 k.ok(any(d0 in f_["dates"] for f_ in files_in) or bool(s_["volume"]["total"][0] or s_["oi"]["total"][0] or s_["listed"][0]),
                      "markets_scope %s: its first day %s holds none of its markets" % (name, d0))
-            for ds in q["dates"]:
+            for ds in olp_dates:
                 i = at[name].get(ds)
                 if i is None:
                     k.ok(bool(s_["dates"]) and ds < s_["dates"][0] and not any(ds in f_["dates"] for f_ in files_in),
@@ -1032,7 +1012,7 @@ def _run(k):
                 k.ok(all(v is None or ds_ in own_exact for ds_, v in zip(s_["dates"], arr)),
                      "markets_scope %s: slippage at $1K or $1M for %s on a day that is not our exact day" % (name, x))
             # a TradFi scope's listings before the first snapshot never fall
-            pre = [x for ds, x in zip(s_["dates"], s_["listed"]) if q["dates"] and ds < q["dates"][0] and x is not None]
+            pre = [x for ds, x in zip(s_["dates"], s_["listed"]) if olp_dates and ds < olp_dates[0] and x is not None]
             k.ok(all(a <= b for a, b in zip(pre, pre[1:])), "markets_scope %s: listed falls before the first snapshot" % name)
             k.ok(name.startswith("tradfi") or name == "all.swap" or not pre, "markets_scope %s: listed before the first snapshot" % name)
             k.ok(all(x == 0 for x in s_["src"]), "markets_scope %s: a date not from this site's own sources" % name)
@@ -1105,6 +1085,6 @@ def _run(k):
 
     # ---- daily files hold finished UTC days only
     today = me["built_at"][:10]
-    for name, d in (("volume_daily", v), ("oi_daily", o), ("quote_depth", q), ("markets_listed", ml)):
+    for name, d in (("volume_daily", v), ("oi_daily", o), ("olp_market", data["olp_market.json"]), ("markets_listed", ml)):
         k.ok(d["dates"][-1] < today, "%s: last date %s is not a finished UTC day" % (name, d["dates"][-1]))
     return k

@@ -498,6 +498,8 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   headlines "YTD total" and so on, links accept `range=ytd`, the default range is unchanged. The pipeline's range
   list (`common.RANGES`, `span_of`; the execution builder), the gate's per-range recomputes and the rendered matrix
   include it.
+- Execution: Markets quoted at $1M (`ex.depth`) is removed (the owner's call), with `quote_depth.json`, its builder
+  check and its gate checks. The day files keep their `quoted_1m` count; nothing reads it.
 - Perpetual funding reaches back to 24 Jan 2026 from the supplied rows (`mk.funding`, the market pages' funding
   panel); the builder's check and a gate tie hold each supplied day to the row.
 - Tests of the supplied rows use a synthetic fixture (`tests/fixtures/variational/market_detail.csv`: invented

@@ -338,28 +338,6 @@ def market_files(days, order_hint, intra=None):
     return files, {"tickers": tickers}
 
 
-def quote_depth_json(days):
-    out = {"dates": [], "quoted_1m": {"total": [], "perp": [], "swap": []},
-           "median_ba100k": {g: [] for g in GROUPS}, "approx": []}
-    newest = None
-    for ds in sorted(days):
-        d = days[ds]
-        n = d["raw"]["quoted_1m"]
-        per_group = {g: [] for g in GROUPS}
-        for r in d["rows"].values():
-            if "100k" in r.get("ba", {}):
-                per_group[r["sgroup"]].append(r["ba"]["100k"][0])
-        out["dates"].append(ds)
-        out["quoted_1m"]["perp"].append(n["perp"])
-        out["quoted_1m"]["swap"].append(n["swap"])
-        out["quoted_1m"]["total"].append(n["perp"] + n["swap"])
-        for g in GROUPS:
-            out["median_ba100k"][g].append(r2(median(per_group[g])))
-        out["approx"].append(d["approx"])
-        newest = d["boundary"]
-    return dict({"as_of": iso(newest) if newest else None}, **out)
-
-
 def swap_pairs_json(days, pairs):
     """swap_pairs.json: both instruments on each shared underlying, level by level.
 

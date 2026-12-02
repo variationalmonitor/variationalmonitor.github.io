@@ -8,7 +8,7 @@
     /usr/bin/python3 pipeline/build_market.py --classify   add listings missing from config/classification.json
 
 Writes (site/data/): volume_daily, oi_daily, peers_oi, markets_latest, markets_listed,
-market/index + market/<TICKER>, quote_depth, swap_pairs, olp_market, tradfi, concentration, spread_majors,
+market/index + market/<TICKER>, swap_pairs, olp_market, tradfi, concentration, spread_majors,
 markets_scope,
 events, meta, share (Market Share: Omni against other venues, market/share.py; it also takes the CoinGecko readings).
 Store (.cache/store/): platform.jsonl, listings_seen.json, days/YYYY-MM-DD.json, defillama/ (the other venues'
@@ -217,7 +217,6 @@ def main(argv):
     latest, platform, fin_unresolved = outputs.latest_json(live[-1], classifier, min(days) if days else None, dated)
     intra = intraday.collect(refs, rows_platform, classifier)
     files, index = outputs.market_files(rows_days, [r["ticker"] for r in latest["rows"]], intra)
-    depth = outputs.quote_depth_json(days)
     pairs_out = outputs.swap_pairs_json(days, pairs)
     olp = outputs.olp_json(own_rows)
     first_tradfi = classify.first_tradfi()
@@ -235,7 +234,6 @@ def main(argv):
         "peers_oi.json": peers_out,
         "markets_latest.json": latest,
         "markets_listed.json": outputs.listed_json(listed),
-        "quote_depth.json": depth,
         "swap_pairs.json": pairs_out,
         "olp_market.json": olp,
         "tradfi.json": tradfi,
@@ -281,9 +279,10 @@ def main(argv):
             if f.endswith(".json") and "markets_scope/" + f not in out:
                 os.remove(os.path.join(sdir, f))
     size = sum(write_json(os.path.join(OUT, name), obj) for name, obj in out.items())
-    old = os.path.join(OUT, "execution_pairs.json")      # replaced by swap_pairs.json
-    if os.path.exists(old):
-        os.remove(old)
+    # execution_pairs.json was replaced by swap_pairs.json; quote_depth.json (Markets quoted at $1M) was removed by the owner
+    for gone in ("execution_pairs.json", "quote_depth.json"):
+        if os.path.exists(os.path.join(OUT, gone)):
+            os.remove(os.path.join(OUT, gone))
 
     log("\nfiles written to %s (%d files, %.1f MB; %d stale market files removed)" % (OUT, len(out), size / 1e6, len(stale)))
     span = lambda d: "%d rows, %s to %s" % (len(d["dates"]), d["dates"][0], d["dates"][-1])
@@ -303,7 +302,6 @@ def main(argv):
     log("  intraday              %d snapshots %s to %s; site/data/market/ is %.1f MB (largest file %.0f KB)"
         % (len(intra["ts"]), intra["ts"][0] if intra["ts"] else "-", intra["ts"][-1] if intra["ts"] else "-", msize / 1e6,
            max(os.path.getsize(os.path.join(mdir, f)) for f in os.listdir(mdir)) / 1e3))
-    log("  quote_depth.json      %s" % span(depth))
     log("  swap_pairs.json       %s; pairs %s" % (span(pairs_out), ", ".join(p["key"] for p in pairs)))
     log("  olp_market.json       %s" % span(olp))
     log("  tradfi.json           %s; listed %d rows, %s to %s (announcement %d, omni %d)"

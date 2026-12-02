@@ -499,14 +499,6 @@ export const CATALOG = [
     ],
     headline: { rule: 'cheapest', label: 'markets cheapest on Omni', unit: 'count' },
   },
-  {
-    id: 'ex.depth', tab: 'omni/execution', span: 12, height: 'sm', title: 'Markets quoted at $1M',
-    info: "Number of markets with a two-sided Omni quote for a $1,000,000 order at any point during each UTC day.",
-    source: 'Omni API', file: 'quote_depth',
-    unit: 'count', agg: 'last', mark: 'line', scale: true,
-    series: [S('quoted_1m.total', 'Markets quoted at $1M', 'blue')],
-    headline: { rule: 'last', col: 'quoted_1m.total', label: 'Latest', delta: 'abs' },
-  },
 
   // ------------------------------------------------------------------ Products · Omni · Accounts
   {

@@ -18,8 +18,8 @@ Blocking
   identities   recomputed here, not by the builders: split sums (volume_daily.split: crypto + TradFi = total),
                long + short, statement identities, per-dollar figures, flow legs, tiers, match rate
   ties         across files and against the raw store: oi_daily against the listings' long and short,
-               olp_market against oi_daily and the listings, peers against oi_daily, quote_depth against the
-               listings, markets_latest against the newest raw snapshot (every figure, quotes recomputed with
+               olp_market against oi_daily and the listings, peers against oi_daily, markets_listed against
+               the listings, markets_latest against the newest raw snapshot (every figure, quotes recomputed with
                the two-sided rule), monthly volume against volume_daily, swap_pairs against the listings,
                tradfi against the group and class splits, dual-sided open interest, every venue of
                execution_venue against the sample store, on-chain treasury inflow against the reported
@@ -111,7 +111,6 @@ REQUIRED = {
     "markets_latest": ["as_of", "rows"],
     "markets_listed": ["as_of", "sources", "dates", "total", "src", "perp", "swap"],
     "market/index": ["tickers"],
-    "quote_depth": ["as_of", "dates", "quoted_1m", "median_ba100k"],
     "swap_pairs": ["as_of", "pairs", "dates", "perp", "swap", "range", "approx"],
     "execution_venue": ["as_of", "fee_note", "venues", "markets", "dates", "by", "range", "match"],
     "financials": ["as_of", "periods", "lifetime_olp_pnl", "olp_summary", "cumulative", "annualised"],
@@ -183,7 +182,6 @@ HISTORY = {
     # peers_oi.variational is oi_daily.total (tied above), so only the other venues are compared here
     "peers_oi": {"series": [], "rel": 0.02, "abs": 1.0, "recent": 3, "recent_rel": 0.25},
     "markets_listed": {"series": ["total", "perp", "swap"], "rel": 0.0, "abs": 0.0, "recent": 1, "recent_rel": 0.05, "src": "src"},
-    "quote_depth": {"series": ["quoted_1m.*", "median_ba100k.*"], "rel": 0.0, "abs": 0.011, "recent": 0, "recent_rel": 0.0},
     "olp_market": {"series": ["net_long.total", "net_long.group.*", "matched_share"], "rel": 0.0, "abs": 0.011, "recent": 0, "recent_rel": 0.0},
     "swap_pairs": {"series": ["perp.ba100k.*", "perp.carry.*", "swap.ba100k.*", "swap.carry.*"], "rel": 0.0, "abs": 0.011, "recent": 0, "recent_rel": 0.0},
     "tradfi": {"series": ["share_volume", "share_oi", "volume_cls.*", "oi_cls.*", "volume_inst.*", "oi_inst.*"], "rel": 0.005, "abs": 1.0,
@@ -526,8 +524,6 @@ def check_schema(rep, docs, now):
             problems.append("%s.json: cls keys %s" % (name, list((doc.get("cls") or {}).keys())))
     if list((pick(docs.get("olp_market") or {}, "net_long.group") or {}).keys()) != GROUPS:
         problems.append("olp_market.json: net_long.group keys")
-    if list((pick(docs.get("quote_depth") or {}, "median_ba100k") or {}).keys()) != GROUPS:
-        problems.append("quote_depth.json: median_ba100k keys")
     for name in ("volume_daily", "oi_daily"):
         if list(((docs.get(name) or {}).get("top") or {}).keys()) != TOP_GROUPS:
             problems.append("%s.json: top keys %s" % (name, list(((docs.get(name) or {}).get("top") or {}).keys())))
@@ -573,8 +569,6 @@ def check_schema(rep, docs, now):
     each("olp_market", "matched_share", 4, 0, 1)
     for k in ("1", "10", "100", "1000"):
         each("pools_snapshot", "top_share." + k, 4, 0, 1)
-    for path in expand(docs.get("quote_depth") or {}, ["median_ba100k.*"]):
-        each("quote_depth", path, 2, 0)
     for path in expand(docs.get("swap_pairs") or {}, ["perp.ba100k.*", "swap.ba100k.*"]):
         each("swap_pairs", path, 2)
     for name, paths in (("tradfi", ["volume_cls.*", "oi_cls.*", "volume_inst.*", "oi_inst.*"]), ("tvl", ["total"]),
@@ -715,11 +709,7 @@ def check_identities(rep, docs):
     bad = ["%s: perp %s + swap %s != total %s" % (d, p, s, t) for d, t, p, s in
            zip(listed.get("dates", []), listed.get("total", []), listed.get("perp", []), listed.get("swap", []))
            if p is not None and s is not None and p + s != t]
-    qd = docs.get("quote_depth") or {}
-    q = qd.get("quoted_1m") or {}
-    bad += ["quote_depth %s: perp + swap != total" % d for d, t, p, s in
-            zip(qd.get("dates", []), q.get("total", []), q.get("perp", []), q.get("swap", [])) if None in (t, p, s) or p + s != t]
-    rep.check("identities", "markets_listed and quote_depth: perpetuals + swaps = total", bad)
+    rep.check("identities", "markets_listed: perpetuals + swaps = total", bad)
 
     fin = docs.get("financials") or {}
     bad = []
@@ -988,7 +978,7 @@ def market_files(docs):
 def check_ties(rep, docs):
     markets = market_files(docs)
     oi, olp = docs.get("oi_daily") or {}, docs.get("olp_market") or {}
-    listed, qd, peers = docs.get("markets_listed") or {}, docs.get("quote_depth") or {}, docs.get("peers_oi") or {}
+    listed, peers = docs.get("markets_listed") or {}, docs.get("peers_oi") or {}
 
     # market files: index, keys, alignment
     bad = []
@@ -1024,7 +1014,7 @@ def check_ties(rep, docs):
     by_date = {}
     for t, m in markets.items():
         for j, day in enumerate(m.get("dates", [])):
-            agg = by_date.setdefault(day, {"long": 0.0, "short": 0.0, "min": 0.0, "max": 0.0, "n": 0, "q1m": {"perp": 0, "swap": 0}, "ba": {}})
+            agg = by_date.setdefault(day, {"long": 0.0, "short": 0.0, "min": 0.0, "max": 0.0, "n": 0})
             lo, sh = m["oi_long"][j], m["oi_short"][j]
             agg["n"] += 1
             if lo is not None and sh is not None:
@@ -1032,10 +1022,6 @@ def check_ties(rep, docs):
                 agg["short"] += sh
                 agg["min"] += min(lo, sh)
                 agg["max"] += max(lo, sh)
-            if m["ba1m_bps"][j] is not None:
-                agg["q1m"][m.get("type", "perp")] += 1
-            if m["ba100k_bps"][j] is not None:
-                agg["ba"].setdefault(m.get("group"), []).append(m["ba100k_bps"][j])
 
     omni = (oi.get("sources") or []).index("omni") if "omni" in (oi.get("sources") or []) else None
     team = (oi.get("sources") or []).index("variational") if "variational" in (oi.get("sources") or []) else None
@@ -1088,20 +1074,7 @@ def check_ties(rep, docs):
     for i, day in enumerate(listed.get("dates", [])):
         if listed["src"][i] == omni_l and omni_l is not None and day in by_date and by_date[day]["n"] != listed["total"][i]:
             bad.append("%s: markets_listed %d, listings with that date %d" % (day, listed["total"][i], by_date[day]["n"]))
-    for i, day in enumerate(qd.get("dates", [])):
-        agg = by_date.get(day)
-        if not agg:
-            bad.append("%s: quote_depth has a date no listing has" % day)
-            continue
-        for kind in ("perp", "swap"):
-            if qd["quoted_1m"][kind][i] != agg["q1m"][kind]:
-                bad.append("%s: quoted_1m %s %s, listings with a $1M bid-ask %d" % (day, kind, qd["quoted_1m"][kind][i], agg["q1m"][kind]))
-        for g in GROUPS:
-            want = median(agg["ba"].get(g, []))
-            have = qd["median_ba100k"][g][i]
-            if (want is None) != (have is None) or (want is not None and abs(want - have) > 0.021):
-                bad.append("%s: median_ba100k %s %s, listings' median %s" % (day, g, have, want))
-    rep.check("ties", "markets_listed and quote_depth against the listings", bad)
+    rep.check("ties", "markets_listed against the listings", bad)
 
     # monthly volume in accounts against volume_daily
     vol, ac = docs.get("volume_daily") or {}, docs.get("accounts") or {}
