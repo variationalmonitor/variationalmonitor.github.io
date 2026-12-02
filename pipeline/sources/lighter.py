@@ -11,12 +11,27 @@ Websocket (primary)
   no websocket client in its standard library, so `_Socket` below is a minimal RFC 6455 client (TLS, masked
   client frames, fragmentation, ping/pong): enough to subscribe and read snapshots, nothing more.
 
+  STREAM is the read-only path, `/stream?readonly=true`: Lighter documents it for clients "connecting from a
+  restricted region" (docs.lighter.xyz/api/websocket, Connection). The plain `/stream` answered HTTP 400 on GitHub's
+  runners on every reading of 1 and 2 Dec 2026, while it answered from the owner's Mac; the read-only path answered
+  from the Mac too (2 Dec 2026). Every channel read here is public market data. The comparison read
+  (pipeline/capture_compare.py) connects on STREAM; `ws_books` (the nine pairs) still on the plain path.
+
 REST (fallback, used only when the socket fails)
   GET /api/v1/orderBookOrders?market_id=<id>&limit=250 returns the best 250 resting orders per side (the
   maximum) with no timestamp. The book time is then the response's HTTP `Date` header, which has one-second
   resolution; the endpoint sits behind a CDN that was seen serving the same body for about a second. The time
   is therefore good to roughly two seconds, against a 45-second match window. Books from this path carry
   "src": "rest".
+  GET /api/v1/funding-rates answers for every market in one request (`funding_rates`). Its Lighter `rate` is the
+  estimate of the next payment, as a fraction per 8 hours: market_stats' current_funding_rate (percent per hour)
+  x 0.08 for 210 of 210 Lighter markets on 2 Dec 2026 12:09 UTC, against 132 of 210 for funding_rate, the last
+  payment. No REST endpoint gives every market's last payment in one request.
+
+Rate limits (docs.lighter.xyz/developers/reference/rate-limits): a Standard account, the default and what an
+unauthenticated client counts as, may send 60 requests per rolling minute, per IP and per L1 address; these are
+not weighted for a Standard account as long as 24,000 / weight stays above 60 (every endpoint here: /stream 90,
+the others 300). The websocket allows 200 client messages a minute per IP, subscriptions included.
 """
 import base64
 import email.utils
@@ -30,6 +45,7 @@ import urllib.request
 
 HOST = "mainnet.zklighter.elliot.ai"
 REST = "https://" + HOST + "/api/v1"
+STREAM = "/stream?readonly=true"
 MAX_MESSAGE = 8_000_000
 
 
@@ -190,6 +206,22 @@ def rest_book(market_id, timeout=2.5):
                 "levels": [side(body["bids"], True), side(body["asks"], False)]}
     except Exception:
         return None
+
+
+def funding_rates(timeout=2.5):
+    """({market_id: {"symbol", "rate"}} of Lighter's own markets from GET /funding-rates, the response's Date header as
+    epoch seconds), or (None, None) on any failure. `rate` is the next payment's estimate as a fraction per 8 hours
+    (see the module text). One request for every market."""
+    try:
+        body, headers = _get(REST + "/funding-rates", timeout)
+        when = email.utils.parsedate_to_datetime(headers["Date"]).timestamp()
+        rows = {}
+        for item in body["funding_rates"]:
+            if isinstance(item, dict) and item.get("exchange") == "lighter":
+                rows[int(item["market_id"])] = {"symbol": item.get("symbol"), "rate": float(item["rate"])}
+        return rows, when
+    except Exception:
+        return None, None
 
 
 def order_book_details(timeout=2.5):

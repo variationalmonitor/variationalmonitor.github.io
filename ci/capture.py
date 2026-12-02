@@ -4,8 +4,9 @@ the data branch. Python standard library, curl and git only. After the books (pi
 keeps them in books/), the other venues' per-market panel is read on its own threads while the refresh waits
 (start_panel, finish_panel, pipeline/capture_panel.py, panel/); neither changes a byte of what the tick wrote before.
 With the repository variable VM_COMPARE at shadow or on, every market Omni shares with Hyperliquid or Lighter is read
-beside the panel (start_compare, finish_compare, pipeline/capture_compare.py, compare/ in `on`), within its own budget,
-never raising and never touching the reading, the nine samples, the capture log entry or the exit code.
+beside the panel (start_compare, release_compare, finish_compare, pipeline/capture_compare.py, compare/ in `on`), paired
+with the refresh's fresh copy when there is one (refresh's on_fresh), within its own budget, never raising and never
+touching the reading, the nine samples, the capture log entry or the exit code.
 
     ci/capture.py tick --store .store          one capture now (fetch, validate, save, capture_hl, commit, push)
     ci/capture.py loop --store .store          capture on every :00 and :30 UTC for a bit over five hours, then return
@@ -219,11 +220,13 @@ def match_count(path, stamp, src):
     return quoted, matched
 
 
-def refresh(store, url, raw, fetched_at, stamp, fetch=fetch_stats, clock=time.time, sleep=time.sleep):
+def refresh(store, url, raw, fetched_at, stamp, fetch=fetch_stats, clock=time.time, sleep=time.sleep, on_fresh=None):
     """When the tick's Omni reading was a stale cached copy and few pairs matched, poll for a fresh copy and
     sample the books once more against it (rows src "refresh", same snap, appended; nothing else is written).
     Rule in venues.json "omni_refresh". Returns the one log text, or None when the rule did not fire.
-    Bounded: each poll is one request capped by curl -m at the budget, the sampling by a subprocess timeout."""
+    Bounded: each poll is one request capped by curl -m at the budget, the sampling by a subprocess timeout.
+    `on_fresh(body, fetched_at)`, when given (the comparison read's release, VM_COMPARE), gets the fresh copy right
+    before the sampling starts; it adds no request, and whatever it does or raises changes nothing here."""
     sys.path.insert(0, os.path.join(ROOT, "pipeline"))
     import capture_hl                       # noqa: E402  (parse_time, day_path and the config the sampler uses)
     rule = capture_hl.load_config()["omni_refresh"]
@@ -233,7 +236,7 @@ def refresh(store, url, raw, fetched_at, stamp, fetch=fetch_stats, clock=time.ti
     if stale is None or stale <= rule["fresh_s"] or not quoted or matched >= rule["min_matched_share"] * quoted:
         return None
     deadline = fetched_at + rule["budget_s"]
-    seen, fresh, slot = [], None, 0
+    seen, fresh, slot, fresh_at = [], None, 0, None
     while fresh is None:
         slot += 1
         at = fetched_at + slot * rule["poll_s"]
@@ -255,11 +258,16 @@ def refresh(store, url, raw, fetched_at, stamp, fetch=fetch_stats, clock=time.ti
         age = quote_staleness(body, got, capture_hl.parse_time)
         seen.append("n/a" if age is None else "%.1fs" % age)
         if age is not None and age <= rule["fresh_s"]:
-            fresh = body
+            fresh, fresh_at = body, got
     text = "refresh: first reading %.1fs stale, matched %d/%d; %d polls, staleness %s; " % (
         stale, matched, quoted, len(seen), " ".join(seen) or "-")
     if fresh is None:
         return text + "no fresh copy (stopped at +%.0fs of %ss), nothing added" % (clock() - fetched_at, rule["budget_s"])
+    if on_fresh is not None:
+        try:
+            on_fresh(fresh, fresh_at)
+        except Exception:
+            pass
     with tempfile.TemporaryDirectory(prefix="vm-refresh-") as tmp:
         copy = os.path.join(tmp, stamp + ".json")     # the stamp in the name gives the rows the tick's snap
         with open(copy, "wb") as fh:
@@ -309,22 +317,35 @@ def finish_panel(panel, store, stamp):
     log("  venues: %s; %s" % (text, books))
 
 
-def start_compare(store, raw, stamp, panel):
+def start_compare(store, raw, stamp, panel, fetched_at=None):
     """Start the comparison read (pipeline/capture_compare.py) when the repository variable VM_COMPARE is shadow or on;
-    None when it is off (unset, the default: the tick is exactly what it was) or cannot start. Never raises, and adds
-    nothing to the capture log entry."""
+    None when it is off (unset, the default: the tick is exactly what it was) or cannot start. It plans its markets and
+    waits for the Omni copy to pair with (refresh's on_fresh, else release_compare). Never raises, and adds nothing to
+    the capture log entry."""
     try:
         sys.path.insert(0, os.path.join(ROOT, "pipeline"))
         import capture_compare              # noqa: E402
-        return capture_compare.start(store, raw, stamp, panel)
+        return capture_compare.start(store, raw, stamp, panel, fetched_at=fetched_at)
     except Exception as exc:
         log("  venues: compare read not started: %s: %s" % (type(exc).__name__, str(exc)[:200]))
         return None
 
 
+def release_compare(reader):
+    """Let the comparison read go on with the tick's own reading when the refresh did not hand it a fresh copy (the
+    rule did not fire, found none, or failed). Silent and nothing when it did not run or already has its copy. Never
+    raises."""
+    if reader is None:
+        return
+    try:
+        reader.release()
+    except Exception:
+        pass
+
+
 def finish_compare(reader):
-    """Wait for the comparison read within its budget (capture_compare.BUDGET_S from its start), write its file in `on`,
-    and log its one line. Silent when it did not run. Never raises."""
+    """Wait for the comparison read within its budget (capture_compare.BUDGET_S from the hand-over of its Omni copy),
+    write its file in `on`, and log its one line. Silent when it did not run. Never raises."""
     if reader is None:
         return
     try:
@@ -366,11 +387,13 @@ def tick(store, url=STATS_URL, push=True, skip_hl=False, budget_s=FETCH_BUDGET_S
                 except subprocess.TimeoutExpired:
                     entry.update(hl="timed out", hl_ok=False)
                 panel = start_panel(store, raw, stamp)     # the venues' panel, read while the refresh waits
-                compare = start_compare(store, raw, stamp, panel)   # VM_COMPARE: every shared market, beside the panel
+                compare = start_compare(store, raw, stamp, panel, fetched_at)   # VM_COMPARE: every shared market
+                hand = {"on_fresh": getattr(compare, "release", None)} if compare is not None else {}   # the fresh copy
                 try:                        # a stale Omni copy: one more sampling against a fresh one, never fatal
-                    text = refresh(store, url, raw, fetched_at, stamp)
+                    text = refresh(store, url, raw, fetched_at, stamp, **hand)
                 except Exception as exc:
                     text = "refresh failed, tick goes on: %s: %s" % (type(exc).__name__, str(exc)[:200])
+                release_compare(compare)    # no fresh copy handed over: the read pairs with this reading
                 if text:
                     log("  " + text)
                     entry["refresh"] = text

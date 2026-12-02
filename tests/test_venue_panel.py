@@ -178,7 +178,8 @@ class FakeClock:
 class OnceEndToEnd(unittest.TestCase):
     """ci/capture.py once with the real tick and capture_hl (in-process); Omni and the venues are stubs."""
 
-    def run_once(self, store, new=True, hl=None, lt=None, books=None, lighter_books=None):
+    def run_once(self, store, new=True, hl=None, lt=None, books=None, lighter_books=None, omni=None, extra=()):
+        """`omni` the tick's Omni reading (OMNI_RAW); `extra` more patches, entered after these."""
         clock = FakeClock(NOW - 60.0)
         fixed = types.SimpleNamespace(time=lambda: float(NOW), sleep=lambda s: None, strftime=time.strftime,
                                       gmtime=time.gmtime)
@@ -193,7 +194,7 @@ class OnceEndToEnd(unittest.TestCase):
             return types.SimpleNamespace(returncode=rc, stdout=out.getvalue())
 
         patches = [
-            mock.patch.object(capture, "fetch_stats", lambda url, budget_s: (OMNI_RAW, {"attempts": 1, "waited_s": 0.0})),
+            mock.patch.object(capture, "fetch_stats", lambda url, budget_s: (omni or OMNI_RAW, {"attempts": 1, "waited_s": 0.0})),
             mock.patch.object(capture, "utcnow", lambda: dt.datetime(2026, 11, 24, 10, 0, 1)),
             mock.patch.object(capture, "time", fixed),
             mock.patch.object(capture.subprocess, "run", fake_run),
@@ -211,6 +212,7 @@ class OnceEndToEnd(unittest.TestCase):
             patches += [mock.patch.object(capture, "start_panel", lambda *a: None),
                         mock.patch.object(capture, "finish_panel", lambda *a: None),
                         mock.patch.object(capture_hl, "keep_books", lambda *a, **k: 0)]
+        patches += list(extra)
         args = argparse.Namespace(store=store, url="http://127.0.0.1:9/unused", no_push=True, skip_hl=False,
                                   period_s=1800, max_wait_s=600.0, late_s=1200.0, shadow=False, no_probe=True,
                                   dry_run_dispatch=True)

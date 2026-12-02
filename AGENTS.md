@@ -138,13 +138,25 @@ volume) beside the venue panel, from the panel's own market lists, funding and m
 group, Hyperliquid requests and weight against its cap of 300 a reading, failures, Lighter books and funding, matched
 samples, seconds, how long it held the tick, bytes it would write); it writes nothing. `on` also adds the samples
 (`build_samples` rows at $1K, $100K and $1M, and one funding line per market; no books) to `compare/<day>.jsonl.gz`,
-one gzip member per reading, which goes out in the reading's commit. The tick waits for it at most 10 s after it
-starts (`BUDGET_S`); it never raises into the tick and never changes the reading, the nine samples, the capture log
-entry or summary line or the exit code (`tests/test_capture_compare.py` checks all three modes, a failure, an overrun
-and a read that cannot start, byte for byte). Its Hyperliquid books are capped at 300 weight a reading, a quarter of the
-1200 a minute an IP may spend; the tick's own books and panel come on top (about 80 and 240). Lighter: one websocket,
-an order_book subscription per market and one market_stats subscription, no REST. The standby never runs it (its
-children do not get the variable). Switch: `gh variable set VM_COMPARE --body shadow`, later `on`; back:
+one gzip member per reading, which goes out in the reading's commit. It plans its markets at once and reads the venues
+only once it has the Omni copy to pair with, as the nine are paired: the refresh's fresh copy when the refresh finds
+one (`refresh(..., on_fresh=)` hands it over right before its sampler starts, adding no Omni request), else the tick's
+own reading as soon as the refresh rule does not fire or gives up (`release_compare`). On 2 Dec 2026 the shadow paired
+with the first reading, 43 to 77 s stale, and matched 4 of 324 Hyperliquid samples. The tick waits for it at most 10 s
+after that hand-over (`BUDGET_S`); it never raises into the tick and never changes the reading, the nine samples, the
+capture log entry or summary line or the exit code (`tests/test_capture_compare.py` checks all three modes, a failure,
+an overrun, a read that cannot start, a refused Lighter websocket and a stale first reading the refresh replaces, byte
+for byte). Its Hyperliquid books are capped at 300 weight a reading, a quarter of the 1200 a minute an IP may spend; the
+tick's own books and panel come on top (about 80 and 240). Lighter, beside Hyperliquid: one websocket on the read-only
+path `/stream?readonly=true` (Lighter's documented connection for restricted regions; the plain `/stream` answered
+HTTP 400 on GitHub's runners on every reading, so the nine pairs' Lighter books there have always come by REST), an
+order_book subscription per market and one market_stats subscription; for what it does not deliver, REST
+orderBookOrders, the largest markets by Omni volume first, at most 20 a reading (`LT_REST_CAP`, the rest left out and
+counted in the line), and one funding-rates request when no market_stats came. Lighter allows a Standard account 60
+requests per rolling minute per IP: the rest of the tick sends at most 23 (nine-pair capture 11, its refresh 11, panel
+1), this read at most 22. Over REST `lighter_funding` (the last payment) is null and `lighter_funding_next` (Lighter's
+estimate of the next payment, which is what funding-rates gives) is filled; the websocket fills both. The standby never
+runs it (its children do not get the variable). Switch: `gh variable set VM_COMPARE --body shadow`, later `on`; back:
 `gh variable delete VM_COMPARE`.
 
 ## The standby (1 Dec 2026)

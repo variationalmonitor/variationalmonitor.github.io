@@ -1,12 +1,16 @@
 """pipeline/capture_compare.py (the comparison read, VM_COMPARE) and ci/capture.py once end to end with it.
 
-No network: every venue call is a stub, the Omni reading is the stored test document, and the panel's answers are
-pipeline/capture_panel.py's own, from test_venue_panel's stubs. The end-to-end cases check that with VM_COMPARE off,
-shadow or on, and with the read failing, raising or overrunning, the files the collector wrote before (snapshots/,
-exec/, capture/) are byte for byte the same, and that only `on` writes compare/."""
+No network: every venue call is a stub (Lighter's websocket a fake socket class, its REST calls functions), the Omni
+readings are built from the stored test document, and the panel's answers are pipeline/capture_panel.py's own, from
+test_venue_panel's stubs. The end-to-end cases check that with VM_COMPARE off, shadow or on, with the read failing,
+raising or overrunning, and with a stale first Omni reading that the refresh replaces, the files the collector wrote
+before (snapshots/, exec/, capture/) are byte for byte the same, that no Omni request is added, and that only `on`
+writes compare/."""
+import functools
 import gzip
 import json
 import os
+import socket
 import sys
 import tempfile
 import threading
@@ -21,6 +25,20 @@ import test_venue_panel as tvp  # noqa: E402
 
 (capture_compare, compare_build) = pipeline("capture_compare", "compare")
 capture = tvp.capture
+lighter_src = capture_compare.lighter
+
+
+def omni_quoted_at(when):
+    """The test reading with every quote's updated_at set to `when`."""
+    doc = omni_doc()
+    for listing in doc["listings"]:
+        if listing.get("quotes"):
+            listing["quotes"]["updated_at"] = when
+    return json.dumps(doc).encode()
+
+
+STALE_RAW = omni_quoted_at("2026-11-24T09:59:01.000000000Z")     # 60 s before the reading
+FRESH_RAW = omni_quoted_at("2026-11-24T10:00:10.000000000Z")     # the refresh's copy, fetched at NOW + 10
 
 
 def stub_books(jobs, timeout=2.5):
@@ -32,10 +50,90 @@ def stub_books(jobs, timeout=2.5):
     return out
 
 
+def lt_book(market_id, src):
+    mid = MIDS.get({m["lighter"]["id"]: m["hl"] for m in CONFIG["markets"]}.get(market_id), 50.0)
+    return dict(book(mid, mid * 2e-5, 3e6 / mid, 200, NOW * 1000 - 100, 4, 5), src=src)
+
+
+def lt_result(books=None, stats=None, **kw):
+    out = {"books": books or {}, "stats": stats or {}, "next": {}, "next_at": None, "ws": "ok", "ws_error": None,
+           "rest": {"books": 0, "funding": 0}, "got": 0, "funding_ok": False, "left_out": 0}
+    out.update(kw)
+    return out
+
+
 def stub_lighter(ids, timeout):
-    books = {i: dict(book(50.0, 0.001, 1e4, 200, NOW * 1000 - 100, 4, 4), src="ws") for i in ids}
-    stats = {i: {"funding_rate": "0.0012", "_ts": NOW * 1000} for i in ids}
-    return books, stats, None
+    """lighter_read when the websocket answers: every book and every market's stats."""
+    return lt_result({i: lt_book(i, "ws") for i in ids},
+                     {i: {"funding_rate": "0.0012", "current_funding_rate": "0.0010", "_ts": NOW * 1000} for i in ids})
+
+
+class RefusedSocket:
+    """Lighter's websocket as GitHub's runners met it: the handshake answered with HTTP 400."""
+    paths = []
+
+    def __init__(self, host, path, deadline):
+        RefusedSocket.paths.append(path)
+        raise OSError("websocket refused: HTTP/1.1 400 Bad Request")
+
+
+def answering_socket(deliver=None):
+    """A socket class that answers like Lighter: connected, a snapshot per order_book subscription (the first `deliver`
+    only), one market_stats answer, then nothing until the deadline."""
+    class Socket:
+        made = []
+
+        def __init__(self, host, path, deadline):
+            self.path, self.queue, self.books = path, [json.dumps({"type": "connected"})], 0
+            Socket.made.append(self)
+
+        def send(self, text, opcode=1):
+            msg = json.loads(text)
+            channel = msg.get("channel", "")
+            if channel.startswith("order_book/") and (deliver is None or self.books < deliver):
+                self.books += 1
+                mid = int(channel.split("/")[1])
+                levels = lt_book(mid, "ws")["levels"]
+                self.queue.append(json.dumps({"type": "subscribed/order_book", "channel": "order_book:%d" % mid,
+                                              "timestamp": NOW * 1000 - 100, "order_book": {
+                                                  "bids": [{"price": l["px"], "size": l["sz"]} for l in levels[0]],
+                                                  "asks": [{"price": l["px"], "size": l["sz"]} for l in levels[1]]}}))
+            elif channel == "market_stats":
+                self.queue.append(json.dumps({"type": "subscribed/market_stats", "channel": "market_stats",
+                                              "timestamp": NOW * 1000, "market_stats": {
+                                                  str(i): {"market_id": i, "funding_rate": "0.0012", "current_funding_rate": "0.0010"}
+                                                  for i in msg["market_ids"]}}))
+
+        def message(self):
+            if self.queue:
+                return self.queue.pop(0).encode()
+            raise socket.timeout("deadline passed")
+
+        def close(self):
+            pass
+    return Socket
+
+
+class Rest:
+    """Lighter's REST stubs: orderBookOrders per market and funding-rates for all, counting the requests."""
+
+    def __init__(self, delay=0.0, rate=0.00008):
+        self.books, self.funding, self.delay, self.rate, self.lock = [], 0, delay, rate, threading.Lock()
+
+    def rest_book(self, market_id, timeout):
+        with self.lock:
+            self.books.append(market_id)
+        time.sleep(self.delay)
+        return lt_book(market_id, "rest")
+
+    def rest_funding(self, timeout):
+        with self.lock:
+            self.funding += 1
+        return {m["lighter"]["id"]: {"symbol": m["lighter"]["symbol"], "rate": self.rate} for m in CONFIG["markets"]}, NOW + 2.0
+
+    def read(self, socket_cls=RefusedSocket):
+        return functools.partial(capture_compare.lighter_read, socket_cls=socket_cls, rest_book=self.rest_book,
+                                 rest_funding=self.rest_funding)
 
 
 class FakePanel:
@@ -47,9 +145,16 @@ class FakePanel:
         self.threads = [(k, None) for k in docs]
 
 
-def panel_docs():
+def panel_docs(details=None):
     return {"hl:": tvp.HL_ANSWERS[""], "hl:xyz": tvp.HL_ANSWERS["xyz"], "hl:para": tvp.HL_ANSWERS["para"],
-            "lighter:orderBookDetails": tvp.LIGHTER_DETAILS}
+            "lighter:orderBookDetails": details or tvp.LIGHTER_DETAILS}
+
+
+def config_details():
+    """Lighter's /orderBookDetails listing every market venues.json maps, active, as the identity check wants it."""
+    return {"code": 200, "order_book_details": [
+        {"symbol": m["lighter"]["symbol"], "market_id": m["lighter"]["id"], "market_type": "perp", "status": "active",
+         "taker_fee": "0.0000", "mark_price": "1"} for m in CONFIG["markets"]]}
 
 
 class Plan(unittest.TestCase):
@@ -85,29 +190,85 @@ class Plan(unittest.TestCase):
         self.assertTrue(all(groups.count(g) <= 2 for g in set(groups)))
 
 
+class LighterRead(unittest.TestCase):
+    """lighter_read: the websocket first, on the read-only path; REST for what it did not deliver, within the cap."""
+
+    def test_a_refused_websocket_is_the_expected_path_rest_reads_the_largest_markets_up_to_the_cap(self):
+        rest, RefusedSocket.paths[:] = Rest(), []
+        ids = list(range(100, 130))                           # 30 markets, largest first
+        out = rest.read()(ids, 5.0)
+        self.assertEqual(RefusedSocket.paths, ["/stream?readonly=true"])
+        self.assertEqual((out["ws"], out["ws_error"]), ("refused", "OSError: websocket refused: HTTP/1.1 400 Bad Request"))
+        self.assertEqual(sorted(rest.books), ids[:capture_compare.LT_REST_CAP])    # the cap, the largest first
+        self.assertEqual(rest.funding, 1)                     # one funding-rates request for every market
+        self.assertEqual(out["rest"], {"books": 20, "funding": 1})
+        self.assertEqual((out["got"], out["left_out"], len(out["books"])), (20, 10, 20))
+        self.assertTrue(all(b["src"] == "rest" for b in out["books"].values()))
+        self.assertTrue(out["funding_ok"] and out["next_at"] == NOW + 2.0 and not out["stats"])
+
+    def test_a_websocket_that_answers_needs_no_rest(self):
+        rest, sock = Rest(), answering_socket()
+        out = rest.read(sock)([1, 0, 2], 5.0)
+        self.assertEqual(sock.made[0].path, "/stream?readonly=true")
+        self.assertEqual((out["ws"], sorted(out["books"]), sorted(out["stats"])), ("ok", [0, 1, 2], [0, 1, 2]))
+        self.assertEqual((rest.books, rest.funding, out["rest"]), ([], 0, {"books": 0, "funding": 0}))
+        self.assertTrue(all(b["src"] == "ws" for b in out["books"].values()))
+
+    def test_a_short_websocket_is_topped_up_over_rest(self):
+        rest = Rest()
+        with mock.patch.object(capture_compare, "LT_WS_WAIT_S", 0.3):
+            out = rest.read(answering_socket(deliver=2))([1, 0, 2, 24], 5.0)
+        self.assertEqual(out["ws"], "ok")
+        self.assertEqual(sorted(rest.books), [2, 24])         # the two the socket did not deliver
+        self.assertEqual(rest.funding, 0)                     # its market_stats came
+        self.assertEqual(({k: b["src"] for k, b in out["books"].items()}), {1: "ws", 0: "ws", 2: "rest", 24: "rest"})
+
+    def test_rest_stops_sending_at_the_deadline(self):
+        rest = Rest(delay=0.4)
+        started = time.time()
+        out = rest.read()(list(range(30)), 1.0)
+        self.assertLess(time.time() - started, 1.3)
+        self.assertLess(len(rest.books), 20)                  # what had not started by the deadline was never sent
+        self.assertEqual(out["rest"]["books"], len(rest.books))
+        self.assertEqual(out["left_out"], 30 - len(rest.books))
+        self.assertEqual(out["got"], len(out["books"]))
+
+    def test_nothing_to_read_sends_nothing(self):
+        rest = Rest()
+        out = rest.read()([], 5.0)
+        self.assertEqual((out["ws"], rest.books, rest.funding), (None, [], 0))
+
+
 class Read(unittest.TestCase):
-    def run_reader(self, run_mode, hl=None, lt=stub_lighter, budget_s=8.0, panel=None):
+    def run_reader(self, run_mode, hl=None, lt=stub_lighter, budget_s=8.0, panel=None, raw=OMNI_RAW, release=None,
+                   fetched_at=None):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         hl = hl or types.SimpleNamespace(fetch_books=stub_books, round_trip=capture_hl.hl.round_trip)
-        reader = capture_compare.Reader(tmp.name, OMNI_RAW, STAMP, panel or FakePanel(panel_docs()), run_mode,
-                                        hl=hl, lt_read=lt, budget_s=budget_s).start()
+        reader = capture_compare.Reader(tmp.name, raw, STAMP, panel or FakePanel(panel_docs()), run_mode,
+                                        hl=hl, lt_read=lt, budget_s=budget_s, fetched_at=fetched_at).start()
+        if release is not None:
+            reader.release(*release)
         started = time.time()
         text = reader.finish()
         return tmp.name, text, time.time() - started
+
+    def lines(self, store):
+        with gzip.open(capture_compare.day_file(store, STAMP), "rt") as fh:
+            return [json.loads(l) for l in fh]
 
     def test_shadow_reads_and_writes_nothing(self):
         store, text, _ = self.run_reader("shadow")
         self.assertFalse(os.path.exists(os.path.join(store, "compare")))
         self.assertRegex(text, r"^compare \(shadow\): \d+ markets .*hyperliquid \d+ requests, weight \d+ of 300, 0 refused")
+        self.assertIn("lighter websocket 9 books, 9 funding of 9 markets; REST 0 requests", text)
         self.assertIn("would write", text)
 
     def test_on_appends_samples_and_funding_that_compare_py_reads(self):
         store, text, _ = self.run_reader("on")
         path = capture_compare.day_file(store, STAMP)
         self.assertTrue(path.endswith("compare/%s.jsonl.gz" % DAY))
-        with gzip.open(path, "rt") as fh:
-            lines = [json.loads(l) for l in fh]
+        lines = self.lines(store)
         cost = [l for l in lines if l.get("kind") != "funding"]
         funding = [l for l in lines if l.get("kind") == "funding"]
         self.assertTrue(cost and funding)
@@ -115,12 +276,12 @@ class Read(unittest.TestCase):
         self.assertTrue(all(l["src"] == "compare" and l["snap"] == STAMP and l.get("pair") for l in cost))
         btc = next(l for l in funding if l["key"] == "BTC-PERP")
         self.assertAlmostEqual(btc["hl_funding"], 0.1095)     # 0.0000125 an hour, annualised
-        self.assertAlmostEqual(btc["lighter_funding"], 0.10512)
+        self.assertAlmostEqual(btc["lighter_funding"], 0.10512)       # 0.0012% an hour, the last payment
+        self.assertAlmostEqual(btc["lighter_funding_next"], 0.0876)   # 0.0010% an hour, the estimate
         self.assertIn("wrote", text)
         rows, _, _, counts = compare_build.read(store, CONFIG)
         self.assertEqual(counts["compare"], 1)
         # a second reading on the same day is one more member of the same file
-        self.run_reader("on")
         reader = capture_compare.Reader(store, OMNI_RAW, "20261124T1030Z", FakePanel(panel_docs()), "on",
                                         hl=types.SimpleNamespace(fetch_books=stub_books, round_trip=capture_hl.hl.round_trip),
                                         lt_read=stub_lighter).start()
@@ -128,6 +289,54 @@ class Read(unittest.TestCase):
         with gzip.open(path, "rt") as fh:
             snaps = {json.loads(l)["snap"] for l in fh}
         self.assertEqual(snaps, {STAMP, "20261124T1030Z"})
+
+    def test_a_refused_websocket_reads_lighter_over_rest_and_says_so(self):
+        rest = Rest()
+        with mock.patch.object(capture_compare, "LT_REST_CAP", 6):
+            store, text, _ = self.run_reader("on", lt=rest.read(), panel=FakePanel(panel_docs(config_details())))
+        self.assertIn("lighter websocket refused (OSError: websocket refused: HTTP/1.1 400 Bad Request); REST 7 requests "
+                      "(6 books, 1 funding-rates), 0 failed; 6 books of 9 markets read, 3 left out (cap 6); funding last 0, "
+                      "next 9; 8 requests, at most 33 of Lighter's 60 a minute with the tick's own", text)
+        lines = self.lines(store)
+        cost = [l for l in lines if l.get("kind") != "funding" and l.get("lighter")]
+        read = {l["lighter"] for l in cost if l.get("lighter_src") == "rest"}
+        self.assertEqual(len(read), 6)
+        self.assertTrue(all(l["lighter_status"] == "ok" and (l["lighter_matched"] or l["omni_bps"] is None)
+                            for l in cost if l.get("lighter_src")))
+        self.assertTrue(all(l["lighter_status"] == "fetch_failed" for l in cost if not l.get("lighter_src")))
+        funding = [l for l in lines if l.get("kind") == "funding" and l.get("lighter")]
+        self.assertTrue(funding and all(l["lighter_funding"] is None for l in funding))        # no last payment over REST
+        self.assertTrue(all(abs(l["lighter_funding_next"] - 0.00008 * 3 * 365) < 1e-9 for l in funding))
+        self.assertTrue(all(l["lighter_at"] == "2026-11-24T10:00:03.000Z" for l in funding))
+
+    def test_the_books_meet_the_refresh_s_copy_not_the_stale_reading(self):
+        store, stale_text, _ = self.run_reader("on", raw=STALE_RAW, fetched_at=float(NOW))
+        self.assertIn("matched hl 0 lighter 0 of", stale_text)
+        self.assertIn("against the tick's Omni reading (60.0s stale)", stale_text)
+        store, text, _ = self.run_reader("on", raw=STALE_RAW, fetched_at=float(NOW), release=(FRESH_RAW, NOW + 10.0),
+                                         panel=FakePanel(panel_docs(config_details())))
+        self.assertIn("against the refresh's Omni copy (1.0s stale)", text)
+        quoted = [l for l in self.lines(store) if l.get("kind") != "funding" and l["omni_bps"] is not None]
+        self.assertTrue(quoted and all(l["omni_at"] == "2026-11-24T10:00:10.000Z" and l["matched"] for l in quoted))
+        self.assertTrue(all(l["lighter_matched"] for l in quoted if l.get("lighter")))
+        self.assertIn("matched hl %d lighter %d of" % (len(quoted), sum(1 for l in quoted if l.get("lighter"))), text)
+
+    def test_the_read_waits_for_its_copy_and_the_first_hand_over_counts(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        asked = []
+
+        def counting(jobs, timeout=2.5):
+            asked.extend(jobs)
+            return stub_books(jobs)
+        reader = capture_compare.Reader(tmp.name, STALE_RAW, STAMP, FakePanel(panel_docs()), "on",
+                                        hl=types.SimpleNamespace(fetch_books=counting, round_trip=capture_hl.hl.round_trip),
+                                        lt_read=stub_lighter).start()
+        time.sleep(0.3)
+        self.assertEqual(asked, [])                           # no venue is read before the hand-over
+        reader.release(FRESH_RAW, NOW + 10.0)
+        reader.release()                                      # too late: the refresh's copy stays
+        self.assertIn("against the refresh's Omni copy", reader.finish())
 
     def test_the_weight_cap_holds(self):
         asked = []
@@ -148,19 +357,86 @@ class Read(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(store, "compare")))
 
     def test_an_overrun_is_dropped_at_the_budget(self):
-        def slow(ids, timeout):
+        def slow(jobs, timeout=2.5):
             time.sleep(1.5)
-            return stub_lighter(ids, timeout)
-        store, text, took = self.run_reader("on", lt=slow, budget_s=0.4)
+            return stub_books(jobs)
+        store, text, took = self.run_reader("on", hl=types.SimpleNamespace(fetch_books=slow, round_trip=capture_hl.hl.round_trip),
+                                            budget_s=0.4)
         self.assertLess(took, 1.2)
         self.assertTrue(text.startswith("compare (on): not done within 0 s, dropped"), text)
         time.sleep(1.4)                                       # the thread ends later and still writes nothing
         self.assertFalse(os.path.exists(os.path.join(store, "compare")))
 
+    def test_a_slow_lighter_keeps_the_hyperliquid_samples(self):
+        def slow(ids, timeout):
+            time.sleep(1.5)
+            return stub_lighter(ids, timeout)
+        store, text, took = self.run_reader("on", lt=slow, budget_s=1.0, panel=FakePanel(panel_docs(config_details())))
+        self.assertLess(took, 1.4)
+        self.assertIn("lighter 9 markets: not done by the budget, nothing kept from it", text)
+        cost = [l for l in self.lines(store) if l.get("kind") != "funding"]
+        self.assertTrue(any(l["hl_book_bps"] is not None for l in cost))
+        self.assertTrue(all(l["lighter_status"] == "fetch_failed" for l in cost if l.get("lighter")))
+
     def test_without_the_panel_s_answers_only_the_reviewed_pairs_are_read_and_no_hyperliquid_book(self):
         _, text, _ = self.run_reader("shadow", panel=FakePanel({}))
         self.assertIn("compare (shadow): 9 markets", text)
         self.assertIn("hyperliquid 0 requests, weight 0 of 300", text)
+
+
+class RefreshHandsOver(unittest.TestCase):
+    """ci/capture.py refresh: the fresh copy goes to on_fresh before the sampler, and nothing else changes."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = tmp.name
+        rows = [{"snap": STAMP, "src": "live", "key": "K%d" % i, "omni_bps": 1.0, "matched": False} for i in range(18)]
+        path = capture_hl.day_path(self.store, STAMP)
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w") as fh:
+            fh.write("".join(json.dumps(r) + "\n" for r in rows))
+
+    def refresh(self, answer, on_fresh="absent", events=None):
+        events, clock = [] if events is None else events, tvp.FakeClock(NOW)
+
+        def fetch(url, budget_s=0, timeout=None):
+            events.append("fetch")
+            return answer, {"attempts": 1, "waited_s": 0.0}
+
+        def run(cmd, **kw):
+            events.append("sampler")
+            return types.SimpleNamespace(returncode=0, stdout="")
+        kw = {} if on_fresh == "absent" else {"on_fresh": on_fresh}
+        with mock.patch.object(capture.subprocess, "run", run):
+            text = capture.refresh(self.store, "http://127.0.0.1:9/unused", STALE_RAW, float(NOW), STAMP, fetch=fetch,
+                                   clock=clock, sleep=clock.sleep, **kw)
+        return text, events
+
+    def test_the_fresh_copy_is_handed_over_before_the_sampler_and_the_text_is_the_same(self):
+        plain, plain_events = self.refresh(FRESH_RAW)
+        got, events = [], []
+
+        def hand(body, at):
+            got.append((body, at))
+            events.append("hand")
+        text, _ = self.refresh(FRESH_RAW, on_fresh=hand, events=events)
+        self.assertEqual(text, plain)
+        self.assertTrue(plain.startswith("refresh: first reading 60.0s stale, matched 0/18; 1 polls, staleness 1.0s"), plain)
+        self.assertEqual(got, [(FRESH_RAW, NOW + 10.0)])
+        self.assertEqual(plain_events, ["fetch", "sampler"])
+        self.assertEqual(events, ["fetch", "hand", "sampler"])  # before the sampler, and no request added
+
+    def test_a_raising_hook_changes_nothing_and_no_fresh_copy_hands_nothing_over(self):
+        plain, _ = self.refresh(FRESH_RAW)
+
+        def boom(body, at):
+            raise RuntimeError("hook")
+        self.assertEqual(self.refresh(FRESH_RAW, on_fresh=boom)[0], plain)
+        got = []
+        text, _ = self.refresh(STALE_RAW, on_fresh=lambda body, at: got.append(at))
+        self.assertIn("no fresh copy", text)
+        self.assertEqual(got, [])
 
 
 class OnceWithCompare(unittest.TestCase):
@@ -189,6 +465,7 @@ class OnceWithCompare(unittest.TestCase):
             self.assertEqual(written, value == "on", value)
             self.assertEqual("venues: compare (" in out, value in ("shadow", "on"), (value, out))
         self.assertIn("venues: compare (on):", out)
+        self.assertIn("against the tick's Omni reading (0.0s stale)", out)       # no refresh: the reading itself
 
     def test_a_raising_or_overrunning_read_changes_nothing_and_the_exit_code_stays(self):
         tmp = tempfile.TemporaryDirectory()
@@ -200,15 +477,15 @@ class OnceWithCompare(unittest.TestCase):
         def boom(jobs, timeout=2.5):
             raise RuntimeError("refused")
 
-        def slow(ids, timeout):
+        def slow(jobs, timeout=2.5):
             time.sleep(1.0)
-            return stub_lighter(ids, timeout)
+            return stub_books(jobs)
         rc, out = self.run_once(at("boom"), "on", fetch=boom)
         self.assertEqual(rc, 0)
         self.assertEqual(tvp.old_files(at("boom")), before)
         self.assertIn("compare (on): failed, nothing kept: RuntimeError: refused", out)
         with mock.patch.object(capture_compare, "BUDGET_S", 0.3):
-            rc, out = self.run_once(at("slow"), "on", lt=slow)
+            rc, out = self.run_once(at("slow"), "on", fetch=slow)
         self.assertEqual(rc, 0)
         self.assertEqual(tvp.old_files(at("slow")), before)
         self.assertIn("not done within", out)
@@ -217,6 +494,63 @@ class OnceWithCompare(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(tvp.old_files(at("nostart")), before)
         self.assertIn("compare read not started: RuntimeError: cannot start", out)
+
+    def test_a_refused_lighter_websocket_changes_nothing_either(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        at = lambda name: os.path.join(tmp.name, name)
+        self.run_once(at("old"), None, new=False)
+        rc, out = self.run_once(at("on"), "on", lt=Rest().read())
+        self.assertEqual(rc, 0)
+        self.assertEqual(tvp.old_files(at("on")), tvp.old_files(at("old")))
+        self.assertIn("lighter websocket refused (OSError: websocket refused: HTTP/1.1 400 Bad Request)", out)
+
+
+class OnceWithRefresh(unittest.TestCase):
+    """The tick's reading is a stale copy (60 s), the nine do not match, the refresh polls once and gets a fresh copy:
+    the comparison read pairs with that copy, adds no Omni request, and changes none of the collector's files."""
+
+    def run_once(self, store, value, new=True):
+        polls, real = [], capture.refresh
+
+        def fetch(url, budget_s=0, timeout=None):
+            polls.append(timeout)
+            return FRESH_RAW, {"attempts": 1, "waited_s": 0.0}
+
+        def refresh(store_, url, raw, fetched_at, stamp, **kw):
+            clock = tvp.FakeClock(fetched_at)
+            return real(store_, url, raw, fetched_at, stamp, fetch=fetch, clock=clock, sleep=clock.sleep, **kw)
+        env = {k: v for k, v in os.environ.items() if k != "VM_COMPARE"}
+        if value is not None:
+            env["VM_COMPARE"] = value
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(capture_compare.hyperliquid, "fetch_books", stub_books), \
+                mock.patch.object(capture_compare, "lighter_read", stub_lighter):
+            rc, out = tvp.OnceEndToEnd.run_once(self, store, new=new, omni=STALE_RAW,
+                                                extra=[mock.patch.object(capture, "refresh", refresh)])
+        return rc, out, polls
+
+    def test_the_read_pairs_with_the_refresh_s_copy_and_the_collector_s_files_stay_byte_for_byte(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        at = lambda name: os.path.join(tmp.name, name)
+        rc, out, polls = self.run_once(at("old"), None, new=False)
+        self.assertEqual((rc, len(polls)), (0, 1), out)
+        before = tvp.old_files(at("old"))
+        entry = json.loads(before["capture/%s.log" % DAY])
+        self.assertTrue(entry["refresh"].startswith("refresh: first reading 60.0s stale, matched 0/18; 1 polls, staleness 1.0s; "
+                                                    "matched after 18/18"), entry)
+        for value in (None, "off", "shadow", "on"):
+            rc, out, polls = self.run_once(at(str(value)), value)
+            self.assertEqual(rc, 0, out)
+            self.assertEqual(len(polls), 1, value)            # no Omni request added
+            self.assertEqual(tvp.old_files(at(str(value))), before, value)
+        self.assertIn("against the refresh's Omni copy (1.0s stale)", out)
+        with gzip.open(capture_compare.day_file(at("on"), STAMP), "rt") as fh:
+            lines = [json.loads(l) for l in fh]
+        quoted = [l for l in lines if l.get("kind") != "funding" and l["omni_bps"] is not None]
+        self.assertTrue(quoted and all(l["omni_at"] == "2026-11-24T10:00:10.000Z" and l["matched"] for l in quoted))
+        self.assertIn("matched hl %d " % len(quoted), out)
 
 
 if __name__ == "__main__":
