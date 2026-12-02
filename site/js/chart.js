@@ -10,7 +10,8 @@
 // series: { id, label, color, mark:'bar'|'line'|'area'|'marker', stack, values, draw, step, gappy, endLabel, opacity, dim, hidden }
 
 /* global echarts */
-import { fmt, fmtDay, fmtMonth, axisFmt, niceSteps } from './format.js';
+import { fmt, axisFmt, niceSteps } from './format.js';
+import { xTicks } from './ticks.js';
 
 // ---------- theme (read once from tokens.css: colours, faces, motion) ----------
 let T = null;
@@ -98,53 +99,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lastOf = arr => { for (let i = arr.length - 1; i >= 0; i--) if (arr[i] != null) return i; return -1; };
 const isPhone = () => window.matchMedia('(max-width: 760px)').matches;
 
-// ---------- x ticks ----------
-// The tick unit comes from the Range, not from the card's width: days at 7D, Mondays at 30D, month starts from
-// 90D up (each with its year at All, otherwise only January). Width only thins the ticks. A window too short
-// to hold two ticks of its unit steps down to the next finer one. Report periods are named by their end dates.
-function xTicks(x, grain, maxTicks, range) {
-  const n = x.length, ticks = new Map();
-  const day = k => fmtDay(k), d = i => x[i].key;
-  // a very narrow plot (phone small multiples) names only its first and last point
-  if (maxTicks < 2) { ticks.set(0, day(d(0))); if (n > 1) ticks.set(n - 1, day(d(n - 1))); return ticks; }
-  const all = Array.from({ length: n }, (_, i) => i);
-  // every k-th of a list of positions, counted back from the latest
-  const thin = idx => {
-    const step = Math.max(1, Math.ceil(idx.length / maxTicks));
-    for (let j = idx.length - 1; j >= 0; j -= step) ticks.set(idx[j], day(d(idx[j])));
-    return ticks;
-  };
-  if (grain === 'p' || grain === 'wk') return thin(all);
-  if (grain === 'i') {
-    // half-hourly snapshots tick on days; a stretch shorter than two days names round hours as well
-    const days = all.filter(i => (i > 0 ? d(i).slice(0, 10) !== d(i - 1).slice(0, 10) : d(i).slice(11, 16) === '00:00'));
-    if (days.length >= 2) return thin(days);
-    const per = Math.max(1, Math.ceil(n / maxTicks / 6) * 6); // three-hour steps or coarser
-    all.filter(i => d(i).slice(14, 16) === '00' && (+d(i).slice(11, 13) * 2) % per === 0).forEach(i => ticks.set(i, d(i).slice(11, 16) === '00:00' ? day(d(i)) : d(i).slice(11, 16)));
-    if (ticks.size < 2) { ticks.clear(); ticks.set(0, n > 1 ? d(0).slice(11, 16) : day(d(0))); if (n > 1) ticks.set(n - 1, d(n - 1).slice(11, 16)); }
-    return ticks;
-  }
-  const unit = grain === 'm' ? 'm' : range === '7d' ? 'd' : range === '30d' ? 'w' : 'm';
-  if (unit === 'm') {
-    // the first point of each month, thinned to every second, third, fourth, sixth or twelfth month from January
-    const starts = all.filter(i => grain === 'm' || (i > 0 ? d(i).slice(0, 7) !== d(i - 1).slice(0, 7) : d(i).slice(8, 10) === '01'));
-    if (starts.length >= 2 || (grain === 'm' && starts.length)) {
-      const k = [1, 2, 3, 4, 6, 12].find(s => Math.ceil(starts.length / s) <= maxTicks) || 12;
-      for (const i of starts) {
-        const mon = +d(i).slice(5, 7) - 1;
-        if (mon % k === 0) ticks.set(i, fmtMonth(d(i), range === 'all' || mon === 0));
-      }
-      if (ticks.size >= 2 || grain === 'm') { if (!ticks.size) ticks.set(starts[starts.length - 1], fmtMonth(d(starts[starts.length - 1]), true)); return ticks; }
-      ticks.clear();
-    }
-  }
-  if (unit !== 'd') {
-    // weekly buckets are keyed by their Monday; daily points tick on Mondays
-    const mondays = grain === 'w' ? all : all.filter(i => new Date(d(i) + 'T00:00:00Z').getUTCDay() === 1);
-    if (mondays.length >= 2) return thin(mondays);
-  }
-  return thin(all);
-}
+// ---------- x ticks: ticks.js (a time axis); catTicks below (sampled dates on a category axis) ----------
 
 // Sampled dates on a category axis: every slot may carry its date, thinned to what fits at an even step, and the
 // first and last are always named. `ends` says how the first and last labels align ('left', 'right' or centred).
@@ -265,10 +220,19 @@ function timeOption(m, W, H, small) {
   // first and last x labels: a bar chart centres them under their bars when there is room; a line chart, or a
   // category axis whose slots are narrower than a label, aligns them to the plot's edges
   const tickW = m.cat ? Math.max(...m.x.map(p => textWidth(p.tick, `400 11px ${t.mono}`))) : 0;
-  const alignMin = m.cat ? (hasBars && band >= tickW ? null : 'left') : hasBars && plotW >= 150 ? null : 'left';
-  const alignMax = m.cat ? (ends.length || (hasBars && band >= tickW) ? null : 'right') : (hasBars && plotW >= 150) || ends.length ? null : 'right';
-  const ticks = m.cat ? catTicks(m.x, plotW, hasBars, { min: alignMin, max: alignMax })
-    : xTicks(m.x, m.grain, plotW < 150 ? 1 : clamp(Math.floor(plotW / (small ? 64 : 84)), 2, 8), m.range);
+  // a time axis centres every label under its tick (xTicks keeps them inside the card); a category axis of sampled
+  // dates aligns its first and last to the plot's edges when its slots are narrower than a label
+  const alignMin = m.cat ? (hasBars && band >= tickW ? null : 'left') : null;
+  const alignMax = m.cat ? (ends.length || (hasBars && band >= tickW) ? null : 'right') : null;
+  const tickFont = `400 11px ${t.mono}`;
+  const geo = {
+    plotW, room: { left: labW + 12, right },
+    place: i => (hasBars ? (i + 0.5) * band : n > 1 ? i * plotW / (n - 1) : plotW / 2),
+    measure: text => textWidth(text, tickFont),
+  };
+  // two to four labels on a small card, up to eight on a wide one
+  const maxTicks = plotW < 150 ? 1 : clamp(Math.floor(plotW / (small ? 64 : 84)), 2, plotW < 420 ? 4 : 8);
+  const ticks = m.cat ? catTicks(m.x, plotW, hasBars, { min: alignMin, max: alignMax }) : xTicks(m.x, m.grain, maxTicks, m.range, geo);
 
   // bar geometry: capped width, a gap between neighbours, and a 1px separator of the card's colour between stacked
   // segments
@@ -385,7 +349,8 @@ function timeOption(m, W, H, small) {
         // sizes the room beneath the plot from a sample of positions, and must not find them all empty
         ...baseAxisLabel(t), margin: 10, interval: i => ticks.has(i), formatter: (_, i) => ticks.get(i) || '\u2007',
         // sampled dates are spaced here, and their first and last labels are never dropped
-        hideOverlap: !m.cat, alignMinLabel: alignMin, alignMaxLabel: alignMax,
+        // xTicks has already spaced a time axis's labels, so none is hidden by the library's own guess
+        hideOverlap: false, alignMinLabel: alignMin, alignMaxLabel: alignMax,
       },
     },
     yAxis: {
