@@ -503,17 +503,20 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   check and its gate checks. The day files keep their `quoted_1m` count; nothing reads it.
 - Perpetual funding reaches back to 24 Jan 2026 from the supplied rows (the market pages' funding panel, Execution's
   funding heatmap); the builder's check and a gate tie hold each supplied day to the row.
-- Execution is two cards (preview on branch `exec`, 2 Dec 2026). `ex.venue`, "Cost and funding, Omni and other
-  venues": every market Omni shares with Hyperliquid or Lighter, ranked by Omni's 24-hour volume, 15 shown and Show all
-  up to 50; Markets All, Crypto perpetuals, TradFi perpetuals, Swaps (a group with no compared market is not offered;
-  at most 50 a group in the file); Metric Round-trip cost or Funding; Size ($1K, $100K, $1M, default $100K) and Fees apply to cost only and
+- Execution is two cards (preview on branch `exec`, 2 Dec 2026). `ex.venue`, "Round-trip cost, Omni and other venues"
+  or, under Funding, "Funding, Omni and other venues" (a control option may set the title; the Data page lists the cost
+  title): every market Omni shares with Hyperliquid or Lighter, ranked by Omni's 24-hour volume, 15 shown and Show all
+  up to 50; Markets All, Crypto perpetuals, TradFi perpetuals, Swaps, opening on Swaps (a group with no compared market
+  is not offered; at most 50 a group in the file); Metric Round-trip cost or Funding; Size ($1K, $100K, $1M, default $100K) and Fees apply to cost only and
   are hidden under Funding (`only` on a control). It reads `execution_compare.json` (`pipeline/compare.py`, written by
   the execution builder after the market builder): per range, market and size the median of each venue's book cost
   over the samples whose book is within 45 s of Omni's quote, Omni's over those where it quoted and a venue counts,
   base taker fees, and the mean of each venue's annualised funding. Its store input is `compare/<day>.jsonl[.gz]`,
   which no collector writes yet; until one does the file holds the nine pairs from `exec/` ($100K and $1M, no funding),
   and the Metric control and $1K stay hidden. Crypto perpetuals pair by symbol (the venue panel's rule, Hyperliquid's
-  main dex, mark prices within 2%); TradFi swaps where `venues.json` carries a reviewed pair, TradFi perpetuals where
+  main dex, mark prices within 2%); TradFi swaps where `venues.json` or `pipeline/config/compare_pairs.json` (its shape,
+  not read by the collector: Brent, copper and heating oil since 2 Dec 2026; its note says why the other ten swaps have
+  no counterpart) carries a reviewed pair, TradFi perpetuals where
   `hl_pairs.json` does (its builder-dex markets named by the deployer's docs; of several, the one with the most 24-hour
   volume at the reading). A trade[XYZ] fee is the documented formula checked against `venues.json`'s verified rates;
   another builder dex shows no fee. Cost is drawn on a logarithmic axis (ticks 1, 2, 5 per decade); funding on a linear
@@ -523,7 +526,9 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   overall or within Crypto perpetuals or TradFi perpetuals (Markets control; no Swaps: swaps carry financing, not
   funding) (`funding_map.json`, market builder), end-of-day funding per UTC day from 24 Jan 2026, weekly means on ranges over 90
   days, a diverging blue (longs pay) and coral (shorts pay) scale from a faint neutral at zero, capped at 30% either
-  way. The builder's check and the gate tie it to the market files.
+  way. Every cell has a tooltip in the charts' style (hover, keyboard focus with the arrow keys, a tap): market, day or the
+  week's first and last day, the rate to two decimals; a Latest column at the right end of each row, which stays in view
+  when the days scroll, prints the latest day's rate. The builder's check and the gate tie it to the market files.
 - Tests of the supplied rows use a synthetic fixture (`tests/fixtures/variational/market_detail.csv`: invented
   tickers and values in the file's shape), sealed inside the test with a key made there.
 - A market our snapshots never saw is classified by the usual rules from the funding it printed in the rows

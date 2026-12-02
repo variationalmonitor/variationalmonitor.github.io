@@ -404,12 +404,19 @@ a.addr:hover { color: var(--brand); text-decoration: none; }
 .hm tbody tr:hover > * { background: none; }
 /* the funding heatmap: markets as rows, days or weeks as columns, a coloured block per cell and no figure in it */
 .fh { table-layout: fixed; width: 100%; border-collapse: separate; border-spacing: 0; }
-.card-body > .tscroll .tbl.fh:not(.tbl-mk) th, .card-body > .tscroll .tbl.fh:not(.tbl-mk) td { height: 22px; padding: 1px 0.5px; border: 0; background: none; }
-.fh-wrap { padding-right: var(--sp-5); }
-.card-body > .tscroll .tbl.fh:not(.tbl-mk) .fh-l { position: sticky; left: 0; z-index: 1; width: 128px; padding: 0 var(--sp-3) 0 var(--sp-5); text-align: left;
+.fh-box { position: relative; }
+.fh-box > .tscroll .tbl.fh:not(.tbl-mk) th, .fh-box > .tscroll .tbl.fh:not(.tbl-mk) td { height: 22px; padding: 1px 0.5px; border: 0; background: none; }
+.fh-box > .tscroll .tbl.fh:not(.tbl-mk) .fh-l { position: sticky; left: 0; z-index: 1; width: 128px; padding: 0 var(--sp-3) 0 var(--sp-5); text-align: left;
   background: var(--card-solid); font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); color: var(--text-2); white-space: nowrap; }
-.card-body > .tscroll .tbl.fh:not(.tbl-mk) thead th { position: relative; z-index: 1; height: 22px; vertical-align: bottom; overflow: visible; }
-.card-body > .tscroll .tbl.fh:not(.tbl-mk) thead th.fh-l { position: sticky; z-index: 3; }
+/* the latest rate, printed at the right end of each row; it stays in view when the days scroll sideways */
+.fh-box > .tscroll .tbl.fh:not(.tbl-mk) .fh-x { position: sticky; right: 0; z-index: 1; width: 72px; padding: 0 var(--sp-5) 0 var(--sp-2); text-align: right;
+  background: var(--card-solid); font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--mono); font-variant-numeric: var(--nums); color: var(--text); white-space: nowrap; }
+.fh-box > .tscroll .tbl.fh:not(.tbl-mk) thead th { position: relative; z-index: 1; height: 22px; vertical-align: bottom; overflow: visible; }
+.fh-box > .tscroll .tbl.fh:not(.tbl-mk) thead th.fh-l, .fh-box > .tscroll .tbl.fh:not(.tbl-mk) thead th.fh-x { position: sticky; z-index: 3; }
+.fh-box > .tscroll .tbl.fh:not(.tbl-mk) thead th.fh-x { padding-bottom: 6px; font: var(--fw-text) var(--fs-11)/1 var(--sans); color: var(--text-3); }
+.fh td.fh-c { cursor: default; outline: none; }
+.fh td.fh-c:focus-visible > .fh-v, .fh td.fh-c:hover > .fh-v { box-shadow: 0 0 0 1px var(--text); }
+.fh td.fh-c.is-none:focus-visible { box-shadow: inset 0 0 0 1px var(--text-3); }
 .fh-t { position: absolute; left: 0; bottom: 6px; font: var(--fw-text) var(--fs-11)/1 var(--mono); font-variant-numeric: var(--nums); color: var(--text-3); white-space: nowrap; }
 .fh-t.is-last { left: auto; right: 0; }
 .fh-v { display: block; height: 20px; border-radius: 2px; }

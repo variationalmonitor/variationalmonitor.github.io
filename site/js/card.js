@@ -635,10 +635,13 @@ function buildFundingHeat(cfg, file, st, app) {
   const weekly = rangeDays(app.G.range, fr.dates[fr.dates.length - 1]) > 90;
   const bks = buckets(fr, win, weekly ? 'w' : 'd');
   const mean = (arr, b) => { let t = 0, k = 0; for (let i = b.i0; i <= b.i1; i++) if (arr[i] != null) { t += arr[i]; k++; } return k ? t / k : null; };
-  const rows = tickers.map(t => { const arr = fr.col(`rate.${t}`); return { label: t, cells: bks.map(b => mean(arr, b)) }; });
-  const cols = bks.map(b => ({ key: b.key, label: weekly ? `Week of ${fmtDate(b.key)}` : fmtDate(b.key), tick: fmtDay(b.key) }));
+  // each row also prints its latest day's rate (`latest`, the file's last date), so today's figure needs no hover
+  const last = fr.dates.length - 1;
+  const rows = tickers.map(t => { const arr = fr.col(`rate.${t}`); return { label: t, cells: bks.map(b => mean(arr, b)), latest: arr[last] ?? null }; });
+  // the tooltip names a daily cell by its day and a weekly one by the first and last day it averages
+  const cols = bks.map(b => ({ key: b.key, label: weekly ? (b.from === b.to ? fmtDate(b.from) : fmtSpan(b.from, b.to)) : fmtDate(b.key), tick: fmtDay(b.key) }));
   return {
-    type: 'heatmap', heat: 'funding', rows, cols, weekly, cap: FUND_CAP, legend: [], fit: true,
+    type: 'heatmap', heat: 'funding', rows, cols, weekly, cap: FUND_CAP, latestDay: fmtDate(fr.dates[last]), legend: [], fit: true,
     table: () => ({ cols: [{ label: 'Market' }].concat(cols.map(c => ({ label: c.label, num: true }))), rows: rows.map(r => [r.label].concat(r.cells.map(v => fmt(v, 'rate')))) }),
   };
 }
@@ -992,6 +995,8 @@ export class Card {
       : e;
     const res = resolve(dyn, st, has);
     let cfg = res.cfg;
+    // a title that says what the chosen view draws (`set: { title }` on a control's option: Funding on ex.venue)
+    if (cfg.title !== e.title) this.titleEl.textContent = cfg.title;
     if (cfg.snapshotUntil && !(file.launch || []).some(l => (l.history || []).filter(v => v != null).length >= cfg.snapshotUntil)) cfg = { ...cfg, ...cfg.snapshot };
     // a card that is a cross-section until its file holds enough days of history (`cross`: { path, min, set })
     if (cfg.cross && ((pick(file, cfg.cross.path) || []).length < cfg.cross.min)) cfg = { ...cfg, ...cfg.cross.set };
@@ -1420,15 +1425,55 @@ function fundingHeat(view, caption) {
   const every = Math.max(1, Math.ceil(n / 8));
   const head = h('tr', null, h('th', { scope: 'col', class: 'fh-l' }, h('span', { class: 'sr', text: 'Market' })),
     view.cols.map((c, i) => h('th', { scope: 'col', class: 'fh-c', 'aria-label': c.label },
-      (i % every === 0 && n - 1 - i >= every) || i === n - 1 ? h('span', { class: 'fh-t' + (i === n - 1 && n > 1 ? ' is-last' : ''), text: c.tick }) : null)));
-  const body = view.rows.map(r => h('tr', null, h('th', { scope: 'row', class: 'fh-l', text: r.label }),
-    r.cells.map((v, i) => {
-      const tip = `${r.label}, ${view.cols[i].label}: ${v == null ? 'no reading' : fmt(v, 'rate')}`;
-      return h('td', { class: 'fh-c' + (v == null ? ' is-none' : ''), title: tip, 'aria-label': tip, 'data-cell': '' },
-        v == null ? null : h('span', { class: 'fh-v', style: { background: rateColor(v, view.cap) } }));
-    })));
-  const table = h('div', { class: 'tscroll hscroll fh-wrap' }, h('table', { class: 'tbl fh', style: { minWidth: `${128 + n * 7}px` } },
+      (i % every === 0 && n - 1 - i >= every) || i === n - 1 ? h('span', { class: 'fh-t' + (i === n - 1 && n > 1 ? ' is-last' : ''), text: c.tick }) : null)),
+    h('th', { scope: 'col', class: 'fh-x', title: `Latest, ${view.latestDay}` }, h('span', { text: 'Latest' })));
+  // every cell can be read exactly: a tooltip in the charts' style on hover, on keyboard focus (arrow keys move it) and on
+  // a tap; one cell of the grid takes the Tab stop (the newest column of the first row)
+  const body = view.rows.map((r, ri) => h('tr', null, h('th', { scope: 'row', class: 'fh-l', text: r.label }),
+    r.cells.map((v, i) => h('td', {
+      class: 'fh-c' + (v == null ? ' is-none' : ''), tabindex: ri === 0 && i === n - 1 ? '0' : '-1', 'data-r': String(ri), 'data-c': String(i), 'data-cell': '',
+      'aria-label': `${r.label}, ${view.cols[i].label}, ${v == null ? 'no reading' : rate2(v)}`,
+    }, v == null ? null : h('span', { class: 'fh-v', style: { background: rateColor(v, view.cap) } }))),
+    h('td', { class: 'fh-x', text: r.latest == null ? '—' : rate2(r.latest) })));
+  const table = h('div', { class: 'tscroll hscroll fh-wrap' }, h('table', { class: 'tbl fh', role: 'grid', style: { minWidth: `${128 + 72 + n * 7}px` } },
     h('caption', { class: 'sr', text: caption }), h('thead', null, head), h('tbody', null, body)));
+  const tip = h('div', { class: 'tip fh-tip', role: 'status' });
+  const box = h('div', { class: 'fh-box' }, table, tip);
+  const show = td => {
+    const ri = +td.dataset.r, ci = +td.dataset.c, r = view.rows[ri], v = r.cells[ci];
+    const key = h('span', { class: 'tip-key sq' });
+    if (v == null) key.style.visibility = 'hidden'; else key.style.background = rateColor(v, view.cap);
+    tip.replaceChildren(h('div', { class: 'tip-d', text: view.cols[ci].label }),
+      h('div', { class: 'tip-rows' }, h('div', { class: 'tip-row' }, key, h('span', { class: 'tip-v', text: v == null ? '—' : rate2(v) }), h('span', { class: 'tip-n', text: r.label }))));
+    const b = box.getBoundingClientRect(), c = td.getBoundingClientRect(), tw = tip.offsetWidth, th = tip.offsetHeight;
+    let left = c.right - b.left + 10;
+    if (left + tw > b.width) left = c.left - b.left - 10 - tw;
+    left = Math.max(0, Math.min(left, b.width - tw));
+    const top = Math.max(0, Math.min(c.top - b.top + c.height / 2 - th / 2, b.height - th));
+    tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+    tip.style.opacity = '1';
+  };
+  const hide = () => { tip.style.opacity = '0'; };
+  const cellOf = e => (e.target && e.target.closest ? e.target.closest('td.fh-c') : null);
+  table.addEventListener('mouseover', e => { const td = cellOf(e); if (td) show(td); else hide(); });
+  table.addEventListener('mouseleave', () => { if (!table.contains(document.activeElement)) hide(); });
+  table.addEventListener('focusin', e => { const td = cellOf(e); if (td) show(td); });
+  table.addEventListener('focusout', e => { if (!table.contains(e.relatedTarget)) hide(); });
+  table.addEventListener('scroll', hide, { passive: true });
+  table.addEventListener('keydown', e => {
+    const td = cellOf(e);
+    if (!td) return;
+    let ri = +td.dataset.r, ci = +td.dataset.c;
+    if (e.key === 'ArrowRight') ci++; else if (e.key === 'ArrowLeft') ci--; else if (e.key === 'ArrowDown') ri++; else if (e.key === 'ArrowUp') ri--;
+    else if (e.key === 'Home') ci = 0; else if (e.key === 'End') ci = n - 1; else if (e.key === 'Escape') { hide(); return; } else return;
+    e.preventDefault();
+    const next = table.querySelector(`td.fh-c[data-r="${Math.max(0, Math.min(view.rows.length - 1, ri))}"][data-c="${Math.max(0, Math.min(n - 1, ci))}"]`);
+    if (!next) return;
+    td.tabIndex = -1; next.tabIndex = 0;
+    next.focus({ preventScroll: true });
+    next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    show(next);
+  });
   // the scale: from the cap below zero to the cap above it, the colours the cells use
   const stops = [-1, -0.5, -0.25, 0, 0.25, 0.5, 1].map(k => `${rateColor(k * view.cap, view.cap)} ${((k + 1) / 2) * 100}%`).join(', ');
   const pct = `${Math.round(view.cap * 100)}%`;
@@ -1446,8 +1491,10 @@ function fundingHeat(view, caption) {
       else left = r.left;
     });
   });
-  return [table, scale];
+  return [box, scale];
 }
+// an annualised rate to two decimals, with the page's minus sign
+const rate2 = v => `${v < 0 ? '−' : ''}${Math.abs(v * 100).toFixed(2)}%`;
 
 function heatTable(view, caption) {
   const head = h('tr', null,

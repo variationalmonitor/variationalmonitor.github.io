@@ -115,6 +115,13 @@ class Compare(unittest.TestCase):
         self.assertIn("not verified (AAPL)", note)
         self.assertEqual(C.check(CONFIG, self.store, doc, latest), [])
 
+    def test_compare_pairs_extend_the_reviewed_swaps(self):
+        sp = C.spec(CONFIG, "UKOIL-SWAP", "xyz:BRENTOIL")
+        self.assertEqual((sp["hl"], sp["hl_rates"], sp["lighter"]), (0.9, CONFIG["hyperliquid"]["verified_taker_bps"]["xyz"], 0.0))
+        self.assertEqual({m["omni"] for m in C.reviewed(CONFIG)} - {m["omni"] for m in CONFIG["markets"]},
+                         {"UKOIL-SWAP", "COPP-SWAP", "HOIL-SWAP"})
+        self.assertTrue(all(m["underlying"].get("match") for m in C.reviewed(CONFIG)))
+
     def test_no_samples_no_rows(self):
         doc = C.build(CONFIG, self.store, self.latest)
         self.assertEqual(doc["markets"], [])

@@ -1,0 +1,91 @@
+{
+  "_doc": "Reviewed pairs for Execution's comparison (pipeline/compare.py) beyond the nine of pipeline/config/venues.json, in the same shape. The collector does not read this file: venues.json stays what it samples. TradFi perpetuals are paired in pipeline/config/hl_pairs.json. Checked on 2 Dec 2026 for each of the 13 Omni swaps without a pair: every Hyperliquid perp dex (perpDexs, then meta of xyz, flx, vntl, hyna, km, abcd, cash, para, mkts and io; only xyz, para, io and mkts keep live markets) and Lighter's /orderBookDetails. Three have a real counterpart, below. None for the other ten: US30 (CBOT E-mini Dow), DXI (ICE Dollar Index), US400 (S&P MidCap 400), CNA50 (FTSE China A50), VXI (Cboe VIX), USFNG (NYSE FANG+), GASOL (NYMEX RBOB gasoline), COCOA (ICE cocoa) have no market on either venue; US2K (E-mini Russell 2000) has only Lighter's IWM and TWI (SGX FTSE Taiwan) only trade[XYZ]'s EWT, both an ETF's shares rather than the index, which venues.json leaves out by the same rule as SPY and QQQ.",
+  "checked": "2026-12-02",
+  "markets": [
+    {
+      "key": "UKOIL",
+      "label": "Brent crude",
+      "omni": "UKOIL-SWAP",
+      "hl": "xyz:BRENTOIL",
+      "hl_dex": "xyz",
+      "underlying": {
+        "match": "same_commodity_different_roll",
+        "omni": "Swap on Brent Crude Oil: ICE Brent Crude futures (ICE.BRN), front and second month blended with a weight that falls linearly in calendar time (docs.variational.io/omni/trading/swaps, Instrument Reference)",
+        "hl": "BRENTOIL: 1 barrel of Brent crude oil, one designated futures contract, rolled 20% a day over the 5th to 9th business day of the month",
+        "note": "Same commodity and the same futures curve; the two blends hold different contract weights on most days, so the prices differ by the curve spread between them. Cost is measured in bps of each venue's own mid, which this does not affect.",
+        "source": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index and https://docs.trade.xyz/perpetuals/specifications-and-schedules/roll-schedules"
+      },
+      "taker_fee_bps": 0.9,
+      "fee": {
+        "deployer_fee_scale": 1.0,
+        "growth_mode": true,
+        "checked": "2026-12-02",
+        "sources": ["API meta dex xyz: growthMode enabled, deployerFeeScale 1.0", "the documented HIP-3 formula: 4.5 x 2 x 0.1 = 0.9 bps per side, one of venues.json's verified trade[XYZ] rates"]
+      },
+      "lighter": {
+        "id": 159,
+        "symbol": "BRENTOIL",
+        "underlying": {
+          "match": "same_commodity_different_roll",
+          "lighter": "\"Tracks the value of 1 barrel of Brent Crude Oil\", Pyth Pro Brent futures feed, rolled 20% a day over the 5th to 9th business day",
+          "note": "Same commodity and curve, another roll than Omni's blend.",
+          "source": "https://docs.lighter.xyz/trading/real-world-assets-rwas/market-specifications and https://docs.lighter.xyz/trading/real-world-assets-rwas/futures-contract-price-rolling-mechanism"
+        },
+        "taker_fee_bps": 0.0
+      }
+    },
+    {
+      "key": "COPP",
+      "label": "Copper",
+      "omni": "COPP-SWAP",
+      "hl": "xyz:COPPER",
+      "hl_dex": "xyz",
+      "underlying": {
+        "match": "same_commodity_different_roll",
+        "omni": "Swap on Copper Spot: COMEX Copper futures (CME.HG), March, May, July, September and December contracts blended with a weight that falls linearly in calendar time (docs.variational.io/omni/trading/swaps, Instrument Reference)",
+        "hl": "COPPER: 1 pound of high-grade copper, one designated COMEX contract (H, K, N, U, Z months), rolled over the 5th to 9th business day",
+        "note": "Same commodity and contract months; the two blends hold different weights on most days. Cost is measured in bps of each venue's own mid, which this does not affect.",
+        "source": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index and https://docs.trade.xyz/perpetuals/markets/commodities"
+      },
+      "taker_fee_bps": 0.9,
+      "fee": {
+        "deployer_fee_scale": 1.0,
+        "growth_mode": true,
+        "checked": "2026-12-02",
+        "sources": ["API meta dex xyz: growthMode enabled, deployerFeeScale 1.0", "the documented HIP-3 formula: 0.9 bps per side, one of venues.json's verified trade[XYZ] rates"]
+      },
+      "lighter": {
+        "id": 136,
+        "symbol": "XCU",
+        "underlying": {
+          "match": "same_commodity_roll_undocumented",
+          "lighter": "\"Tracks the value of 1 pound of copper\", RedStone oracle",
+          "note": "Same commodity. Since 22 Oct 2026 the price comes from a RedStone feed whose contract month and roll are not published (as for Lighter's WTI in venues.json).",
+          "source": "https://docs.lighter.xyz/trading/real-world-assets-rwas/futures-contract-price-rolling-mechanism"
+        },
+        "taker_fee_bps": 0.0
+      }
+    },
+    {
+      "key": "HOIL",
+      "label": "Heating oil",
+      "omni": "HOIL-SWAP",
+      "hl": "xyz:HO",
+      "hl_dex": "xyz",
+      "underlying": {
+        "match": "same_commodity_different_roll",
+        "omni": "Swap on Heating Oil: NYMEX NY Harbor ULSD (Heating Oil) futures (CME.HO), front and second month blended (docs.variational.io/omni/trading/swaps, Instrument Reference)",
+        "hl": "DIESEL (market xyz:HO): 1 U.S. gallon of New York Harbor ultra-low sulfur diesel, one designated futures contract, rolled over the 5th to 9th business day",
+        "note": "NY Harbor ULSD is the contract NYMEX lists as Heating Oil (HO): same commodity and curve, different roll. Lighter has no such market (its GASOIL is ICE low-sulphur gasoil, another contract).",
+        "source": "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index and https://docs.trade.xyz/perpetuals/specifications-and-schedules/roll-schedules"
+      },
+      "taker_fee_bps": 0.9,
+      "fee": {
+        "deployer_fee_scale": 1.0,
+        "growth_mode": true,
+        "checked": "2026-12-02",
+        "sources": ["API meta dex xyz: growthMode enabled, deployerFeeScale 1.0", "the documented HIP-3 formula: 0.9 bps per side, one of venues.json's verified trade[XYZ] rates"]
+      }
+    }
+  ]
+}

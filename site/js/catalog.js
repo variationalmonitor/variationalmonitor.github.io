@@ -473,15 +473,18 @@ export const CATALOG = [
   {
     // every market Omni shares with Hyperliquid or Lighter (execution_compare.json, pipeline/compare.py): crypto
     // perpetuals paired by symbol as the venue panel pairs them, TradFi swaps where venues.json carries a reviewed pair,
-    // TradFi perpetuals where hl_pairs.json does
-    id: 'ex.venue', tab: 'omni/execution', span: 12, form: 'dots', dots: 'venue', title: 'Cost and funding, Omni and other venues',
+    // TradFi perpetuals where hl_pairs.json does. The title says what is drawn: it follows the Metric control (`set.title`);
+    // the Data page lists the card once, under this cost title
+    id: 'ex.venue', tab: 'omni/execution', span: 12, form: 'dots', dots: 'venue', title: 'Round-trip cost, Omni and other venues',
     info: "Round-trip cost: basis points to open and immediately close a position of the selected size, from Omni's quoted spread and the other venues' order books, with base taker fees when included. Funding: the annualised rate longs pay. Markets Omni shares with either venue, ranked by Omni volume.",
     source: 'Omni API and venue order books', file: 'execution_compare', unit: 'bps', keys: ['range'], showFirst: 15, compactCtl: true,
     controls: [
-      // one group of markets at a time, as the Markets tabs: the 15 largest compared markets of the group, Show all for the rest
-      { key: 'group', label: 'Markets', default: 'all', options: [{ v: 'all', label: 'All' }, { v: 'crypto', label: 'Crypto perpetuals', needs: 'group:crypto' },
+      // one group of markets at a time, as the Markets tabs: the 15 largest compared markets of the group, Show all for the
+      // rest; the card opens on Swaps (the owner, 2 Dec 2026), or on All when no swap is compared
+      { key: 'group', label: 'Markets', default: 'swap', options: [{ v: 'all', label: 'All' }, { v: 'crypto', label: 'Crypto perpetuals', needs: 'group:crypto' },
         { v: 'tradfi_perp', label: 'TradFi perpetuals', needs: 'group:tradfi_perp' }, { v: 'swap', label: 'Swaps', needs: 'group:swap' }] },
-      { key: 'metric', label: 'Metric', default: 'cost', options: [{ v: 'cost', label: 'Round-trip cost' }, { v: 'funding', label: 'Funding', needs: 'funding' }] },
+      { key: 'metric', label: 'Metric', default: 'cost', options: [{ v: 'cost', label: 'Round-trip cost' },
+        { v: 'funding', label: 'Funding', needs: 'funding', set: { title: 'Funding, Omni and other venues' } }] },
       // Size and Fees apply to cost only (`only`): under Funding they are hidden
       { key: 'size', label: 'Size', default: '100k', only: { metric: 'cost' }, options: [{ v: '1k', label: '$1K', needs: 'size:1k' }, { v: '100k', label: '$100K', needs: 'size:100k' }, { v: '1m', label: '$1M', needs: 'size:1m' }] },
       { key: 'fees', label: 'Fees', default: '1', only: { metric: 'cost' }, options: [{ v: '1', label: 'Included', needs: 'fee' }, { v: '0', label: 'Excluded' }] },

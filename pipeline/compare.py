@@ -16,7 +16,8 @@ Input, from the store
 Rows: the Omni markets with at least one sample, listed in the latest table, ranked by its 24-hour volume; at most CAP
 in each group the page offers (`group`: crypto perpetuals, TradFi perpetuals, swaps). Crypto perpetuals are paired by
 symbol (pipeline/capture_panel.py's rule: Hyperliquid's main dex, "k" a thousand units; Lighter by symbol; mark prices
-within 2%); TradFi swaps only where venues.json carries a reviewed pair, TradFi perpetuals where
+within 2%); TradFi swaps only where venues.json or pipeline/config/compare_pairs.json (same shape, not read by the
+collector) carries a reviewed pair, TradFi perpetuals where
 pipeline/config/hl_pairs.json does (Hyperliquid builder-dex markets whose deployer's docs name the same security; of
 several, the one with the most 24-hour volume at the reading is priced).
 
@@ -44,6 +45,18 @@ FEE = {"hl": "hl_fee_side_bps", "lighter": "lighter_fee_side_bps"}
 RANGES = [("7D", 7), ("30D", 30), ("90D", 90), ("180D", 180), ("YTD", "ytd"), ("1Y", 365), ("All", None)]
 GROUP = {"crypto_majors": "crypto", "other_crypto": "crypto", "unclassified": "crypto", "tradfi_perp": "tradfi_perp",
          "tradfi_swap": "swap"}       # the page's Markets control: crypto is one group
+# reviewed pairs beyond venues.json's nine, in its shape (three swaps on 2 Dec 2026); the collector does not read it
+PAIRS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config", "compare_pairs.json")
+
+
+def reviewed(config):
+    """venues.json's reviewed markets and compare_pairs.json's, one list."""
+    try:
+        with open(PAIRS) as handle:
+            extra = json.load(handle).get("markets", [])
+    except (OSError, ValueError):
+        extra = []
+    return list(config["markets"]) + [m for m in extra if m["omni"] not in {x["omni"] for x in config["markets"]}]
 
 
 def group_of(row):
@@ -128,10 +141,11 @@ def counts(row, venue, window=WINDOW_S):
 
 
 def spec(config, ticker, coin=None):
-    """Fee settings for one market: venues.json's reviewed pair; else by the Hyperliquid market priced (`coin`): a
-    validator-operated perpetual at the base rate, a builder dex whose rates venues.json has verified (the documented
-    formula on the dex's live settings, checked against them), or no fee for any other dex. Lighter: the Standard account."""
-    for m in config["markets"]:
+    """Fee settings for one market: a reviewed pair (venues.json, compare_pairs.json); else by the Hyperliquid market
+    priced (`coin`): a validator-operated perpetual at the base rate, a builder dex whose rates venues.json has verified
+    (the documented formula on the dex's live settings, checked against them), or no fee for any other dex. Lighter: the
+    Standard account."""
+    for m in reviewed(config):
         if m["omni"] == ticker:
             return {"hl": m.get("taker_fee_bps"), "hl_rates": config["hyperliquid"]["verified_taker_bps"][m["hl_dex"] or "core"],
                     "lighter": (m.get("lighter") or {}).get("taker_fee_bps"), "lighter_rates": config["lighter"]["verified_taker_bps"]}
@@ -227,8 +241,8 @@ def notes(config, ranked, cost, pairing):
             core = True
             continue
         rate = fee(spec(config, tk, coin), "hl", rows)
-        reviewed = next((m["label"] for m in config["markets"] if m["omni"] == tk), None)
-        name = reviewed or tk.rsplit("-", 1)[0]
+        label = next((m["label"] for m in reviewed(config) if m["omni"] == tk), None)
+        name = label or tk.rsplit("-", 1)[0]
         if rate is None:
             unverified.append(name)
         else:
