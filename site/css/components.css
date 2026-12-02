@@ -416,31 +416,7 @@ a.addr:hover { color: var(--brand); text-decoration: none; }
 /* the market page: five cards on the page grid */
 .mkpage { display: contents; }
 
-/* the Data page */
-.stack { display: grid; gap: var(--gap); }
-.ds-list { margin-top: var(--sp-3); }
-.ds-row {
-  display: grid; grid-template-columns: 168px minmax(0, 1fr) 192px 112px;
-  align-items: center; column-gap: var(--sp-6);
-  min-height: 40px; margin: 0 calc(-1 * var(--sp-3)); padding: var(--sp-2) var(--sp-3);
-  border-bottom: 1px solid var(--line);
-}
-.ds-row:last-child { border-bottom: 0; }
-.ds-n { font: var(--fw-label) var(--fs-13)/var(--lh-13) var(--sans); color: var(--text); }
-.ds-d { font: var(--fw-text) var(--fs-13)/var(--lh-13) var(--sans); color: var(--text-2); }
-.ds-a { font: var(--fw-text) var(--fs-11)/var(--lh-11) var(--sans); letter-spacing: var(--tr-11); font-variant-numeric: var(--nums); color: var(--text-3); text-align: right; white-space: nowrap; }
-/* a dataset's as-of time fills in after the page shows: its line is there from the start (a phone gives it a row) */
-.ds-a.is-file { min-height: 16px; }
-.ds-g { display: flex; justify-content: flex-end; gap: var(--sp-2); }
-.ds-b {
-  display: inline-flex; align-items: center; height: 28px; padding: 0 var(--sp-3);
-  background: var(--fill); border-radius: var(--r-ctl);
-  font: var(--fw-label) var(--fs-12)/1 var(--sans); letter-spacing: var(--tr-12); color: var(--text-2);
-  transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
-}
-.ds-b:hover:not(:disabled):not([aria-disabled]) { color: var(--text); background: var(--fill-hover); text-decoration: none; }
-.ds-b:active:not(:disabled):not([aria-disabled]) { background: var(--fill-press); }
-.ds-b:disabled, .ds-b[aria-disabled] { color: var(--text-off); cursor: default; pointer-events: none; }
+/* the Data page: the definitions, grouped by page */
 .th-group { margin: var(--sp-6) 0 var(--sp-1); font: var(--fw-strong) var(--fs-13)/var(--lh-13) var(--sans); color: var(--text-2); }
 .th-sec { margin-right: var(--sp-1); font-weight: var(--fw-label); color: var(--text-3); }
 
@@ -521,10 +497,6 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
   .lib-row { grid-template-columns: auto minmax(0, 1fr) auto; row-gap: var(--sp-1); column-gap: var(--sp-3); padding: var(--sp-3); }
   .lib-row .lib-t { grid-column: 1 / -1; }
   .lib-row.th-head { display: none; }
-  .ds-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--sp-1); column-gap: var(--sp-3); }
-  .ds-d { grid-column: 1 / -1; grid-row: 2; }
-  .ds-a { grid-column: 1; text-align: left; }
-  .ds-g { grid-row: 1; grid-column: 2; }
   .method-row { grid-template-columns: minmax(0, 1fr); }
   .method-s { grid-column: 1; }
 }

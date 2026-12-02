@@ -942,36 +942,6 @@ export const CATALOG = [
   },
 ];
 
-// One line on what each dataset holds, for the Data page. Files not listed here are described by their cards.
-export const DATASETS = {
-  volume_daily: 'Trading volume per UTC day, with the asset-class split and the cumulative total.',
-  oi_daily: 'Open interest at the end of each UTC day, one-sided and dual-sided, with the asset-class split.',
-  peers_oi: 'One-sided open interest for Omni and the six largest other on-chain venues, per day.',
-  markets_latest: 'Every listing in the latest Omni API snapshot.',
-  share: "Omni against Binance, OKX, Bybit and the largest perp DEXs: each venue's latest volume and open interest, and Omni's daily figures as a percentage of theirs.",
-  venues: 'Omni and Hyperliquid on the same underlying at each half-hourly snapshot: 24-hour volume, one-sided open interest and Omni as a multiple of Hyperliquid.',
-  markets_scope: 'Volume, open interest, long and short, listings, funding and slippage per day, for each asset and instrument scope. From 17 Oct to 22 Nov 2026, sourced from archived copies of the Omni API maintained at github.com/cryptgaku/fr-relay.',
-  tradfi: 'TradFi share of volume and open interest, by asset class and by instrument, and TradFi listings.',
-  swap_pairs: 'Bid-ask and carry for each underlying listed as both a perpetual and a swap.',
-  quote_depth: 'Listings quoted at $1M, per day.',
-  execution_venue: 'Round-trip cost on Omni and other on-chain venues, matched samples, per range and per day.',
-  olp_market: 'Offsetting long and short open interest, per day.',
-  olp_chain: 'Core OLP Vault balance at the end of each UTC day.',
-  accounts: 'Accounts first funded, active accounts, accounts that traded, deposits, withdrawals, pool balances and pool states, per day.',
-  cohorts: 'Share of each first-funded month still active in each later month.',
-  cohorts_traded: 'Share of each first-funded month that traded in that month and each later one, from February 2026.',
-  revenue_accounts: 'Implied gross revenue by account per month: the largest accounts\' share, by month first funded, and per paying account.',
-  pools_snapshot: 'Settlement pools by balance tier and the 100 largest pools.',
-  tvl: 'USDC held on-chain at the end of each UTC day.',
-  treasury: 'Protocol Treasury holdings and inflow, per day, with reported holdings.',
-  rewards: 'Referral rewards and loss refunds paid per day, and the largest claimants.',
-  financials: "Variational's two-week operating results, as reported.",
-  spreads_daily: 'Gross revenue per day, implied from Protocol Treasury inflow.',
-  token: 'Polymarket-implied FDV and launch dates, weekly points and the supply allocation.',
-  var: 'Points announced, value per point and FDV against revenue at the Polymarket-implied FDV, per day, and the $VAR unlock terms.',
-  research: 'Research pieces, with publisher, date and where each is published.',
-};
-
 // an alias may carry presets (`mk.volume?asset=tradfi`): the card id is the part before the `?`
 export const byId = id => CATALOG.find(c => c.id === (CARD_ALIAS[id] || id).split('?')[0]);
 export const aliasQuery = id => ((CARD_ALIAS[id] || '').split('?')[1] || '');

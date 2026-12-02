@@ -21,7 +21,7 @@ by Ponyo. Independent analytics, not affiliated with Variational.
 | Token, $VAR | Polymarket-implied launch date and valuation, and the genesis allocation |
 | Token, Rewards and Points | Referral rewards and loss refunds paid on-chain, and accounts receiving points |
 | Research Library | Published research on Variational |
-| Data | Every dataset behind the site as JSON and CSV, with the definitions |
+| Data | The definition and source of every card |
 
 ## Sources
 
