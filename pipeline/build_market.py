@@ -312,13 +312,8 @@ def main(argv):
         def cover(series):
             have = [d for d, x in zip(sc["dates"], series) if x is not None]
             return "%s to %s (%d)" % (have[0], have[-1], len(have)) if have else "none"
-        fseries = sc["funding"].get("series") or sc["funding"]["long"]
-        log("  markets_scope %-11s volume %s | OI %s | long/short %s | funding %s | slippage %s | tickers %s"
-            % (name_, cover(sc["volume"]["total"]), cover(sc["oi"]["total"]), cover(sc["long"]),
-               cover([next((fseries[t][i] for t in fseries if fseries[t][i] is not None), None) for i in range(len(sc["dates"]))]),
-               cover([next((sc["slippage"]["series"][t][i] for t in sc["slippage"]["series"] if sc["slippage"]["series"][t][i] is not None), None)
-                      for i in range(len(sc["dates"]))]),
-               ", ".join(t.rsplit("-PERP", 1)[0] for t in sc["funding"]["tickers"])))
+        log("  markets_scope %-11s volume %s | OI %s | long/short %s"
+            % (name_, cover(sc["volume"]["total"]), cover(sc["oi"]["total"]), cover(sc["long"])))
     log("  spread_majors.json    %s (sources %s)" % (span(out["spread_majors.json"]), ", ".join(out["spread_majors.json"]["sources"])))
     fj = out["flow.json"]
     log("  flow.json             %s; listed %s; removed %s; median first 30 days %s"

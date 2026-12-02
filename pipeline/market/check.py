@@ -873,26 +873,9 @@ def _run(k):
                            "ls_ratio": s_.get("ls_ratio")},
                           **{"v." + b_: s_["volume"]["bands"][b_] for b_ in s_["volume"]["bands"]},
                           **{"o." + b_: s_["oi"]["bands"][b_] for b_ in s_["oi"]["bands"]})
-            fund = s_["funding"]
-            swap_scope = members[name] == ["tradfi_swap"]
-            k.ok(sorted(fund) == (["long", "short", "tickers"] if swap_scope else ["series", "tickers"]), "markets_scope %s: funding keys" % name)
-            tk_ = fund["tickers"]
-            k.ok(tk_ == s_["slippage"]["tickers"] and 0 < len(tk_) <= 5 and len(set(tk_)) == len(tk_), "markets_scope %s: tickers %s" % (name, tk_))
-            k.ok(all(cfg_all.get(x, {}).get("group") in members[name] for x in tk_), "markets_scope %s: a ticker outside the scope" % name)
-            # slippage at $1K: the same tickers; at $1M: listings in scope quoted at $1M on our newest day, at most five
-            s1k, s1m = s_.get("slippage_1k") or {}, s_.get("slippage_1m") or {}
-            t1m = s1m.get("tickers") or []
-            k.ok(s1k.get("tickers") == tk_, "markets_scope %s: slippage_1k tickers differ" % name)
-            newest_ = max(own_dates) if own_dates else None
-            quoted_1m = lambda x: bool(mfiles.get(x)) and newest_ in mfiles[x]["dates"] and mfiles[x]["ba1m_bps"][mfiles[x]["dates"].index(newest_)] is not None
-            k.ok(len(t1m) <= 5 and len(set(t1m)) == len(t1m) and all(cfg_all.get(x, {}).get("group") in members[name] and quoted_1m(x)
-                 for x in t1m), "markets_scope %s: slippage_1m tickers %s" % (name, t1m))
-            k.ok(list((s1m.get("series") or {})) == t1m, "markets_scope %s: slippage_1m series keys differ from its tickers" % name)
-            series.update({"m1.%s" % x: s1m["series"][x] for x in t1m})
-            fsets = [fund["long"], fund["short"]] if swap_scope else [fund["series"]]
-            for f_ in fsets + [s_["slippage"]["series"], s1k.get("series") or {}]:
-                k.ok(list(f_) == tk_, "markets_scope %s: series keys differ from tickers" % name)
-                series.update({"t.%d.%s" % (id(f_) % 997, x): f_[x] for x in f_})
+            # funding and quoted slippage per listing left the Markets page (2 Dec 2026): the scope carries neither
+            k.ok(not any(x in s_ for x in ("funding", "slippage", "slippage_1k", "slippage_1m")),
+                 "markets_scope %s: funding or slippage series, which no card reads" % name)
             k.same_len("markets_scope." + name, nd, series)
             k.ok(all(x in range(len(ms_["sources"])) for x in s_["src"]), "markets_scope %s: src index" % name)
             for i, ds in enumerate(s_["dates"]):
@@ -922,22 +905,11 @@ def _run(k):
                      "markets_scope %s %s: empty date" % (name, ds))
             at[name] = {ds: i for i, ds in enumerate(s_["dates"])}
             si_ = s_.get("intraday")
-            want_keys = ["ts", "oi", "long", "short", "ls_ratio", "funding", "slippage", "slippage_1k", "slippage_1m"]
+            want_keys = ["ts", "oi", "long", "short", "ls_ratio"]
             if k.ok(isinstance(si_, dict) and list(si_) == want_keys, "markets_scope %s: intraday keys" % name):
                 nts = len(si_["ts"])
                 k.ok(si_["ts"] == intra_ts, "markets_scope %s: intraday ts differ from the market files" % name)
-                ifund = si_["funding"]
-                k.ok(sorted(ifund) == (["long", "short", "tickers"] if swap_scope else ["series", "tickers"])
-                     and ifund["tickers"] == tk_ and si_["slippage"]["tickers"] == tk_ and si_["slippage_1k"]["tickers"] == tk_
-                     and si_["slippage_1m"]["tickers"] == t1m, "markets_scope %s: intraday tickers" % name)
-                isets = ([("fin_long_ann", ifund["long"]), ("fin_short_ann", ifund["short"])] if swap_scope else [(None, ifund["series"])])
                 arrays = {"oi": si_["oi"], "long": si_["long"], "short": si_["short"], "ls_ratio": si_["ls_ratio"]}
-                slips = [("slip100k_bps", si_["slippage"]["series"]), ("slip1k_bps", si_["slippage_1k"]["series"])]
-                for field, f_ in isets + slips:
-                    k.ok(list(f_) == tk_, "markets_scope %s: intraday series keys" % name)
-                    arrays.update({"i.%s.%s" % (field, x): f_[x] for x in f_})
-                k.ok(list(si_["slippage_1m"]["series"]) == t1m, "markets_scope %s: intraday slippage_1m series keys" % name)
-                arrays.update({"i.slip1m_bps.%s" % x: si_["slippage_1m"]["series"][x] for x in t1m})
                 k.same_len("markets_scope.%s intraday" % name, nts, arrays)
                 for j, x in enumerate(si_["ts"]):
                     lg_, sh_ = si_["long"][j], si_["short"][j]
@@ -946,12 +918,6 @@ def _run(k):
                          "markets_scope %s %s: intraday long/short differ from the market files' sum" % (name, x))
                     k.ok(si_["oi"][j] is not None and c(si_["oi"][j]) == c(lg_) + c(sh_), "markets_scope %s %s: intraday oi is not long plus short" % (name, x))
                     k.ok(ratio_ok(si_["ls_ratio"][j], c(lg_), c(sh_)), "markets_scope %s %s: intraday ls_ratio" % (name, x))
-                    for field, f_, names_ in [(a_, b_, tk_) for a_, b_ in isets + slips] + [("slip1m_bps", si_["slippage_1m"]["series"], t1m)]:
-                        for tkr in names_:
-                            pos_, it_ = intra_at.get(tkr, ({}, None))
-                            fld = field or ("fin_long_ann" if tkr.endswith("-SWAP") else "funding_ann")
-                            want_v = it_[fld][pos_[x]] if x in pos_ else None
-                            k.ok(f_[tkr][j] == want_v, "markets_scope %s %s: intraday %s of %s differs from its market file" % (name, x, fld, tkr))
                 # daily figure = the intraday point at the day's boundary snapshot, on our own days
                 ipos = {x: j for j, x in enumerate(si_["ts"])}
                 for ds, rc in recent.items():
@@ -962,7 +928,7 @@ def _run(k):
                     k.ok(s_["oi"]["total"][i] == si_["oi"][j] and s_["long"][i] == si_["long"][j] and s_["short"][i] == si_["short"][j]
                          and s_["ls_ratio"][i] == si_["ls_ratio"][j],
                          "markets_scope %s %s: daily open interest, long, short or ratio differs from the intraday point at %s" % (name, ds, rc["bts"]))
-            # our snapshot days: listings, concentration, funding and slippage repeat the market files
+            # our snapshot days: listings and concentration repeat the market files
             # a scope starts on the first day one of its markets has a row, or (with no rows) the first day it has volume,
             # open interest or listings; a snapshot day may be absent only before that day, holding none of its markets
             files_in = [f_ for f_ in mfiles.values() if f_["group"] in members[name] and f_["dates"]]
@@ -982,35 +948,6 @@ def _run(k):
                 k.ok(s_["listed"][i] == len(inscope), "markets_scope %s %s: listed %s, market files %d" % (name, ds, s_["listed"][i], len(inscope)))
                 vs = sorted((c(f_["vol24h"][f_["dates"].index(ds)]) for f_ in inscope), reverse=True)
                 k.ok(ratio_ok(s_["top10_share"][i], sum(vs[:10]), sum(vs)), "markets_scope %s %s: top10_share %s" % (name, ds, s_["top10_share"][i]))
-                for x in tk_:
-                    f_ = mfiles.get(x)
-                    j = f_["dates"].index(ds) if f_ and ds in f_["dates"] else None
-                    if swap_scope:
-                        pairs_ = ((fund["long"][x][i], "fin_long_ann"), (fund["short"][x][i], "fin_short_ann"))
-                    else:
-                        pairs_ = ((fund["series"][x][i], "fin_long_ann" if x.endswith("-SWAP") else "funding_ann"),)
-                    for got, field in pairs_:
-                        k.ok(got == (f_[field][j] if j is not None else None), "markets_scope %s %s: %s funding %s" % (name, ds, x, got))
-                    got = s_["slippage"]["series"][x][i]
-                    full = f_["ba100k_bps"][j] if j is not None else None
-                    k.ok((got is None) == (full is None) and (got is None or abs(got - full / 2.0) <= 0.0101),
-                         "markets_scope %s %s: %s slippage %s, half of %s" % (name, ds, x, got, full))
-                    # $1K and $1M: half the market file's bid-ask on our exact days, nothing on any other day
-                    got = s1k["series"][x][i]
-                    full = f_["ba1k_bps"][j] if j is not None and ds in own_exact else None
-                    k.ok((got is None) == (full is None) and (got is None or abs(got - full / 2.0) <= 0.0101),
-                         "markets_scope %s %s: %s slippage at $1K %s, half of %s" % (name, ds, x, got, full))
-                for x in t1m:
-                    f_ = mfiles.get(x)
-                    j = f_["dates"].index(ds) if f_ and ds in f_["dates"] else None
-                    got = s1m["series"][x][i]
-                    full = f_["ba1m_bps"][j] if j is not None and ds in own_exact else None
-                    k.ok((got is None) == (full is None) and (got is None or abs(got - full / 2.0) <= 0.0101),
-                         "markets_scope %s %s: %s slippage at $1M %s, half of %s" % (name, ds, x, got, full))
-            # $1K and $1M come from our exact days only: none on a supplied or approximate day
-            for x, arr in list((s1k.get("series") or {}).items()) + list((s1m.get("series") or {}).items()):
-                k.ok(all(v is None or ds_ in own_exact for ds_, v in zip(s_["dates"], arr)),
-                     "markets_scope %s: slippage at $1K or $1M for %s on a day that is not our exact day" % (name, x))
             # a TradFi scope's listings before the first snapshot never fall
             pre = [x for ds, x in zip(s_["dates"], s_["listed"]) if olp_dates and ds < olp_dates[0] and x is not None]
             k.ok(all(a <= b for a, b in zip(pre, pre[1:])), "markets_scope %s: listed falls before the first snapshot" % name)

@@ -7,7 +7,8 @@ each pair are written so the page needs no special case.
 The file is assembled from the files already built (volume_daily, oi_daily, tradfi, spread_majors)
 and from the days with per-market rows (our sealed snapshot days, and Variational's supplied daily rows from 24 Jan to
 16 Oct 2026: history.team_days) for class bands inside an instrument, long and short below the whole platform,
-concentration, funding and per-listing slippage. Listings and the choice of tickers come from our own days only.
+and concentration. Listings come from our own days only. (Funding and quoted slippage per listing left the Markets page on
+2 Dec 2026, the owner's call: the market pages, the Markets table and Execution show them.)
 
 Rules
   * A scope's total is written wherever it is known; its bands only where the split is known too
@@ -19,22 +20,12 @@ Rules
   * `listed`: listings in scope on each snapshot day. For TradFi scopes before the first snapshot
     it is the number of listings whose earliest evidence (see listings.py) is on or before the
     date, a lower bound that never falls.
-  * funding and slippage tickers: the five largest listings in scope by volume summed over our
-    snapshot days, BTC, ETH, SOL and HYPE first where the scope contains them.
-  * A swap's rates are the API's own annualised figures with the weekend multiple divided out, as
-    in its market file: `series` shows the rate longs pay in a mixed scope; swap scopes carry
-    `long` and `short`.
-  * slippage is half the full quoted bid-ask (one way from mid), daily median, at each size the Omni API quotes:
-    `slippage` at $100K (our days and the supplied rows), `slippage_1k` and `slippage_1m` from our exact days only (the
-    supplied rows carry $100K alone; none is ever estimated from another size). $1K uses the scope's tickers; $1M the
-    largest listings in scope that Omni quotes at $1M on our newest day, the majors first where quoted.
 """
 from . import extra
-from .common import TRADFI_CLASSES, TRADFI_GROUPS, allocate, iso, r2, r4, r6, usd
+from .common import TRADFI_CLASSES, TRADFI_GROUPS, allocate, iso, r4, usd
 from .listings import listing_dates
 
 SCOPES = ["all.all", "all.perp", "all.swap", "crypto.all", "crypto.perp", "tradfi.all", "tradfi.perp", "tradfi.swap"]
-MAJORS = ["BTC-PERP", "ETH-PERP", "SOL-PERP", "HYPE-PERP"]
 MEMBERS = {
     "all.all": ("crypto_majors", "other_crypto", "tradfi_perp", "tradfi_swap"),
     "all.perp": ("crypto_majors", "other_crypto", "tradfi_perp"),
@@ -60,7 +51,6 @@ NOTES = [
     "all.swap and tradfi.swap are identical: every swap is a TradFi listing.",
     "Bands are null where the scope total is known but its split is not.",
     "src: own = this site's sources as tagged per date in volume_daily.json and oi_daily.json.",
-    "A swap's funding figures are the API's annualised rates (interval x 360) with the weekend multiple divided out.",
 ]
 
 
@@ -98,28 +88,13 @@ def _scope_money(scope, total, four, pre_swaps, all_crypto=False):
     return (tp if scope == "tradfi.perp" else sw), None
 
 
-def _intraday(intra, members, tickers, swap_scope, tickers_1m=()):
-    """A scope's intraday block: summed long and short per snapshot, and the scope's tickers' series."""
+def _intraday(intra, members):
+    """A scope's intraday block: summed long and short per snapshot."""
     ts = (intra or {}).get("ts") or []
     lg = [sum(g[m][0] for m in members) for g in (intra or {}).get("groups") or []]
     sh = [sum(g[m][1] for m in members) for g in (intra or {}).get("groups") or []]
-
-    def series(field, names=None):
-        out = {}
-        for tk in (tickers if names is None else names):
-            m = ((intra or {}).get("markets") or {}).get(tk) or {"ts": []}
-            at = {t: i for i, t in enumerate(m["ts"])}
-            out[tk] = [m[field][at[t]] if t in at else None for t in ts]
-        return out
-
-    funding = ({"tickers": tickers, "long": series("fin_long_ann"), "short": series("fin_short_ann")} if swap_scope else
-               {"tickers": tickers, "series": {tk: (series("fin_long_ann") if tk.endswith("-SWAP") else series("funding_ann"))[tk]
-                                               for tk in tickers}})
     return {"ts": ts, "oi": [usd(a + b) for a, b in zip(lg, sh)], "long": [usd(a) for a in lg], "short": [usd(b) for b in sh],
-            "ls_ratio": [r4(a / float(b)) if b else None for a, b in zip(lg, sh)],
-            "funding": funding, "slippage": {"tickers": tickers, "series": series("slip100k_bps")},
-            "slippage_1k": {"tickers": tickers, "series": series("slip1k_bps")},
-            "slippage_1m": {"tickers": list(tickers_1m), "series": series("slip1m_bps", list(tickers_1m))}}
+            "ls_ratio": [r4(a / float(b)) if b else None for a, b in zip(lg, sh)]}
 
 
 def build(vj, oj, tj, sj, days, classifier, seen, swaps_launch, intra=None, rows_days=None, team_ev=None, first_tradfi=None):
@@ -154,21 +129,6 @@ def build(vj, oj, tj, sj, days, classifier, seen, swaps_launch, intra=None, rows
                    if any(e["group"] in members and e["cls"] == c for e in listings.values())] if class_scope else []
         band_keys = classes if class_scope else GROUP_BANDS[scope]
 
-        # tickers: largest by volume over our snapshot days, the majors first where present
-        vol = {}
-        for d in snap_days:
-            for tk, r in days[d]["rows"].items():
-                if in_scope(r):
-                    vol[tk] = vol.get(tk, 0) + r["vol_c"]
-        ranked = sorted(vol, key=lambda tk: (-vol[tk], tk))
-        lead = [tk for tk in MAJORS if tk in vol]
-        tickers = (lead + [tk for tk in ranked if tk not in lead])[:5]
-        # $1M: only listings Omni quotes at that size (a $1M bid-ask on our newest day), the largest of them
-        newest = days[snap_days[-1]]["rows"] if snap_days else {}
-        quoted = [tk for tk in ranked if "1m" in (newest.get(tk) or {}).get("ba", {})]
-        tickers_1m = ([tk for tk in MAJORS if tk in quoted] + [tk for tk in quoted if tk not in MAJORS])[:5]
-        exact_days = {d for d in days if not days[d]["approx"]}
-        swap_scope = members == ("tradfi_swap",)
 
         rows = {}
         for d in sorted(set(vj["dates"]) | set(oj["dates"]) | set(snap_days) | set(rows_days)):
@@ -233,21 +193,6 @@ def build(vj, oj, tj, sj, days, classifier, seen, swaps_launch, intra=None, rows
         col = lambda k: [rows[d].get(k) for d in dates]
         bands_of = lambda k: {b: [usd((rows[d].get(k) or {}).get(b)) if rows[d].get(k) else None for d in dates] for b in band_keys}
 
-        def per_ticker(fn, names=None, only=None):
-            src = rows_days if only is None else {d: rows_days[d] for d in only if d in rows_days}
-            return {tk: [fn(src[d]["rows"].get(tk)) if d in src and src[d]["rows"].get(tk) else None for d in dates]
-                    for tk in (tickers if names is None else names)}
-
-        if swap_scope:
-            funding = {"tickers": tickers, "long": per_ticker(lambda r: r6(r.get("fin_long_ann"))),
-                       "short": per_ticker(lambda r: r6(r.get("fin_short_ann")))}
-        else:
-            funding = {"tickers": tickers, "series": per_ticker(
-                lambda r: r6(r.get("fin_long_ann") if r["type"] == "swap" else r.get("funding_ann")))}
-        half = lambda size: (lambda r: r2(r["ba"][size][0] / 2.0) if size in r.get("ba", {}) else None)
-        slip = per_ticker(half("100k"))
-        slip_1k = per_ticker(half("1k"), only=exact_days)
-        slip_1m = per_ticker(half("1m"), names=tickers_1m, only=exact_days)
         out[scope] = {
             "dates": dates,
             "src": [0] * len(dates),             # every date is from this site's own sources
@@ -259,11 +204,7 @@ def build(vj, oj, tj, sj, days, classifier, seen, swaps_launch, intra=None, rows
             "ls_ratio": [r4(a / float(b)) if a is not None and b else None for a, b in zip(col("long"), col("short"))],
             "listed": col("listed"),
             "top10_share": col("top10"),
-            "funding": funding,
-            "slippage": {"tickers": tickers, "series": slip},
-            "slippage_1k": {"tickers": tickers, "series": slip_1k},
-            "slippage_1m": {"tickers": tickers_1m, "series": slip_1m},
-            "intraday": _intraday(intra, members, tickers, swap_scope, tickers_1m),
+            "intraday": _intraday(intra, members),
         }
         # volume to open interest per band (extra.py)
         extra.add_scope_series(out[scope], band_keys)

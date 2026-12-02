@@ -485,14 +485,15 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   Markets TradFi volume by asset class (`tradfi.json`'s classes, perpetuals and swaps together) and Markets listed
   and removed (`flow.json`). The gate recomputes both (`check_markets_extra`). Removed by the owner: markets over $1M
   a day, volume from new listings, weekend volume and revenue by market segment, with their outputs and checks.
-- Markets layout, every row 4 + 4 + 4: All Markets listed, ten largest, TradFi share, then turnover, TradFi volume by
-  asset class, flow; Crypto Perpetuals and TradFi Perpetuals listed, ten largest, turnover. Swaps lists fewer than
-  30 markets, so ten largest is left out (`few`): listed 4 + pairs 8, then turnover across the row. Ten largest is
-  titled "Ten largest markets", with "Share of volume" as its unit label, so that no title wraps at 1280 px. Operating Results is main's layout.
-- Slippage on Markets has a Size control ($1K, $100K, $1M, default $100K), the three sizes the Omni API quotes:
-  `slippage` ($100K, from 24 Jan 2026), `slippage_1k` and `slippage_1m` (our exact days only, from 17 Oct 2026) in
-  each scope and its intraday block; $1M draws the largest listings in scope quoted at $1M on our newest day. No size
-  is estimated from another. The builder's check ties each size to the market files.
+- Markets layout, complete rows: All Markets long/short, listed, ten largest (4 each), TradFi share and TradFi volume
+  by asset class (6 each), turnover and flow (6 each); Crypto Perpetuals and TradFi Perpetuals long/short and listed,
+  then ten largest and turnover (6 each, `spanIn` keeps 4 in All Markets). Swaps lists fewer than 30 markets, so ten
+  largest is left out (`few`): long/short and listed (6 each), then pairs 8 and turnover 4. Ten largest is titled "Ten
+  largest markets", with "Share of volume" as its unit label. Operating Results is main's layout.
+- Funding and slippage line charts (`mk.funding`, `mk.slippage`) are off Markets (the owner: five lines read as a mess
+  and show five assets only), with their series in markets_scope (`funding`, `slippage`, `slippage_1k`, `slippage_1m`,
+  in each scope and its intraday block) and their checks. The Markets table keeps its funding and slippage columns and
+  every market page its own funding and slippage panels; funding over time is Execution's heatmap.
 - A YTD range between 180D and 1Y on every page with the range control: from 1 Jan of the latest day's year (the
   current UTC year) to the latest day; buckets as a range of as many days gets (daily up to 90 days, weekly beyond),
   headlines "YTD total" and so on, links accept `range=ytd`, the default range is unchanged. The pipeline's range
