@@ -18,3 +18,8 @@ qa/node_modules/
 
 # Cloudflare tool cache
 .wrangler/
+# Files Variational's team gives the owner: only the sealed copies (*.enc) are committed, never the clear files or a key
+pipeline/supplied/*/*
+!pipeline/supplied/*/*.enc
+!pipeline/supplied/*/*.json
+*.key

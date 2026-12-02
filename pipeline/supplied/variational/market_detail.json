@@ -1,0 +1,154 @@
+{
+ "what": "Market Detail: one row per market per UTC day, the query behind the six charts under the market picker of Variational's Markets dashboard",
+ "supplied_by": "Variational's team",
+ "supplied_to": "the owner",
+ "supplied_on": "2026-12-01",
+ "not_shared": "The owner was given this file not to share it. It is held sealed: never in clear in the repository, on the data branch, in the site's /store/ copy or behind a download. Only figures the site draws from it are published, in the site's own data files. This note holds no value from the file.",
+ "sealed": {
+  "file": "market_detail.csv.xz.enc",
+  "format": "pipeline/supplied/seal.py (SHAKE-256 keystream, HMAC-SHA256 tag)",
+  "key": "the environment variable VM_SUPPLIED_KEY (the publish job's repository secret), else the file named by VM_SUPPLIED_KEY_FILE, by default ~/.config/variational-monitor/supplied.key; never in the repository"
+ },
+ "explainer": [
+  {
+   "file": "DASHBOARD_DATA-2026-11-30.md",
+   "sha256": "a6c70929d9cc5edbf769b3e9b06d48ed22d8af5b16963051b06c61118623db74"
+  },
+  {
+   "file": "Copy of DASHBOARD_DATA.md",
+   "sha256": "904cb94350ecd4f24d9658752ee23746b4150a646509c5b26ac680a896715a4b"
+  }
+ ],
+ "file": "market_detail.csv.xz",
+ "sha256": "33ea5f9c2f0235d5b4b458881e4cd7ebac7c2ece3a2cf377077590a9f4584b6e",
+ "csv_sha256": "b95d54d2ca311976fce3a70d352941dece06d7b1b406fbcd2c2da2286ea23ad8",
+ "assembled": "the header once, then every data line of the eleven parts below in this order, unchanged, compressed with xz; the export of 16 Nov 2026 holds 24 Jan to 16 Nov 2026 (136,585 rows), the export of 30 Nov 2026 holds 17 to 30 Nov 2026 (8,331 rows)",
+ "parts": [
+  {
+   "export": "2026-11-16",
+   "zip": "Copy of variational_part_02_market_detail.zip",
+   "zip_sha256": "8a858ed82578940d5a44166afb5575864de8bdc5b00c2ccc4039d4f64518db71",
+   "member": "data/variational-market-detail-part-01.csv",
+   "rows": 20000
+  },
+  {
+   "export": "2026-11-16",
+   "zip": "Copy of variational_part_03_market_detail.zip",
+   "zip_sha256": "e659734e2cace7d2db3ca21a3435b826b24633e594a01c24cfe2b4993e7d4faa",
+   "member": "data/variational-market-detail-part-02.csv",
+   "rows": 20000
+  },
+  {
+   "export": "2026-11-16",
+   "zip": "Copy of variational_part_04_market_detail.zip",
+   "zip_sha256": "03342caf8ab532173d402f53a70b60cabc0be4d1bc1444fda7d91f6900ba81b0",
+   "member": "data/variational-market-detail-part-03.csv",
+   "rows": 20000
+  },
+  {
+   "export": "2026-11-16",
+   "zip": "Copy of variational_part_05_market_detail.zip",
+   "zip_sha256": "02ef76412e56191f1161adb3998fb2b81ae4562d6f839d9f34153c0994d0b2f2",
+   "member": "data/variational-market-detail-part-04.csv",
+   "rows": 20000
+  },
+  {
+   "export": "2026-11-16",
+   "zip": "Copy of variational_part_06_market_detail.zip",
+   "zip_sha256": "27ad39534783c3d4997c63caf7e1ef510144e76dcde53ad8c415bb02c3dfa2aa",
+   "member": "data/variational-market-detail-part-05.csv",
+   "rows": 20000
+  },
+  {
+   "export": "2026-11-16",
+   "zip": "Copy of variational_part_07_market_detail.zip",
+   "zip_sha256": "c5e94f6d2dafaf6f4ae38f7bbec309bd384e9d601fc533cd956cb1b7d5e52028",
+   "member": "data/variational-market-detail-part-06.csv",
+   "rows": 20000
+  },
+  {
+   "export": "2026-11-16",
+   "zip": "Copy of variational_part_08_market_detail.zip",
+   "zip_sha256": "70133474a58ef3543de40b33f14e1d27413da4b435cdb0653e64b7b1f6f5c4eb",
+   "member": "data/variational-market-detail-part-07.csv",
+   "rows": 16585
+  },
+  {
+   "export": "2026-11-30",
+   "zip": "new-nov30-2-market-detail-1of4.zip",
+   "zip_sha256": "4a81521f90b6fbeb7bafa2c16d4ac34160b73f5929afef9a13aecc434b43f6ec",
+   "member": "variational-market-detail-selected-market-part-1of4.csv",
+   "rows": 2083
+  },
+  {
+   "export": "2026-11-30",
+   "zip": "new-nov30-2-market-detail-2of4.zip",
+   "zip_sha256": "e738693fe34d62457009f2c4f6ceddb4747b13354c8a8c5be7461788aaa7e8fa",
+   "member": "variational-market-detail-selected-market-part-2of4.csv",
+   "rows": 2083
+  },
+  {
+   "export": "2026-11-30",
+   "zip": "new-nov30-2-market-detail-3of4.zip",
+   "zip_sha256": "26643ad3666cbf428f9796c1f067b2f2df1d4850f233e33ff313751d7fae2c94",
+   "member": "variational-market-detail-selected-market-part-3of4.csv",
+   "rows": 2083
+  },
+  {
+   "export": "2026-11-30",
+   "zip": "new-nov30-2-market-detail-4of4.zip",
+   "zip_sha256": "62286acb5bedab299caaf3f3e0c800a70455d62f233cd22930e4251483ec909d",
+   "member": "variational-market-detail-selected-market-part-4of4.csv",
+   "rows": 2082
+  }
+ ],
+ "rows": 144916,
+ "first": "2026-01-24",
+ "last": "2026-11-30",
+ "dates": 311,
+ "tickers": 685,
+ "columns": [
+  "date",
+  "ticker",
+  "volume_24h",
+  "volume_cumulative",
+  "long_oi",
+  "short_oi_negative",
+  "gross_oi",
+  "skew_percent",
+  "long_short_ratio",
+  "oi_turnover",
+  "funding_rate_annual_pct",
+  "funding_short_rate_annual_pct",
+  "slippage_min_bps",
+  "slippage_median_bps",
+  "slippage_max_bps"
+ ],
+ "reading": "A row dated D is one reading of the public Omni stats API taken about 5 to 15 minutes after 00:00 UTC of D+1: volume_24h is that reading's trailing 24 hours, long_oi and short_oi_negative (stored negative) its open interest, funding_rate_annual_pct in percent, slippage_*_bps half the bid-ask width at $100K (minimum, median and maximum over the day). Perpetuals are bare tickers (BTC), swaps keep -SWAP.",
+ "use": {
+  "from": "2026-01-24",
+  "until": "2026-10-16",
+  "never": [
+   "2026-11-16",
+   "2026-11-30"
+  ],
+  "rows": 118483,
+  "dates": 266,
+  "tickers": 656,
+  "fields": "volume_24h, long_oi, short_oi_negative, and twice slippage_median_bps as the $100K bid-ask where that is within the two-sided range (6,666.67 bps); funding only to classify a market missing from the store's listing register (a print of exactly 10.95, 0 or 5.475)",
+  "not_used": "volume_cumulative (a running sum from 24 Jan 2026, not the API counter), funding as a figure, slippage_min_bps and slippage_max_bps, gross_oi, skew_percent, long_short_ratio, oi_turnover (all derived from the columns used)",
+  "order": "per UTC day: our own exact sealed day, then this file, then the reported figures (DefiLlama is not a source of Omni's own figures); our days from 17 Oct 2026 are never restated, our approximate days of 12, 16, 25 Sep and 8 Oct 2026 give their volume and open interest way to this file. The rows are archived readings of the public Omni stats API, so the site labels them Omni API",
+  "complete_from": "2026-04-03",
+  "complete_note": "until 2 Apr 2026 some listed markets have no row on some days (24 Jan 2026: 322 rows, against 491 markets in our 22 Jan snapshot); from 3 Apr 2026 every market has a row every day. A first row dates a listing only after 3 Apr 2026."
+ },
+ "checks": [
+  "every listing is in both, on all 44 days that overlap our own exact days (17 Oct to 29 Nov 2026), and on our four approximate days",
+  "against our exact days 17 Oct to 29 Nov 2026: per-listing volume identical for 70 to 80% of listings, day totals within -0.73% to +2.12%; long open interest within 1% for about 92% of listings",
+  "slippage_median_bps against our sealed $100K bid-ask (ba.100k): median ratio 0.503, so twice it is the bid-ask",
+  "the last date of each export is an intraday reading: 16 Nov 2026 -14.6% and 30 Nov 2026 -19.5% against our own days; never used",
+  "day totals against DefiLlama's daily volume export, 24 Jan to 16 Oct 2026: median +0.03%, p5 -1.8%, p95 +2.0%, sum +0.13%; 24 Jan to 2 Apr 2026 alone: median -0.08%, open interest within 1.5% of DefiLlama's",
+  "funding_rate_annual_pct equals our reading of the applied perpetual funding on 82% of perpetual days (17 Oct to 29 Nov 2026), and on two days tested for the perpetuals whose rate moved it equals none of our half-hourly readings nor the day's mean: not used as a figure",
+  "a median slippage above a third of the mid is a day of placeholder quotes: no $100K bid-ask that day",
+  "swaps first trade on 31 Aug 2026; the first TradFi markets on 19 May 2026"
+ ]
+}

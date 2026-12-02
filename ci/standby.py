@@ -117,6 +117,7 @@ GIT_LOCKS = ("index.lock", "shallow.lock", "HEAD.lock", "ORIG_HEAD.lock", "FETCH
 ENV_PASS = ("HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "SHELL", "SSH_AUTH_SOCK",
             "__CF_USER_TEXT_ENCODING", "VM_BROWSER")
 HEX32 = re.compile(r"\b[0-9a-f]{32}\b")
+HEX64 = re.compile(r"\b[0-9a-fA-F]{64}\b")       # a 32-byte key written in hex (the supplied file's key) is never logged
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 NAMESPACE = re.compile(r'^\s*id\s*=\s*"([0-9a-f]{32})"', re.M)
 GITHUB_URL = re.compile(r"github\.com[:/]([^/]+/[^/]+?)(\.git)?/?$")
@@ -173,7 +174,9 @@ WORKFLOW_STEPS = {
          "env": [], "standby": "build(): the same command; a failure goes on, as continue-on-error"},
         {"name": "Build the data files", "if": "steps.due.outputs.fresh != '1'",
          "run": "set -o pipefail mkdir -p qa/out python3 pipeline/build.py --verbose 2>&1 | tee qa/out/build.log",
-         "env": [], "standby": "build(): the same command, its output in qa/out/build.log"},
+         "env": ["VM_SUPPLIED_KEY"],
+         "standby": "build(): the same command, its output in qa/out/build.log; the key for the sealed supplied file "
+                    "from the Mac's key file (VM_SUPPLIED_KEY_FILE's default), never in a child's environment"},
         {"name": "Prepare the page checks", "if": "steps.due.outputs.fresh != '1'",
          "run": "npm ci --no-audit --no-fund node render.mjs --probe || npx playwright install --with-deps "
                 "chromium-headless-shell",
@@ -185,7 +188,8 @@ WORKFLOW_STEPS = {
                 'push:*|workflow_dispatch:manual|workflow_dispatch:) SHIFT="" ;; *) SHIFT=" --no-shift" ;; esac python3 '
                 'qa/gate.py --previous qa/out/previous --render --render-args "--shots qa/out/shots$SHIFT" --out qa/out '
                 '\\ --build-outcome "${{ steps.build.outcome }}" --build-log qa/out/build.log',
-         "env": [], "standby": "build(): the same two commands, as an hourly run (--no-shift)"},
+         "env": ["VM_SUPPLIED_KEY"],
+         "standby": "build(): the same two commands, as an hourly run (--no-shift); the key from the Mac's key file"},
         {"name": "Read the verdict", "if": "always() && steps.due.outputs.fresh != '1'",
          "run": "numbers=$(python3 -c \"import json; print(int(json.load(open('qa/out/report.json'))['numbers_ok']))\" "
                 "2>/dev/null || echo 0) deploy=0; [ \"${{ steps.gate.outcome }}\" = \"success\" ] && deploy=1 echo "
@@ -255,11 +259,11 @@ def parse_utc(text):
 
 
 def hide(text, secrets=()):
-    """text without the given secrets, 32-character hex ids or e-mail addresses."""
+    """text without the given secrets, 64-character hex keys, 32-character hex ids or e-mail addresses."""
     for secret in secrets:
         if secret:
             text = text.replace(secret, "[id hidden]")
-    return EMAIL.sub("[e-mail hidden]", HEX32.sub("[id hidden]", text))
+    return EMAIL.sub("[e-mail hidden]", HEX32.sub("[id hidden]", HEX64.sub("[key hidden]", text)))
 
 
 def last_line(text, prefix=None):

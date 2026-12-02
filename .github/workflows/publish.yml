@@ -125,10 +125,14 @@ jobs:
         continue-on-error: true    # a failed increment keeps yesterday's files; the gate's freshness check decides
         run: python3 ci/onchain.py increment
 
+      # VM_SUPPLIED_KEY opens the sealed file Variational's team gave the owner (pipeline/supplied/seal.py); only this
+      # step and the gate get it, and GitHub masks it in the logs. Without it the build stops: no fallback.
       - name: Build the data files
         id: build
         if: steps.due.outputs.fresh != '1'
         continue-on-error: true    # the gate reports a failed build with its log, so the issue says why
+        env:
+          VM_SUPPLIED_KEY: ${{ secrets.VM_SUPPLIED_KEY }}
         run: |
           set -o pipefail
           mkdir -p qa/out
@@ -146,6 +150,8 @@ jobs:
       - name: Gate
         id: gate
         if: steps.due.outputs.fresh != '1'
+        env:
+          VM_SUPPLIED_KEY: ${{ secrets.VM_SUPPLIED_KEY }}
         run: |
           python3 ci/live.py fetch --out qa/out/previous
           # the layout-shift check runs when the code changes: on a push and on a run by hand, not on hourly data runs
