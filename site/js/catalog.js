@@ -351,7 +351,7 @@ export const CATALOG = [
     unit: 'times', agg: 'last', mark: 'line', unitLabel: '7-day average', dynamic: 'bandlines', bandLines: 'turnover', valueName: 'Volume to open interest',
   },
   {
-    id: 'mk.young', tab: 'omni/markets', span: 4, only: { scope: 'all.all' }, title: 'Volume from newly listed markets',
+    id: 'mk.young', tab: 'omni/markets', span: 4, only: { scope: 'all.all' }, title: 'Volume from new listings',
     info: "Share of total volume traded in markets listed within the previous 90 days, measured over the trailing seven days. Listing dates are known for markets listed after 3 Apr 2026, so the series begins in July 2026.",
     source: 'Omni API', file: 'young',
     unit: 'pct', agg: 'last', mark: 'line', unitLabel: 'Listed within 90 days, 7-day average',

@@ -475,7 +475,7 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   stacks them.
 - New cards, on Markets: Markets over $1M a day and Volume to open interest in every scope (`breadth`, `turnover` in
   each markets_scope block; a group's turnover line begins once its seven-day average open interest reaches $1M),
-  and in All Markets Volume from newly listed markets (`young.json`, listed within 90 days), TradFi volume by asset
+  and in All Markets Volume from new listings (`young.json`, listed within 90 days), TradFi volume by asset
   class (`tradfi.json`'s classes, perpetuals and swaps together), Weekend to weekday volume (`weekend.json`: per
   complete week, over the trailing four complete weeks) and Markets listed and removed (`flow.json`). All Markets
   rows are listed, ten largest, TradFi share; breadth, turnover, young; classes, weekend, flow (4 + 4 + 4); other
