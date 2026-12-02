@@ -130,6 +130,23 @@ Going back to the loop: `gh variable delete VM_CAPTURE`; `gh workflow enable cap
 `VM_PUBLISH` and `VM_CAPTURE` decide whether readings are taken, and a missed reading is lost for good. Change them
 only with tests and a rehearsal against a copy of the `data` branch, and say so in the commit message.
 
+The comparison read (branch `exec-collector`, 2 Dec 2026; not switched on): the repository variable `VM_COMPARE`, passed
+by `tick.yml` to `ci/capture.py once`. Unset or `off` (the default) leaves the tick exactly as it was. `shadow` reads
+every market Omni shares with Hyperliquid or Lighter (`pipeline/capture_compare.py`: crypto perpetuals by symbol, the
+pairs of `venues.json`, `compare_pairs.json` and `hl_pairs.json`'s TradFi perpetuals, at most 50 a group by Omni
+volume) beside the venue panel, from the panel's own market lists, funding and marks, and logs one line (markets per
+group, Hyperliquid requests and weight against its cap of 300 a reading, failures, Lighter books and funding, matched
+samples, seconds, how long it held the tick, bytes it would write); it writes nothing. `on` also adds the samples
+(`build_samples` rows at $1K, $100K and $1M, and one funding line per market; no books) to `compare/<day>.jsonl.gz`,
+one gzip member per reading, which goes out in the reading's commit. The tick waits for it at most 10 s after it
+starts (`BUDGET_S`); it never raises into the tick and never changes the reading, the nine samples, the capture log
+entry or summary line or the exit code (`tests/test_capture_compare.py` checks all three modes, a failure, an overrun
+and a read that cannot start, byte for byte). Its Hyperliquid books are capped at 300 weight a reading, a quarter of the
+1200 a minute an IP may spend; the tick's own books and panel come on top (about 80 and 240). Lighter: one websocket,
+an order_book subscription per market and one market_stats subscription, no REST. The standby never runs it (its
+children do not get the variable). Switch: `gh variable set VM_COMPARE --body shadow`, later `on`; back:
+`gh variable delete VM_COMPARE`.
+
 ## The standby (1 Dec 2026)
 
 Why: GitHub flagged the owner's other organisation without notice and its jobs simply stopped, while the repository

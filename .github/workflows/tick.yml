@@ -30,6 +30,10 @@ name: Tick
 # publish.yml to run after a :00 reading, and at once when a new report appears on Telegram; if that dispatch
 # fails because GitHub disabled publish.yml for inactivity, the run enables it and dispatches once more (any other
 # disabled state is left alone). All logic is in ci/capture.py (once), ci/datastore.py and ci/tick_mode.sh.
+#
+# VM_COMPARE (repository variable): unset or off, the reading is as it was; shadow, every market Omni shares with
+# Hyperliquid or Lighter is also read beside the venue panel and one line goes to this log, nothing is written; on,
+# those samples also go to compare/ on the data branch with the reading (pipeline/capture_compare.py).
 
 on:
   workflow_dispatch:
@@ -69,6 +73,7 @@ jobs:
       - name: Capture the boundary that is due
         env:
           SHADOW: ${{ steps.mode.outputs.shadow }}
+          VM_COMPARE: ${{ vars.VM_COMPARE }}
         run: |
           if [ "$SHADOW" = "0" ]; then
             python3 ci/capture.py once --store .store

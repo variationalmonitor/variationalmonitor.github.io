@@ -3,6 +3,9 @@
 the data branch. Python standard library, curl and git only. After the books (pipeline/capture_hl.py, which also
 keeps them in books/), the other venues' per-market panel is read on its own threads while the refresh waits
 (start_panel, finish_panel, pipeline/capture_panel.py, panel/); neither changes a byte of what the tick wrote before.
+With the repository variable VM_COMPARE at shadow or on, every market Omni shares with Hyperliquid or Lighter is read
+beside the panel (start_compare, finish_compare, pipeline/capture_compare.py, compare/ in `on`), within its own budget,
+never raising and never touching the reading, the nine samples, the capture log entry or the exit code.
 
     ci/capture.py tick --store .store          one capture now (fetch, validate, save, capture_hl, commit, push)
     ci/capture.py loop --store .store          capture on every :00 and :30 UTC for a bit over five hours, then return
@@ -306,6 +309,31 @@ def finish_panel(panel, store, stamp):
     log("  venues: %s; %s" % (text, books))
 
 
+def start_compare(store, raw, stamp, panel):
+    """Start the comparison read (pipeline/capture_compare.py) when the repository variable VM_COMPARE is shadow or on;
+    None when it is off (unset, the default: the tick is exactly what it was) or cannot start. Never raises, and adds
+    nothing to the capture log entry."""
+    try:
+        sys.path.insert(0, os.path.join(ROOT, "pipeline"))
+        import capture_compare              # noqa: E402
+        return capture_compare.start(store, raw, stamp, panel)
+    except Exception as exc:
+        log("  venues: compare read not started: %s: %s" % (type(exc).__name__, str(exc)[:200]))
+        return None
+
+
+def finish_compare(reader):
+    """Wait for the comparison read within its budget (capture_compare.BUDGET_S from its start), write its file in `on`,
+    and log its one line. Silent when it did not run. Never raises."""
+    if reader is None:
+        return
+    try:
+        text = reader.finish()
+    except Exception as exc:
+        text = "compare failed, tick goes on: %s: %s" % (type(exc).__name__, str(exc)[:200])
+    log("  venues: %s" % text)
+
+
 def tick(store, url=STATS_URL, push=True, skip_hl=False, budget_s=FETCH_BUDGET_S):
     """One capture. Returns True when a snapshot was saved."""
     raw, info = fetch_stats(url, budget_s)
@@ -338,6 +366,7 @@ def tick(store, url=STATS_URL, push=True, skip_hl=False, budget_s=FETCH_BUDGET_S
                 except subprocess.TimeoutExpired:
                     entry.update(hl="timed out", hl_ok=False)
                 panel = start_panel(store, raw, stamp)     # the venues' panel, read while the refresh waits
+                compare = start_compare(store, raw, stamp, panel)   # VM_COMPARE: every shared market, beside the panel
                 try:                        # a stale Omni copy: one more sampling against a fresh one, never fatal
                     text = refresh(store, url, raw, fetched_at, stamp)
                 except Exception as exc:
@@ -346,6 +375,7 @@ def tick(store, url=STATS_URL, push=True, skip_hl=False, budget_s=FETCH_BUDGET_S
                     log("  " + text)
                     entry["refresh"] = text
                 finish_panel(panel, store, stamp)
+                finish_compare(compare)
     log("tick %s %s" % (stamp or "FAILED", json.dumps({k: v for k, v in entry.items() if k not in ("t", "stamp")}, sort_keys=True)))
     write_log(store, entry)
     if os.path.isdir(os.path.join(store, ".git")):

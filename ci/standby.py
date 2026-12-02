@@ -40,7 +40,8 @@ TAKEOVER.
   - Catch-up (also on entering TAKEOVER): `ci/recorder.py restore --store <store>` when ci/recorder.py exists and
     recorder/wrangler.toml carries a KV namespace id; a late reading only when the boundary passed less than 10
     minutes ago; then build, gate, deploy. Every build in TAKEOVER runs the recorder's restore first.
-  - Differences from the workflows, on purpose: capture.py once runs with --no-push and VM_PUBLISH off. The reading is
+  - Differences from the workflows, on purpose: capture.py once runs with --no-push, VM_PUBLISH off and VM_COMPARE off
+    (no comparison read on the Mac). The reading is
     committed in store/ and pushed by push_pending(), because once keeps pushing a refused reading for 25 minutes
     after its boundary, which would run into the next reading here, and because a dispatch of publish.yml means
     nothing while GitHub runs no jobs (this script builds instead). No gate or report-alert issue is opened. The site
@@ -144,8 +145,9 @@ WORKFLOW_STEPS = {
         {"name": "Capture the boundary that is due", "if": None,
          "run": 'if [ "$SHADOW" = "0" ]; then python3 ci/capture.py once --store .store else python3 ci/capture.py '
                 'once --store .store --shadow fi',
-         "env": ["SHADOW"],
-         "standby": "capture(): the same command with --no-push (push_pending pushes) and VM_PUBLISH off"},
+         "env": ["SHADOW", "VM_COMPARE"],
+         "standby": "capture(): the same command with --no-push (push_pending pushes), VM_PUBLISH off and VM_COMPARE off "
+                    "(its children get an allow-listed environment without it: the comparison read runs on GitHub only)"},
     ],
     ("publish.yml", "hosting"): [
         {"name": "Check out the code", "if": None, "run": None, "env": [], "standby": "skipped: code/"},
