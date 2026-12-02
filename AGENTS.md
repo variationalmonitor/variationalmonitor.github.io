@@ -458,10 +458,11 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   (`check_supplied`, which opens the sealed file itself) hold every such day to the sum of the rows; Market Share
   counts those days as daily figures.
 - Every market was crypto before 19 May 2026 (rule 7): `volume_daily.split` holds crypto as the total on every earlier
-  day, so Overview draws no Not split bar; markets_scope's group scopes draw the band `all_crypto` ("All crypto") on
-  days whose crypto is not split into majors and other (before 24 Jan 2026, 22 Jan aside), and the crypto scopes
-  reach back as far as the total. The builder's check and the gate hold crypto to the total exactly on those days.
-  The Not split code in `card.js` is kept for a future gap, though nothing draws it now.
+  day, so Overview draws no Not split bar. markets_scope's group scopes still carry the band `all_crypto` for days
+  whose crypto is not split into majors and other (before 24 Jan 2026, 22 Jan aside), and the crypto scopes reach
+  back as far as the total; the page adds the three crypto bands into one (see the legends line below). The builder's
+  check and the gate hold crypto to the total exactly on those days. The Not split code in `card.js` is kept for a
+  future gap, though nothing draws it now.
 - A scope starts on the first day one of its markets has a row (TradFi 19 May, swaps 31 Aug 2026). `tradfi.json`
   starts on 19 May 2026 too, keeping our own 22 Jan 2026 day, which was published; its seven-day shares count earlier
   days as TradFi zero, so they start on 19 May. `share_volume_range` is TradFi volume over ALL volume per range (the
@@ -471,7 +472,11 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 - Value axes (`scaleOf`, now in `ticks.js`): when the usual three or four steps leave the top tick more than a quarter
   of the span above the data, five steps of 1, 2 or 5 are allowed (Overview volume at 1Y: $25B in $5B steps, not $30B
   in $10B); otherwise the scale is as before.
-- Legends: the real bands first in their order, then All crypto, then Two-week average, reported. At All the Overview
+- Legends (the owner, 2 Dec 2026): on Markets crypto is one segment, "Crypto perpetuals", beside "TradFi perpetuals"
+  and "Swaps"; no card shows "Crypto majors", "Other crypto" or "All crypto" (the page sums the crypto bands of the
+  data files, which are unchanged; `turnover` carries one `crypto` line). Overview reads "Crypto" and "TradFi". Days
+  whose total is a reported two-week average are ordinary bars: only the info texts say so. A card with one series
+  draws no legend. At All the Overview
   volume headline is the All-time daily average (the total would repeat the cumulative tile); every other range
   keeps its total (`headline.at` in the catalog). A header whose only controls are the camera and the menu never
   stacks them.
