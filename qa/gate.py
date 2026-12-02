@@ -26,7 +26,8 @@ Blocking
                two-week inflow, no Omni volume or open interest from DefiLlama, volume_daily's and oi_daily's Variational days
                against the daily rows per market Variational supplied (pipeline/supplied/variational, re-read
                here), research.json against its configs, share.json
-               (Market Share) against volume_daily, oi_daily, peers_oi, the raw snapshot and the stored CoinGecko copies
+               (Market Share) against volume_daily, oi_daily, peers_oi, the raw snapshot and the stored CoinGecko copies,
+               funding_map against the market files, execution_compare recomputed from the sample store
   freshness    newest snapshot under 90 minutes old, on-chain under 26 hours, reports parsed; the intraday window
                (markets_scope.json, scope all.all) ends within 90 minutes of the data time and, once capture has
                run seven days, spans at least 6.5 days: a window cut short by missing raw snapshots fails
