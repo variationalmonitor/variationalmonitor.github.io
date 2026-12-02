@@ -976,7 +976,8 @@ export class Card {
     this.file = file;
     // the venue comparison's choices exist only where its range blocks hold them: a fee, a size, a funding reading
     const anyCell = fn => Object.values(file.range || {}).some(r => Object.values(r || {}).some(m => m && fn(m)));
-    const filled = c => !!c && ['omni', 'hl', 'lighter'].some(k => c[k] != null);
+    // a metric or a size is offered once another venue has a figure for it (Omni's own figure alone compares nothing)
+    const filled = c => !!c && ['hl', 'lighter'].some(k => c[k] != null);
     const has = (path, min) => (path === 'fee'
       ? anyCell(m => Object.values(m).some(s => s && Object.keys(s).some(k => k.endsWith('_fee') && s[k] != null)))
       : path === 'funding' ? anyCell(m => filled(m.funding))

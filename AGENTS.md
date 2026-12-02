@@ -513,7 +513,9 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   over the samples whose book is within 45 s of Omni's quote, Omni's over those where it quoted and a venue counts,
   base taker fees, and the mean of each venue's annualised funding. Its store input is `compare/<day>.jsonl[.gz]`,
   which no collector writes yet; until one does the file holds the nine pairs from `exec/` ($100K and $1M, no funding),
-  and the Metric control and $1K stay hidden. Crypto perpetuals pair by symbol (the venue panel's rule, Hyperliquid's
+  and the card offers only what has data: Metric appears once another venue's funding exists, a size once another
+  venue has a figure at it, a Markets group once it has rows (All, Crypto perpetuals and Swaps on the nine pairs), so
+  no empty option shows; they appear by themselves as the store fills. Crypto perpetuals pair by symbol (the venue panel's rule, Hyperliquid's
   main dex, mark prices within 2%); TradFi swaps where `venues.json` or `pipeline/config/compare_pairs.json` (its shape,
   not read by the collector: Brent, copper and heating oil since 2 Dec 2026; its note says why the other ten swaps have
   no counterpart) carries a reviewed pair, TradFi perpetuals where
