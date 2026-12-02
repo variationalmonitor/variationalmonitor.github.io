@@ -1459,7 +1459,8 @@ function fundingHeat(view, caption) {
   table.addEventListener('mouseleave', () => { if (!table.contains(document.activeElement)) hide(); });
   table.addEventListener('focusin', e => { const td = cellOf(e); if (td) show(td); });
   table.addEventListener('focusout', e => { if (!table.contains(e.relatedTarget)) hide(); });
-  table.addEventListener('scroll', hide, { passive: true });
+  // a sideways scroll moves the tooltip with the focused cell (arrow keys scroll it into view), or hides it
+  table.addEventListener('scroll', () => { const f = document.activeElement; if (f && table.contains(f) && f.matches('td.fh-c')) show(f); else hide(); }, { passive: true });
   table.addEventListener('keydown', e => {
     const td = cellOf(e);
     if (!td) return;
