@@ -408,8 +408,8 @@ a.addr:hover { color: var(--brand); text-decoration: none; }
 .fh-wrap { padding-right: var(--sp-5); }
 .card-body > .tscroll .tbl.fh:not(.tbl-mk) .fh-l { position: sticky; left: 0; z-index: 1; width: 128px; padding: 0 var(--sp-3) 0 var(--sp-5); text-align: left;
   background: var(--card-solid); font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); color: var(--text-2); white-space: nowrap; }
-.card-body > .tscroll .tbl.fh:not(.tbl-mk) thead th { position: relative; height: 22px; vertical-align: bottom; overflow: visible; }
-.card-body > .tscroll .tbl.fh:not(.tbl-mk) thead th.fh-l { position: sticky; z-index: 2; }
+.card-body > .tscroll .tbl.fh:not(.tbl-mk) thead th { position: relative; z-index: 1; height: 22px; vertical-align: bottom; overflow: visible; }
+.card-body > .tscroll .tbl.fh:not(.tbl-mk) thead th.fh-l { position: sticky; z-index: 3; }
 .fh-t { position: absolute; left: 0; bottom: 6px; font: var(--fw-text) var(--fs-11)/1 var(--mono); font-variant-numeric: var(--nums); color: var(--text-3); white-space: nowrap; }
 .fh-t.is-last { left: auto; right: 0; }
 .fh-v { display: block; height: 20px; border-radius: 2px; }
