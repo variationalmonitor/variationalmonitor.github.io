@@ -1,0 +1,122 @@
+"""Execution: every shared market (pipeline/compare.py -> execution_compare.json) and the funding heatmap
+(pipeline/market/outputs.py funding_map_json -> funding_map.json). Synthetic samples and market files only.
+
+    /usr/bin/python3 -m unittest tests.test_execution_compare
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "pipeline"))
+import compare as C  # noqa: E402
+from market import outputs  # noqa: E402
+
+with open(os.path.join(ROOT, "pipeline", "config", "venues.json")) as fh:
+    CONFIG = json.load(fh)
+
+
+def cost(snap, key, size, omni, hl=None, hl_gap=5.0, lt=None, lt_gap=5.0, hl_fee=4.5, lt_fee=0.0, **kw):
+    row = {"snap": snap, "src": "live", "key": key, "size": size, "omni_bps": omni, "omni_at": "2026-12-02T06:59:30.000Z",
+           "hl_book_bps": hl, "gap_s": hl_gap if hl is not None else None, "hl_at": "2026-12-02T06:59:40.000Z",
+           "hl_fee_side_bps": hl_fee, "matched": omni is not None and hl is not None and abs(hl_gap) <= 45}
+    if lt is not None or "lighter" in kw:
+        row.update({"lighter": kw.get("lighter", "X"), "lighter_book_bps": lt, "lighter_gap_s": lt_gap if lt is not None else None,
+                    "lighter_fee_side_bps": lt_fee, "lighter_at": "2026-12-02T06:59:41.000Z"})
+    return row
+
+
+def write(store, folder, day, rows):
+    os.makedirs(os.path.join(store, folder), exist_ok=True)
+    with open(os.path.join(store, folder, day + ".jsonl"), "a") as fh:
+        for r in rows:
+            fh.write(json.dumps(r) + "\n")
+
+
+class Compare(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = self.tmp.name
+        self.latest = {"as_of": "2026-12-02T07:00:00Z", "rows": [
+            {"ticker": "BTC-PERP", "name": "Bitcoin", "type": "perp", "vol24h": 500.0},
+            {"ticker": "AAA-PERP", "name": "Aaa", "type": "perp", "vol24h": 900.0},
+            {"ticker": "XAU-SWAP", "name": "Gold", "type": "swap", "vol24h": 100.0},
+            {"ticker": "ZZZ-PERP", "name": "Zzz", "type": "perp", "vol24h": 5.0}]}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_window_fees_funding_and_ranking(self):
+        write(self.store, "compare", "2026-12-02", [
+            cost("20261202T0700Z", "AAA-PERP", "100k", 3.0, hl=2.0, lt=4.0),
+            cost("20261202T0730Z", "AAA-PERP", "100k", 5.0, hl=6.0, hl_gap=50.0, lt=8.0),     # Hyperliquid out of window
+            cost("20261202T0700Z", "AAA-PERP", "1m", None, hl=9.0, lt=None, lighter="AAA"),  # Omni does not quote $1M
+            {"snap": "20261202T0700Z", "key": "AAA-PERP", "kind": "funding", "omni_funding": 0.1, "hl_funding": 0.2, "lighter_funding": None},
+            {"snap": "20261202T0730Z", "key": "AAA-PERP", "kind": "funding", "omni_funding": 0.3, "hl_funding": 0.4, "lighter_funding": -0.1},
+        ])
+        doc = C.build(CONFIG, self.store, self.latest)
+        self.assertEqual([m["key"] for m in doc["markets"]], ["AAA-PERP"])
+        c = doc["range"]["7D"]["AAA-PERP"]["100k"]
+        self.assertEqual((c["hl"], c["hl_n"]), (2.0, 1))                 # the 50-second book does not count
+        self.assertEqual((c["lighter"], c["lighter_n"]), (6.0, 2))
+        self.assertEqual((c["omni"], c["omni_n"]), (4.0, 2))             # Omni counts where any venue does
+        self.assertEqual((c["hl_fee"], c["lighter_fee"]), (9.0, 0.0))    # two taker fees
+        m1 = doc["range"]["All"]["AAA-PERP"]["1m"]
+        self.assertEqual((m1["omni"], m1["hl"], m1["omni_n"]), (None, 9.0, 0))   # no Omni dot, Hyperliquid's stays
+        f = doc["range"]["All"]["AAA-PERP"]["funding"]
+        self.assertEqual((f["n"], f["omni"], f["hl"], f["lighter"]), (2, 0.2, 0.3, -0.1))
+        self.assertEqual(C.check(CONFIG, self.store, doc, self.latest), [])
+
+    def test_exec_samples_fill_the_reviewed_pairs_and_compare_wins(self):
+        write(self.store, "exec", "2026-12-01", [
+            dict(cost("20261201T0000Z", "BTC", "100k", 1.0, hl=0.5), omni="BTC-PERP"),
+            dict(cost("20261202T0700Z", "BTC", "100k", 7.0, hl=7.0), omni="BTC-PERP"),
+            dict(cost("20261201T0000Z", "XAU", "1m", 2.0, hl=3.0, hl_fee=9.0), omni="XAU-SWAP"),
+        ])
+        write(self.store, "compare", "2026-12-02", [cost("20261202T0700Z", "BTC-PERP", "100k", 1.5, hl=0.7)])
+        doc = C.build(CONFIG, self.store, self.latest)
+        self.assertEqual([m["key"] for m in doc["markets"]], ["BTC-PERP", "XAU-SWAP"])     # by Omni volume
+        c = doc["range"]["All"]["BTC-PERP"]["100k"]
+        self.assertEqual((c["omni_n"], c["omni"], c["hl"]), (2, 1.25, 0.6))   # the compare reading replaced exec's 07:00
+        x = doc["range"]["All"]["XAU-SWAP"]["1m"]
+        self.assertEqual((x["hl"], x["hl_fee"]), (3.0, 18.0))                  # trade[XYZ] gold, 9 bps a side
+        self.assertEqual(doc["range"]["All"]["XAU-SWAP"]["funding"], {"n": 0, "omni": None, "hl": None, "lighter": None})
+
+    def test_unverified_fee_is_withheld_and_cap(self):
+        rows = [cost("20261202T0700Z", "AAA-PERP", "100k", 3.0, hl=2.0, hl_fee=5.0)]
+        rows += [cost("20261202T0700Z", "M%02d-PERP" % i, "100k", 1.0, hl=1.0) for i in range(60)]
+        write(self.store, "compare", "2026-12-02", rows)
+        latest = {"rows": self.latest["rows"] + [{"ticker": "M%02d-PERP" % i, "vol24h": float(i)} for i in range(60)]}
+        doc = C.build(CONFIG, self.store, latest)
+        self.assertIsNone(doc["range"]["All"]["AAA-PERP"]["100k"]["hl_fee"])
+        self.assertEqual(len(doc["markets"]), C.CAP)
+        self.assertEqual(doc["markets"][0]["key"], "AAA-PERP")
+
+    def test_no_samples_no_rows(self):
+        doc = C.build(CONFIG, self.store, self.latest)
+        self.assertEqual(doc["markets"], [])
+        self.assertEqual(C.check(CONFIG, self.store, doc, self.latest), [])
+
+
+class FundingMap(unittest.TestCase):
+    def files(self):
+        days = ["2026-01-22", "2026-01-24", "2026-01-25", "2026-01-26"]
+        mk = lambda vol, rate, typ="perp": {"type": typ, "dates": days, "vol24h": [vol] * 4, "funding_ann": [rate, rate, None, rate]}
+        out = {"P%02d-PERP" % i: mk(float(i + 1), 0.01 * i) for i in range(20)}
+        out["S-SWAP"] = mk(1e9, None, "swap")
+        return out
+
+    def test_top_fifteen_perpetuals_from_24_jan(self):
+        fm = outputs.funding_map_json(self.files(), "2026-01-27T00:00:00Z")
+        self.assertEqual(fm["tickers"][0], "P19-PERP")
+        self.assertEqual(len(fm["tickers"]), 15)
+        self.assertNotIn("S-SWAP", fm["tickers"])
+        self.assertEqual(fm["dates"], ["2026-01-24", "2026-01-25", "2026-01-26"])
+        self.assertEqual(fm["rate"]["P19-PERP"], [0.19, None, 0.19])
+        self.assertEqual(fm["vol_window"]["P19-PERP"], 80.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

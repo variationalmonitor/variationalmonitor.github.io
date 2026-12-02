@@ -64,9 +64,11 @@ function resolve(entry, st, has) {
   (entry.controls || []).forEach(c => {
     const opts = c.options.filter(o => !o.needs || has(o.needs, o.min || 1));
     const cur = opts.find(o => o.v === st[c.key]) || opts.find(o => o.v === (c.default || c.options[0].v)) || opts[0];
-    if (cur && cur.set) cfg = { ...cfg, ...cur.set };
+    // `only`: a control that applies to one value of an earlier control (Size and Fees to cost) is hidden otherwise
+    const applies = !c.only || Object.entries(c.only).every(([k, v]) => cfg[k] === v);
+    if (cur && cur.set && applies) cfg = { ...cfg, ...cur.set };
     cfg[c.key] = cur ? cur.v : null;
-    if (opts.length > 1) shown.push({ ctl: c, opts, cur });
+    if (opts.length > 1 && applies) shown.push({ ctl: c, opts, cur });
   });
   return { cfg, shown };
 }
@@ -511,46 +513,55 @@ function buildHbar(cfg, file) {
   return model;
 }
 
-// Round-trip cost per market: one dot per venue, joined by a hairline. The pipeline pools the matched
-// samples per range; the browser only picks the block for the global range. Venue keys come from the file.
+// Cost and funding per market: one dot per venue, joined by a hairline. The pipeline pools the readings per range
+// (execution_compare.json); the browser picks the block for the global range, the metric and the size. Rows are the
+// markets Omni shares with either venue, ranked by Omni volume: the first `showFirst`, or all with Show all. A venue
+// with no figure in a row (it cannot fill the size, or Omni does not quote it) simply has no dot there.
 const venuesOf = file => (Array.isArray(file.venues) && file.venues.length ? file.venues : [{ key: 'hl', label: 'Hyperliquid' }]);
+const SIZE_LABEL = { '1k': '$1K', '100k': '$100K', '1m': '$1M' };
 function buildDots(cfg, file, st, app) {
   const markets = file.markets || [];
   const block = (file.range || {})[RANGE_KEY[app.G.range]];
   if (!markets.length || !block) return null;
-  const venues = venuesOf(file), fees = cfg.fees === '1';
-  const rows = markets.map(m => {
-    const d = (block[m.key] || {})[cfg.size] || {};
+  const venues = venuesOf(file), funding = cfg.metric === 'funding', fees = !funding && cfg.fees === '1';
+  const all = markets.map(m => {
+    const d = block[m.key] || {}, c = (funding ? d.funding : d[cfg.size]) || {};
     const other = venues.map(v => {
-      const book = d[`${v.key}_book`], fee = d[`${v.key}_fee`];
-      const withFee = fees && fee != null;
-      return { book: book ?? null, fee: fee ?? null, value: book == null ? null : withFee ? book + fee : book, label: fees && fee == null ? `${v.label}, fee not included` : String(v.label) };
+      const book = c[v.key] ?? null, fee = funding ? null : c[`${v.key}_fee`] ?? null;
+      return { value: book == null ? null : fees && fee != null ? book + fee : book, label: fees && book != null && fee == null ? `${v.label}, fee not included` : String(v.label) };
     });
-    const ok = d.omni != null && other.some(o => o.value != null);
-    return { label: String(m.omni || m.label), omni: ok ? d.omni : null, other, ok, n: d.n ?? null };
+    const omni = c.omni ?? null;
+    const n = funding ? (c.n ?? null) : Math.max(c.omni_n || 0, ...venues.map(v => c[`${v.key}_n`] || 0));
+    return { label: String(m.key), title: m.name ? `${m.key}, ${m.name}` : String(m.key), omni, other, ok: omni != null || other.some(o => o.value != null), n };
   });
-  const good = rows.filter(r => r.ok);
+  // cost only: markets where Omni's cost is below every venue that has one, of the markets where both sides have one
+  const good = all.filter(r => r.omni != null && r.other.some(o => o.value != null));
   const cheapest = good.filter(r => r.other.every(o => o.value == null || r.omni < o.value)).length;
+  const rows = cfg.showFirst && !st.all ? all.slice(0, cfg.showFirst) : all;
+  const unit = funding ? 'rate' : 'bps';
+  const unitLabel = funding ? 'Funding, annualised' : `Round-trip cost at ${SIZE_LABEL[cfg.size] || cfg.size}, bps`;
   const model = {
-    type: 'dots', unit: 'bps', cats: rows.map(r => r.label),
-    tipTitles: markets.map(m => `${m.omni}, ${m.label}`),
-    rowOk: rows.map(r => r.ok), missing: 'No matched quotes',
+    type: 'dots', unit, unitLabel, cats: rows.map(r => r.label), tipTitles: rows.map(r => r.title),
+    rowOk: rows.map(r => r.ok), missing: funding ? 'No funding reading' : 'No quote at this size',
     series: [{ label: 'Omni', color: 'blue', values: rows.map(r => r.omni) }].concat(venues.map((v, k) => ({
       label: String(v.label), labels: rows.map(r => r.other[k].label), color: VENUE_COLOR[v.key] || 'coral',
-      values: rows.map(r => (r.ok ? r.other[k].value : null)),
+      values: rows.map(r => r.other[k].value),
     }))),
-    extra: [{ label: 'Matched samples', unit: 'count', values: rows.map(r => r.n) }],
-    plotH: rows.length * 34 + 30,
-    headline: good.length ? { value: cheapest, text: `${cheapest} of ${good.length}`, unit: 'count', label: cfg.headline.label } : null,
-    // fee notes appear only inside the ⓘ: one per venue when the file lists venues, else the file's single note
-    notes: venues.some(v => v.fee_note) ? venues.map(v => v.fee_note).filter(Boolean) : [file.fee_note].filter(Boolean),
+    extra: [{ label: funding ? 'Readings' : 'Samples', unit: 'count', values: rows.map(r => r.n) }],
+    plotH: rows.length * 34 + 44,
+    headline: !funding && good.length ? { value: cheapest, text: `${cheapest} of ${good.length}`, unit: 'count', label: cfg.headline.label } : null,
+    pager: cfg.showFirst && all.length > cfg.showFirst ? { all: !!st.all, n: all.length } : null,
+    // fee notes appear only inside the ⓘ: one per venue
+    notes: funding ? [] : venues.map(v => v.fee_note).filter(Boolean),
   };
-  // a venue with no value in this range and size has no dots, so it has no legend entry either
+  // a venue with no value in this range, metric and size has no dots, so it has no legend entry either
   model.series = model.series.filter((s, i) => i === 0 || s.values.some(v => v != null));
   model.legend = model.series.map((s, i) => ({ id: 's' + i, label: s.label, color: s.color, key: 'dot', fixed: true }));
+  const cellOf = v => (funding ? fmt(v, 'rate') : bare(v));
+  const u = funding ? '' : ', bps';
   model.table = () => ({
-    cols: [{ label: 'Market' }, { label: 'Omni, bps', num: true }].concat(venues.map(v => ({ label: `${v.label}, bps`, num: true })), [{ label: 'Matched samples', num: true }]),
-    rows: rows.map(r => [r.label, bare(r.omni)].concat(r.other.map(o => bare(r.ok ? o.value : null)), [fmt(r.n, 'count')])),
+    cols: [{ label: 'Market' }, { label: `Omni${u}`, num: true }].concat(venues.map(v => ({ label: `${v.label}${u}`, num: true })), [{ label: funding ? 'Readings' : 'Samples', num: true }]),
+    rows: rows.map(r => [r.label, cellOf(r.omni)].concat(r.other.map(o => cellOf(o.value)), [fmt(r.n, 'count')])),
   });
   return model;
 }
@@ -599,8 +610,28 @@ function buildMultiples(cfg, file, st, app) {
   return { type: 'multiples', panels, legend: [], table: all ? all.table : null };
 }
 
+// Funding heatmap (`heat: 'funding'`, funding_map.json): one row per market, one column per UTC day of the range, or per
+// week (the mean of its days) on ranges over 90 days; the colour is the rate on a diverging scale centred on zero and
+// capped at plus and minus FUND_CAP, so one extreme market does not wash out the rest.
+const FUND_CAP = 0.3;
+function buildFundingHeat(cfg, file, st, app) {
+  const fr = frame(file), tickers = (file.tickers || []).filter(t => fr && fr.col(`rate.${t}`));
+  if (!fr || !fr.dates.length || !tickers.length) return null;
+  const win = windowOf(fr, app.G.range);
+  const weekly = rangeDays(app.G.range, fr.dates[fr.dates.length - 1]) > 90;
+  const bks = buckets(fr, win, weekly ? 'w' : 'd');
+  const mean = (arr, b) => { let t = 0, k = 0; for (let i = b.i0; i <= b.i1; i++) if (arr[i] != null) { t += arr[i]; k++; } return k ? t / k : null; };
+  const rows = tickers.map(t => { const arr = fr.col(`rate.${t}`); return { label: t, cells: bks.map(b => mean(arr, b)) }; });
+  const cols = bks.map(b => ({ key: b.key, label: weekly ? `Week of ${fmtDate(b.key)}` : fmtDate(b.key), tick: weekly ? fmtDay(b.key) : fmtDay(b.key) }));
+  return {
+    type: 'heatmap', heat: 'funding', rows, cols, weekly, cap: FUND_CAP, legend: [], fit: true,
+    table: () => ({ cols: [{ label: 'Market' }].concat(cols.map(c => ({ label: c.label, num: true }))), rows: rows.map(r => [r.label].concat(r.cells.map(v => fmt(v, 'rate')))) }),
+  };
+}
+
 // Cohort heatmap: rows are first-funded months, columns months since, cells the share still active.
-function buildHeatmap(cfg, file) {
+function buildHeatmap(cfg, file, st, app) {
+  if (cfg.heat === 'funding') return buildFundingHeat(cfg, file, st, app);
   const rows = (file.cohorts || []).filter(c => c && Array.isArray(c.active));
   if (!rows.length) return null;
   const width = Math.max(...rows.map(c => c.active.length));
@@ -926,8 +957,13 @@ export class Card {
     const named = e.titleFrom && pick(file, e.titleFrom.path);
     if (named) this.titleEl.textContent = e.titleFrom.format.replace('{}', String(named));
     this.file = file;
+    // the venue comparison's choices exist only where its range blocks hold them: a fee, a size, a funding reading
+    const anyCell = fn => Object.values(file.range || {}).some(r => Object.values(r || {}).some(m => m && fn(m)));
+    const filled = c => !!c && ['omni', 'hl', 'lighter'].some(k => c[k] != null);
     const has = (path, min) => (path === 'fee'
-      ? Object.values(file.range || {}).some(r => Object.values(r).some(m => Object.values(m).some(s => s && Object.keys(s).some(k => k.endsWith('_fee') && s[k] != null))))
+      ? anyCell(m => Object.values(m).some(s => s && Object.keys(s).some(k => k.endsWith('_fee') && s[k] != null)))
+      : path === 'funding' ? anyCell(m => filled(m.funding))
+      : path.startsWith('size:') ? anyCell(m => filled(m[path.slice(5)]))
       : min > 1 ? (pick(file, path) || []).filter(x => x != null).length >= min : hasValue(pick(file, path)));
     // a card whose Cumulative view comes from the file offers it only once that series exists
     this.cumLock = !!(e.cumulative && st.cum && has(e.cumulative.col));
@@ -1112,6 +1148,7 @@ export class Card {
       s.flex = view.plotH && view.fit !== false && (view.fit || view.type === 'dots' || view.type === 'waterfall') ? '0 0 auto' : '';
       s.height = s.flex ? `${view.plotH}px` : '';
       this.chart.render(view);
+      this.renderPager(view);
       return;
     }
     if (view.type === 'multiples') {
@@ -1140,7 +1177,7 @@ export class Card {
     } else if (view.type === 'unlock') {
       this.bodyEl.replaceChildren(unlockChart(view));
     } else if (view.type === 'heatmap') {
-      this.bodyEl.replaceChildren(heatTable(view, this.title()));
+      this.bodyEl.replaceChildren(...(view.heat === 'funding' ? fundingHeat(view, this.title()) : [heatTable(view, this.title())]));
     } else if (view.type === 'statement') {
       this.bodyEl.replaceChildren(statementTable(view, this.title()));
     } else if (view.type === 'rows') {
@@ -1148,6 +1185,18 @@ export class Card {
     } else {
       this.bodyEl.replaceChildren();
     }
+  }
+
+  // Show all beneath a plot whose rows are cut to the first few (`showFirst`); pressing it redraws the card at its new height
+  renderPager(view) {
+    if (!view.pager) { if (this.pagerEl) this.pagerEl.remove(); return; }
+    if (!this.pagerEl) {
+      this.pagerBtn = h('button', { class: 'ctl', type: 'button', onclick: () => this.set({ all: !this.st.all }) });
+      this.pagerEl = h('div', { class: 'pager' }, this.pagerBtn);
+    }
+    this.pagerBtn.textContent = view.pager.all ? 'Show fewer' : 'Show all';
+    this.pagerBtn.setAttribute('aria-expanded', String(view.pager.all));
+    if (this.pagerEl.parentNode !== this.bodyEl) this.bodyEl.append(this.pagerEl);
   }
 
   // The calculator's body: the reader's points (and an FDV or a points total of their own when Custom is chosen), then
@@ -1339,6 +1388,41 @@ function statementTable(view, caption) {
     h('th', { scope: 'row', class: 'st-l', text: r.label }),
     r.cells.map((v, i) => h('td', { class: 'num' + (i < 2 ? ' st-s' : '') + (i === 1 ? ' st-e' : ''), text: v }))));
   return h('div', { class: 'tscroll hscroll' }, h('table', { class: 'tbl st' }, h('caption', { class: 'sr', text: caption }), h('thead', null, head), h('tbody', null, body)));
+}
+
+// Diverging colour for a rate: the card's faint neutral at zero, towards blue for longs paying and coral for shorts
+// paying, in proportion to the rate up to the cap and full strength beyond it. Both ends are the palette's tokens, a blue and orange pair that stays apart
+// for the common colour-vision deficiencies.
+const mixHex = (a, b, t) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0')).join('');
+function rateColor(v, cap) {
+  const t = theme(), zero = mixHex(t.card, t.text, 0.1);
+  const k = Math.min(1, Math.abs(v) / cap);
+  return mixHex(zero, v >= 0 ? colorOf('blue') : colorOf('coral'), k);
+}
+function fundingHeat(view, caption) {
+  const n = view.cols.length;
+  // a label under every column that has room: about one in every (n / 8) columns, the first and the last always
+  const every = Math.max(1, Math.ceil(n / 8));
+  const head = h('tr', null, h('th', { scope: 'col', class: 'fh-l' }, h('span', { class: 'sr', text: 'Market' })),
+    view.cols.map((c, i) => h('th', { scope: 'col', class: 'fh-c', 'aria-label': c.label },
+      (i % every === 0 && n - 1 - i >= every) || i === n - 1 ? h('span', { class: 'fh-t' + (i === n - 1 && n > 1 ? ' is-last' : ''), text: c.tick }) : null)));
+  const body = view.rows.map(r => h('tr', null, h('th', { scope: 'row', class: 'fh-l', text: r.label }),
+    r.cells.map((v, i) => {
+      const tip = `${r.label}, ${view.cols[i].label}: ${v == null ? 'no reading' : fmt(v, 'rate')}`;
+      return h('td', { class: 'fh-c' + (v == null ? ' is-none' : ''), title: tip, 'aria-label': tip, 'data-cell': '' },
+        v == null ? null : h('span', { class: 'fh-v', style: { background: rateColor(v, view.cap) } }));
+    })));
+  const table = h('div', { class: 'tscroll hscroll fh-wrap' }, h('table', { class: 'tbl fh', style: { minWidth: `${128 + n * 7}px` } },
+    h('caption', { class: 'sr', text: caption }), h('thead', null, head), h('tbody', null, body)));
+  // the scale: from the cap below zero to the cap above it, the colours the cells use
+  const stops = [-1, -0.5, -0.25, 0, 0.25, 0.5, 1].map(k => `${rateColor(k * view.cap, view.cap)} ${((k + 1) / 2) * 100}%`).join(', ');
+  const pct = `${Math.round(view.cap * 100)}%`;
+  const scale = h('div', { class: 'fh-scale', 'aria-hidden': 'true' },
+    h('span', { class: 'fh-k', text: `\u2212${pct} or less` }), h('span', { class: 'fh-bar', style: { background: `linear-gradient(90deg, ${stops})` } }),
+    h('span', { class: 'fh-k', text: `${pct} or more` }));
+  // a narrow card scrolls the columns sideways: it opens on the latest days
+  requestAnimationFrame(() => { table.scrollLeft = table.scrollWidth; });
+  return [table, scale];
 }
 
 function heatTable(view, caption) {

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Execution package: <store>/exec/*.jsonl -> site/data/execution_venue.json. Python standard library only.
+"""Execution package: <store>/exec/*.jsonl -> site/data/execution_venue.json, and <store>/compare/ with exec/ ->
+site/data/execution_compare.json (pipeline/compare.py, every market Omni shares with either venue). Python standard
+library only.
 
   /usr/bin/python3 pipeline/build_execution.py            rebuild the file from the store (safe to re-run)
   /usr/bin/python3 pipeline/build_execution.py --check    validate the file against the contract and the store,
@@ -46,10 +48,16 @@ import re
 import sys
 from datetime import date, timedelta
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import compare  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG = os.path.join(ROOT, "pipeline", "config", "venues.json")
 STORE = os.environ.get("VM_STORE") or os.path.join(ROOT, ".cache", "store")
-OUT = os.path.join(os.environ.get("VM_SITE_DATA") or os.path.join(ROOT, "site", "data"), "execution_venue.json")
+SITE_DATA = os.environ.get("VM_SITE_DATA") or os.path.join(ROOT, "site", "data")
+OUT = os.path.join(SITE_DATA, "execution_venue.json")
+COMPARE_OUT = os.path.join(SITE_DATA, "execution_compare.json")     # every shared market: pipeline/compare.py
+LATEST = os.path.join(SITE_DATA, "markets_latest.json")              # the market builder's latest table (ranking)
 RANGES = [("7D", 7), ("30D", 30), ("90D", 90), ("180D", 180), ("YTD", "ytd"), ("1Y", 365), ("All", None)]   # YTD: from 1 Jan
 TIME = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 OTHERS = ("lighter",)  # venues added beside Hyperliquid; sample fields are prefixed with the key
@@ -462,26 +470,46 @@ def check(config, store, path=OUT):
     return errors, doc, warnings
 
 
+def compare_summary(doc):
+    shown = sum(1 for m in doc["markets"])
+    funded = sum(1 for m in doc["range"]["All"].values() if (m.get("funding") or {}).get("n"))
+    return "execution_compare.json: %d markets (%d with funding), readings %s" % (shown, funded, doc["readings"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--check", action="store_true", help="validate the written file; exit 1 on any failure")
     parser.add_argument("--store", default=STORE)
     args = parser.parse_args()
     config = load(CONFIG)
+    try:
+        latest = load(LATEST)
+    except Exception as error:
+        print("FAIL: cannot read %s (the market builder runs first): %s" % (LATEST, error))
+        return 1
     if args.check:
         errors, doc, warnings = check(config, args.store)
         if doc is not None and not errors:
             print("\n".join(report(config, doc, args.store)))
+        try:
+            cdoc = load(COMPARE_OUT)
+            errors += compare.check(config, args.store, cdoc, latest)
+            print(compare_summary(cdoc))
+        except Exception as error:
+            errors.append("cannot check %s: %s: %s" % (COMPARE_OUT, type(error).__name__, error))
         for text in warnings:
             print("warning: " + text)
         for text in errors:
             print("FAIL: " + text)
-        print("execution_venue.json: %s" % ("FAILED (%d)" % len(errors) if errors else "ok"))
+        print("execution_venue.json and execution_compare.json: %s" % ("FAILED (%d)" % len(errors) if errors else "ok"))
         return 1 if errors else 0
     doc, warnings = build(config, args.store)
     write(doc)
+    cdoc = compare.build(config, args.store, latest)
+    write(cdoc, COMPARE_OUT)
     for text in warnings:
         print("warning: " + text)
+    print(compare_summary(cdoc))
     print("wrote %s · as_of %s · %d dates · matched %d of %d" % (
         os.path.relpath(OUT, ROOT), doc["as_of"], len(doc["dates"]), doc["match"]["matched"], doc["match"]["quoted"]))
     return 0

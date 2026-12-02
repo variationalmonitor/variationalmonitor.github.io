@@ -74,7 +74,7 @@ export const CARD_ALIAS = {
   'ov.peers': 'mk.peers', 'mk.volume_class': 'mk.volume', 'mk.oi_class': 'mk.oi', 'mk.volume_group': 'mk.volume', 'mk.oi_group': 'mk.oi',
   'tf.volume_class': 'mk.volume?asset=tradfi&inst=perp', 'tf.oi_class': 'mk.oi?asset=tradfi&inst=perp', 'tf.listed': 'mk.listed?asset=tradfi&inst=perp',
   'sw.volume': 'mk.volume?asset=tradfi&inst=swap', 'sw.oi': 'mk.oi?asset=tradfi&inst=swap', 'ex.pairs': 'sw.pairs', 'tf.pairs': 'sw.pairs',
-  'ex.median': 'mk.table', 'mk.slippage': 'mk.table', 'mk.funding': 'mk.table', 'olp.net': 'mk.ls', 'olp.matched': 'olp.offset', 'olp.pnl_bps': 'olp.period',
+  'ex.median': 'mk.table', 'mk.slippage': 'mk.table', 'mk.funding': 'ex.funding', 'olp.net': 'mk.ls', 'olp.matched': 'olp.offset', 'olp.pnl_bps': 'olp.period',
   'ac.flows': 'dp.flows', 'ac.balances': 'dp.balances', 'ac.concentration': 'dp.tiers',
   'fin.treasury': 'tr.holdings', 'var.points': 'rw.points',
 };
@@ -471,14 +471,24 @@ export const CATALOG = [
 
   // ------------------------------------------------------------------ Products · Omni · Execution
   {
-    id: 'ex.venue', tab: 'omni/execution', span: 12, form: 'dots', dots: 'venue', title: 'Round-trip cost, Omni and other on-chain venues',
-    info: "Cost in basis points of opening and immediately closing a position of the stated size. Omni: its indicative bid-ask spread, with no trading fee. Hyperliquid and Lighter: order-book cost at the same moment, plus base taker fees when included. TradFi rows compare Omni's swap with each venue's perpetual (trade[XYZ] on Hyperliquid). Medians of samples matched within 45 seconds.",
-    source: 'Omni API and venue order books', file: 'execution_venue', unit: 'bps', keys: ['range'],
+    // every market Omni shares with Hyperliquid or Lighter (execution_compare.json, pipeline/compare.py): crypto
+    // perpetuals paired by symbol as the venue panel pairs them, TradFi only where venues.json carries a reviewed pair
+    id: 'ex.venue', tab: 'omni/execution', span: 12, form: 'dots', dots: 'venue', title: 'Cost and funding, Omni and other on-chain venues',
+    info: "Round-trip cost: basis points to open and immediately close a position of the selected size, from Omni's quoted spread and the other venues' order books, with base taker fees when included. Funding: the annualised rate longs pay. Markets Omni shares with either venue, ranked by Omni volume.",
+    source: 'Omni API and venue order books', file: 'execution_compare', unit: 'bps', keys: ['range'], showFirst: 15,
     controls: [
-      { key: 'size', label: 'Size', default: '1m', options: [{ v: '100k', label: '$100K' }, { v: '1m', label: '$1M' }] },
-      { key: 'fees', label: 'Fees', default: '1', options: [{ v: '1', label: 'Included', needs: 'fee' }, { v: '0', label: 'Excluded' }] },
+      { key: 'metric', label: 'Metric', default: 'cost', options: [{ v: 'cost', label: 'Round-trip cost' }, { v: 'funding', label: 'Funding', needs: 'funding' }] },
+      // Size and Fees apply to cost only (`only`): under Funding they are hidden
+      { key: 'size', label: 'Size', default: '100k', only: { metric: 'cost' }, options: [{ v: '1k', label: '$1K', needs: 'size:1k' }, { v: '100k', label: '$100K', needs: 'size:100k' }, { v: '1m', label: '$1M', needs: 'size:1m' }] },
+      { key: 'fees', label: 'Fees', default: '1', only: { metric: 'cost' }, options: [{ v: '1', label: 'Included', needs: 'fee' }, { v: '0', label: 'Excluded' }] },
     ],
     headline: { rule: 'cheapest', label: 'markets cheapest on Omni', unit: 'count' },
+  },
+  {
+    // the most traded perpetuals over the last 30 days, a column per UTC day (weekly averages past 90 days): funding_map.json
+    id: 'ex.funding', tab: 'omni/execution', span: 12, form: 'heatmap', heat: 'funding', title: 'Funding, annualised',
+    info: "Annualised funding rate of the most traded perpetuals at the end of each UTC day; weekly averages on ranges over 90 days. Positive means longs pay shorts. From 24 Jan 2026.",
+    source: 'Omni API', file: 'funding_map', keys: ['rate'],
   },
 
   // ------------------------------------------------------------------ Products · Omni · Accounts

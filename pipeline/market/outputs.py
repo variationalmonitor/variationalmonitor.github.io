@@ -338,6 +338,40 @@ def market_files(days, order_hint, intra=None):
     return files, {"tickers": tickers}
 
 
+FUNDING_MAP_ROWS = 15        # Execution's funding heatmap (ex.funding): the most traded perpetuals
+FUNDING_MAP_WINDOW = 30      # ranked by volume over the last 30 days of the market files
+FUNDING_MAP_FROM = "2026-01-24"   # the first day of daily funding per market (the supplied rows); our lone 22 Jan 2026
+                                  # snapshot day stands before a day with no rows, so the map starts after it
+
+
+def funding_map_json(files, stamp):
+    """funding_map.json: the end-of-day annualised funding of the FUNDING_MAP_ROWS perpetuals with the most volume over
+    the last FUNDING_MAP_WINDOW days, one row per market and one value per UTC day, from the market files.
+
+    {as_of, window_days, tickers (by that volume, largest first), vol_window {ticker: USD}, dates (gap-free, from the
+    first day any row has a rate to the latest day of the market files), rate {ticker: [annualised funding | null]}}
+    """
+    perps = {tk: f for tk, f in files.items() if f.get("type") == "perp" and f.get("dates")}
+    last = max((f["dates"][-1] for f in perps.values()), default=None)
+    out = {"as_of": stamp, "window_days": FUNDING_MAP_WINDOW, "tickers": [], "vol_window": {}, "dates": [], "rate": {}}
+    if last is None:
+        return out
+    since = (to_date(last) - timedelta(days=FUNDING_MAP_WINDOW - 1)).isoformat()
+    vol = {tk: round(sum(v or 0 for d, v in zip(f["dates"], f["vol24h"]) if since <= d <= last), 2) for tk, f in perps.items()}
+    tickers = sorted((tk for tk in perps if vol[tk] > 0), key=lambda tk: (-vol[tk], tk))[:FUNDING_MAP_ROWS]
+    at = {tk: dict(zip(perps[tk]["dates"], perps[tk]["funding_ann"])) for tk in tickers}
+    firsts = [d for tk in tickers for d, v in at[tk].items() if v is not None and d >= FUNDING_MAP_FROM]
+    if not firsts:
+        return dict(out, tickers=tickers, vol_window={tk: vol[tk] for tk in tickers})
+    day, end, dates = to_date(min(firsts)), to_date(last), []
+    while day <= end:
+        dates.append(day.isoformat())
+        day += timedelta(days=1)
+    out.update({"tickers": tickers, "vol_window": {tk: vol[tk] for tk in tickers}, "dates": dates,
+                "rate": {tk: [at[tk].get(d) for d in dates] for tk in tickers}})
+    return out
+
+
 def swap_pairs_json(days, pairs):
     """swap_pairs.json: both instruments on each shared underlying, level by level.
 

@@ -9,7 +9,7 @@
 
 Writes (site/data/): volume_daily, oi_daily, peers_oi, markets_latest, markets_listed,
 market/index + market/<TICKER>, swap_pairs, olp_market, tradfi, concentration, spread_majors,
-markets_scope,
+markets_scope, flow, funding_map (Execution's funding heatmap),
 events, meta, share (Market Share: Omni against other venues, market/share.py; it also takes the CoinGecko readings).
 Store (.cache/store/): platform.jsonl, listings_seen.json, days/YYYY-MM-DD.json, defillama/ (the other venues'
 open interest; see sources/defillama.py). Read from main: pipeline/supplied/variational/ (the daily rows per market
@@ -262,6 +262,8 @@ def main(argv):
     # The later Markets card: markets listed and removed (market/extra.py)
     stamp = out["volume_daily.json"]["as_of"]
     out["flow.json"] = extra.flow_json(rows_days, {r["ticker"] for r in latest["rows"]}, stamp)
+    # Execution's funding heatmap: the most traded perpetuals' end-of-day funding, from the market files
+    out["funding_map.json"] = outputs.funding_map_json(files, stamp)
     # A market page names its listing date from its own file rather than from the whole latest table; a listing not
     # in that table (closed) has none, as before.
     listed_at = {r["ticker"]: r["listed"] for r in latest["rows"]}
@@ -314,6 +316,9 @@ def main(argv):
             return "%s to %s (%d)" % (have[0], have[-1], len(have)) if have else "none"
         log("  markets_scope %-11s volume %s | OI %s | long/short %s"
             % (name_, cover(sc["volume"]["total"]), cover(sc["oi"]["total"]), cover(sc["long"])))
+    fm = out["funding_map.json"]
+    log("  funding_map.json      %d markets, %s to %s: %s" % (len(fm["tickers"]), fm["dates"][0] if fm["dates"] else "-",
+                                                             fm["dates"][-1] if fm["dates"] else "-", ", ".join(fm["tickers"])))
     log("  spread_majors.json    %s (sources %s)" % (span(out["spread_majors.json"]), ", ".join(out["spread_majors.json"]["sources"])))
     fj = out["flow.json"]
     log("  flow.json             %s; listed %s; removed %s; median first 30 days %s"

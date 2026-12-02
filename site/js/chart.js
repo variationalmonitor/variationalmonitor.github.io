@@ -408,7 +408,8 @@ function dotsOption(m, W) {
   });
   return {
     backgroundColor: 'transparent', textStyle: { fontFamily: t.sans },
-    grid: { left: labW, right: tickR, top: 8, bottom: 24, containLabel: false },
+    // a unit label, when the model carries one, sits above the first row (what the dots measure, at which size)
+    grid: { left: labW, right: tickR, top: m.unitLabel ? 22 : 8, bottom: 24, containLabel: false },
     yAxis: {
       type: 'category', inverse: true, data: m.cats, axisLine: { show: false }, axisTick: { show: false },
       axisLabel: { color: t.text2, fontFamily: t.sans, fontSize: 12, fontWeight: 500, align: 'left', margin: labW },
@@ -644,7 +645,7 @@ export class Chart {
       });
     }
     // a cross-section says which date it shows, where a bar chart says what one bar is
-    if (m && (m.type === 'hbar' || m.type === 'waterfall') && m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: `400 11px ${t.sans}` } });
+    if (m && (m.type === 'hbar' || m.type === 'waterfall' || m.type === 'dots') && m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: `400 11px ${t.sans}` } });
     // The watermark: the lockup in white at 4%, centred in the plot, so it never sits on the latest values; over the
     // series, so the bars do not cut it into pieces. Large plots over time only, and never in an exported image, whose footer carries the lockup.
     if (m && r && this.wm && !this.bare && m.type === 'time' && r.width >= 300) {

@@ -402,6 +402,21 @@ a.addr:hover { color: var(--brand); text-decoration: none; }
 .hm td.num { padding-right: var(--sp-3); }
 .hm-v { display: block; height: 32px; border-radius: var(--r-sm); font: var(--fw-label) var(--fs-11)/32px var(--mono); font-variant-numeric: var(--nums); }
 .hm tbody tr:hover > * { background: none; }
+/* the funding heatmap: markets as rows, days or weeks as columns, a coloured block per cell and no figure in it */
+.fh { table-layout: fixed; width: 100%; border-collapse: separate; border-spacing: 0; }
+.card-body > .tscroll .tbl.fh:not(.tbl-mk) th, .card-body > .tscroll .tbl.fh:not(.tbl-mk) td { height: 22px; padding: 1px 0.5px; border: 0; background: none; }
+.fh-wrap { padding-right: var(--sp-5); }
+.card-body > .tscroll .tbl.fh:not(.tbl-mk) .fh-l { position: sticky; left: 0; z-index: 1; width: 128px; padding: 0 var(--sp-3) 0 var(--sp-5); text-align: left;
+  background: var(--card-solid); font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); color: var(--text-2); white-space: nowrap; }
+.card-body > .tscroll .tbl.fh:not(.tbl-mk) thead th { position: relative; height: 22px; vertical-align: bottom; overflow: visible; }
+.card-body > .tscroll .tbl.fh:not(.tbl-mk) thead th.fh-l { position: sticky; z-index: 2; }
+.fh-t { position: absolute; left: 0; bottom: 6px; font: var(--fw-text) var(--fs-11)/1 var(--mono); font-variant-numeric: var(--nums); color: var(--text-3); white-space: nowrap; }
+.fh-t.is-last { left: auto; right: 0; }
+.fh-v { display: block; height: 20px; border-radius: 2px; }
+.fh tbody tr:hover > * { background: none; }
+.fh-scale { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-3); padding: 0 var(--sp-5); justify-content: flex-end;
+  font: var(--fw-text) var(--fs-11)/1 var(--mono); font-variant-numeric: var(--nums); color: var(--text-3); white-space: nowrap; }
+.fh-bar { flex: 0 1 160px; min-width: 64px; height: 8px; border-radius: 2px; }
 /* every card in a row takes the row's height, so no row ends with a tall card beside a short one */
 
 /* ---------- the Research Library: title, author, publisher, date ---------- */

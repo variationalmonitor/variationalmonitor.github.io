@@ -1,0 +1,255 @@
+"""Omni against Hyperliquid and Lighter on every market they share: execution_compare.json (Execution, ex.venue).
+Python standard library only. Built by pipeline/build_execution.py, after the market builder (it ranks by the latest
+table's 24-hour volume).
+
+Input, from the store
+  compare/YYYY-MM-DD.jsonl[.gz]   one reading per line kind, keyed by the Omni ticker (`key`):
+      a cost line per market and size ($1K, $100K, $1M): the sample pipeline/capture_hl.py `build_samples` writes
+        (omni_bps, omni_at, hl_book_bps, gap_s, lighter_book_bps, lighter_gap_s, the fees per side, ...);
+      a funding line per market ("kind": "funding"): omni_funding (a perpetual's last applied rate, a swap's long
+        financing as the latest table prints it), hl_funding and lighter_funding, each annualised on 365 days.
+    No collector writes it yet: the production plan is in the preview report. Until it does, only:
+  exec/YYYY-MM-DD.jsonl           the collector's samples of the nine pairs in pipeline/config/venues.json at $100K
+                                  and $1M (pipeline/capture_hl.py), mapped to their Omni tickers. No funding.
+  One sample per reading (snap), market and size: a compare line where there is one, else the exec line.
+
+Rows: the Omni markets with at least one sample, listed in the latest table, ranked by its 24-hour volume; at most
+CAP. Crypto perpetuals are paired by symbol (pipeline/capture_panel.py's rule: Hyperliquid's main dex, "k" a thousand
+units; Lighter by symbol; mark prices within 2%); TradFi only where venues.json carries a reviewed pair.
+
+Figures, per range (7D to All, ending on the newest reading's day), market and size
+  A venue counts in a sample when its book cost exists and its book was read within window_s (45) of Omni's quote.
+  Omni counts in a sample when it quoted the size and at least one venue counts.
+  omni, hl, lighter     medians over the samples each counts in (bps of mid, round trip, full bid-ask)
+  hl_fee, lighter_fee   two base taker fees in bps (median over the counted samples), null when unverified
+  omni_n, hl_n, lighter_n   the samples behind each median; a median is null exactly where its count is 0
+  funding               mean of each venue's readings over the range (omni, hl, lighter, and n readings)
+"""
+import glob
+import gzip
+import json
+import os
+from datetime import date, timedelta
+
+CAP = 50
+SIZES = ["1k", "100k", "1m"]
+WINDOW_S = 45
+VENUES = ("hl", "lighter")
+GAP = {"hl": "gap_s", "lighter": "lighter_gap_s"}
+BOOK = {"hl": "hl_book_bps", "lighter": "lighter_book_bps"}
+FEE = {"hl": "hl_fee_side_bps", "lighter": "lighter_fee_side_bps"}
+RANGES = [("7D", 7), ("30D", 30), ("90D", 90), ("180D", 180), ("YTD", "ytd"), ("1Y", 365), ("All", None)]
+
+
+def _lines(path):
+    opener = gzip.open if path.endswith(".gz") else open
+    with opener(path, "rt") as handle:
+        for line in handle:
+            if line.strip():
+                try:
+                    yield json.loads(line)
+                except ValueError:
+                    continue
+
+
+def read(store, config):
+    """({(ticker, size): {snap: sample}}, {ticker: {snap: funding line}}, {ticker: pairing}, counts)."""
+    by_omni = {m["key"]: m for m in config["markets"]}
+    cost, funding, pairing, snaps = {}, {}, {}, {"compare": set(), "exec": set()}
+    for path in sorted(glob.glob(os.path.join(store, "compare", "*.jsonl*"))):
+        day = os.path.basename(path)[:10]
+        for row in _lines(path):
+            tk, snap = row.get("key"), row.get("snap")
+            if not tk or not snap:
+                continue
+            snaps["compare"].add(snap)
+            if row.get("kind") == "funding":
+                funding.setdefault(tk, {})[snap] = dict(row, day=day)
+            elif row.get("size") in SIZES:
+                cost.setdefault((tk, row["size"]), {})[snap] = dict(row, day=day)
+                pairing.setdefault(tk, {"hl": row.get("hl"), "lighter": row.get("lighter"), "pair": row.get("pair")})
+    for path in sorted(glob.glob(os.path.join(store, "exec", "*.jsonl"))):
+        day = os.path.basename(path)[:10]
+        for row in _lines(path):
+            m = by_omni.get(row.get("key"))
+            if not m or row.get("size") not in SIZES or not row.get("snap"):
+                continue
+            tk = m["omni"]
+            held = cost.setdefault((tk, row["size"]), {})
+            if row["snap"] in held and held[row["snap"]].get("src_store") != "exec":
+                continue           # the compare reading of the same snapshot wins
+            prev = held.get(row["snap"])
+            if prev is None or (row.get("matched") and not prev.get("matched")):
+                held[row["snap"]] = dict(row, key=tk, day=day, src_store="exec")
+                snaps["exec"].add(row["snap"])
+            pairing.setdefault(tk, {"hl": m["hl"], "lighter": (m.get("lighter") or {}).get("symbol"), "pair": "venues.json"})
+    return cost, funding, pairing, {k: len(v) for k, v in snaps.items()}
+
+
+def median(values):
+    s = sorted(values)
+    h = len(s) // 2
+    return None if not s else s[h] if len(s) % 2 else (s[h - 1] + s[h]) / 2
+
+
+def r2(v):
+    return None if v is None else round(v + 0.0, 2)
+
+
+def r6(v):
+    return None if v is None else round(v + 0.0, 6)
+
+
+def counts(row, venue, window=WINDOW_S):
+    """The venue's cost counts in this sample: it exists and its book is within the window of Omni's quote."""
+    gap = row.get(GAP[venue])
+    return row.get(BOOK[venue]) is not None and gap is not None and abs(gap) <= window
+
+
+def spec(config, ticker):
+    """Fee settings for one market: venues.json's reviewed pair, else a validator-operated perpetual and a Lighter
+    Standard account (one schedule each)."""
+    for m in config["markets"]:
+        if m["omni"] == ticker:
+            return {"hl": m.get("taker_fee_bps"), "hl_rates": config["hyperliquid"]["verified_taker_bps"][m["hl_dex"] or "core"],
+                    "lighter": (m.get("lighter") or {}).get("taker_fee_bps"), "lighter_rates": config["lighter"]["verified_taker_bps"]}
+    return {"hl": config["hyperliquid"]["base_taker_bps"], "hl_rates": config["hyperliquid"]["verified_taker_bps"]["core"],
+            "lighter": config["lighter"]["taker_fee_bps"], "lighter_rates": config["lighter"]["verified_taker_bps"]}
+
+
+def fee(sp, venue, rows):
+    """Two taker fees in bps over the counted samples, or None when any is missing or not a verified rate."""
+    if sp[venue] is None:
+        return None
+    fees = [row.get(FEE[venue]) for row in rows]
+    if not fees or any(f is None for f in fees) or any(not any(abs(f - r) < 1e-6 for r in sp[venue + "_rates"]) for f in fees):
+        return None
+    return 2 * median(fees)
+
+
+def cell(sp, rows):
+    out = {}
+    venue_rows = {v: [r for r in rows if counts(r, v)] for v in VENUES}
+    omni = [r["omni_bps"] for r in rows if r.get("omni_bps") is not None and any(counts(r, v) for v in VENUES)]
+    out["omni"], out["omni_n"] = r2(median(omni)), len(omni)
+    for v in VENUES:
+        vr = venue_rows[v]
+        out[v] = r2(median([r[BOOK[v]] for r in vr]))
+        out[v + "_fee"] = r2(fee(sp, v, vr)) if vr else None
+        out[v + "_n"] = len(vr)
+    return out
+
+
+def fund(lines):
+    out = {"n": len(lines)}
+    for k, field in (("omni", "omni_funding"), ("hl", "hl_funding"), ("lighter", "lighter_funding")):
+        vals = [x[field] for x in lines if x.get(field) is not None]
+        out[k] = r6(sum(vals) / len(vals)) if vals else None
+    return out
+
+
+def start_of(label, span, last):
+    if span is None:
+        return None
+    if span == "ytd":
+        return last.replace(month=1, day=1).isoformat()
+    return (last - timedelta(days=span - 1)).isoformat()
+
+
+def build(config, store, latest):
+    """The document, from the store and the latest table (markets_latest.json, as written)."""
+    cost, funding, pairing, n_snaps = read(store, config)
+    rows = {r["ticker"]: r for r in latest.get("rows", [])}
+    with_data = {tk for (tk, _), s in cost.items() if s} | {tk for tk, s in funding.items() if s}
+    ranked = sorted((tk for tk in with_data if tk in rows), key=lambda tk: (-(rows[tk].get("vol24h") or 0), tk))[:CAP]
+    days = sorted({s["day"] for d in cost.values() for s in d.values()} | {f["day"] for d in funding.values() for f in d.values()})
+    stamps = [s.get(k) for d in cost.values() for s in d.values() for k in ("omni_at", "hl_at", "lighter_at") if s.get(k)]
+    stamps += [f.get(k) for d in funding.values() for f in d.values() for k in ("omni_at", "hl_at", "lighter_at") if f.get(k)]
+    doc = {"as_of": (max(stamps)[:19] + "Z") if stamps else latest.get("as_of"), "window_s": WINDOW_S, "sizes": SIZES,
+           "venues": notes(config, ranked, cost), "markets": [], "range": {label: {} for label, _ in RANGES},
+           "readings": dict(n_snaps, first=days[0] if days else None, last=days[-1] if days else None)}
+    for tk in ranked:
+        p = pairing.get(tk, {})
+        doc["markets"].append({"key": tk, "name": rows[tk].get("name"), "type": rows[tk].get("type"), "vol24h": rows[tk].get("vol24h"),
+                               "hl": p.get("hl"), "lighter": p.get("lighter"), "pair": p.get("pair")})
+    if not days:
+        return doc
+    last = date.fromisoformat(days[-1])
+    for label, span in RANGES:
+        start = start_of(label, span, last)
+        block = doc["range"][label]
+        for tk in ranked:
+            sp = spec(config, tk)
+            m = {}
+            for size in SIZES:
+                rs = [s for s in (cost.get((tk, size)) or {}).values() if start is None or s["day"] >= start]
+                m[size] = cell(sp, rs)
+            m["funding"] = fund([f for f in (funding.get(tk) or {}).values() if start is None or f["day"] >= start])
+            block[tk] = m
+    return doc
+
+
+def notes(config, ranked, cost):
+    """[{key, label, fee_note}]: the fee each venue's dots carry, in one sentence each."""
+    hl_groups, out = {}, []
+    for tk in ranked:
+        sp = spec(config, tk)
+        if not any(s.get("hl_book_bps") is not None for size in SIZES for s in (cost.get((tk, size)) or {}).values()):
+            continue
+        reviewed = next((m for m in config["markets"] if m["omni"] == tk and m.get("hl_dex")), None)
+        hl_groups.setdefault(sp["hl"], []).append(reviewed["label"] if reviewed else None)
+    parts = []
+    for rate, labels in sorted(hl_groups.items(), key=lambda kv: -len(kv[1])):
+        named = [x for x in labels if x]
+        if len(named) < len(labels):
+            parts.append("%g bps on validator-operated perpetuals" % rate)
+        if named:
+            parts.append("%g bps on trade[XYZ] (%s)" % (rate, ", ".join(named)))
+    for v in config["venues"]:
+        if v["key"] == "hl":
+            text = ("Hyperliquid base-tier taker fee per side: %s; volume, staking and referral discounts not applied." % ", ".join(parts)
+                    if parts else "Hyperliquid taker fee not verified.")
+        else:
+            delay = (config.get("lighter") or {}).get("taker_latency_ms")
+            text = ("Lighter Standard account, the default: no maker or taker fee on regular orders%s; opt-in Premium accounts pay a "
+                    "taker fee%s and are not shown." % (", taker orders delayed %d ms" % delay if delay else "", " for a shorter delay" if delay else ""))
+        out.append({"key": v["key"], "label": v["label"], "fee_note": text})
+    return out
+
+
+def check(config, store, doc, latest):
+    """Failures of the written document: its shape, its counts and medians, and equality with a rebuild."""
+    errors = []
+    for name in ("as_of", "window_s", "sizes", "venues", "markets", "range", "readings"):
+        if name not in doc:
+            errors.append("execution_compare: missing key " + name)
+    if errors:
+        return errors
+    keys = [m["key"] for m in doc["markets"]]
+    if len(keys) != len(set(keys)) or len(keys) > CAP:
+        errors.append("execution_compare: market keys repeat or exceed %d" % CAP)
+    vols = [m.get("vol24h") or 0 for m in doc["markets"]]
+    if vols != sorted(vols, reverse=True):
+        errors.append("execution_compare: markets are not ranked by 24-hour volume")
+    if sorted(doc["range"]) != sorted(label for label, _ in RANGES):
+        errors.append("execution_compare: range keys")
+    for label, block in doc["range"].items():
+        for tk, m in block.items():
+            for size in SIZES:
+                c = m.get(size) or {}
+                for k in ("omni", "hl", "lighter"):
+                    n, v = c.get(k + "_n"), c.get(k)
+                    if not isinstance(n, int) or (n == 0) != (v is None):
+                        errors.append("execution_compare %s %s %s: %s must be null exactly where its count is 0" % (label, tk, size, k))
+                    if v is not None and (v < 0 or round(v, 2) != v):
+                        errors.append("execution_compare %s %s %s: %s is not a non-negative bps figure" % (label, tk, size, k))
+                for v in VENUES:
+                    f = c.get(v + "_fee")
+                    if f is not None and (not c.get(v + "_n") or not any(abs(f - 2 * r) < 0.005 for r in spec(config, tk)[v + "_rates"])):
+                        errors.append("execution_compare %s %s %s: %s fee is not two verified taker fees" % (label, tk, size, v))
+            fu = m.get("funding") or {}
+            if any(fu.get(k) is not None and abs(fu[k]) > 50 for k in ("omni", "hl", "lighter")):
+                errors.append("execution_compare %s %s: funding beyond 5000%% a year" % (label, tk))
+    if not errors and build(config, store, latest) != doc:
+        errors.append("execution_compare.json differs from a rebuild of the store: run pipeline/build_execution.py")
+    return errors

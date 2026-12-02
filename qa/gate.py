@@ -135,6 +135,8 @@ REQUIRED = {
     "var": ["as_of", "points", "genesis_share", "fdv", "per_point", "revenue", "inflow", "fdv_revenue", "inflow_fdv", "history",
             "calc", "unlock"],
     "flow": ["as_of", "monthly"],
+    "funding_map": ["as_of", "window_days", "tickers", "vol_window", "dates", "rate"],
+    "execution_compare": ["as_of", "window_s", "sizes", "venues", "markets", "range", "readings"],
 }
 # Market Share (share.json, 30 Nov 2026): Omni against other venues. The other venues' figures are CoinGecko's, read by
 # the publish job into <store>/coingecko/; a stale copy is a warning past these ages, never a block.
@@ -1860,6 +1862,135 @@ def check_v3(rep, docs, now):
         rep.check("freshness", "every venue has a matched sample in the last %d hours" % OTHER_VENUES_STALE_H, soft, warn=True)
 
 
+# ---- Execution: the funding heatmap and the comparison of every shared market (preview, 2 Dec 2026)
+
+FUNDING_MAP_ROWS, FUNDING_MAP_DAYS = 15, 30
+COMPARE_CAP, COMPARE_SIZES = 50, ("1k", "100k", "1m")
+COMPARE_RANGES = (("7D", 7), ("30D", 30), ("90D", 90), ("180D", 180), ("YTD", "ytd"), ("1Y", 365), ("All", None))
+
+
+def check_funding_map(rep, docs):
+    """funding_map against the market files: the 15 perpetuals with the most volume over the last 30 days of the files,
+    and each one's end-of-day funding on every date."""
+    fm, bad = docs.get("funding_map") or {}, []
+    perps = {t: m for t, m in market_files(docs).items() if m.get("type") == "perp" and m.get("dates")}
+    last = max((m["dates"][-1] for m in perps.values()), default=None)
+    if last is None:
+        rep.check("ties", "funding_map against the market files", ["no perpetual market file"])
+        return
+    since = (dt.date.fromisoformat(last) - dt.timedelta(days=FUNDING_MAP_DAYS - 1)).isoformat()
+    vol = {t: sum(v or 0 for d, v in zip(m["dates"], m["vol24h"]) if since <= d <= last) for t, m in perps.items()}
+    want = sorted((t for t in vol if vol[t] > 0), key=lambda t: (-vol[t], t))[:FUNDING_MAP_ROWS]
+    if fm.get("tickers") != want:
+        bad.append("tickers %s, the market files' leaders over %d days %s" % (fm.get("tickers"), FUNDING_MAP_DAYS, want))
+    dates = fm.get("dates") or []
+    if dates and dates[0] < "2026-01-24":
+        bad.append("dates start %s, before daily funding per market exists (24 Jan 2026)" % dates[0])
+    if dates and (dates[-1] != last or len(dates) != (dt.date.fromisoformat(dates[-1]) - dt.date.fromisoformat(dates[0])).days + 1):
+        bad.append("dates %s to %s (%d) are not every day to the market files' last day %s" % (dates[0], dates[-1], len(dates), last))
+    for t in fm.get("tickers") or []:
+        have = dict(zip(perps.get(t, {}).get("dates", []), perps.get(t, {}).get("funding_ann", [])))
+        got = (fm.get("rate") or {}).get(t) or []
+        off = [d for d, v in zip(dates, got) if v != have.get(d)]
+        if len(got) != len(dates) or off:
+            bad.append("%s: %d dates differ from market/%s.json (%s)" % (t, len(off), t, ", ".join(off[:3])))
+        if abs((fm.get("vol_window") or {}).get(t, -1) - vol.get(t, 0)) > 0.05:
+            bad.append("%s: vol_window %s, the market files give %.2f" % (t, (fm.get("vol_window") or {}).get(t), vol.get(t, 0)))
+    rep.check("ties", "funding_map against the market files (30-day leaders, end-of-day funding)", bad,
+              "%d markets, %s to %s" % (len(fm.get("tickers") or []), dates[0] if dates else "-", dates[-1] if dates else "-"))
+
+
+def _jsonl(path):
+    opener = gzip.open if path.endswith(".gz") else open
+    with opener(path, "rt") as fh:
+        for line in fh:
+            if line.strip():
+                try:
+                    yield json.loads(line)
+                except ValueError:
+                    continue
+
+
+def check_execution_compare(rep, docs):
+    """execution_compare recomputed from the sample store: compare/ readings, the nine pairs' exec/ samples where a
+    reading has no compare line; rows ranked by the latest table's 24-hour volume; medians per venue over the samples
+    whose book is within window_s of Omni's quote, Omni's over those where it quoted and a venue counts; funding means."""
+    doc, bad = docs.get("execution_compare") or {}, []
+    try:
+        cfg = strict_load(os.path.join(ROOT, "pipeline", "config", "venues.json"))
+    except (OSError, ValueError) as exc:
+        rep.check("ties", "execution_compare against the sample store", ["venues.json unreadable: %s" % exc])
+        return
+    win = doc.get("window_s")
+    if win != cfg.get("match_window_s"):
+        bad.append("window_s %r, venues.json match_window_s %r" % (win, cfg.get("match_window_s")))
+    pairs = {m["key"]: m for m in cfg["markets"]}
+    cost, fund = {}, {}
+    for path in sorted(glob.glob(os.path.join(STORE, "compare", "*.jsonl*"))):
+        day = os.path.basename(path)[:10]
+        for r in _jsonl(path):
+            if not r.get("key") or not r.get("snap"):
+                continue
+            if r.get("kind") == "funding":
+                fund.setdefault(r["key"], {})[r["snap"]] = (day, r)
+            elif r.get("size") in COMPARE_SIZES:
+                cost.setdefault((r["key"], r["size"]), {})[r["snap"]] = (day, r, "compare")
+    for path in sorted(glob.glob(os.path.join(STORE, "exec", "*.jsonl"))):
+        day = os.path.basename(path)[:10]
+        for r in _jsonl(path):
+            m = pairs.get(r.get("key"))
+            if not m or r.get("size") not in COMPARE_SIZES or not r.get("snap"):
+                continue
+            held = cost.setdefault((m["omni"], r["size"]), {})
+            prev = held.get(r["snap"])
+            if prev is None or (prev[2] == "exec" and r.get("matched") and not prev[1].get("matched")):
+                held[r["snap"]] = (day, r, "exec")
+    rows = {r.get("ticker"): r for r in (docs.get("markets_latest") or {}).get("rows", [])}
+    have = {t for (t, _), v in cost.items() if v} | {t for t, v in fund.items() if v}
+    want = sorted((t for t in have if t in rows), key=lambda t: (-(rows[t].get("vol24h") or 0), t))[:COMPARE_CAP]
+    keys = [m.get("key") for m in doc.get("markets") or []]
+    if keys != want:
+        bad.append("markets %s, the store's shared markets by 24-hour volume %s" % (keys[:6], want[:6]))
+    days = sorted({d for v in cost.values() for d, _, _ in v.values()} | {d for v in fund.values() for d, _ in v.values()})
+
+    def med(xs):
+        xs = sorted(xs)
+        return None if not xs else round((xs[len(xs) // 2] if len(xs) % 2 else (xs[len(xs) // 2 - 1] + xs[len(xs) // 2]) / 2) + 0.0, 2)
+
+    def counts(r, v):
+        gap = r.get("gap_s" if v == "hl" else v + "_gap_s")
+        return r.get(v + "_book_bps") is not None and gap is not None and abs(gap) <= (win or 0)
+
+    n = 0
+    if days:
+        last = dt.date.fromisoformat(days[-1])
+        for label, span in COMPARE_RANGES:
+            start = None if span is None else (last.replace(month=1, day=1) if span == "ytd" else last - dt.timedelta(days=span - 1)).isoformat()
+            block = (doc.get("range") or {}).get(label) or {}
+            for t in want:
+                got = block.get(t) or {}
+                for size in COMPARE_SIZES:
+                    rs = [r for d, r, _ in (cost.get((t, size)) or {}).values() if start is None or d >= start]
+                    c = got.get(size) or {}
+                    exp = {"omni": med([r["omni_bps"] for r in rs if r.get("omni_bps") is not None and (counts(r, "hl") or counts(r, "lighter"))])}
+                    for v in ("hl", "lighter"):
+                        exp[v] = med([r[v + "_book_bps"] for r in rs if counts(r, v)])
+                    for k, x in exp.items():
+                        n += 1
+                        if (x is None) != (c.get(k) is None) or (x is not None and abs(x - c[k]) > 0.011):
+                            bad.append("%s %s %s %s: %r, the store gives %r" % (label, t, size, k, c.get(k), x))
+                fl = [r for d, r in (fund.get(t) or {}).values() if start is None or d >= start]
+                fu = got.get("funding") or {}
+                for k in ("omni", "hl", "lighter"):
+                    xs = [r[k + "_funding"] for r in fl if r.get(k + "_funding") is not None]
+                    x = sum(xs) / len(xs) if xs else None
+                    n += 1
+                    if (x is None) != (fu.get(k) is None) or (x is not None and abs(x - fu[k]) > 2e-6):
+                        bad.append("%s %s funding %s: %r, the store gives %r" % (label, t, k, fu.get(k), x))
+    rep.check("ties", "execution_compare against the sample store (rows, medians, funding means)", bad[:12],
+              "%d markets, %d figures recomputed, readings %s" % (len(want), n, doc.get("readings")))
+
+
 # ---- the contract's v3.1 additions that tie financials to the on-chain treasury
 
 def period_days(start, end):
@@ -2829,6 +2960,8 @@ def main():
         ("ties", lambda: check_supplied(rep, docs)),
         ("ties", lambda: check_markets_extra(rep, docs)),
         ("ties", lambda: check_share(rep, docs, now)),
+        ("ties", lambda: check_funding_map(rep, docs)),
+        ("ties", lambda: check_execution_compare(rep, docs)),
         ("freshness", lambda: check_freshness(rep, docs, now)),
         ("history", lambda: check_history(rep, docs, args.previous, accept, now)),
         ("copy", lambda: check_copy(rep, docs)),

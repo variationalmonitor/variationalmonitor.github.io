@@ -16,7 +16,7 @@ from .common import (OUT, CONFIG, STORE, GROUPS, CLASSES, TOP, TRADFI_CLASSES, T
 FILES = ["meta.json", "events.json", "volume_daily.json", "oi_daily.json", "peers_oi.json",
          "markets_latest.json", "markets_listed.json", "market/index.json",
          "swap_pairs.json", "olp_market.json", "tradfi.json", "concentration.json", "spread_majors.json",
-         "markets_scope.json", "share.json"]
+         "markets_scope.json", "share.json", "funding_map.json"]
 TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ROW_KEYS = ["ticker", "name", "type", "group", "cls", "vol24h", "oi_long", "oi_short", "oi", "funding_ann",
@@ -490,6 +490,7 @@ def _run(k):
     on_disk = sorted(f[:-5] for f in os.listdir(os.path.join(OUT, "market")) if f.endswith(".json") and f != "index.json")
     k.ok(on_disk == sorted(tick), "market/: files on disk differ from index (%d vs %d)" % (len(on_disk), len(tick)))
     per_day, vols, tf_listed = {}, {}, {}
+    perp_series = {}                  # ticker: (dates, vol24h, funding_ann), for funding_map
     # Tie rule. A finished day's volume, open interest and rates are its boundary snapshot (the one
     # nearest the day's end, normally stamped 00:00 of the next day): they must equal the intraday
     # point at that time. Its slippage is the median over the day's snapshots.
@@ -509,6 +510,8 @@ def _run(k):
             continue
         f = read_json(p_)
         k.ok("fixture" not in f and f["ticker"] == t, "market/%s: ticker or fixture" % t)
+        if f.get("type") == "perp" and f.get("dates"):
+            perp_series[t] = (f["dates"], f["vol24h"], f["funding_ann"])
         want_listed = latest_row[t]["listed"] if t in latest_row else None
         k.ok(f.get("listed", "absent") == want_listed, "market/%s: listed %s, markets_latest gives %s" % (t, f.get("listed", "absent"), want_listed))
         k.ok(f["type"] in ("perp", "swap") and f["group"] in GROUPS + ["unclassified"] and f["cls"] in CLASSES,
@@ -1001,6 +1004,28 @@ def _run(k):
             src_ = cited.get((x.get("date"), x.get("label")), {})
             k.ok(src_.get("verified") == "direct" and str(src_.get("source", "")).startswith("https://"),
                  "events: %s has no directly dated source in config/events.json" % x.get("label"))
+
+    # ---- funding_map (Execution's funding heatmap): the most traded perpetuals over the last 30 days, end-of-day funding
+    fm = data["funding_map.json"]
+    k.as_of("funding_map", fm)
+    last_ = max((d_[0][-1] for d_ in perp_series.values()), default=None)
+    if last_ is not None:
+        win_ = fm.get("window_days")
+        since_ = (date.fromisoformat(last_) - timedelta(days=(win_ or 30) - 1)).isoformat()
+        vol_ = {t: round(sum(v or 0 for d, v in zip(ds_, vs_) if since_ <= d <= last_), 2) for t, (ds_, vs_, _) in perp_series.items()}
+        want_ = sorted((t for t in vol_ if vol_[t] > 0), key=lambda t: (-vol_[t], t))[:15]
+        k.ok(win_ == 30 and fm["tickers"] == want_, "funding_map: tickers %s, the market files' 30-day leaders %s" % (fm["tickers"], want_))
+        k.ok(fm["vol_window"] == {t: vol_[t] for t in fm["tickers"] if t in vol_}, "funding_map: vol_window does not tie to the market files")
+        k.dates("funding_map", fm["dates"], contiguous=True)
+        k.ok(not fm["dates"] or fm["dates"][-1] == last_, "funding_map: last date %s, the market files end %s" % (fm["dates"][-1] if fm["dates"] else None, last_))
+        for t in fm["tickers"]:
+            got_ = fm["rate"].get(t) or []
+            have_ = dict(zip(perp_series[t][0], perp_series[t][2])) if t in perp_series else {}
+            k.ok(len(got_) == len(fm["dates"]) and all(v == have_.get(d) for d, v in zip(fm["dates"], got_)),
+                 "funding_map %s: rates differ from market/%s.json" % (t, t))
+        firsts_ = [d for t in fm["tickers"] if t in perp_series for d, v in zip(perp_series[t][0], perp_series[t][2])
+                   if v is not None and d >= "2026-01-24"]
+        k.ok(not firsts_ or fm["dates"][0] == min(firsts_), "funding_map: first date is not the first rate")
 
     # ---- meta
     me = data["meta.json"]

@@ -501,8 +501,23 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   include it.
 - Execution: Markets quoted at $1M (`ex.depth`) is removed (the owner's call), with `quote_depth.json`, its builder
   check and its gate checks. The day files keep their `quoted_1m` count; nothing reads it.
-- Perpetual funding reaches back to 24 Jan 2026 from the supplied rows (`mk.funding`, the market pages' funding
-  panel); the builder's check and a gate tie hold each supplied day to the row.
+- Perpetual funding reaches back to 24 Jan 2026 from the supplied rows (the market pages' funding panel, Execution's
+  funding heatmap); the builder's check and a gate tie hold each supplied day to the row.
+- Execution is two cards (preview on branch `exec`, 2 Dec 2026). `ex.venue`, "Cost and funding, Omni and other on-chain
+  venues": every market Omni shares with Hyperliquid or Lighter, ranked by Omni's 24-hour volume, 15 shown and Show all
+  up to 50; Metric Round-trip cost or Funding; Size ($1K, $100K, $1M, default $100K) and Fees apply to cost only and
+  are hidden under Funding (`only` on a control). It reads `execution_compare.json` (`pipeline/compare.py`, written by
+  the execution builder after the market builder): per range, market and size the median of each venue's book cost
+  over the samples whose book is within 45 s of Omni's quote, Omni's over those where it quoted and a venue counts,
+  base taker fees, and the mean of each venue's annualised funding. Its store input is `compare/<day>.jsonl[.gz]`,
+  which no collector writes yet; until one does the file holds the nine pairs from `exec/` ($100K and $1M, no funding),
+  and the Metric control and $1K stay hidden. Crypto perpetuals pair by symbol (the venue panel's rule, Hyperliquid's
+  main dex, mark prices within 2%); TradFi only where `venues.json` carries a reviewed pair. The gate recomputes the
+  file from the store. `execution_venue.json` is still built, with its checks; no card reads it.
+- `ex.funding`, "Funding, annualised": the 15 perpetuals with the most volume over the last 30 days of the market files
+  (`funding_map.json`, market builder), end-of-day funding per UTC day from 24 Jan 2026, weekly means on ranges over 90
+  days, a diverging blue (longs pay) and coral (shorts pay) scale from a faint neutral at zero, capped at 30% either
+  way. The builder's check and the gate tie it to the market files.
 - Tests of the supplied rows use a synthetic fixture (`tests/fixtures/variational/market_detail.csv`: invented
   tickers and values in the file's shape), sealed inside the test with a key made there.
 - A market our snapshots never saw is classified by the usual rules from the funding it printed in the rows
