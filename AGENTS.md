@@ -40,13 +40,29 @@ description of the site; this file is for whoever changes the code.
    sets its probe flag. Do not call it from tests, local scripts or new jobs: tests use stored readings and stubs.
    Never use Omni's private API and never work around its bot check.
 4. No figures, series or names taken from another analytics provider's dashboard. Rebuild from primary sources.
+   The one exception is files Variational's own team gives the owner: they are the venue's own data, not another
+   provider's. This never extends to a third party's dashboard, even one built on Variational's data.
+   The team's files are never published in clear: not in the repository, on `data`, in the site's `/store/` copy or
+   behind a download. `main` holds them sealed (`pipeline/supplied/<source>/*.enc`, `pipeline/supplied/seal.py`) with
+   a note in clear that holds no value from them; the clear copy is git-ignored. The key is the repository secret
+   `VM_SUPPLIED_KEY` (the publish job's build and gate steps only) and, on the owner's Mac, the file
+   `~/.config/variational-monitor/supplied.key` (mode 600; `VM_SUPPLIED_KEY_FILE` names another). Never print, log or
+   commit it. Without the key the build stops; it never falls back to another source.
 5. No job that stays alive for hours or restarts itself, and no new `schedule:` trigger. A tick run waits about
    three minutes for its reading and exits. GitHub's own schedule fires about 2% of this repository's slots, so it
    is not a timer anyway.
 6. Never write a token, key, account id or email address into the repository.
-7. History of volume and open interest before 17 Oct 2026 comes from DefiLlama. From that day it is sealed from
-   copies of the Omni stats API: a public relay's until 22 Nov 2026 (`pipeline/sources/relay.py`), the collector's
-   after. CoinGecko is for token market data once the token trades. On Market Share it is also the source of the other
+7. History of volume and open interest, per UTC day: from 17 Oct 2026 it is sealed from copies of the Omni stats
+   API, a public relay's until 22 Nov 2026 (`pipeline/sources/relay.py`), the collector's after, and never restated
+   from another source. From 24 Jan to 16 Oct 2026 it is the daily rows per market Variational's team gave the owner
+   on 1 Dec 2026 (`pipeline/sources/variational.py`, source `variational`): archived readings of the same API, so the
+   page calls them "Omni API"; the day is the sum of its rows, and our approximate days (12, 16, 25 Sep and 8 Oct
+   2026) take their volume and open interest. Before 24 Jan 2026 (22 Jan aside, our own snapshot) daily volume is
+   Variational's reported two-week total averaged per day and open interest the reported figure on report dates.
+   DefiLlama is never a source of Omni's own volume or open interest (owner, 2 Dec 2026): it gives only the other
+   venues' open interest (`peers_oi`). Nothing per market is estimated before 24 Jan 2026. Before the first TradFi listing
+   (19 May 2026, `classify.first_tradfi`: the earliest TradFi `listed` date in `classification.json`) every market
+   was crypto: crypto is the day's total and TradFi zero, whatever the total's source. CoinGecko is for token market data once the token trades. On Market Share it is also the source of the other
    venues' volume and open interest (owner, 30 Nov 2026), never of Omni's own figures, which stay on the site's series
    (`volume_daily.json`, `oi_daily.json`, `peers_oi.json`, the Omni snapshots) because CoinGecko left Omni's TradFi
    markets out on 44 days in 2026.
@@ -409,6 +425,71 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   data file with JSON and CSV buttons) is gone, and with it `DATASETS` in `site/js/catalog.js`.
 - No card and no table offers Download CSV any more; Download PNG and Copy link stay. The site offers no download of
   a data file: the files under `data/` are only what the page reads.
+- Per-market history and the split of daily volume and open interest reach back to 24 Jan 2026, from the daily rows
+  per market Variational's team gave the owner on 1 Dec 2026 (Market Detail, the query behind its Markets
+  dashboard). The file is not to be shared: it is committed sealed, `pipeline/supplied/variational/
+  market_detail.csv.xz.enc`, with `market_detail.json` in clear beside it (provenance, no values). A row dated D is
+  one reading of the stats API about 5 to 15 minutes after 00:00 UTC of D+1, equal to our own readings on the days
+  both have, so the page names its figures "Omni API". Used: 24 Jan to 16 Oct 2026; volume, long and short open
+  interest, and twice the median slippage as the $100K bid-ask within the two-sided range. Not used:
+  `volume_cumulative` (a running sum, not the counter), funding as a figure (it equals our reading on 82% of
+  perpetual days), the last date of each export (an intraday reading). The $1K and $1M bid-ask, funding and
+  financing stay null on those days.
+- The key (rule 4): `publish.yml` passes the secret `VM_SUPPLIED_KEY` to the build and gate steps, and the standby
+  reads the Mac's key file (`WORKFLOW_STEPS` says so; its log filter hides any 64-hex string). `python3 -I
+  pipeline/supplied/seal.py seal <clear file>` seals a new copy (making the key file if there is none); `check`
+  opens the committed copy with the key. The owner sets the secret from the key file before this ships: without it
+  the publish job's build stops at the market builder with one line naming the variable.
+- DefiLlama is no longer a source of Omni's own volume or open interest (rule 7): the owner's export of its Perp
+  Volume chart is no longer read (`load_volume_export` and the gate's DefiLlama-volume tie are gone; the export stays
+  in the store, unused), and its Variational open-interest series only bounds the peers' window and dates the cache.
+  Code 1 (`defillama`) stays in `sources` so the other codes keep their meaning; the builder's check and the gate fail
+  any day that uses it. This restated 29 Dec 2025 to 23 Jan 2026 (volume, now reported averages; 22 Jan our own
+  snapshot's trailing 24 hours) and 4 to 23 Jan 2026 (open interest, now reported figures on report dates, null between
+  them).
+- Until 2 Apr 2026 some listed markets have no row on some days: their market files skip those days, and the day
+  totals still tie to DefiLlama's (volume median -0.08%, open interest within 1.5%; checked once, not a source). A
+  first row dates a listing only after 3 Apr 2026 (`listing_evidence`): 53 listing dates in `classification.json`
+  moved earlier, the first TradFi perpetuals to 19 May 2026 and the first swaps to 31 Aug 2026. Listing counts
+  (`markets_listed`, `listed` in markets_scope) stay on our own days.
+- `volume_daily` and `oi_daily` carry the source `variational` (code 3). The market builder's check and a gate tie
+  (`check_supplied`, which opens the sealed file itself) hold every such day to the sum of the rows; Market Share
+  counts those days as daily figures.
+- Every market was crypto before 19 May 2026 (rule 7): `volume_daily.split` holds crypto as the total on every earlier
+  day, so Overview draws no Not split bar; markets_scope's group scopes draw the band `all_crypto` ("All crypto") on
+  days whose crypto is not split into majors and other (before 24 Jan 2026, 22 Jan aside), and the crypto scopes
+  reach back as far as the total. The builder's check and the gate hold crypto to the total exactly on those days.
+  The Not split code in `card.js` is kept for a future gap, though nothing draws it now.
+- A scope starts on the first day one of its markets has a row (TradFi 19 May, swaps 31 Aug 2026). `tradfi.json`
+  starts on 19 May 2026 too, keeping our own 22 Jan 2026 day, which was published; its seven-day shares count earlier
+  days as TradFi zero, so they start on 19 May. `share_volume_range` is TradFi volume over ALL volume per range (the
+  TradFi share headline); the gate recomputes it.
+- Time axes (`site/js/ticks.js`, tested in node): labels centred under their ticks, never touching, kept inside the
+  card, two to four on a small card; month labels once a span runs past about 80 days, Mondays from two weeks.
+- Value axes (`scaleOf`, now in `ticks.js`): when the usual three or four steps leave the top tick more than a quarter
+  of the span above the data, five steps of 1, 2 or 5 are allowed (Overview volume at 1Y: $25B in $5B steps, not $30B
+  in $10B); otherwise the scale is as before.
+- Legends: the real bands first in their order, then All crypto, then Two-week average, reported. At All the Overview
+  volume headline is the All-time daily average (the total would repeat the cumulative tile); every other range
+  keeps its total (`headline.at` in the catalog). A header whose only controls are the camera and the menu never
+  stacks them.
+- New cards, on Markets: Markets over $1M a day and Volume to open interest in every scope (`breadth`, `turnover` in
+  each markets_scope block; a group's turnover line begins once its seven-day average open interest reaches $1M),
+  and in All Markets Volume from newly listed markets (`young.json`, listed within 90 days), TradFi volume by asset
+  class (`tradfi.json`'s classes, perpetuals and swaps together), Weekend to weekday volume (`weekend.json`: per
+  complete week, over the trailing four complete weeks) and Markets listed and removed (`flow.json`). All Markets
+  rows are listed, ten largest, TradFi share; breadth, turnover, young; classes, weekend, flow (4 + 4 + 4); other
+  tabs breadth and turnover 6 + 6. On Operating Results, a full-width row below margins and per dollar: Implied gross
+  revenue by market segment (`segments.json`, reports builder: NNLS without intercept of `spreads_daily.implied` on
+  three segments' volume over the trailing 90 days, published from 80 days and R squared 0.8, else the card is
+  hidden). Every one is recomputed by the gate from the files it comes from (`check_markets_extra`, `check_segments`).
+- Tests of the supplied rows use a synthetic fixture (`tests/fixtures/variational/market_detail.csv`: invented
+  tickers and values in the file's shape), sealed inside the test with a key made there.
+- A market our snapshots never saw is classified by the usual rules from the funding it printed in the rows
+  (`extra_marks`): WHITEWHALE-PERP other crypto; KORU-PERP stays unclassified (counted under other crypto).
+- The first deploy restates deployed history: the four approximate days (market files, tradfi, olp_market,
+  concentration, share) and the days DefiLlama filled (open interest that became null, Market Share's early dates).
+  The gate's history check blocks it until the owner decides.
 
 ## Checks before a push
 
