@@ -24,7 +24,10 @@ Rules
   * A swap's rates are the API's own annualised figures with the weekend multiple divided out, as
     in its market file: `series` shows the rate longs pay in a mixed scope; swap scopes carry
     `long` and `short`.
-  * slippage is half the full quoted bid-ask at $100K (one way from mid), daily median.
+  * slippage is half the full quoted bid-ask (one way from mid), daily median, at each size the Omni API quotes:
+    `slippage` at $100K (our days and the supplied rows), `slippage_1k` and `slippage_1m` from our exact days only (the
+    supplied rows carry $100K alone; none is ever estimated from another size). $1K uses the scope's tickers; $1M the
+    largest listings in scope that Omni quotes at $1M on our newest day, the majors first where quoted.
 """
 from . import extra
 from .common import TRADFI_CLASSES, TRADFI_GROUPS, allocate, iso, r2, r4, r6, usd
@@ -95,15 +98,15 @@ def _scope_money(scope, total, four, pre_swaps, all_crypto=False):
     return (tp if scope == "tradfi.perp" else sw), None
 
 
-def _intraday(intra, members, tickers, swap_scope):
+def _intraday(intra, members, tickers, swap_scope, tickers_1m=()):
     """A scope's intraday block: summed long and short per snapshot, and the scope's tickers' series."""
     ts = (intra or {}).get("ts") or []
     lg = [sum(g[m][0] for m in members) for g in (intra or {}).get("groups") or []]
     sh = [sum(g[m][1] for m in members) for g in (intra or {}).get("groups") or []]
 
-    def series(field):
+    def series(field, names=None):
         out = {}
-        for tk in tickers:
+        for tk in (tickers if names is None else names):
             m = ((intra or {}).get("markets") or {}).get(tk) or {"ts": []}
             at = {t: i for i, t in enumerate(m["ts"])}
             out[tk] = [m[field][at[t]] if t in at else None for t in ts]
@@ -114,7 +117,9 @@ def _intraday(intra, members, tickers, swap_scope):
                                                for tk in tickers}})
     return {"ts": ts, "oi": [usd(a + b) for a, b in zip(lg, sh)], "long": [usd(a) for a in lg], "short": [usd(b) for b in sh],
             "ls_ratio": [r4(a / float(b)) if b else None for a, b in zip(lg, sh)],
-            "funding": funding, "slippage": {"tickers": tickers, "series": series("slip100k_bps")}}
+            "funding": funding, "slippage": {"tickers": tickers, "series": series("slip100k_bps")},
+            "slippage_1k": {"tickers": tickers, "series": series("slip1k_bps")},
+            "slippage_1m": {"tickers": list(tickers_1m), "series": series("slip1m_bps", list(tickers_1m))}}
 
 
 def build(vj, oj, tj, sj, days, classifier, seen, swaps_launch, intra=None, rows_days=None, team_ev=None, first_tradfi=None):
@@ -160,6 +165,11 @@ def build(vj, oj, tj, sj, days, classifier, seen, swaps_launch, intra=None, rows
         ranked = sorted(vol, key=lambda tk: (-vol[tk], tk))
         lead = [tk for tk in MAJORS if tk in vol]
         tickers = (lead + [tk for tk in ranked if tk not in lead])[:5]
+        # $1M: only listings Omni quotes at that size (a $1M bid-ask on our newest day), the largest of them
+        newest = days[snap_days[-1]]["rows"] if snap_days else {}
+        quoted = [tk for tk in ranked if "1m" in (newest.get(tk) or {}).get("ba", {})]
+        tickers_1m = ([tk for tk in MAJORS if tk in quoted] + [tk for tk in quoted if tk not in MAJORS])[:5]
+        exact_days = {d for d in days if not days[d]["approx"]}
         swap_scope = members == ("tradfi_swap",)
 
         rows = {}
@@ -225,9 +235,10 @@ def build(vj, oj, tj, sj, days, classifier, seen, swaps_launch, intra=None, rows
         col = lambda k: [rows[d].get(k) for d in dates]
         bands_of = lambda k: {b: [usd((rows[d].get(k) or {}).get(b)) if rows[d].get(k) else None for d in dates] for b in band_keys}
 
-        def per_ticker(fn):
-            return {tk: [fn(rows_days[d]["rows"].get(tk)) if d in rows_days and rows_days[d]["rows"].get(tk) else None for d in dates]
-                    for tk in tickers}
+        def per_ticker(fn, names=None, only=None):
+            src = rows_days if only is None else {d: rows_days[d] for d in only if d in rows_days}
+            return {tk: [fn(src[d]["rows"].get(tk)) if d in src and src[d]["rows"].get(tk) else None for d in dates]
+                    for tk in (tickers if names is None else names)}
 
         if swap_scope:
             funding = {"tickers": tickers, "long": per_ticker(lambda r: r6(r.get("fin_long_ann"))),
@@ -235,7 +246,10 @@ def build(vj, oj, tj, sj, days, classifier, seen, swaps_launch, intra=None, rows
         else:
             funding = {"tickers": tickers, "series": per_ticker(
                 lambda r: r6(r.get("fin_long_ann") if r["type"] == "swap" else r.get("funding_ann")))}
-        slip = per_ticker(lambda r: r2(r["ba"]["100k"][0] / 2.0) if "100k" in r.get("ba", {}) else None)
+        half = lambda size: (lambda r: r2(r["ba"][size][0] / 2.0) if size in r.get("ba", {}) else None)
+        slip = per_ticker(half("100k"))
+        slip_1k = per_ticker(half("1k"), only=exact_days)
+        slip_1m = per_ticker(half("1m"), names=tickers_1m, only=exact_days)
         out[scope] = {
             "dates": dates,
             "src": [0] * len(dates),             # every date is from this site's own sources
@@ -252,10 +266,12 @@ def build(vj, oj, tj, sj, days, classifier, seen, swaps_launch, intra=None, rows
             "top10_share": col("top10"),
             "funding": funding,
             "slippage": {"tickers": tickers, "series": slip},
-            "intraday": _intraday(intra, members, tickers, swap_scope),
+            "slippage_1k": {"tickers": tickers, "series": slip_1k},
+            "slippage_1m": {"tickers": tickers_1m, "series": slip_1m},
+            "intraday": _intraday(intra, members, tickers, swap_scope, tickers_1m),
         }
-        # markets over $1M a day and volume to open interest per band (extra.py)
-        extra.add_scope_series(out[scope], rows_days, members, band_keys)
+        # volume to open interest per band (extra.py)
+        extra.add_scope_series(out[scope], band_keys)
     newest = max((days[d]["boundary"] for d in days), default=None)
     notes = NOTES
     return {"as_of": iso(newest) if newest else vj["as_of"], "sources": sources, "notes": notes, "scopes": out}

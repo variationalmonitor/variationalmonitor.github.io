@@ -261,11 +261,8 @@ def main(argv):
     ms = out["markets_scope.json"]
     for key, block in ms["scopes"].items():
         out["markets_scope/%s.json" % key] = {"as_of": ms["as_of"], "sources": ms["sources"], "notes": ms["notes"], "scope": block}
-    # The later Markets cards: young markets' share, weekend volume, markets listed and removed (market/extra.py)
-    latest_listed = {r["ticker"]: r["listed"] for r in latest["rows"] if r["listed"]}
+    # The later Markets card: markets listed and removed (market/extra.py)
     stamp = out["volume_daily.json"]["as_of"]
-    out["young.json"] = extra.young_json(rows_days, extra.listing_dates(rows_days, classifier.listings, latest_listed), stamp)
-    out["weekend.json"] = extra.weekend_json(out["volume_daily.json"], first_tradfi, stamp)
     out["flow.json"] = extra.flow_json(rows_days, {r["ticker"] for r in latest["rows"]}, stamp)
     # A market page names its listing date from its own file rather than from the whole latest table; a listing not
     # in that table (closed) has none, as before.
@@ -325,11 +322,7 @@ def main(argv):
                       for i in range(len(sc["dates"]))]),
                ", ".join(t.rsplit("-PERP", 1)[0] for t in sc["funding"]["tickers"])))
     log("  spread_majors.json    %s (sources %s)" % (span(out["spread_majors.json"]), ", ".join(out["spread_majors.json"]["sources"])))
-    yj, wj, fj = out["young.json"], out["weekend.json"], out["flow.json"]
-    log("  young.json            %s; latest %s" % (span(yj) if yj["dates"] else "no dates", yj["share_7d"][-1] if yj["share_7d"] else None))
-    log("  weekend.json          %d weeks %s to %s; latest crypto %s, TradFi perpetuals %s"
-        % (len(wj["periods"]), wj["periods"][0]["start"] if wj["periods"] else "-", wj["periods"][-1]["end"] if wj["periods"] else "-",
-           wj["periods"][-1]["crypto"] if wj["periods"] else None, wj["periods"][-1]["tradfi_perp"] if wj["periods"] else None))
+    fj = out["flow.json"]
     log("  flow.json             %s; listed %s; removed %s; median first 30 days %s"
         % (", ".join(fj["monthly"]["months"]), fj["monthly"]["listed"], fj["monthly"]["removed"], fj["monthly"]["first30_median"]))
     log("  events.json           %s" % "; ".join("%s %s" % (e["date"], e["label"]) for e in events))

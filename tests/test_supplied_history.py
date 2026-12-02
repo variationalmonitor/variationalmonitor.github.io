@@ -199,11 +199,15 @@ class Days(unittest.TestCase):
         self.assertEqual((maj["vol_c"], maj["long_c"], maj["short_c"]), (30000000025, 7500000050, 7000000025))
         self.assertEqual((maj["funding_ann"], maj["ba"]["1m"][0], maj["name"]), (0.05, 9.0, "Major"))   # ours kept
         self.assertEqual(notes["dropped"], {"2026-09-11": ["GONE-PERP"]})
-        # a supplied day of its own: twice the median slippage as the $100K bid-ask, nothing else
+        # a supplied day of its own: twice the median slippage as the $100K bid-ask, and a perpetual's funding as the
+        # row's annual percent / 100; no other size, no swap financing
         newb = team["2026-09-10"]["rows"]["NEWB-PERP"]
         self.assertAlmostEqual(newb["ba"]["100k"][0], 241.0, places=6)
-        self.assertEqual((newb["funding_ann"], newb["fin_long_ann"], newb["name"]), (None, None, None))
+        self.assertEqual((newb["funding_ann"], newb["fin_long_ann"], newb["name"]), (0.255, None, None))
         self.assertEqual(sorted(newb["ba"]), ["100k"])
+        self.assertAlmostEqual(team["2026-09-11"]["rows"]["NEWB-PERP"]["funding_ann"], -3.005, places=9)
+        cmd = team["2026-09-11"]["rows"]["CMD-SWAP"]
+        self.assertEqual((cmd["funding_ann"], cmd["fin_long_ann"], cmd["fin_short_ann"]), (None, None, None))
         # placeholder quotes: a median beyond a third of the mid gives no bid-ask
         self.assertEqual(team["2026-01-24"]["rows"]["PLC-PERP"]["ba"], {})
         self.assertEqual(team["2026-09-12"]["rows"]["CMD-SWAP"]["ba"], {})
@@ -309,7 +313,24 @@ class GateTie(unittest.TestCase):
         with tempfile.TemporaryDirectory() as store, patch.object(gate, "SUPPLIED", str(FIXTURE)), patch.object(gate, "STORE", store), \
                 patch.dict(os.environ, {"VM_SUPPLIED_KEY": KEY.hex()}):
             gate.check_supplied(rep, docs)
-        return rep.rows[-1]
+        self.rows = rep.rows
+        return next(r for r in rep.rows if r[1].startswith("volume_daily and oi_daily"))
+
+    def test_funding_on_supplied_days_ties_to_the_rows(self):
+        every = sorted(load()[0])
+        docs = self.docs(every)
+        docs["market/NEWB-PERP"] = {"type": "perp", "dates": ["2026-09-10", "2026-09-11"], "funding_ann": [0.255, -3.005]}
+        docs["market/CMD-SWAP"] = {"type": "swap", "dates": ["2026-09-11"], "funding_ann": [None], "fin_long_ann": [None], "fin_short_ann": [None]}
+        self.run_tie(docs)
+        row = next(r for r in self.rows if r[1].startswith("market files: funding"))
+        self.assertEqual(row[2], "pass")
+        docs["market/NEWB-PERP"]["funding_ann"][1] = None             # left out
+        docs["market/CMD-SWAP"]["fin_long_ann"][0] = 0.05             # a swap rate on a supplied day
+        self.run_tie(docs)
+        row = next(r for r in self.rows if r[1].startswith("market files: funding"))
+        self.assertEqual(row[2], "fail")
+        self.assertTrue(any("NEWB-PERP 2026-09-11: funding None" in d for d in row[3]))
+        self.assertTrue(any("CMD-SWAP 2026-09-11: swap financing" in d for d in row[3]))
 
     def test_supplied_days_tie_and_a_day_tagged_otherwise_fails(self):
         every = sorted(load()[0])

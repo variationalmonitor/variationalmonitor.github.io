@@ -281,19 +281,29 @@ export const CATALOG = [
   },
   {
     id: 'mk.funding', tab: 'omni/markets', span: 4, scoped: true, title: 'Funding, annualised', titleBy: { swap: 'Financing, annualised' },
-    info: "Most recently applied funding rate each day, annualised, for the largest markets in the selection. Swaps show the financing rate paid by longs and the rate received by shorts. The 7D range plots half-hourly values.",
+    info: "Most recently applied funding rate each day, annualised, for the largest markets in the selection. Swaps show the financing rate paid by longs and the rate received by shorts. Perpetuals from 24 Jan 2026, swaps from 17 Oct 2026. The 7D range plots half-hourly values.",
     source: 'Omni API', file: 'markets_scope', keys: ['funding'],
     unit: 'rate', agg: 'last', mark: 'line', dynamic: 'tickers', tickers: 'funding', valueName: 'Rate', intraday: true,
   },
   {
-    id: 'mk.slippage', tab: 'omni/markets', span: 4, scoped: true, title: 'Slippage at $100K, quoted',
-    info: "Half of Omni's indicative bid-ask spread for a $100,000 order, in basis points from the mid price. Daily median for the largest markets in the selection. The 7D range plots half-hourly values.",
-    source: 'Omni API', file: 'markets_scope', keys: ['slippage'],
-    unit: 'bps', agg: 'last', mark: 'line', dynamic: 'tickers', tickers: 'slippage', valueName: 'Slippage', intraday: true,
+    id: 'mk.slippage', tab: 'omni/markets', span: 4, scoped: true, compactCtl: true, title: 'Slippage, quoted',
+    info: "Half of Omni's indicative bid-ask spread for an order of the selected size, in basis points from the mid price; daily median for the largest markets in the selection. The Omni API quotes $1K, $100K and $1M: $100K from 24 Jan 2026, the others from 17 Oct 2026.",
+    source: 'Omni API', file: 'markets_scope', keys: ['slippage', 'slippage_1k', 'slippage_1m'],
+    unit: 'bps', agg: 'last', mark: 'line', dynamic: 'tickers', tickers: 'slippage', valueName: 'Slippage', intraday: true, unitLabel: 'At $100K',
+    // the three sizes the Omni API quotes; each draws its own history and its own largest quoted markets, never an estimate
+    controls: [{
+      key: 'size', label: 'Size', default: '100k', options: [
+        { v: '1k', label: '$1K', set: { tickers: 'slippage_1k', unitLabel: 'At $1K' } },
+        { v: '100k', label: '$100K', set: { tickers: 'slippage', unitLabel: 'At $100K' } },
+        { v: '1m', label: '$1M', set: { tickers: 'slippage_1m', unitLabel: 'At $1M' } },
+      ],
+    }],
   },
   {
-    // in All / All the row is three cards (listed, concentration, TradFi share): `spanIn` is a width for one scope
-    id: 'mk.listed', tab: 'omni/markets', span: 6, few: { span: 4 }, spanIn: { 'all.all': 4 }, scoped: true, title: 'Markets listed',
+    // Every scope keeps whole 12-column rows of span 4: All Markets listed, ten largest, TradFi share, then turnover,
+    // TradFi volume by asset class and flow; the crypto and TradFi perpetual tabs listed, ten largest and turnover.
+    // A scope with few markets (Swaps) drops ten largest: listed 4 + pairs 8, then turnover across the row.
+    id: 'mk.listed', tab: 'omni/markets', span: 4, few: { span: 4 }, scoped: true, title: 'Markets listed',
     info: "Number of perpetual and swap markets listed on Omni. Counts are from Variational's reports until 1 Nov 2026 and from the Omni API thereafter.",
     source: 'Variational reports, Omni API', file: 'markets_scope',
     unit: 'count', agg: 'last', mark: 'line', step: true,
@@ -301,7 +311,7 @@ export const CATALOG = [
     headline: { rule: 'last', col: 'listed', label: 'Latest', delta: 'abs' },
   },
   {
-    id: 'mk.concentration', tab: 'omni/markets', span: 6, few: 'hide', spanIn: { 'all.all': 4 }, scoped: true, title: 'Ten largest markets, share of volume',
+    id: 'mk.concentration', tab: 'omni/markets', span: 4, few: 'hide', scoped: true, title: "Ten largest markets' share",
     info: "Share of each day's total volume traded in the ten most active markets.",
     source: 'Omni API', file: 'markets_scope',
     unit: 'pct', agg: 'last', mark: 'line',
@@ -332,31 +342,12 @@ export const CATALOG = [
       ],
     }],
   },
-  // Between the small-card row and the table. Every scope keeps whole 12-column rows: All Markets 4 + 4 + 4 (breadth,
-  // turnover, young), then 4 + 4 + 4 (TradFi volume by asset class, weekend, flow); every other scope 6 + 6 (the swap
-  // scopes' row above is listed 4 + pairs 8).
   {
-    id: 'mk.breadth', tab: 'omni/markets', span: 6, spanIn: { 'all.all': 4 }, scoped: true, title: 'Markets over $1M a day',
-    info: "Number of markets in the selection with more than $1 million of volume in a UTC day, averaged over the trailing seven days.",
-    source: 'Omni API', file: 'markets_scope', keys: ['breadth'],
-    unit: 'count', agg: 'last', mark: 'line', unitLabel: '7-day average',
-    series: [S('breadth', 'Markets over $1M', 'blue')],
-    headline: { rule: 'last', col: 'breadth', label: 'Latest' },
-  },
-  {
-    id: 'mk.turnover', tab: 'omni/markets', span: 6, spanIn: { 'all.all': 4 }, scoped: true, title: 'Volume to open interest',
+    id: 'mk.turnover', tab: 'omni/markets', span: 4, spanIn: { 'tradfi.swap': 12, 'all.swap': 12 }, scoped: true, title: 'Volume to open interest',
     info: "Average daily volume over the trailing seven days divided by average one-sided open interest over the same days, for each group of markets in the selection. A group appears once its open interest exceeds $1 million.",
     source: 'Omni API', file: 'markets_scope', keys: ['turnover'],
     // one line per band of the scope's volume card, named and coloured as the bands
     unit: 'times', agg: 'last', mark: 'line', unitLabel: '7-day average', dynamic: 'bandlines', bandLines: 'turnover', valueName: 'Volume to open interest',
-  },
-  {
-    id: 'mk.young', tab: 'omni/markets', span: 4, only: { scope: 'all.all' }, title: 'Volume from new listings',
-    info: "Share of total volume traded in markets listed within the previous 90 days, measured over the trailing seven days. Listing dates are known for markets listed after 3 Apr 2026, so the series begins in July 2026.",
-    source: 'Omni API', file: 'young',
-    unit: 'pct', agg: 'last', mark: 'line', unitLabel: 'Listed within 90 days, 7-day average',
-    series: [S('share_7d', 'Markets listed in the past 90 days', 'blue')],
-    headline: { rule: 'last', col: 'share_7d', label: 'Latest' },
   },
   {
     // perpetuals and swaps together, so on All Markets rather than a TradFi tab
@@ -365,13 +356,6 @@ export const CATALOG = [
     source: 'Omni API', file: 'tradfi',
     // tradfi.json's class volumes, stacked to 100% in each bar; FX, with no listing, draws nothing
     unit: 'pct', agg: 'sum', mark: 'bar', stack: true, shares: true, dynamic: 'classes', classes: 'volume_cls',
-  },
-  {
-    id: 'mk.weekend', tab: 'omni/markets', span: 4, only: { scope: 'all.all' }, title: 'Weekend to weekday volume',
-    info: "Average daily volume on Saturdays and Sundays as a percentage of average daily volume on weekdays, over the trailing four calendar weeks in UTC. TradFi swaps are excluded because their markets are closed for most of the weekend.",
-    source: 'Omni API', file: 'weekend', shape: 'periods',
-    unit: 'pct', agg: 'last', mark: 'line',
-    series: [S('crypto', 'Crypto', 'blue'), S('tradfi_perp', 'TradFi perpetuals', 'coral')],
   },
   {
     id: 'mk.flow', tab: 'omni/markets', span: 4, only: { scope: 'all.all' }, title: 'Markets listed and removed',
@@ -417,7 +401,7 @@ export const CATALOG = [
         info: "Traders' long open interest divided by their short open interest in this market. Daily values from Omni API snapshots, in UTC. History begins 24 Jan 2026.",
         headline: { rule: 'last', col: 'ls_ratio', label: '{date}' } },
       { key: 'funding', title: 'Funding, annualised', only: 'perp', unit: 'rate', agg: 'last', mark: 'line', series: [S('funding_ann', 'Funding', 'blue')],
-        info: "Funding rate applied in this market, annualised. Daily values from Omni API snapshots, in UTC. History begins 17 Oct 2026.",
+        info: "Funding rate applied in this market, annualised. Daily values from Omni API snapshots, in UTC. History begins 24 Jan 2026.",
         headline: { rule: 'last', col: 'funding_ann', label: '{date}' } },
       { key: 'financing', title: 'Financing, annualised', only: 'swap', unit: 'rate', agg: 'last', mark: 'line', series: [S('fin_long_ann', 'Longs pay', 'blue'), S('fin_short_ann', 'Shorts receive', 'blue', { faint: true })],
         info: "Financing rates for long and short positions in this swap, annualised. Daily values from Omni API snapshots, in UTC. History begins 17 Oct 2026.",
@@ -794,14 +778,6 @@ export const CATALOG = [
     source: 'Variational reports', file: 'financials', shape: 'periods',
     unit: 'bps', agg: 'last', mark: 'line',
     series: [S('spreads_bps', 'Gross revenue', 'blue'), S('net_revenue_bps', 'Net revenue', 'teal'), S('net_profit_bps', 'Net profit', 'amber')],
-  },
-  {
-    // a full-width row of its own below margins and per dollar, three compact rows; hidden while segments.json is not
-    // published (fewer than 80 days, or R squared below 0.8)
-    id: 'fin.segments', tab: 'financials/results', span: 12, form: 'dots', dots: 'segments', hideEmpty: true, title: 'Implied gross revenue, by market segment',
-    info: "Share of volume and of implied gross revenue by market segment over the trailing 90 days. Daily gross revenue, implied from Protocol Treasury inflow, is regressed on each segment's daily volume; a segment's estimated rate times its volume gives its revenue. Other markets are other crypto and TradFi perpetuals.",
-    source: 'Arbitrum, Variational reports, Omni API', file: 'segments', keys: ['segments'], category: 'Segment',
-    points: [{ label: 'Share of volume', color: 'grey', field: 'volume_share' }, { label: 'Share of revenue', color: 'blue', field: 'revenue_share' }],
   },
   {
     id: 'fin.daily', tab: 'financials/results', span: 12, title: 'Gross revenue, daily, implied from treasury inflow',

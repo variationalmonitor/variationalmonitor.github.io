@@ -81,7 +81,13 @@ SPREADS_TOLERANCE, SPREADS_TOLERANCE_TOTAL = 0.05, 0.015   # implied spreads aga
 LIFETIME_PRINT_TOLERANCE = 500                             # a stated lifetime OLP figure against the previous one plus the period's PnL
 PERIODS_PER_YEAR = 26
 DOLLAR_LINES = ["spreads_paid", "net_revenue", "net_profit", "treasury_inflow", "olp_pnl"]
-RANGE_KEYS = ["7D", "30D", "90D", "180D", "1Y", "All"]
+RANGE_KEYS = ["7D", "30D", "90D", "180D", "YTD", "1Y", "All"]
+# the page's ranges in days up to the latest date; YTD from 1 Jan of that date's year (site/js/format.js rangeDays)
+RANGE_SPANS = (("7D", 7), ("30D", 30), ("90D", 90), ("180D", 180), ("YTD", "ytd"), ("1Y", 365), ("All", None))
+
+
+def span_days(span, last):
+    return (last - last.replace(month=1, day=1)).days + 1 if span == "ytd" else span
 BUILDERS = ["market", "venues", "execution", "chain", "reports", "live"]
 BANNED = ["revolutionary", "game-changing", "notably", "comprehensive", "robust", "landscape", "delve"]
 
@@ -129,10 +135,7 @@ REQUIRED = {
     "share": ["as_of", "sources", "venues", "latest", "dates", "volume_7d", "oi"],
     "var": ["as_of", "points", "genesis_share", "fdv", "per_point", "revenue", "inflow", "fdv_revenue", "inflow_fdv", "history",
             "calc", "unlock"],
-    "young": ["as_of", "start", "dates", "share_7d"],
-    "weekend": ["as_of", "periods"],
     "flow": ["as_of", "monthly"],
-    "segments": ["as_of", "method", "window", "days", "r2", "published", "reason", "segments"],
 }
 # Market Share (share.json, 30 Nov 2026): Omni against other venues. The other venues' figures are CoinGecko's, read by
 # the publish job into <store>/coingecko/; a stale copy is a warning past these ages, never a block.
@@ -1374,7 +1377,8 @@ def check_v2(rep, docs):
         got = tf.get("share_volume_range") or {}
         if sorted(got) != sorted(RANGE_KEYS):
             bad.append("share_volume_range keys are %s" % sorted(got))
-        for label, span in (("7D", 7), ("30D", 30), ("90D", 90), ("180D", 180), ("1Y", 365), ("All", None)):
+        for label, span in RANGE_SPANS:
+            span = span_days(span, last) if last else span
             num_c = den_c = 0
             known = True
             for i, day in enumerate(vd):
@@ -1753,7 +1757,8 @@ def check_v3(rep, docs, now):
                         bad.append("%s %s %s: carry %r, the listing's rate on a 365-day basis is %r" % (k, leg, day, carry, want_carry))
             if dates:
                 last = dt.date.fromisoformat(dates[-1])
-                for rk, span in (("7D", 7), ("30D", 30), ("90D", 90), ("180D", 180), ("1Y", 365), ("All", None)):
+                for rk, span in RANGE_SPANS:
+                    span = span_days(span, last)
                     idx = [i for i, d in enumerate(dates) if span is None or (last - dt.date.fromisoformat(d)).days < span]
                     node = (sp["range"].get(rk) or {}).get(k) or {}
                     for leg in ("perp", "swap"):
@@ -2122,10 +2127,13 @@ def check_supplied(rep, docs):
             bad.append("the CSV inside market_detail.csv.xz is not the one its note describes")
         use = note["use"]
         sums = {}                                   # day: [volume, long, short] in cents
+        fund = {}                                   # day: {store ticker: the row's annual funding percent, "" when blank}
         for r in csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))):
             day = r["date"]
             if not use["from"] <= day <= use["until"] or day in use.get("never", []):
                 continue
+            tk = r["ticker"] if r["ticker"].endswith("-SWAP") else r["ticker"] + "-PERP"
+            fund.setdefault(day, {})[tk] = r["funding_rate_annual_pct"]
             a = sums.setdefault(day, [0, 0, 0, 0])
             a[0] += round(float(r["volume_24h"]) * 100)
             a[1] += round(float(r["long_oi"]) * 100)
@@ -2134,8 +2142,9 @@ def check_supplied(rep, docs):
     except (OSError, ValueError, KeyError, lzma.LZMAError) as exc:
         rep.add("ties", name, "fail", ["supplied rows unreadable: %s" % exc])
         return
-    own_exact = set()
+    own_exact, own_all = set(), set()
     for p in glob.glob(os.path.join(STORE, "days", "*.json")):
+        own_all.add(os.path.basename(p)[:10])
         try:
             if not strict_load(p).get("approx"):
                 own_exact.add(os.path.basename(p)[:10])
@@ -2163,9 +2172,27 @@ def check_supplied(rep, docs):
                 bad.append("%s %s: the supplied rows cover it, the file uses %s" % (label, day, sources[s_] if s_ is not None else None))
     rep.check("ties", name, bad, "%d days from the supplied rows (%s to %s), supplied by %s on %s"
               % (len(used), min(used) if used else "-", max(used) if used else "-", note.get("supplied_by"), note.get("supplied_on")))
+    # funding: on a supplied day that is not ours, a perpetual's funding is the row's annual percent / 100 (owner, 2 Dec
+    # 2026) and a swap's financing is null; our own days, approximate ones included, keep our own readings
+    bad, n = [], 0
+    for t, m in market_files(docs).items():
+        for i, day in enumerate(m.get("dates", [])):
+            if day not in fund or day in own_all:
+                continue
+            n += 1
+            if m.get("type") == "perp":
+                pct = fund[day].get(t, "")
+                want = None if pct in ("", None) else round(float(pct) / 100.0, 6)
+                got = (m.get("funding_ann") or [None] * (i + 1))[i]
+                if (got is None) != (want is None) or (got is not None and abs(got - want) > 1.5e-6):
+                    bad.append("market/%s %s: funding %s, the supplied row gives %s" % (t, day, got, want))
+            elif (m.get("fin_long_ann") or [None] * (i + 1))[i] is not None or (m.get("fin_short_ann") or [None] * (i + 1))[i] is not None:
+                bad.append("market/%s %s: swap financing on a supplied day" % (t, day))
+    rep.check("ties", "market files: funding on the supplied days against the supplied rows (perpetuals), swap financing null",
+              bad[:12], "%d market-days on supplied days not ours" % n)
 
 
-# ---- the later Markets cards and the revenue segments, recomputed here from the files they come from
+# ---- the later Markets cards, recomputed here from the files they come from
 
 SCOPE_MEMBERS = {"all.all": GROUPS, "all.perp": GROUPS[:3], "all.swap": ["tradfi_swap"], "crypto.all": GROUPS[:2],
                  "crypto.perp": GROUPS[:2], "tradfi.all": GROUPS[2:], "tradfi.perp": ["tradfi_perp"], "tradfi.swap": ["tradfi_swap"]}
@@ -2176,82 +2203,15 @@ def _day(s, k=0):
 
 
 def check_markets_extra(rep, docs):
-    """young.json, weekend.json, flow.json and every scope's breadth and turnover, against the market files,
-    classification.json, markets_latest, volume_daily and the scopes' own bands."""
+    """flow.json and every scope's turnover, against the market files, markets_latest and the scopes' own bands."""
     markets = market_files(docs)
     latest = {r["ticker"]: r for r in (docs.get("markets_latest") or {}).get("rows", [])}
-    try:
-        cfg = strict_load(os.path.join(ROOT, "pipeline", "config", "classification.json"))["listings"]
-    except (OSError, ValueError, KeyError):
-        cfg = {}
     vol = {}                                   # day: {ticker: cents}
     for t, m in markets.items():
         for d, v in zip(m.get("dates", []), m.get("vol24h", [])):
             vol.setdefault(d, {})[t] = round((v or 0) * 100)
     first = {t: m["dates"][0] for t, m in markets.items() if m.get("dates")}
     last = {t: m["dates"][-1] for t, m in markets.items() if m.get("dates")}
-
-    # young: listed = the earliest of classification.json's date, the latest table's and the first daily row
-    bad = []
-    y = docs.get("young") or {}
-    listed = {t: min([d] + [x for x in (((cfg.get(t) or {}).get("listed") or {}).get("date"), (latest.get(t) or {}).get("listed")) if x])
-              for t, d in first.items()}
-    start = y.get("start")
-    if start != _day("2026-04-03", 90):
-        bad.append("start %s, the day every market's age is known is %s" % (start, _day("2026-04-03", 90)))
-    daily = {}
-    for d in sorted(vol):
-        if start and d >= start:
-            yv = sum(c for t, c in vol[d].items() if 0 <= (dt.date.fromisoformat(d) - dt.date.fromisoformat(listed[t])).days < 90)
-            daily[d] = (yv, sum(vol[d].values()))
-    want = {}
-    for d in daily:
-        win = [_day(d, -k) for k in range(7)]
-        if all(x in daily for x in win):
-            t_ = sum(daily[x][1] for x in win)
-            want[d] = round(sum(daily[x][0] for x in win) / t_, 4) if t_ else None
-    if sorted(want) != y.get("dates"):
-        bad.append("dates %s to %s (%d), the market files give %d" % ((y.get("dates") or [None])[0], (y.get("dates") or [None])[-1], len(y.get("dates") or []), len(want)))
-    else:
-        bad += ["%s: share %s, the market files give %s" % (d, g, want[d]) for d, g in zip(y["dates"], y["share_7d"])
-                if (g is None) != (want[d] is None) or (g is not None and abs(g - want[d]) > 0.00011)][:10]
-    rep.check("ties", "young: share of volume in markets listed within 90 days, against the market files and listing dates", bad,
-              "%d dates, latest %s" % (len(y.get("dates") or []), (y.get("share_7d") or [None])[-1]))
-
-    # weekend: per complete Monday-to-Sunday week, the trailing four complete weeks of daily figures in volume_daily
-    bad = []
-    v = docs.get("volume_daily") or {}
-    ftf = first_tradfi()
-    srcname = {d: (v["sources"][x] if x is not None else None) for d, x in zip(v.get("dates", []), v.get("src", []))}
-    cr = dict(zip(v.get("dates", []), (v.get("split") or {}).get("crypto", [])))
-    tp = dict(zip(v.get("dates", []), (v.get("group") or {}).get("tradfi_perp", [])))
-    want = []
-    if v.get("dates"):
-        d = dt.date.fromisoformat(v["dates"][0])
-        d += dt.timedelta(days=(7 - d.weekday()) % 7)
-        while (d + dt.timedelta(days=27)).isoformat() <= v["dates"][-1]:
-            four = [(d + dt.timedelta(days=k)).isoformat() for k in range(28)]
-            if all(srcname.get(x) in ("omni", "variational") for x in four):
-                def r(col, ok=True):
-                    vals = [col.get(x) for x in four]
-                    if not ok or any(x is None for x in vals):
-                        return None
-                    sat_sun = [x for x in four if dt.date.fromisoformat(x).weekday() >= 5]
-                    a = sum(round(col[x] * 100) for x in four if x not in sat_sun) / 20.0
-                    b = sum(round(col[x] * 100) for x in sat_sun) / 8.0
-                    return round(b / a, 4) if a else None
-                want.append({"start": four[21], "end": four[27], "from": four[0], "crypto": r(cr), "tradfi_perp": r(tp, bool(ftf) and four[0] >= ftf)})
-            d += dt.timedelta(days=7)
-    got = (docs.get("weekend") or {}).get("periods") or []
-    if [(p["start"], p["end"], p.get("from")) for p in got] != [(p["start"], p["end"], p["from"]) for p in want]:
-        bad.append("%d weeks, volume_daily gives %d" % (len(got), len(want)))
-    else:
-        for g_, w_ in zip(got, want):
-            for k in ("crypto", "tradfi_perp"):
-                if (g_[k] is None) != (w_[k] is None) or (g_[k] is not None and abs(g_[k] - w_[k]) > 0.00011):
-                    bad.append("week %s %s: %s, volume_daily gives %s" % (g_["start"], k, g_[k], w_[k]))
-    rep.check("ties", "weekend: weekend over weekday average daily volume over the trailing four complete weeks, against volume_daily", bad[:10],
-              "%d weeks, latest %s" % (len(got), {k: got[-1][k] for k in ("crypto", "tradfi_perp")} if got else None))
 
     # flow: first and last day in the market files, removal against the latest table, median of the first 30 days
     bad = []
@@ -2281,18 +2241,12 @@ def check_markets_extra(rep, docs):
     rep.check("ties", "flow: markets listed and removed per month and their first 30 days, against the market files and the latest table", bad,
               "%s: listed %s, removed %s" % (months[-1] if months else None, (mo.get("listed") or [None])[-1], (mo.get("removed") or [None])[-1]))
 
-    # breadth and turnover in every scope
+    # turnover in every scope
     bad = []
     for name, sc in ((docs.get("markets_scope") or {}).get("scopes") or {}).items():
-        members = SCOPE_MEMBERS.get(name, [])
-        grp = {t: ("other_crypto" if m.get("group") == "unclassified" else m.get("group")) for t, m in markets.items()}
-        cnt = {d: sum(1 for t, c in vol[d].items() if grp.get(t) in members and c > 100000000) for d in vol}
         at = {d: i for i, d in enumerate(sc["dates"])}
-        for i, d in enumerate(sc["dates"]):
-            win = [_day(d, -k) for k in range(7)]
-            w_ = round(sum(cnt[x] for x in win) / 7.0, 1) if all(x in cnt for x in win) else None
-            if sc["breadth"][i] != w_ and not (w_ is not None and sc["breadth"][i] is not None and abs(sc["breadth"][i] - w_) < 0.051):
-                bad.append("%s %s: breadth %s, the market files give %s" % (name, d, sc["breadth"][i], w_))
+        if "breadth" in sc:
+            bad.append("%s: a breadth series, which the owner removed" % name)
         for band, arr in (sc.get("turnover") or {}).items():
             vb, ob = sc["volume"]["bands"].get(band), sc["oi"]["bands"].get(band)
             begun = False                      # from the first day the seven-day average open interest reaches $1M
@@ -2306,80 +2260,9 @@ def check_markets_extra(rep, docs):
                     w_ = round(sum(round(vb[j] * 100) for j in idx) / o_, 2) if o_ and begun else None
                 if arr[i] != w_ and not (w_ is not None and arr[i] is not None and abs(arr[i] - w_) < 0.0051):
                     bad.append("%s %s: turnover %s %s, the bands give %s" % (name, d, band, arr[i], w_))
-    rep.check("ties", "markets_scope breadth (markets over $1M a day) against the market files, turnover against each scope's bands from $1M of open interest",
-              bad[:12], "all.all latest breadth %s" % (((docs.get("markets_scope") or {}).get("scopes") or {}).get("all.all", {}).get("breadth") or [None])[-1])
+    rep.check("ties", "markets_scope turnover against each scope's bands from $1M of open interest", bad[:12],
+              "all.all latest %s" % {k: v[-1] for k, v in ((((docs.get("markets_scope") or {}).get("scopes") or {}).get("all.all") or {}).get("turnover") or {}).items()})
 
-
-def _nnls_cd(xs, y, sweeps=20000):
-    """Non-negative least squares by cyclic coordinate descent (a method of its own, not the builder's subsets)."""
-    k, n = len(xs), len(y)
-    b = [0.0] * k
-    xx = [sum(v * v for v in x) for x in xs]
-    r = list(y)
-    for _ in range(sweeps):
-        moved = 0.0
-        for j in range(k):
-            if not xx[j]:
-                continue
-            g = sum(xs[j][t] * r[t] for t in range(n))
-            nb = max(0.0, b[j] + g / xx[j])
-            if nb != b[j]:
-                for t in range(n):
-                    r[t] -= (nb - b[j]) * xs[j][t]
-                moved = max(moved, abs(nb - b[j]) / (abs(nb) + 1e-18))
-                b[j] = nb
-        if moved < 1e-12:
-            break
-    return b, sum(v * v for v in r)
-
-
-def check_segments(rep, docs):
-    """segments.json against spreads_daily.json and volume_daily.json: the window, NNLS refitted here, R squared, shares."""
-    sg, sp, v = docs.get("segments"), docs.get("spreads_daily") or {}, docs.get("volume_daily") or {}
-    if not isinstance(sg, dict):
-        return
-    bad = []
-    rev = {d: x for d, x in zip(sp.get("dates", []), sp.get("implied", [])) if x is not None}
-    g = v.get("group") or {}
-    seg = {}
-    for i, d in enumerate(v.get("dates", [])):
-        p_ = [g["crypto_majors"][i], g["tradfi_swap"][i], g["other_crypto"][i], g["tradfi_perp"][i]]
-        if all(x is not None for x in p_):
-            seg[d] = (p_[0], p_[1], p_[2] + p_[3])
-    both = sorted(set(rev) & set(seg))
-    if not both:
-        bad.append("no day has both implied gross revenue and the segments' volume")
-    else:
-        lo = _day(both[-1], -89)
-        days = [d for d in both if d >= lo]
-        if sg.get("window") != {"from": lo, "to": both[-1]} or sg.get("days") != len(days):
-            bad.append("window %s, %s days; the files give %s to %s, %d days" % (sg.get("window"), sg.get("days"), lo, both[-1], len(days)))
-        y = [rev[d] for d in days]
-        xs = [[seg[d][j] for d in days] for j in range(3)]
-        b, ssr = _nnls_cd(xs, y)
-        mean = sum(y) / len(y)
-        sst = sum((x - mean) ** 2 for x in y)
-        r2 = 1 - ssr / sst if sst else None
-        if r2 is None or sg.get("r2") is None or abs(sg["r2"] - r2) > 0.002:
-            bad.append("R squared %s, refitted %s" % (sg.get("r2"), round(r2, 4) if r2 is not None else None))
-        vols = [sum(x) for x in xs]
-        fit = [b[j] * vols[j] for j in range(3)]
-        published = len(days) >= 80 and r2 is not None and r2 >= 0.8
-        if bool(sg.get("published")) != published:
-            bad.append("published %s, the rule (80 days, R squared 0.8) gives %s" % (sg.get("published"), published))
-        for j, s_ in enumerate(sg.get("segments") or []):
-            if abs((s_.get("rate_bps") or 0) - b[j] * 1e4) > 0.02:
-                bad.append("%s: rate %s bps, refitted %.2f" % (s_.get("label"), s_.get("rate_bps"), b[j] * 1e4))
-            if published:
-                wv, wr = vols[j] / sum(vols), fit[j] / sum(fit)
-                if s_.get("volume_share") is None or abs(s_["volume_share"] - wv) > 0.00011 or s_.get("revenue_share") is None or abs(s_["revenue_share"] - wr) > 0.0011:
-                    bad.append("%s: shares %s / %s, refitted %.4f / %.4f" % (s_.get("label"), s_.get("volume_share"), s_.get("revenue_share"), wv, wr))
-    rep.check("ties", "segments: implied gross revenue by market segment refitted from spreads_daily and volume_daily (NNLS, no intercept)", bad,
-              "%s to %s, R squared %s, %s" % ((sg.get("window") or {}).get("from"), (sg.get("window") or {}).get("to"), sg.get("r2"),
-                                              "published" if sg.get("published") else "not published: %s" % sg.get("reason")))
-
-
-# ---------------------------------------------------------------- E. freshness
 
 def share_store():
     """The stored CoinGecko copies Market Share is built from: (readings by fetched_at, daily volume cache, config)."""
@@ -2958,7 +2841,6 @@ def main():
         ("ties", lambda: check_research(rep, docs)),
         ("ties", lambda: check_supplied(rep, docs)),
         ("ties", lambda: check_markets_extra(rep, docs)),
-        ("ties", lambda: check_segments(rep, docs)),
         ("ties", lambda: check_share(rep, docs, now)),
         ("freshness", lambda: check_freshness(rep, docs, now)),
         ("history", lambda: check_history(rep, docs, args.previous, accept, now)),

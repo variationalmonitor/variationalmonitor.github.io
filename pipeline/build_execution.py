@@ -50,7 +50,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG = os.path.join(ROOT, "pipeline", "config", "venues.json")
 STORE = os.environ.get("VM_STORE") or os.path.join(ROOT, ".cache", "store")
 OUT = os.path.join(os.environ.get("VM_SITE_DATA") or os.path.join(ROOT, "site", "data"), "execution_venue.json")
-RANGES = [("7D", 7), ("30D", 30), ("90D", 90), ("180D", 180), ("1Y", 365), ("All", None)]
+RANGES = [("7D", 7), ("30D", 30), ("90D", 90), ("180D", 180), ("YTD", "ytd"), ("1Y", 365), ("All", None)]   # YTD: from 1 Jan
 TIME = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 OTHERS = ("lighter",)  # venues added beside Hyperliquid; sample fields are prefixed with the key
 HL_COLUMNS = ("omni", "hl_book", "hl_fee", "n", "quoted", "hl_round", "hl_n")
@@ -277,7 +277,7 @@ def build(config, store):
                     latest_fee[key] = values["hl_fee"] / 2
             by[key][size] = columns
             for label, span in RANGES:
-                start = dates[0] if span is None else (last - timedelta(days=span - 1)).isoformat()
+                start = dates[0] if span is None else last.replace(month=1, day=1).isoformat() if span == "ytd" else (last - timedelta(days=span - 1)).isoformat()
                 pooled = [row for day in dates if day >= start for row in grouped.get((day, key, size), [])]
                 values, _ = cell(config, market, pooled)
                 ranges[label].setdefault(key, {})[size] = {name: values[name] for name in range_names}

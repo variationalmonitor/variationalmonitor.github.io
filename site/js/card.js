@@ -2,7 +2,7 @@
 // plot, legend. Source and as-of time live in the ⓘ. Everything is driven by the catalog entry.
 
 import { load, loadScope, frame, windowOf, buckets, aggregate, barGran, sumRange, lastAt, firstIndex, snapshotBlock } from './data.js';
-import { fmt, fmtDate, fmtDay, fmtPoint, fmtSpan, fmtMonth, fmtStamp, RANGE_LABEL, RANGE_DAYS, dayNum, isoDay } from './format.js';
+import { fmt, fmtDate, fmtDay, fmtPoint, fmtSpan, fmtMonth, fmtStamp, RANGE_LABEL, rangeDays, dayNum, isoDay } from './format.js';
 import { Chart, drawCharts, colorOf, ramp, rampAt, theme, lockup, drawLockup } from './chart.js';
 import { VENUE_COLOR, CLASSES } from './catalog.js';
 import { h, icon, infoPop, menu, toast, download, copyText } from './ui.js';
@@ -13,7 +13,7 @@ const pick = (obj, path) => path.split('.').reduce((o, k) => (o == null ? undefi
 const hasValue = v => (Array.isArray(v) ? v.some(x => x != null) : v != null);
 const lastIndex = arr => { for (let i = arr.length - 1; i >= 0; i--) if (arr[i] != null) return i; return -1; };
 const bare = v => (v == null ? '—' : v.toFixed(1)); // a figure whose unit is in its column header
-const RANGE_KEY = { '7d': '7D', '30d': '30D', '90d': '90D', '180d': '180D', '1y': '1Y', all: 'All' };
+const RANGE_KEY = { '7d': '7D', '30d': '30D', '90d': '90D', '180d': '180D', ytd: 'YTD', '1y': '1Y', all: 'All' };
 const TOGGLES = { share: 'Share', cum: 'Cumulative', venues: 'Venues' };
 // headline rules that add up the selected range
 const RANGE_SUMS = ['sum', 'sumStack', 'net'];
@@ -24,7 +24,7 @@ const refOf = app => ((app.meta && app.meta.data_as_of) || new Date().toISOStrin
 /** Report periods that end inside the selected range, and the same number of periods before them. */
 export function periodsIn(ends, range, ref) {
   const all = ends.map((_, i) => i);
-  const days = RANGE_DAYS[range];
+  const days = rangeDays(range, ref);
   if (!Number.isFinite(days)) return { idx: all, prev: [] };
   const from = isoDay(dayNum(ref) - days);
   const idx = all.filter(i => ends[i] > from && ends[i] <= ref);
@@ -181,7 +181,7 @@ function latestBars(cfg, fr, defs, cols, li) {
     plotH: rows.length * (two ? 46 : 36) + 26,
     // the bars are markets unless the entry names what they are (`category`: venues on Market Share)
     table: () => ({
-      cols: [{ label: cfg.category || 'Market' }].concat((names || [name]).map(n => ({ label: n, num: true }))),
+      cols: [{ label: 'Market' }].concat((names || [name]).map(n => ({ label: n, num: true }))),
       rows: rows.map(r => [r.label].concat(r.parts.map(p => fmt(p.v, cfg.unit)))),
     }),
   };
@@ -279,7 +279,7 @@ export function buildTime(cfg, file, st, app) {
   if (fr.grain === 'i' && baseMark === 'bar') baseMark = 'line';
   // bars take their period from the range; lines (and cumulative views) stay daily
   const barLike = baseMark === 'bar' && !cumOn;
-  let gran = fr.grain === 'd' ? (barLike ? barGran(range) : 'd') : fr.grain;
+  let gran = fr.grain === 'd' ? (barLike ? barGran(range, fr.dates[fr.dates.length - 1]) : 'd') : fr.grain;
 
   // A chart never shows an empty slot. Of the dates that hold a value inside the range:
   //  1. when they cover every period from the first to the last (a day, or the week or month one bar stands
@@ -640,7 +640,7 @@ function pairModel(cfg, labels, titles, points, values, extra) {
   model.legend = model.series.map((s, i) => ({ id: 's' + i, label: s.label, color: s.color, key: 'dot', fixed: true }));
   const u = cfg.unit === 'bps' ? ', bps' : '';
   model.table = () => ({
-    cols: [{ label: cfg.category || 'Market' }].concat(points.map(p => ({ label: p.label + u, num: true })), (extra || []).map(x => ({ label: x.label, num: true }))),
+    cols: [{ label: 'Market' }].concat(points.map(p => ({ label: p.label + u, num: true })), (extra || []).map(x => ({ label: x.label, num: true }))),
     rows: labels.map((l, i) => [l].concat(values.map(v => (cfg.unit === 'bps' ? bare(v[i]) : fmt(v[i], cfg.unit))), (extra || []).map(x => fmt(x.values[i], x.unit)))),
   });
   return model;
@@ -656,19 +656,7 @@ function buildPairDots(cfg, file, st, app) {
     [{ label: 'Snapshots', unit: 'count', values: pairs.map(x => (block[x.key] || {}).n ?? null) }]);
 }
 
-// Market segments: share of volume and share of implied gross revenue, one row per segment (segments.json). A file
-// that says it is not published (too few days, or a fit below its threshold) has no rows, and the card is hidden.
-function buildSegmentDots(cfg, file) {
-  const segs = file.published ? file.segments || [] : [];
-  if (!segs.length) return null;
-  const values = cfg.points.map(p => segs.map(x => (x[p.field] == null ? null : x[p.field])));
-  const model = pairModel({ ...cfg, unit: 'pct' }, segs.map(x => String(x.label)), segs.map(x => String(x.label)), cfg.points, values,
-    [{ label: 'Rate, bps', unit: 'bps', values: segs.map(x => x.rate_bps ?? null) }]);
-  model.plotH = segs.length * 40 + 26;      // a full-width row of three: the waterfall card's row pitch
-  return model;
-}
-
-const buildDotForm = (cfg, file, st, app) => (cfg.dots === 'pairs' ? buildPairDots : cfg.dots === 'segments' ? buildSegmentDots : buildDots)(cfg, file, st, app);
+const buildDotForm = (cfg, file, st, app) => (cfg.dots === 'pairs' ? buildPairDots : buildDots)(cfg, file, st, app);
 
 // Spreads paid to net profit as a horizontal waterfall. Totals are full bars from zero; deductions float from
 // one total down to the next; the two parts of net profit sit beneath it (a negative part runs left of zero).
@@ -812,7 +800,7 @@ function headlineOf(entry, cfg, file, app, opts = {}) {
     if (!l) return null;
     let prev = null;
     if (range !== 'all' && l.dates && l.dates.length) {
-      const i = l.dates.indexOf(isoDay(dayNum(l.dates[l.dates.length - 1]) - RANGE_DAYS[range]));
+      const i = l.dates.indexOf(isoDay(dayNum(l.dates[l.dates.length - 1]) - rangeDays(range, l.dates[l.dates.length - 1])));
       if (i >= 0) prev = l.history[i];
     }
     return out(l.p, prev, String(l.label).includes(hd.match) ? label : `By ${l.label}`);
@@ -906,7 +894,8 @@ export class Card {
     this.bodyEl = h('div', { class: 'card-body' });
     this.legendEl = h('div', { class: 'legend' });
     const size = (entry.height ? ` is-${entry.height}` : '') + (entry.rows === 2 ? ' rows-2' : '') + (entry.spark ? ' has-spark' : '');
-    this.el = h('section', { class: `card span-${entry.span}${size}`, id: `card-${entry.id}`, 'data-card': entry.id, 'aria-labelledby': `t-${entry.id}` },
+    // `compactCtl`: on a narrow card a dropdown shows its value alone (its name stays in its accessible label)
+    this.el = h('section', { class: `card span-${entry.span}${size}${entry.compactCtl ? ' ctl-compact' : ''}`, id: `card-${entry.id}`, 'data-card': entry.id, 'aria-labelledby': `t-${entry.id}` },
       h('header', { class: 'card-head' }, h('div', { class: 'card-t' }, this.titleEl, this.infoBtn), this.ctlEl),
       this.hlEl, this.bodyEl, this.legendEl);
   }
@@ -1077,7 +1066,7 @@ export class Card {
     if (hd.delta && Number.isFinite(hd.delta.v)) {
       const d = hd.delta, txt = fmt(d.v, d.unit, { sign: true });
       const dir = /[1-9]/.test(txt) ? (d.v > 0 ? 'up' : 'down') : 'flat';
-      const days = RANGE_DAYS[this.app.G.range];
+      const days = rangeDays(this.app.G.range, refOf(this.app));
       kids.push(h('span', { class: `hl-d ${dir}`, title: Number.isFinite(days) && view.type === 'time' && view.grain !== 'p' && view.grain !== 'wk' ? `Change versus the preceding ${days} days` : 'Change versus the preceding period' },
         dir === 'flat' ? null : icon(dir), h('span', { text: txt })));
     }

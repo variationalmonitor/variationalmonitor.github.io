@@ -62,6 +62,13 @@
    one whose only other control is the camera) */
 .card-head:has(> .card-ctl > .more:only-child) { flex-wrap: nowrap; }
 .card-head:has(> .card-ctl > .cam):not(:has(> .card-ctl > :not(.cam):not(.more))) { flex-wrap: nowrap; }
+/* a narrow card that names its dropdown's value alone (`compactCtl`: Slippage's Size at 1280 px), so the header holds
+   one row; from 1400 px, and on a phone where the controls take their own row, the name shows */
+@media (min-width: 761px) and (max-width: 1399px) {
+  .card.ctl-compact .ctl-k { display: none; }
+  .card.ctl-compact .ctl { padding: 0 var(--sp-2); }
+  .card.ctl-compact .card-head { column-gap: var(--sp-3); }
+}
 /* and the camera and the ⋯ never stack on each other while the title wraps */
 .card-head:has(> .card-ctl > .cam):not(:has(> .card-ctl > :not(.cam):not(.more))) > .card-ctl { flex-wrap: nowrap; flex-shrink: 0; }
 .ctl {

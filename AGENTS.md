@@ -431,10 +431,12 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   market_detail.csv.xz.enc`, with `market_detail.json` in clear beside it (provenance, no values). A row dated D is
   one reading of the stats API about 5 to 15 minutes after 00:00 UTC of D+1, equal to our own readings on the days
   both have, so the page names its figures "Omni API". Used: 24 Jan to 16 Oct 2026; volume, long and short open
-  interest, and twice the median slippage as the $100K bid-ask within the two-sided range. Not used:
-  `volume_cumulative` (a running sum, not the counter), funding as a figure (it equals our reading on 82% of
-  perpetual days), the last date of each export (an intraday reading). The $1K and $1M bid-ask, funding and
-  financing stay null on those days.
+  interest, twice the median slippage as the $100K bid-ask within the two-sided range, and a perpetual's funding
+  (`funding_rate_annual_pct` / 100: one end-of-day print about ten minutes after our own reading, inside the day's
+  range on 40 of 43 overlapping days; the owner reversed the earlier decision on 2 Dec 2026). Not used:
+  `volume_cumulative` (a running sum, not the counter), the two swap rates (another basis than ours), the last date
+  of each export (an intraday reading). The $1K and $1M bid-ask and swap financing stay null on those days; our own
+  approximate days keep their own rates and bid-ask.
 - The key (rule 4): `publish.yml` passes the secret `VM_SUPPLIED_KEY` to the build and gate steps, and the standby
   reads the Mac's key file (`WORKFLOW_STEPS` says so; its log filter hides any 64-hex string). `python3 -I
   pipeline/supplied/seal.py seal <clear file>` seals a new copy (making the key file if there is none); `check`
@@ -473,16 +475,26 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   volume headline is the All-time daily average (the total would repeat the cumulative tile); every other range
   keeps its total (`headline.at` in the catalog). A header whose only controls are the camera and the menu never
   stacks them.
-- New cards, on Markets: Markets over $1M a day and Volume to open interest in every scope (`breadth`, `turnover` in
-  each markets_scope block; a group's turnover line begins once its seven-day average open interest reaches $1M),
-  and in All Markets Volume from new listings (`young.json`, listed within 90 days), TradFi volume by asset
-  class (`tradfi.json`'s classes, perpetuals and swaps together), Weekend to weekday volume (`weekend.json`: per
-  complete week, over the trailing four complete weeks) and Markets listed and removed (`flow.json`). All Markets
-  rows are listed, ten largest, TradFi share; breadth, turnover, young; classes, weekend, flow (4 + 4 + 4); other
-  tabs breadth and turnover 6 + 6. On Operating Results, a full-width row below margins and per dollar: Implied gross
-  revenue by market segment (`segments.json`, reports builder: NNLS without intercept of `spreads_daily.implied` on
-  three segments' volume over the trailing 90 days, published from 80 days and R squared 0.8, else the card is
-  hidden). Every one is recomputed by the gate from the files it comes from (`check_markets_extra`, `check_segments`).
+- New cards on Markets (the owner kept three of seven): Volume to open interest in every scope (`turnover` in each
+  markets_scope block; a group's line begins once its seven-day average open interest reaches $1M), and in All
+  Markets TradFi volume by asset class (`tradfi.json`'s classes, perpetuals and swaps together) and Markets listed
+  and removed (`flow.json`). The gate recomputes both (`check_markets_extra`). Removed by the owner: markets over $1M
+  a day, volume from new listings, weekend volume and revenue by market segment, with their outputs and checks.
+- Markets layout, every row 4 + 4 + 4: All Markets listed, ten largest, TradFi share, then turnover, TradFi volume by
+  asset class, flow; Crypto Perpetuals and TradFi Perpetuals listed, ten largest, turnover. Swaps lists fewer than
+  30 markets, so ten largest is left out (`few`): listed 4 + pairs 8, then turnover across the row. Ten largest is
+  titled "Ten largest markets' share" so that no title wraps at 1280 px. Operating Results is main's layout.
+- Slippage on Markets has a Size control ($1K, $100K, $1M, default $100K), the three sizes the Omni API quotes:
+  `slippage` ($100K, from 24 Jan 2026), `slippage_1k` and `slippage_1m` (our exact days only, from 17 Oct 2026) in
+  each scope and its intraday block; $1M draws the largest listings in scope quoted at $1M on our newest day. No size
+  is estimated from another. The builder's check ties each size to the market files.
+- A YTD range between 180D and 1Y on every page with the range control: from 1 Jan of the latest day's year (the
+  current UTC year) to the latest day; buckets as a range of as many days gets (daily up to 90 days, weekly beyond),
+  headlines "YTD total" and so on, links accept `range=ytd`, the default range is unchanged. The pipeline's range
+  list (`common.RANGES`, `span_of`; the execution builder), the gate's per-range recomputes and the rendered matrix
+  include it.
+- Perpetual funding reaches back to 24 Jan 2026 from the supplied rows (`mk.funding`, the market pages' funding
+  panel); the builder's check and a gate tie hold each supplied day to the row.
 - Tests of the supplied rows use a synthetic fixture (`tests/fixtures/variational/market_detail.csv`: invented
   tickers and values in the file's shape), sealed inside the test with a key made there.
 - A market our snapshots never saw is classified by the usual rules from the funding it printed in the rows

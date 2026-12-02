@@ -10,7 +10,7 @@ from datetime import timedelta
 
 from . import history, store
 from .listings import listed_date
-from .common import (OUT, CONFIG, GROUPS, CLASSES, TRADFI_CLASSES, RANGES, to_date, SIZES, PUBLICATION_DATE, CONTINUOUS_START,
+from .common import (OUT, CONFIG, GROUPS, CLASSES, TRADFI_CLASSES, RANGES, span_of, to_date, SIZES, PUBLICATION_DATE, CONTINUOUS_START,
                      STALE_AFTER_MINUTES, cents, iso, median, read_json, r2, r4, r6, usd, utcnow)
 
 # The API annualises swap financing as the payment's rate times 360 and perpetual funding on 365
@@ -163,6 +163,7 @@ def add_range_share(tj, vj, start):
     last = to_date(vj["dates"][-1])
     out = {}
     for label, span in RANGES:
+        span = span_of(span, last)
         num = den = 0
         known = True
         for d, t in zip(vj["dates"], vj["total"]):
@@ -390,6 +391,7 @@ def swap_pairs_json(days, pairs):
     if out["dates"]:
         last = to_date(out["dates"][-1])
         for label, span in RANGES:
+            span = span_of(span, last)
             idx = [i for i, ds in enumerate(out["dates"]) if span is None or (last - to_date(ds)).days < span]
             out["range"][label] = {}
             for k in keys:

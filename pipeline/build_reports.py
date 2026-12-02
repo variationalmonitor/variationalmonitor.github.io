@@ -29,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from reports import account_revenue, collect, financials, research, segments, spreads, token, var, xposts   # noqa: E402
+from reports import account_revenue, collect, financials, research, spreads, token, var, xposts   # noqa: E402
 from reports.util import (SITE_DATA, STORE, TELEGRAM_CACHE, parse_time,  # noqa: E402
                           read_json_or_none, utc_now, write_json)
 from sources import docs, polymarket, telegram                           # noqa: E402
@@ -118,18 +118,6 @@ def build(args) -> int:
         write_json(SITE_DATA / "spreads_daily.json", daily)
     except Exception as exc:
         failures.append("spreads_daily.json: %s" % exc)
-
-    # 2b2. segments.json: implied gross revenue by market segment (spreads_daily.json on the market builder's volume_daily.json)
-    try:
-        seg = segments.build(read_json_or_none(SITE_DATA / "spreads_daily.json"), read_json_or_none(SITE_DATA / "volume_daily.json"))
-        write_json(SITE_DATA / "segments.json", seg)
-        say("Segments   %s to %s, %d days, R squared %s, %s: %s" % (
-            (seg["window"] or {}).get("from"), (seg["window"] or {}).get("to"), seg["days"], seg["r2"],
-            "published" if seg["published"] else "not published (%s)" % seg["reason"],
-            "; ".join("%s %s bps, volume %s, revenue %s" % (x["label"], x.get("rate_bps"), x.get("volume_share"), x.get("revenue_share"))
-                      for x in seg["segments"])))
-    except Exception as exc:
-        failures.append("segments.json: %s" % exc)
 
     # 2c. revenue_accounts.json (the on-chain aggregates' spread pulls by account, at the treasury share in force)
     try:
@@ -239,9 +227,6 @@ def check() -> int:
             errors.append("financials.json differs from a rebuild from reports.json and treasury.json")
         errors += spreads.check(read_json_or_none(SITE_DATA / "spreads_daily.json"), fin, SITE_DATA)
         errors += account_revenue.check(read_json_or_none(SITE_DATA / "revenue_accounts.json"), fin, account_revenue.load_paying())
-        sp, vd = read_json_or_none(SITE_DATA / "spreads_daily.json"), read_json_or_none(SITE_DATA / "volume_daily.json")
-        if sp and vd and read_json_or_none(SITE_DATA / "segments.json") != segments.build(sp, vd):
-            errors.append("segments.json differs from a rebuild from spreads_daily.json and volume_daily.json")
 
     tok = read_json_or_none(SITE_DATA / "token.json")
     if tok is None:

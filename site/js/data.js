@@ -2,7 +2,7 @@
 // frames (dates + named columns), range windows and Granularity buckets.
 // The browser never derives a metric here; it only reshapes along time.
 
-import { dayNum, isoDay, weekStart, RANGE_DAYS } from './format.js';
+import { dayNum, isoDay, weekStart, rangeDays } from './format.js';
 
 const cache = new Map();
 const ready = new Map();
@@ -187,7 +187,7 @@ export function windowOf(fr, range, minPoints = 6) {
   const n = fr.dates.length;
   if (!n) return null;
   const i1 = n - 1;
-  const days = RANGE_DAYS[range] ?? 90;
+  const days = rangeDays(range, fr.dates[i1]) ?? 90;
   if (days === Infinity) return { i0: 0, i1, clipped: false, want: null };
   const want = isoDay(dayNum(fr.dates[i1]) - days + 1);
   let i0 = fr.dates.findIndex(d => d >= want);
@@ -197,7 +197,8 @@ export function windowOf(fr, range, minPoints = 6) {
 }
 
 // Bars choose their period from the range: daily up to 90D, weekly at 180D and 1Y, monthly at All. Lines stay daily.
-export const barGran = range => ({ '180d': 'w', '1y': 'w', all: 'm' }[range] || 'd');
+// YTD takes the period a range of as many days gets: daily up to 90 days, weekly beyond.
+export const barGran = (range, last) => (range === 'ytd' ? (rangeDays(range, last) <= 90 ? 'd' : 'w') : { '180d': 'w', '1y': 'w', all: 'm' }[range] || 'd');
 
 /** Buckets for a window: [{ key, from, to, i0, i1 }] in frame indices. */
 export function buckets(fr, win, gran) {

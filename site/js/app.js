@@ -13,7 +13,7 @@ import { fmtDate, fmtDay, fmtTime } from './format.js';
 import { h, closePop } from './ui.js';
 import { parse, prefetch, pageOf, faces, FACES, firstScreen, hasTable, filesOf } from './route.js';
 
-const RANGES = [['7d', '7D'], ['30d', '30D'], ['90d', '90D'], ['180d', '180D'], ['1y', '1Y'], ['all', 'All']];
+const RANGES = [['7d', '7D'], ['30d', '30D'], ['90d', '90D'], ['180d', '180D'], ['ytd', 'YTD'], ['1y', '1Y'], ['all', 'All']];
 // page kinds that are not card grids, and the sub-pages a page can open
 const KINDS = { research: (page) => new LibraryPage(app, page), data: () => new DataPage() };
 const SUBS = {

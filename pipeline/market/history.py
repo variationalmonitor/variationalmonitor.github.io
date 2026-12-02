@@ -146,8 +146,10 @@ def team_days(supplied, days, classifier, names=None):
     sealed day the rows cover is merged: the supplied listings, each with the supplied volume and open interest and
     our own row's name, rates and bid-ask; it is no longer approximate, and keeps its `raw`. Any other supplied day
     takes everything from the rows: the $100K bid-ask is twice the day's median slippage (none outside the two-sided
-    range), the $1K and $1M bid-ask and every rate are unknown. `names`: {ticker: name} for listings our snapshots
-    never named.
+    range); a perpetual's funding is the row's `funding_rate_annual_pct` / 100 (one end-of-day print, about ten
+    minutes after our own reading; owner, 2 Dec 2026); a swap's financing and the $1K and $1M bid-ask are unknown (the
+    file's two swap rates are on another basis than ours). `names`: {ticker: name} for listings our snapshots never
+    named.
     """
     names = names or {}
     out, notes = {}, {"merged": [], "dropped": {}, "added": 0}
@@ -168,10 +170,11 @@ def team_days(supplied, days, classifier, names=None):
             name = names.get(tk)
             group, cls = classifier.get(tk, typ, name)[:2]
             ba = ba100k(s["slip_med"])
+            fund = float(Decimal(s["funding_pct"]) / 100) if typ == "perp" and s.get("funding_pct", "") != "" else None
             rows[tk] = {"name": name, "type": typ, "group": group, "cls": cls, "sgroup": sum_group(group),
                         "vol24h": s["vol24h"], "oi_long": s["oi_long"], "oi_short": s["oi_short"],
                         "vol_c": vc, "long_c": lc, "short_c": sc,
-                        "funding_ann": None, "fin_long_ann": None, "fin_short_ann": None,
+                        "funding_ann": fund, "fin_long_ann": None, "fin_short_ann": None,
                         "ba": {"100k": [round(ba, 6), None, None, None]} if ba is not None else {}}
             notes["added"] += 1
         if own:

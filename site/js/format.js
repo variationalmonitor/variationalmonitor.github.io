@@ -110,8 +110,15 @@ export function fmt(v, unit = 'count', opts = {}) {
   return (v < 0 ? MINUS : opts.sign ? '+' : '') + body;
 }
 
-export const RANGE_LABEL = { '7d': '7D', '30d': '30D', '90d': '90D', '180d': '180D', '1y': '1Y', all: 'All-time' };
-export const RANGE_DAYS = { '7d': 7, '30d': 30, '90d': 90, '180d': 180, '1y': 365, all: Infinity };
+export const RANGE_LABEL = { '7d': '7D', '30d': '30D', '90d': '90D', '180d': '180D', ytd: 'YTD', '1y': '1Y', all: 'All-time' };
+export const RANGE_DAYS = { '7d': 7, '30d': 30, '90d': 90, '180d': 180, ytd: null, '1y': 365, all: Infinity };
+/** The days a range spans up to `last` (an ISO day): YTD runs from 1 Jan of that day's year, the latest day being in
+ *  the current UTC year (the pipeline's common.span_of counts it the same way); the others are fixed. */
+export function rangeDays(range, last) {
+  if (range !== 'ytd') return RANGE_DAYS[range];
+  const l = last || new Date().toISOString().slice(0, 10);
+  return dayNum(l) - dayNum(`${l.slice(0, 4)}-01-01`) + 1;
+}
 
 // ---------- axes ----------
 // candidate steps for an axis: round values only, 2.5 at a small cost

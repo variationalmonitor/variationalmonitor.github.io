@@ -31,7 +31,15 @@ CLASSES = ["crypto", "equity", "etf", "index", "commodity", "fx", "pre_ipo"]
 TRADFI_CLASSES = CLASSES[1:]
 TRADFI_GROUPS = ("tradfi_perp", "tradfi_swap")
 TOP = ["crypto_majors", "other_crypto", "tradfi"]     # the three-way cut: tradfi = TradFi perpetuals plus swaps
-RANGES = [("7D", 7), ("30D", 30), ("90D", 90), ("180D", 180), ("1Y", 365), ("All", None)]
+RANGES = [("7D", 7), ("30D", 30), ("90D", 90), ("180D", 180), ("YTD", "ytd"), ("1Y", 365), ("All", None)]
+
+
+def span_of(span, last):
+    """The days a range spans up to `last` (a date): YTD from 1 Jan of that day's year (the page counts it the same
+    way, site/js/format.js rangeDays), None for All."""
+    if span == "ytd":
+        return (last - last.replace(month=1, day=1)).days + 1
+    return span
 SIZES = ["1k", "100k", "1m"]
 SIZE_FIELD = {"1k": "size_1k", "100k": "size_100k", "1m": "size_1m"}
 

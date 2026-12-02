@@ -79,3 +79,21 @@ test('the headroom alternative uses steps of 1, 2 or 5 only', async () => {
   const s = scaleOf(0, 10.4);
   assert.deepEqual([s.lo, s.hi, s.step], [0, 15, 5]);
 });
+
+test('YTD: from 1 Jan of the latest day\'s year, buckets as a range of as many days gets', async () => {
+  const { rangeDays, RANGE_LABEL } = await import('../site/js/format.js');
+  const { barGran, windowOf } = await import('../site/js/data.js');
+  assert.equal(rangeDays('ytd', '2026-12-01'), 335);
+  assert.equal(rangeDays('ytd', '2026-01-01'), 1);
+  assert.equal(rangeDays('ytd', '2028-03-01'), 61);                // a leap year
+  assert.equal(rangeDays('90d', '2026-12-01'), 90);
+  assert.equal(RANGE_LABEL.ytd, 'YTD');
+  assert.equal(barGran('ytd', '2026-12-01'), 'w');
+  assert.equal(barGran('ytd', '2026-03-31'), 'd');                 // 90 days: daily, as 90D
+  assert.equal(barGran('ytd', '2026-04-01'), 'w');
+  const dates = Array.from({ length: 400 }, (_, i) => new Date(Date.parse('2025-11-01T00:00:00Z') + i * 864e5).toISOString().slice(0, 10));
+  const fr = { dates, grain: 'd' };
+  const w = windowOf(fr, 'ytd');
+  assert.equal(dates[w.i0], '2026-01-01');
+  assert.equal(w.i1, dates.length - 1);
+});

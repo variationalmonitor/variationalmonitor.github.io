@@ -59,7 +59,7 @@ const SHOTS = opt('shots', null);
 const DUMP = opt('dump', null);            // write what was read from every page state (debugging)
 const dump = [];
 const WIDTHS = opt('widths', '1440,1280,390').split(',').map(Number);
-const RANGES = opt('ranges', '7d,30d,90d,180d,1y,all').split(',');
+const RANGES = opt('ranges', '7d,30d,90d,180d,ytd,1y,all').split(',');
 const HEIGHT = { 1440: 900, 1280: 800, 390: 844 };
 
 // Routes, card ids and data files all come from site/js/catalog.js. The plan (.cache/plan/01-catalog.md) is
