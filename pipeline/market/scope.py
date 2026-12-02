@@ -126,8 +126,6 @@ def build(vj, oj, tj, sj, days, classifier, seen, swaps_launch, intra=None, rows
     """`days`: our sealed days; `rows_days`: every day with per-market rows (history.per_market_days), our days
     included, where a supplied day replaces an approximate one; `team_ev`: listing evidence from the supplied rows."""
     rows_days = days if rows_days is None else rows_days
-    _vsrc = dict(zip(vj["dates"], vj["src"]))
-    _avg_src = vj["sources"].index("report_avg") if "report_avg" in vj["sources"] else None
     listings = classifier.listings
     sources = ["own"]
     own_days = sorted(days)      # our snapshot days
@@ -254,9 +252,6 @@ def build(vj, oj, tj, sj, days, classifier, seen, swaps_launch, intra=None, rows
             "dates": dates,
             "src": [0] * len(dates),             # every date is from this site's own sources
             "approx": [bool(d in rows_days and rows_days[d]["approx"]) for d in dates],
-            # 1 where the day's volume is a reported two-week total averaged per day (volume_daily's `report_avg`),
-            # so the page can draw those bars lighter, as it does on the all-products chart
-            "avg": [1 if (x is not None and _avg_src is not None and _vsrc.get(d) == _avg_src) else 0 for d, x in zip(dates, col("vol"))],
             "volume": {"total": [usd(x) for x in col("vol")], "bands": bands_of("vol_bands")},
             "oi": {"total": [usd(x) for x in col("oi")], "bands": bands_of("oi_bands")},
             "long": [usd(x) for x in col("long")], "short": [usd(x) for x in col("short")],
