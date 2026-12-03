@@ -164,14 +164,16 @@ def build(data=SITE_DATA):
         title = page_title(p, home)
         desc = cfg["pages"][p["id"]].format(listed=len(latest))
         files[p["id"] + "/index.html"] = shell(head_block(title, desc, "%s/%s" % (origin, p["id"]), image_of(p["id"]), title))
-        images.append({"file": "og/%s.png" % p["id"], "path": "/" + p["id"], "name": p["label"], "section": p["section"]})
+        images.append({"file": "og/%s.png" % p["id"], "path": "/" + p["id"], "title": title, "name": p["label"],
+                       "section": p["section"]})
 
     if markets_page:
         rows = {r["ticker"]: r for r in latest}
         own = set(ranked(latest)[:OWN_IMAGES])
         for t in ranked(latest)[:OWN_IMAGES]:
             images.append({"file": "og/%s/%s.png" % (markets_page["id"], t), "path": "/%s/%s" % (markets_page["id"], t),
-                           "name": t, "sub": rows[t].get("name") or "", "section": markets_page["section"], "market": True})
+                           "title": "%s, %s" % (t, SITE_NAME), "name": t, "sub": rows[t].get("name") or "",
+                           "section": None, "market": True})
         for t in tickers:
             if not TICKER.match(t):
                 continue        # the router would not open it either

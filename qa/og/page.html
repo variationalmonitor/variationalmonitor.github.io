@@ -1,0 +1,78 @@
+<!doctype html>
+<!--
+  A page's link-preview image (Open Graph / X), 1200 x 630: the lockup and the data time, the page's name (a market's
+  name beneath its ticker), its one or two headline figures as the page prints them, the address and the credit.
+  qa/og/pages.mjs serves this with the site's tokens, fonts and format.js, fills in the mark, and calls draw() once per
+  image before each screenshot. Open alone it draws nothing.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="/css/tokens.css">
+<style>
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: var(--bg); }
+  body { position: relative; -webkit-font-smoothing: antialiased; font-family: var(--sans); color: var(--text); }
+  .abs { position: absolute; left: 72px; right: 72px; }
+  .top { top: 64px; display: flex; align-items: center; justify-content: space-between; }
+  /* the rail's lockup (site/css/base.css .lk), in em so it scales with one font-size */
+  .lk { display: inline-flex; align-items: center; gap: 0.6em; white-space: nowrap; font: 600 26px/1 var(--sans); letter-spacing: -0.015em; color: var(--text); }
+  .lk .mark { width: 1.7467em; height: 1.2667em; flex: none; }
+  .asof { font: 400 22px/1 var(--sans); color: var(--text-3); font-variant-numeric: var(--nums); white-space: nowrap; }
+  .name { top: 150px; font: 600 64px/1.1 var(--sans); letter-spacing: -0.03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .name .sec { color: var(--text-3); font-weight: 500; margin-right: 0.28em; }
+  .sub { top: 232px; font: 400 28px/1.2 var(--sans); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .figs { bottom: 150px; display: flex; gap: 88px; }
+  .fig { min-width: 0; max-width: 500px; }
+  .fig .t { font: 400 24px/1.2 var(--sans); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fig .v { margin-top: 14px; font: 560 88px/1 var(--sans); letter-spacing: -0.035em; font-variant-numeric: var(--nums); white-space: nowrap; }
+  /* a unit that is a word (bps, pp) is set smaller in the same tone, as on the page (components.css .hl-u.is-word) */
+  .fig .v .w { font-size: 0.5em; font-weight: 500; letter-spacing: 0; margin-left: 0.25em; }
+  .fig .l { margin-top: 14px; font: 400 22px/1.2 var(--sans); color: var(--text-3); white-space: nowrap; }
+  .foot { bottom: 60px; display: flex; align-items: baseline; justify-content: space-between; }
+  .url { font: 400 20px/1 var(--mono); color: var(--text-3); white-space: nowrap; }
+  .by { font: 500 22px/1 var(--sans); color: var(--text-3); white-space: nowrap; }
+  .by span { color: var(--text-2); }
+</style>
+</head>
+<body>
+<div class="abs top"><span class="lk"><!--MARK--><span>Variational Monitor</span></span><span class="asof" id="asof"></span></div>
+<div class="abs name" id="name"></div>
+<div class="abs sub" id="sub"></div>
+<div class="abs figs" id="figs"></div>
+<div class="abs foot"><span class="url" id="url"></span><span class="by">by <span>Ponyo</span></span></div>
+<script type="module">
+import { fmtDate, fmtTime } from '/js/format.js';
+
+const $ = id => document.getElementById(id);
+const el = (cls, text) => { const e = document.createElement('div'); e.className = cls; e.textContent = text; return e; };
+
+/** One image: { name, section, sub, address, asOf, figures: [{ title, value, word, label }] }. Resolves once every face
+ *  it uses is in; false when one is not (the image is then not saved). */
+window.draw = async (it) => {
+  const name = $('name');
+  name.replaceChildren();
+  // the section before the name, quieter (Omni Markets), unless the name already says it (Research Library)
+  if (it.section && !String(it.name).includes(it.section)) { const s = document.createElement('span'); s.className = 'sec'; s.textContent = it.section; name.append(s); }
+  name.append(it.name);
+  $('sub').textContent = it.sub || '';
+  $('asof').textContent = it.asOf ? `As of ${fmtDate(it.asOf.slice(0, 10))}, ${fmtTime(it.asOf)}` : '';
+  $('url').textContent = it.address;
+  $('figs').replaceChildren(...(it.figures || []).slice(0, 2).map(f => {
+    const v = el('v', f.value);
+    if (f.word) { const w = document.createElement('span'); w.className = 'w'; w.textContent = f.word; v.append(w); }
+    const box = document.createElement('div');
+    box.className = 'fig';
+    box.append(el('t', f.title), v);
+    if (f.label) box.append(el('l', f.label));
+    return box;
+  }));
+  const faces = ['600 64px Geist', '400 24px Geist', '560 88px Geist', '500 22px Geist', '400 20px "Geist Mono"'];
+  await Promise.all(faces.map(f => document.fonts.load(f)));
+  await document.fonts.ready;
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  return faces.every(f => document.fonts.check(f));
+};
+window.__ready = true;
+</script>
+</body>
+</html>

@@ -6,6 +6,9 @@
     ci/live.py fetch --out qa/out/previous
                                         download the deployed data files the gate compares history against: the
                                         whole-history files, market/<TICKER> and day/<date> files on a sample
+    ci/live.py og --site site           every preview image og/index.json names that the image step did not draw
+                                        (qa/og/pages.mjs): the deployed copy, else the site's general og.png, so a
+                                        page's file never names a missing image. Never fails (exit 0).
 
 The base URL is $SITE_URL (default https://varmonitor.xyz). `fetch` writes _status.json:
   {"state": "ok"}       files downloaded
@@ -17,6 +20,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import shutil
 import sys
 import time
 import urllib.error
@@ -147,6 +151,62 @@ def fetch(args):
     return 0
 
 
+OG_BUDGET_S = 90           # the whole fill; an image not fetched by then takes og.png
+
+
+def get_file(rel, timeout=15):
+    """(status, bytes) of a deployed file, one try."""
+    url = "%s/%s" % (BASE, rel)
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "variational-monitor-deploy", "Cache-Control": "no-cache"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, b""
+    except (urllib.error.URLError, OSError):
+        return 0, b""
+
+
+def og(args):
+    """Fill the preview images the image step left out: the deployed one, else og.png. Exit 0 whatever happens."""
+    site = args.site
+    try:
+        with open(os.path.join(site, "og", "index.json")) as fh:
+            images = json.load(fh).get("images") or []
+    except (OSError, ValueError) as exc:
+        print("og: no og/index.json in %s (%s); nothing to fill" % (site, exc))
+        return 0
+    started, kept, general, missing = time.time(), 0, 0, 0
+    fallback = os.path.join(site, "og.png")
+    for it in images:
+        rel = str(it.get("file") or "")
+        target = os.path.abspath(os.path.join(site, rel))
+        if not rel.endswith(".png") or not target.startswith(os.path.join(os.path.abspath(site), "og") + os.sep):
+            continue        # only images under og/
+        if os.path.isfile(target):
+            continue
+        body = b""
+        if time.time() - started < OG_BUDGET_S:
+            status, body = get_file(rel)
+            if status != 200 or not body.startswith(b"\x89PNG"):
+                body = b""
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        if body:
+            with open(target + ".tmp", "wb") as fh:
+                fh.write(body)
+            os.replace(target + ".tmp", target)
+            kept += 1
+        elif os.path.isfile(fallback):
+            shutil.copyfile(fallback, target)
+            general += 1
+        else:
+            missing += 1
+    drawn = len(images) - kept - general - missing
+    print("og: %d images; %d drawn (or already in the folder), %d kept from %s, %d with the general image%s"
+          % (len(images), drawn, kept, BASE, general, ", %d missing" % missing if missing else ""))
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -154,8 +214,10 @@ def main():
     p.add_argument("--fresh-minutes", type=int, default=50)
     p = sub.add_parser("fetch")
     p.add_argument("--out", required=True)
+    p = sub.add_parser("og")
+    p.add_argument("--site", required=True)
     args = parser.parse_args()
-    return age(args) if args.cmd == "age" else fetch(args)
+    return {"age": age, "fetch": fetch, "og": og}[args.cmd](args)
 
 
 if __name__ == "__main__":
