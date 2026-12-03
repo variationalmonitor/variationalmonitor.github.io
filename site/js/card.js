@@ -822,7 +822,7 @@ export function change(v, p, kind) {
   return { v: v - p, unit: null };
 }
 
-export function headlineOf(entry, cfg, file, app, opts = {}) {
+function headlineOf(entry, cfg, file, app, opts = {}) {
   let hd = entry.headline;
   if (!hd) return null;
   // `at`: another rule and label for one range (ov.volume's daily average at All)

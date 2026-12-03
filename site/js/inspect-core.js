@@ -16,9 +16,8 @@ export const dayName = (d, short) => `${WEEKDAYS[new Date(dayNum(d) * 864e5).get
 export const stampName = (k, short) => (short ? `${k.slice(11, 16)} UTC` : `${dayName(k.slice(0, 10))}, ${k.slice(11, 16)} UTC`);
 
 // ---------- the day file (data/day/<date>.json, spec 02) ----------
-// the three segments of the Markets page, in its colours (cool for crypto, warm for TradFi), and the tab that shows each
+// the three segments of the Markets page, in its colours (cool for crypto, warm for TradFi)
 export const SEGMENTS = [['crypto', 'Crypto perpetuals', 'blue'], ['tradfi_perp', 'TradFi perpetuals', 'coral'], ['swap', 'Swaps', 'amber']];
-export const SEGMENT_TAB = { crypto: { asset: 'crypto', inst: 'all' }, tradfi_perp: { asset: 'tradfi', inst: 'perp' }, swap: { asset: 'tradfi', inst: 'swap' } };
 export const segLabel = k => (SEGMENTS.find(s => s[0] === k) || [])[1] || k;
 
 /** Which of the day's measures a card draws (by the file it reads and its series), or null. */
