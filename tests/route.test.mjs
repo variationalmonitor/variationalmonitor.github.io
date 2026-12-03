@@ -116,3 +116,16 @@ test('a link to a page is followed in place; a file or another site is not', () 
     '/css/base.css', 'https://arbiscan.io/address/0x1', 'https://research.example/piece'])
     assert.equal(R.isRoute(u(s)), false, s);
 });
+
+test('every data file is asked for from the site\'s root, never relative to the page\'s path', async () => {
+  // a page path (/omni/markets) would turn data/meta.json into /omni/data/meta.json: a 404 every five minutes on
+  // every page path, from the shell's check for a new build (builder T's fix on tge2)
+  const { readFile, readdir } = await import('node:fs/promises');
+  const dir = new URL('../site/js/', import.meta.url);
+  for (const f of (await readdir(dir)).filter(n => n.endsWith('.js'))) {
+    const src = await readFile(new URL(f, dir), 'utf8');
+    assert.ok(!/fetch\(\s*['"`](\.\/)?data\//.test(src), `${f} fetches a data file relative to the page`);
+  }
+  const app = await readFile(new URL('app.js', dir), 'utf8');
+  assert.match(app, /fetch\(`\$\{ROOT\}data\/meta\.json`/);
+});

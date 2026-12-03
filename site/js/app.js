@@ -4,7 +4,7 @@
 // History API; an old `#/...` link is turned into its path (route.js adopt).
 
 import { NAV, FOOT, HOME, CATALOG, cardsOf, pageCard, byId, assertResidency } from './catalog.js';
-import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture } from './data.js';
+import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture, ROOT } from './data.js';
 import { Card, applyParams, paramsOf } from './card.js';
 import { MarketsTable, MarketPage } from './markets.js';
 import { LibraryPage } from './research.js';
@@ -481,7 +481,9 @@ async function loadMeta() {
 // showed a band it did not know by its raw key.
 async function refresh() {
   try {
-    const res = await fetch('data/meta.json', { cache: 'no-cache' });
+    // from the site's root: a page path (/omni/markets) would otherwise ask for /omni/data/meta.json, a 404 every
+    // five minutes (builder T's fix on tge2, 4447076)
+    const res = await fetch(`${ROOT}data/meta.json`, { cache: 'no-cache' });
     if (res.ok) {
       const meta = await res.json();
       if (app.meta && app.meta.code && meta.code && meta.code !== app.meta.code) { location.reload(); return; }
