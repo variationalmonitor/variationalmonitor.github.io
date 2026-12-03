@@ -98,7 +98,9 @@ const MARKET = { label: 'Market', type: 'market', key: 'k' };
 const marketTable = (k, title, block, c, valueName, opt = {}) => {
   const scope = opt.segs ? null : c.scope, den = marketTotal(block, scope);
   const rows = marketRows(block, scope, c.seg).filter(r => !opt.segs || opt.segs.includes(r.seg));
-  const cols = [MARKET].concat(opt.cls ? [{ label: 'Class', type: 'class', key: 'cls' }] : [], [{ label: valueName, num: true, type: 'usd', key: 'value' }],
+  // the figure's header as the Markets table puts it: the metric, its qualifier beneath
+  const sub = valueName === 'Volume' ? '24h' : 'one-sided';
+  const cols = [MARKET].concat(opt.cls ? [{ label: 'Class', type: 'class', key: 'cls' }] : [], [{ label: valueName, sub, num: true, type: 'usd', key: 'value' }],
     opt.long ? [{ label: 'Long share', num: true, type: 'long', key: 'long' }] : opt.share === false ? [] : [{ label: 'Share', num: true, type: 'pct', key: 'share' }]);
   return table(k, title, cols, rows.map(r => ({ ...r, share: den ? r.value / den : null, open: { market: r.k } })), 10);
 };

@@ -627,6 +627,29 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   scrolling row), the funding heatmap's cells and the $VAR page. On a phone the Markets table reads Market (pinned),
   Volume, Open interest, then Type and Class.
 
+## The drill-down panel, from the dashboard's own parts (preview, branch `panel2`, 3 Dec 2026; not on `main`)
+
+- The owner kept the panel (spec 22) and asked for two fixes: it must look like the dashboard, and each card must open
+  its own content. It is made of the site's parts, drawn by their code and classes (`site/js/inspect.js`): on the
+  page's background with a card's edge, a card for its header (card title, the figure in the headline style and its
+  change, the date where a card prints its unit label), then cards of the pages' forms: stat tiles two to a row (an odd
+  last one takes the row), the horizontal bars of `dp.tiers` and `var.fdv` (chart.js `hbar`) in the clicked chart's own
+  colours (asset classes as the market map colours them), the Markets table's rows (`tbl-mk`, the long/short bar),
+  the statement table and the time chart at the smallest card height (`is-sm`). `site/css/inspect.css` only places
+  them; `tests/inspect.test.mjs` fails it on a type size, colour or radius of its own. 464 px wide on a wide screen; a
+  full-width chart it opens from draws its plot clear of the panel (the card keeps its place and height, `ins-room`).
+- A card names in the catalog what its click opens (`drill`, `site/js/inspect-core.js` `DRILLS`); a chart whose card
+  names none is not clickable (chart.js `pick`). The generic Same day list is gone. The day files and the card's own
+  file and parts are read as they are; a share divides by a pipeline total and a net figure is the plus side less the
+  minus side, as the cards' Share views and tooltips do; nothing else is added up in the browser.
+- What the drills read beyond the files the pages load, each with a builder check and a gate tie: day files'
+  `volume.market_total` (each segment's market rows' volume), open-interest rows' long share (fifth element),
+  `turnover` (the seven-day averages behind every Volume to open interest line, per scope), `revenue.period_to_date`
+  and `accounts.funded_to_date` (`check_days`); `flow.json` `listed_markets` and `removed_markets`
+  (`check_markets_extra`); `tradfi.json` `volume_7d` (`check_tradfi_basis`); `share_levels.json`, the figures behind
+  Market Share's ratios and Omni's share of each on-chain venue, read only on a click (`check_share_levels`).
+- The run-rate strip's stage view and the `vm:inspect` event are gone with the strip.
+
 ## Checks before a push
 
     /usr/bin/python3 -m unittest discover -s tests -p "test_*.py"
