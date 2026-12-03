@@ -104,11 +104,13 @@ function plain(a, unit, axis, tight) {
  *   opts.axis: round tick style (trailing zeros dropped)
  *   opts.compact: with axis, abbreviate from 1,000 (an axis that reaches 10,000 uses one style)
  *   opts.sign: always print the sign (deltas)
+ *   opts.whole: USD in whole dollars, grouped, at any size (a live figure that moves by tens of dollars)
  */
 export function fmt(v, unit = 'count', opts = {}) {
   if (v === null || v === undefined || Number.isNaN(v)) return '—';
   const a = Math.abs(v);
-  const body = plain(a, unit, !!opts.axis, !!opts.compact);
+  // `whole`: dollars in full, grouped ($182,984), for a live figure that moves with every transfer (the treasury's inflow)
+  const body = opts.whole && unit === 'usd' && !opts.axis ? '$' + group(a.toFixed(0)) : plain(a, unit, !!opts.axis, !!opts.compact);
   const zero = !/[1-9]/.test(body);
   if (zero) return body;
   return (v < 0 ? MINUS : opts.sign ? '+' : '') + body;

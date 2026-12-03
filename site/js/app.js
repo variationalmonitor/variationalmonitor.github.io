@@ -554,7 +554,7 @@ async function startLive(seq) {
   if (!liveOf(page) || app.live || !f) return;
   // after the first paint: the replay (a preview's) or the live file's sources, and the recipients file the transfers need
   const [replay, recipients] = await Promise.all([loadReplay(), loadRecipients(f.live)]);
-  if (seq !== routing || (!replay && !f.live)) return;
+  if (seq !== routing || (!replay && !f.live && !f.treasury)) return;
   const { start } = await import('./varlive.js');
   if (seq !== routing) return;
   livePage = page;

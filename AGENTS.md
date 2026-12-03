@@ -708,13 +708,15 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   null). A card with `state: 'before'` or `'live'` is drawn only in that state. Live, the page keeps its own range (24H,
   7D, 30D, All, opening at All; one longer than the token's life is disabled; 24H exists only there, `RANGES_LIVE`) and
   the rail drops `Not Live`.
-- Live, top to bottom (spec 30, the owner's 4 Dec 2026 calls): five tiles, Price, Volume 24h, `Buyback and burn, 24h`
-  (from the first minute; 0 until the first burn; its label the USD spent where the purchases are on chain, `Tokens`
-  otherwise), Genesis Distribution claimed, Claimed tokens still held; `$VAR price` (form `price`: the close as a line,
+- Live, top to bottom (specs 30 and 32, the owner's 4 Dec 2026 calls): five tiles, Price, Volume 24h, `For buyback and
+  burn, 24h` (the Protocol Treasury's USDC inflow over the 24 hours, whole dollars, labelled `Protocol Treasury inflow`),
+  Genesis Distribution claimed, Claimed tokens still held; `$VAR price` (form `price`: the close as a line,
   volume per interval as bars in a pane beneath, chart.js `pane`; one-minute candles on day one, five-minute while they
   fit, hourly otherwise; `Candles`; High, Low and Since launch as `rates`, never the price; the file's `events` whose `on`
-  is price as markers: the first trade, the first burn as it arrives); `Buyback and burn` (second, from the first burn,
-  `needs`; its headline the total to date); claimed and still held by hour (two rows tall, claiming opened marked,
+  is price as markers: the first trade, the first burn as it arrives); `Buyback and burn` (second, from the first minute
+  so nothing shifts when the first burn lands; headline burned to date against supply, 0 until the first burn, with its
+  pace and `Protocol Treasury inflow today` beside it; `Unit` USD: the treasury's inflow per day with buyback and burn
+  spend beside it once buys are on chain, Tokens: burned per day; tapes `Latest inflows` and `Latest burns`); claimed and still held by hour (two rows tall, claiming opened marked,
   `fileEvents`) beside where claimed tokens are over recipients by allocation size; the largest recipients; `Holders`
   (hourly, from every transfer since deployment), `Holders, by balance`, `Largest holders` (a contract named only where
   the chain shows what it is or the project documents it). `$VAR supply unlocks` is on the before-launch page only; the
@@ -735,7 +737,7 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   price chart's last point and forming bar and Volume 24h (the venue's own 24 hours; the base's figure is the same
   venue's), its klines the forming bar's volume; every token transfer moves claims (the claimed tile and line, Latest
   claims, allocation sizes and the median), every recipient's flows (still held, where claimed tokens are, the
-  recipients table's rows) and burns (the buyback tile and card). The browser knows whose transfers count from the
+  recipients table's rows) and burns (the buyback and burn card). The browser knows whose transfers count from the
   recipients file beside the base (`preview/rehearsal.py --recipients`: every address with flows, keyed by its first 12
   hex characters, with the lists that classify a destination; loaded after the first paint); a recipient's transfer to
   an address no list names is classified live as the reader would (code, token0/token1, the vesting schedule and owner).
@@ -746,6 +748,23 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   host (`VENUES.bybit.hosts`), the next RPC endpoint (`live.rpc`). Launch day: `var_live.json` gains `live: {venue,
   symbol, rpc: [...], token, distributor, recipients}` beside `chain`, the indexer writes the recipients file, and the
   hosts (the venue's two WebSocket hosts, each RPC host) join `connect-src` in `site/index.html` (today `'self'` only).
+- The treasury (spec 32): Variational's docs send 20% of spreads to the Protocol Treasury on Arbitrum
+  (`0x5e91b404…d645`) and "intend to use 100% of revenue directed to the treasury to buy and burn the $VAR token". The
+  token file's `treasury` block (address, USDC, endpoints, explorer, `block`, `as_of`, `inflow_24h`, `minutes` [the USD
+  of each minute of the 24 hours], `today`, `day`, `latest` [five transactions, a row a transaction: a settlement
+  transaction carries one transfer per pool], `outs`, `buy_to`) and `treasury_daily` ({dates, inflow[, spend]}) are
+  carried on in the browser by `treasurySource` (every 4 s: the head block and the USDC transfers into the treasury
+  since; transfers out once a minute; a base more than ~7 hours behind is not carried on). Inflow is the rule of the
+  site's own series (aggregate.py step 6; `preview/treasury.py --from-day` checks a day against treasury.json: 2 Dec
+  2026 matched to the cent). Never called a buyback; no estimate of what it would buy. USDC out is a transfer out, and
+  counts as buyback and burn spend only to an address `buy_to` names (empty until the token file names where buys
+  happen). Settlement lands about once a minute (two transactions at about 24 seconds past), so between them the
+  figures hold. In a preview the treasury's figures are Variational's real ones read now (`preview/treasury.py`, put in
+  by `build_sites.py --treasury`, which also adds the base's endpoints to the copy's connect-src; `--treasury-only`
+  refreshes a served copy), named `Protocol Treasury, live` top right of the card's plot and on their own line in the
+  ⓘ, and they never move a rehearsal's own clock or its `Live` dot. Agreement: `tests/var-agree.test.mjs` with
+  `tests/fixtures/var_treasury_agree.json.gz` (two real bases ten minutes apart). Not built: the launch build writing
+  the treasury base (the hourly build would need the minute buckets from the store).
 - Wallet lookup (`site/js/wallet.js`): a `Wallet` field in the title row of the live page (a row of its own on a phone)
   and a row of the recipients table open the side panel (`aside.ins.ins-wallet`, the chart panel's parts) for one
   address: rank, Received and Held (with their value at the latest price), its bar of where its tokens are, its

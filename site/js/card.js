@@ -447,7 +447,8 @@ export function buildTime(cfg, file, st, app) {
 
   // events inside the window; on a category axis only an event on one of the sampled dates
   let events = [];
-  if (st.events && app.events && bks.length > 1 && fr.grain !== 'i') {
+  // `siteEvents: false`: a chart on another timeline than Omni's (the token page's buyback card) draws none of the site's events
+  if (st.events && cfg.siteEvents !== false && app.events && bks.length > 1 && fr.grain !== 'i') {
     events = app.events.map(e => {
       let idx = -1;
       if (sampled) idx = bks.findIndex(b => b.key === e.date);
@@ -680,7 +681,7 @@ function buildStat(cfg, file) {
   if (!Number.isFinite(ch) && f.or) { ch = pick(file, f.or.change); lab = f.or.label; }
   return {
     type: 'stat', legend: [], fit: true,
-    headline: { value: v, text: f.of ? `${fmt(v, 'count')} of ${fmt(n, 'count')}` : null, unit: f.unit, label: lab, delta: Number.isFinite(ch) ? { v: ch, unit: 'pct' } : null },
+    headline: { value: v, text: f.of ? `${fmt(v, 'count')} of ${fmt(n, 'count')}` : null, unit: f.unit, whole: !!f.whole, label: lab, delta: Number.isFinite(ch) ? { v: ch, unit: 'pct' } : null },
   };
 }
 
@@ -1052,11 +1053,18 @@ export class Card {
     const e = this.entry, named = e.sourceFrom && this.file ? pick(this.file, e.sourceFrom) : null;
     return typeof named === 'string' && named ? named : (this.cfg || e).source;
   }
-  asOf() { return this.file && this.file.as_of ? fmtStamp(this.file.as_of) : ''; }
+  // `asOfPath`: a figure on its own clock (the treasury's inflow) names its time from the file instead of the page's
+  asOf() {
+    const at = this.file && (this.entry.asOfPath ? pick(this.file, this.entry.asOfPath) : this.file.as_of);
+    return typeof at === 'string' && at ? fmtStamp(at) : '';
+  }
 
-  // the ⓘ: catalog text, any note the file carries for this card, then Source and As of beneath a hairline
+  // the ⓘ: catalog text, any note the file carries for this card, then Source and As of beneath a hairline; a card with
+  // a second clock (`asOfAlso`: the treasury's, beside a rehearsal's token figures) names it on its own line
   openInfo() {
-    infoPop(this.infoBtn, [this.entry.info].concat((this.view && this.view.notes) || []), [['Source', this.source()], ['As of', this.asOf()]]);
+    const also = this.entry.asOfAlso, at = also && this.file ? pick(this.file, also.path) : null;
+    infoPop(this.infoBtn, [this.entry.info].concat((this.view && this.view.notes) || []),
+      [['Source', this.source()], ['As of', this.asOf()]].concat(typeof at === 'string' && at ? [[also.label, fmtStamp(at)]] : []));
   }
 
   async update() {
@@ -1149,35 +1157,61 @@ export class Card {
     // its plot takes the legend's row (`.lg-held`), set before the plot is drawn
     this.el.classList.toggle('lg-held', !!e.legendRow && !(view.legend || []).length && !st.table);
     this.renderBody(cfg, view);
+    this.renderNote(cfg, file, view);
     this.renderLegend(view);
     this.renderTape(file);
   }
 
-  /** A tape beside the plot (`tape`: the latest entries of a list, newest first): time, amount, the transaction. */
+  /** `plotNote`: a second clock, named top right of the plot where an as-of goes, while the file carries the text (the
+   *  treasury's figures, Variational's real ones, read live beside a rehearsal's token figures: `Protocol Treasury, live`). */
+  renderNote(cfg, file, view) {
+    const text = cfg.plotNote && view.type === 'time' && !this.st.table ? pick(file, cfg.plotNote) : null;
+    if (typeof text !== 'string' || !text) { if (this.noteEl) { this.noteEl.remove(); this.noteEl = null; } return; }
+    if (!this.noteEl) { this.noteEl = h('div', { class: 'plot-note' }); this.bodyEl.style.position = 'relative'; }
+    this.noteEl.textContent = text;
+    if (this.noteEl.parentNode !== this.bodyEl) this.bodyEl.append(this.noteEl);
+  }
+
+  /** Tapes beside the plot (`tape`: one, or a list of them, each the latest entries of a list, newest first): time,
+   *  amount, the transaction. A tape names its amount (`field`, `unit`: the treasury's inflows in USD, burns in tokens)
+   *  and the explorer its transactions open on (`explorer`, a path in the file). An empty list keeps its title and one
+   *  row of dashes, so nothing below it shifts when the first entry lands. */
   renderTape(file) {
-    const t = this.entry.tape;
-    if (!t) return;
-    const list = (pick(file, t.list) || []).slice(0, t.n || 5), explorer = this.entry.tape.explorer || 'token.explorer';
+    const tapes = [].concat(this.entry.tape || []);
+    if (!tapes.length) return;
     if (!this.tapeEl) {
-      this.tapeRows = h('ol', { class: 'tape-rows' });
-      this.tapeEl = h('div', { class: 'tape' }, h('h3', { class: 'tape-t', text: t.title }), this.tapeRows);
+      this.tapeParts = tapes.map(t => {
+        const rows = h('ol', { class: 'tape-rows' });
+        return { t, rows, head: null, el: h('div', { class: 'tape' }, h('h3', { class: 'tape-t', text: t.title }), rows) };
+      });
+      this.tapeEl = h('div', { class: 'tapes' }, this.tapeParts.map(x => x.el));
       this.el.classList.add('has-tape');
       this.el.append(this.tapeEl);
     }
-    const base = pick(file, explorer), when = r => (typeof r.ts === 'string' ? `${fmtDay(r.ts)}, ${fmtTime(r.ts)}` : '—');
+    this.tapeParts.forEach(part => this.fillTape(file, part));
+  }
+
+  fillTape(file, part) {
+    const t = part.t, list = (pick(file, t.list) || []).slice(0, t.n || 5), field = t.field || 'tokens', unit = t.unit || 'tokens';
+    const base = pick(file, t.explorer || 'token.explorer'), when = r => (typeof r.ts === 'string' ? `${fmtDay(r.ts)}, ${fmtTime(r.ts)}` : '—');
     const ok = typeof base === 'string' && EXPLORER.test(base) ? base : 'https://arbiscan.io';
-    const head = list.length ? `${list[0].tx || ''}${list[0].ts}` : '', fresh = this.tapeHead && head && head !== this.tapeHead ? list.findIndex(r => `${r.tx || ''}${r.ts}` === this.tapeHead) : -1;
-    this.tapeHead = head;
-    this.tapeRows.replaceChildren(...list.map((r, k) => h('li', { class: 'tape-r' + (t.wallet ? ' is-claim' : '') + (fresh > 0 && k < fresh ? ' is-new' : '') },
-      // a claim: its time opens the transaction, then the tokens and the wallet; a burn: time, tokens, the transaction
+    const key = r => `${r.tx || ''}${r.ts}`;
+    const head = list.length ? key(list[0]) : '', fresh = part.head && head && head !== part.head ? list.findIndex(r => key(r) === part.head) : -1;
+    part.head = head;
+    if (!list.length) {
+      part.rows.replaceChildren(h('li', { class: 'tape-r is-none' }, h('span', { class: 'tape-a', text: '—' }), h('span', { class: 'tape-x', text: '—' }), h('span')));
+      return;
+    }
+    part.rows.replaceChildren(...list.map((r, k) => h('li', { class: 'tape-r' + (t.wallet ? ' is-claim' : '') + (fresh > 0 && k < fresh ? ' is-new' : '') },
+      // a claim: its time opens the transaction, then the tokens and the wallet; a burn or an inflow: time, amount, the transaction
       t.wallet && /^0x[0-9a-fA-F]{64}$/.test(r.tx || '') ? h('a', { class: 'tape-a', href: `${ok}/tx/${r.tx}`, target: '_blank', rel: 'noopener noreferrer', text: when(r) })
         : h('span', { class: 'tape-a', text: when(r) }),
-      h('span', { class: 'tape-x', text: fmt(r.tokens, 'tokens') }),
-      t.wallet ? address(r.wallet, base) : address(r.tx, base, 'tx'))));
+      h('span', { class: 'tape-x', text: fmt(r[field], unit) }),
+      t.wallet ? address(r.wallet, ok) : address(r.tx, ok, 'tx'))));
     // the rows that arrived enter at the top: the list slides down by them, the new ones fade in (not under reduced motion)
-    if (fresh > 0 && !calm() && typeof this.tapeRows.animate === 'function') {
-      this.tapeRows.animate([{ transform: `translateY(-${32 * Math.min(fresh, 5)}px)` }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
-      this.tapeRows.querySelectorAll('.is-new').forEach(li => li.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 320, easing: 'ease-out' }));
+    if (fresh > 0 && !calm() && typeof part.rows.animate === 'function') {
+      part.rows.animate([{ transform: `translateY(-${32 * Math.min(fresh, 5)}px)` }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+      part.rows.querySelectorAll('.is-new').forEach(li => li.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 320, easing: 'ease-out' }));
     }
   }
 
@@ -1261,7 +1295,7 @@ export class Card {
     if (!hd && rateEls) { this.hlEl.hidden = false; this.hlEl.replaceChildren(' ', rateEls); rateEls.classList.add('is-alone'); return; }
     if (!hd) { this.hlEl.replaceChildren(); this.hlEl.hidden = true; return; }
     this.hlEl.hidden = false;
-    const value = h('span', { class: 'hl-v' }, figure(hd.text || fmt(hd.value, hd.unit)));
+    const value = h('span', { class: 'hl-v' }, figure(hd.text || fmt(hd.value, hd.unit, { whole: hd.whole })));
     const kids = [value];
     if (hd.delta && Number.isFinite(hd.delta.v)) {
       const d = hd.delta, txt = fmt(d.v, d.unit, { sign: true });
@@ -1299,7 +1333,7 @@ export class Card {
       .map(r => ({ r, v: f ? pick(f, r.path) : null })).filter(x => Number.isFinite(x.v));
     if (!list.length) return null;
     return h('span', { class: 'hl-rates' }, list.map(({ r, v }) => {
-      const txt = fmt(v, r.unit, r.delta ? { sign: true } : {}), dir = r.delta && /[1-9]/.test(txt) ? (v > 0 ? ' up' : ' down') : '';
+      const txt = fmt(v, r.unit, { sign: !!r.delta, whole: !!r.whole }), dir = r.delta && /[1-9]/.test(txt) ? (v > 0 ? ' up' : ' down') : '';
       const fig = h('b', { class: dir ? `hl-d${dir}` : null, text: txt }), lab = h('span', { text: r.label });
       return h('span', { class: 'hl-rate' + (r.pre ? ' is-pre' : '') }, ...(r.pre ? [lab, ' ', fig] : [fig, ' ', lab]));
     }));

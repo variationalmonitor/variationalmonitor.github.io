@@ -641,8 +641,13 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
 .card.has-tape > .card-head, .card.has-tape > .hl { grid-column: 1 / -1; }
 .card.has-tape > .card-body { grid-column: 1; grid-row: 3; }
 .card.has-tape > .legend { grid-column: 1; grid-row: 4; }
-.card.has-tape > .tape { grid-column: 2; grid-row: 3 / span 2; margin-top: var(--sp-4); }
+.card.has-tape > .tapes { grid-column: 2; grid-row: 3 / span 2; margin-top: var(--sp-4); }
 .tape { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+/* several tapes in one column (the buyback card: Latest inflows over Latest burns) */
+.tapes { display: flex; flex-direction: column; gap: var(--sp-5); min-width: 0; }
+.tape-r.is-none .tape-a, .tape-r.is-none .tape-x { color: var(--text-3); }
+/* a plot's second clock, top right where an as-of goes (the treasury's figures beside a rehearsal's token figures) */
+.plot-note { position: absolute; top: 0; right: 0; font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); color: var(--text-3); pointer-events: none; }
 .tape-t { margin: 0; font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); color: var(--text-2); }
 .tape-rows { margin: 0; padding: 0; list-style: none; }
 .tape-r { display: grid; grid-template-columns: 118px minmax(0, 1fr) auto; align-items: center; column-gap: var(--sp-3); height: 32px; border-top: 1px solid var(--line); font: var(--fw-text) var(--fs-12)/32px var(--sans); font-variant-numeric: var(--nums); color: var(--text-2); }
@@ -651,10 +656,10 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
 .tape-r .addr { font: inherit; color: var(--text-3); white-space: nowrap; }
 @media (max-width: 1000px) {
   .card.has-tape { display: flex; }
-  .card.has-tape > .tape { margin-top: var(--sp-5); }
+  .card.has-tape > .tapes { margin-top: var(--sp-5); }
 }
 @media (max-width: 760px) {
-  .hl-rates { flex: 0 0 100%; margin-left: 0; gap: var(--sp-4); }
+  .hl-rates { flex: 0 0 100%; flex-wrap: wrap; margin-left: 0; gap: var(--sp-2) var(--sp-4); }
 }
 @media (max-width: 760px) {
   .card-title[data-short] > .t-long { display: none; }
@@ -681,7 +686,7 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
 .asof b.is-live { color: var(--text); }
 /* in a half card the tape sits beneath the plot */
 .card.has-tape.span-6 { display: flex; }
-.card.has-tape.span-6 > .tape { margin-top: var(--sp-5); }
+.card.has-tape.span-6 > .tapes { margin-top: var(--sp-5); }
 .tape-r.is-claim { grid-template-columns: 118px minmax(0, 1fr) auto; }
 a.tape-a { color: var(--text-3); }
 a.tape-a:hover { color: var(--text-2); }

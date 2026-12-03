@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Ledger, VENUES, playMinute, contrib } from '../site/js/varlive.js';
+import { CATALOG } from '../site/js/catalog.js';
 
 const A = n => '0x' + String(n).repeat(40).slice(0, 40);
 const DIST = A('d'), BURN = '0x000000000000000000000000000000000000dead', SPOT = A('5'), POOL = A('9'), VEST = A('7');
@@ -88,11 +89,11 @@ test('every transfer moves the recipients\' figures as the reader does', () => {
   assert.deepEqual(L.transfer({ ts: '2026-03-31T12:43:00Z', from: A('8'), to: A('6'), tokens: 5 }), []);
 });
 
-test('a burn moves the buyback tile and card, and the first one is marked on the price chart', () => {
+test('a burn moves the buyback and burn card, and the first one is marked on the price chart', () => {
   const f = base(), L = new Ledger(f, recipients());
   f.market.price = 2;
   const ids = L.transfer({ ts: '2026-04-01T12:00:00Z', from: A('3'), to: BURN, tokens: 10, tx: '0x' + 'd'.repeat(64) });
-  assert.deepEqual(ids.sort(), ['var.burn', 'var.price', 'var.t_burn24']);
+  assert.deepEqual(ids.sort(), ['var.burn', 'var.price']);
   assert.equal(f.burn.tokens, 10);
   assert.equal(f.burn.usd, 20);
   assert.equal(f.burn.last_24h, 10);
@@ -133,4 +134,67 @@ test("a replayed minute takes the live sources' path: the ticker, the candle, th
   assert.equal(f.claims_latest[0].ts, '2026-03-31T12:35:12Z');
   // the recorded class, a pool: of the 13 tokens of its claim recipient 2 has moved, 3 of 18 sent went to a pool
   assert.equal(f.did.rows[3].tokens, 2.17, 'the recorded class: a pool');
+});
+
+// The treasury (spec 32): Variational's Protocol Treasury on Arbitrum, the money for buyback and burn, live from the first
+// minute. A transfer in moves the third tile and the card; a transaction is one row however many transfers it carries;
+// minutes older than 24 hours drop out; a new UTC day starts today's figure; USDC out is a transfer out, and buyback and
+// burn spend only where the token file names the recipient.
+const treasuryBase = () => ({
+  as_of: '2026-04-14T23:59:00Z', rehearsal: { token: 'EDGE' },
+  burn: { tokens: 0, share: 0, list: [] },
+  treasury: { address: '0x5e91b40467fb8902c46a7b6cb90482363188d645', usdc: '0xaf88d065e77c8cc2239327c5edb3a432268e5831', block: 100,
+    as_of: '2026-12-03T23:58:30Z', inflow_24h: 30, today: 20, day: '2026-12-03',
+    minutes: [[Date.parse('2026-12-03T00:00:00Z') / 1000, 10], [Date.parse('2026-12-03T23:58:00Z') / 1000, 20]],
+    latest: [{ ts: '2026-12-03T23:58:24Z', usd: 20, tx: '0x' + '1'.repeat(64) }], outs: [], buy_to: [], note: 'Protocol Treasury, live' },
+  treasury_daily: { dates: ['2026-12-02', '2026-12-03'], inflow: [100, 20] },
+});
+
+test('a transfer into the treasury moves the third tile and the card; a transaction is one row', () => {
+  const f = treasuryBase(), L = new Ledger(f, null), tx = '0x' + '2'.repeat(64);
+  assert.deepEqual(L.treasuryIn({ ts: '2026-12-03T23:59:24Z', usd: 5, tx, block: 101 }).sort(), ['var.burn', 'var.t_burn24']);
+  L.treasuryIn({ ts: '2026-12-03T23:59:24Z', usd: 7, tx, block: 101 });
+  assert.equal(f.treasury.inflow_24h, 42);
+  assert.equal(f.treasury.today, 32);
+  assert.deepEqual(f.treasury_daily.inflow, [100, 32]);
+  assert.equal(f.treasury.latest.length, 2);
+  assert.deepEqual(f.treasury.latest[0], { ts: '2026-12-03T23:59:24Z', usd: 12, tx });
+  // a rehearsal's token clock is its own: the treasury's real time does not move the page's
+  assert.equal(f.live_at, undefined);
+  assert.equal(f.treasury.as_of, '2026-12-03T23:59:24Z');
+});
+
+test('the 24 hours run to the head block: old minutes drop out, a new UTC day starts at zero', () => {
+  const f = treasuryBase(), L = new Ledger(f, null);
+  L.treasuryAt(Date.parse('2026-12-04T00:00:30Z') / 1000);
+  assert.equal(f.treasury.inflow_24h, 20, 'the minute at 00:00 on 3 Dec has left the 24 hours');
+  assert.equal(f.treasury.today, 0);
+  assert.equal(f.treasury.day, '2026-12-04');
+  assert.deepEqual(f.treasury_daily.dates, ['2026-12-02', '2026-12-03', '2026-12-04']);
+  assert.deepEqual(f.treasury_daily.inflow, [100, 20, 0]);
+  L.treasuryIn({ ts: '2026-12-04T00:01:24Z', usd: 3, tx: '0x' + '3'.repeat(64) });
+  assert.deepEqual(f.treasury_daily.inflow, [100, 20, 3]);
+  assert.equal(f.treasury.inflow_24h, 23);
+});
+
+test('USDC out is a transfer out, and buyback and burn spend only where the token file names the recipient', () => {
+  const f = treasuryBase(), L = new Ledger(f, null), venue = '0x' + 'b'.repeat(40);
+  assert.deepEqual(L.treasuryOut({ ts: '2026-12-03T23:59:00Z', usd: 50, tx: '0x' + '4'.repeat(64), to: venue }), []);
+  assert.equal(f.treasury.outs.length, 1);
+  assert.equal(f.treasury_daily.spend, undefined, 'no spend series while nothing names where buys happen');
+  f.treasury.buy_to = [venue];
+  assert.deepEqual(L.treasuryOut({ ts: '2026-12-03T23:59:30Z', usd: 40, tx: '0x' + '5'.repeat(64), to: venue }), ['var.burn']);
+  assert.deepEqual(f.treasury_daily.spend, [null, 40]);
+});
+
+test('the buyback and burn card is on the page from the first minute, and nothing on it estimates a purchase', () => {
+  const c = CATALOG.find(x => x.id === 'var.burn'), t = CATALOG.find(x => x.id === 'var.t_burn24');
+  assert.ok(!c.hideEmpty && !c.needs, 'drawn before the first burn');
+  assert.equal(t.title, 'For buyback and burn, 24h');
+  assert.equal(t.figure.label, 'Protocol Treasury inflow');
+  assert.deepEqual([].concat(c.tape).map(x => x.title), ['Latest inflows', 'Latest burns']);
+  const words = JSON.stringify([c, t]).toLowerCase();
+  for (const w of ['would buy', 'projected', 'estimate', 'implied', 'market cap', 'fdv']) assert.ok(!words.includes(w), w);
+  // inflow is never called a buyback: no label of the treasury's money says bought or buyback
+  assert.ok(!/buyback|bought/i.test(t.figure.label));
 });

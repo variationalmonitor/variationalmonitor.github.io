@@ -31,7 +31,7 @@ test('the page has two states, and the before-launch page is what it was', () =>
     'var.claimed', 'var.where', 'var.bands', 'var.top', 'var.holders', 'var.holder_bands', 'var.holders_top']);
   assert.equal(CATALOG.find(c => c.id === 'var.price').title, '$VAR price');
   assert.equal(CATALOG.find(c => c.id === 'var.burn').title, 'Buyback and burn');
-  assert.equal(CATALOG.find(c => c.id === 'var.t_burn24').title, 'Buyback and burn, 24h');
+  assert.equal(CATALOG.find(c => c.id === 'var.t_burn24').title, 'For buyback and burn, 24h');
   assert.equal(CATALOG.find(c => c.id === 'var.unlock').state, 'before');
   assert.ok(!CATALOG.some(c => c.form === 'index' || c.id === 'var.peers'));
 });

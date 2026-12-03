@@ -3,7 +3,8 @@
 
     bash <scratch>/build_preview.sh <worktree> <out>          the site and its data, as the publish job builds them
     /usr/bin/python3 preview/build_sites.py --into <out> [--file <rehearsal>] [--replay <file>] [--recipients <file>]
-                                            [--wallets <folder>] [--start <name>]
+                                            [--wallets <folder>] [--start <name>] [--treasury <base>]
+    /usr/bin/python3 preview/build_sites.py --into <out> --treasury <base> --treasury-only
 
 Copies the rehearsal file (preview/var-rehearsal.json unless --file names another written by preview/rehearsal.py) to
 <out>/preview/var-rehearsal.json and adds <meta name="vm-preview" content="var_live=preview/var-rehearsal.json"> to
@@ -14,6 +15,12 @@ browser applies transfers with (preview/var-recipients.json, <meta name="vm-reci
 (preview/var-wallets/, <meta name="vm-wallets">), each written by preview/rehearsal.py. With --start <name> the same
 files go under preview/<name>/ instead, a second start of the rehearsal that `?start=<name>` in the address reads; the
 page files' switches are left as the first placing set them.
+
+With --treasury <base> (written by preview/treasury.py) the Protocol Treasury's figures, Variational's real ones read
+from Arbitrum, go into each placed rehearsal file (`treasury`, `treasury_daily`), and the page files' Content Security
+Policy lets the browser reach the endpoints the base names (connect-src, in the preview copy only: the site's own
+index.html keeps 'self'). --treasury-only rewrites just those two keys in every rehearsal file already placed in <out>,
+in place and atomically: a refresh while the preview is served.
 
 Refuses a folder inside the repository, so a preview copy can never sit where the publish job packages from (it
 packages site/, which never holds the switch or the files: tests/test_rehearsal_not_shipped.py and the gate). Serve the
@@ -33,10 +40,38 @@ REPLAY = '<meta name="vm-replay" content="preview/var-replay.json">'
 RECIPIENTS = '<meta name="vm-recipients" content="preview/var-recipients.json">'
 WALLETS = '<meta name="vm-wallets" content="preview/var-wallets/">'
 ANCHOR = '<meta name="referrer" content="no-referrer">'
+CSP_SELF = "connect-src 'self'"
+
+
+def treasury_of(base: Path):
+    """The treasury base preview/treasury.py wrote, checked: its endpoints are https, and it never names a buy."""
+    doc = json.loads(base.read_text(encoding="utf-8"))
+    t, d = doc.get("treasury"), doc.get("treasury_daily")
+    if not isinstance(t, dict) or not isinstance(d, dict) or not t.get("rpc") or not all(str(u).startswith("https://") for u in t["rpc"]):
+        sys.exit("the treasury base must be one preview/treasury.py wrote (%s)" % base)
+    return t, d
+
+
+def put_treasury(file: Path, t, d):
+    doc = json.loads(file.read_text(encoding="utf-8"))
+    doc["treasury"], doc["treasury_daily"] = t, d
+    tmp = file.with_suffix(".tmp")
+    tmp.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
+    tmp.replace(file)
+
+
+def refresh_treasury(out: Path, base: Path):
+    if out == ROOT or ROOT in out.parents:
+        sys.exit("refusing to write a preview inside the repository (%s)" % out)
+    t, d = treasury_of(base)
+    files = sorted((out / "preview").rglob(REHEARSAL.name))
+    for f in files:
+        put_treasury(f, t, d)
+    print("treasury at block %d placed in %d rehearsal files under %s" % (t["block"], len(files), out))
 
 
 def place(out: Path, rehearsal: Path = REHEARSAL, replay: Path = None, recipients: Path = None, wallets: Path = None,
-          start: str = None):
+          start: str = None, treasury: Path = None):
     out, rehearsal = out.resolve(), rehearsal.resolve()
     try:
         is_rehearsal = bool(json.loads(rehearsal.read_text(encoding="utf-8")).get("rehearsal"))
@@ -54,6 +89,11 @@ def place(out: Path, rehearsal: Path = REHEARSAL, replay: Path = None, recipient
     dest = out / "preview" / start if start else out / "preview"
     dest.mkdir(parents=True, exist_ok=True)
     shutil.copy2(rehearsal, dest / REHEARSAL.name)
+    hosts = []
+    if treasury:
+        t, d = treasury_of(treasury)
+        put_treasury(dest / REHEARSAL.name, t, d)
+        hosts = sorted({"/".join(u.split("/")[:3]) for u in t["rpc"]})
     tags = [SWITCH]
     for src, name, tag in ((replay, "var-replay.json", REPLAY), (recipients, "var-recipients.json", RECIPIENTS)):
         if src:
@@ -74,6 +114,8 @@ def place(out: Path, rehearsal: Path = REHEARSAL, replay: Path = None, recipient
         if ANCHOR not in html:
             continue
         html = "\n".join(l for l in html.split("\n") if not any('name="%s"' % n in l for n in ("vm-preview", "vm-replay", "vm-recipients", "vm-wallets")))
+        if hosts and CSP_SELF in html:
+            html = html.replace(CSP_SELF, CSP_SELF + "".join(" " + x for x in hosts), 1)
         page.write_text(html.replace(ANCHOR, ANCHOR + "".join("\n  " + t for t in tags), 1), encoding="utf-8")
         placed += 1
     if SWITCH not in index.read_text(encoding="utf-8"):
@@ -89,9 +131,16 @@ def main():
     ap.add_argument("--recipients", help="the recipients file written by preview/rehearsal.py --recipients, beside the base")
     ap.add_argument("--wallets", help="the folder of wallet lookup files written by preview/rehearsal.py --wallets")
     ap.add_argument("--start", help="place these files as a second start of the rehearsal, read with ?start=<name>")
+    ap.add_argument("--treasury", help="the Protocol Treasury base written by preview/treasury.py, put into the rehearsal file")
+    ap.add_argument("--treasury-only", action="store_true", help="with --treasury: only rewrite the treasury in the files placed")
     args = ap.parse_args()
     opt = lambda v: Path(v) if v else None
-    place(Path(args.into), Path(args.file), opt(args.replay), opt(args.recipients), opt(args.wallets), args.start)
+    if args.treasury_only:
+        if not args.treasury:
+            sys.exit("--treasury-only needs --treasury")
+        refresh_treasury(Path(args.into).resolve(), Path(args.treasury))
+        return
+    place(Path(args.into), Path(args.file), opt(args.replay), opt(args.recipients), opt(args.wallets), args.start, opt(args.treasury))
 
 
 if __name__ == "__main__":

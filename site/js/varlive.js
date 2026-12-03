@@ -4,8 +4,10 @@
 //   the venue's ticker   the Price tile, the price chart's forming bar and last point, Volume 24h (the venue's own 24 hours)
 //   the venue's klines   the forming bar's volume
 //   every token transfer claims (the claimed tile and line, Latest claims, allocation sizes and the median); every
-//                        recipient's flows (still held, where claimed tokens are, the recipients table's rows); burns and
-//                        the treasury's transfers (the buyback tile and card)
+//                        recipient's flows (still held, where claimed tokens are, the recipients table's rows); burns
+//                        (the buyback and burn card)
+//   the treasury         every USDC transfer into the Protocol Treasury (the third tile, the card's inflow today, its
+//                        per-day bars and Latest inflows): the money Variational's docs say is for buyback and burn
 // For the transfers the browser loads the recipients file beside the base (every address with flows by the base's block,
 // keyed by its first twelve hex characters) after the first paint.
 // Tier two (the holders block) is not kept here: it is read again whenever a newer base appears.
@@ -322,7 +324,66 @@ export class Ledger {
     const ev = f.events || (f.events = []), first = b.list[b.list.length - 1];
     if (first && !ev.some(e => e.label === 'First burn')) ev.push({ ts: first.ts.slice(0, 16) + 'Z', label: 'First burn', on: 'price' });
     this.stamp(end);
-    return ['var.burn', 'var.t_burn24', 'var.price'];
+    return ['var.burn', 'var.price'];
+  }
+
+  /** A transfer of USDC into the Protocol Treasury: { ts, usd, tx, block }. It adds to its minute of the 24-hour figure,
+   *  to today's total and today's bar, and to its transaction in the latest list (a settlement transaction carries one
+   *  transfer per pool: a row is a transaction). */
+  treasuryIn(e) {
+    const T = this.f.treasury;
+    if (!T || !(e.usd > 0)) return [];
+    const t = Math.floor(Date.parse(e.ts) / 1000);
+    this.treasuryAt(t);
+    const m = Math.floor(t / 60) * 60;
+    this.tmin.set(m, (this.tmin.get(m) || 0) + e.usd);
+    T.inflow_24h = this.tsum + e.usd; this.tsum = T.inflow_24h;
+    T.today += e.usd;
+    const d = this.f.treasury_daily;
+    if (d && d.dates[d.dates.length - 1] === T.day) d.inflow[d.inflow.length - 1] = r2(T.today);
+    const top = (T.latest || [])[0];
+    if (top && e.tx && top.tx === e.tx) top.usd += e.usd;
+    else T.latest = [{ ts: e.ts, usd: e.usd, tx: e.tx || null }].concat(T.latest || []).slice(0, 5);
+    if (Number.isFinite(e.block)) T.block = Math.max(T.block || 0, e.block);
+    return ['var.t_burn24', 'var.burn'];
+  }
+
+  /** USDC the treasury sent: { ts, usd, tx, to }. A transfer out, listed as such; buyback and burn spend (today's spend
+   *  bar) only where the token file names the recipient as where buys happen (`buy_to`). */
+  treasuryOut(e) {
+    const T = this.f.treasury;
+    if (!T || !(e.usd > 0)) return [];
+    T.outs = [{ ts: e.ts, usd: e.usd, tx: e.tx || null, to: lc(e.to) }].concat(T.outs || []).slice(0, 5);
+    const d = this.f.treasury_daily, buy = new Set((T.buy_to || []).map(lc));
+    if (!d || !buy.has(lc(e.to))) return [];
+    this.treasuryAt(Math.floor(Date.parse(e.ts) / 1000));
+    if (!d.spend) d.spend = d.dates.map(() => null);
+    const i = d.dates.length - 1;
+    d.spend[i] = r2((d.spend[i] || 0) + e.usd);
+    return ['var.burn'];
+  }
+
+  /** The treasury's clock at unix time t (a transfer's block, or the head block a poll read): minutes before the 24 hours
+   *  to it drop out of the 24-hour figure; a new UTC day starts today's total and bar at zero. */
+  treasuryAt(t) {
+    const T = this.f.treasury;
+    if (!T || !Number.isFinite(t)) return [];
+    if (!this.tmin) { this.tmin = new Map((T.minutes || []).map(([m, v]) => [m, v])); this.tsum = T.inflow_24h || 0; }
+    const m = Math.floor(t / 60) * 60;
+    let sum = 0;
+    for (const [k, v] of this.tmin) { if (k <= m - 1440 * 60) this.tmin.delete(k); else sum += v; }
+    const ids = sum !== this.tsum ? ['var.t_burn24'] : [];
+    T.inflow_24h = this.tsum = sum;
+    const day = isoS(t * 1000).slice(0, 10), d = this.f.treasury_daily;
+    if (day > T.day) {
+      T.day = day; T.today = 0;
+      if (d) { d.dates.push(day); d.inflow.push(0); if (d.spend) d.spend.push(null); }
+      ids.push('var.t_burn24', 'var.burn');
+    }
+    if (isoS(t * 1000) > (T.as_of || '')) T.as_of = isoS(t * 1000);
+    // a rehearsal's token figures keep their own clock: the treasury's, Variational's real one, runs beside it
+    if (!this.f.rehearsal) this.stamp(t * 1000);
+    return ids;
   }
 
   /** Tier two: the holders block as a newer base has it (the browser does not keep it). */
@@ -427,6 +488,63 @@ function chainSource(cfg, chain, ledger, sink, every = 4000) {
   return { stop() { dead = true; clearInterval(timer); } };
 }
 
+// The treasury: every USDC transfer into it from the base's block on (`treasury.block`), and the head block's time (the
+// 24 hours run to it), from the first of its endpoints that answers, every `every` ms; transfers out once a minute (the
+// treasury has sent none since it began). A base hours old catches up a chunk a request; one further behind than CATCHUP
+// blocks (about seven hours) is not carried on, and the page keeps the base's figures.
+const CATCHUP = 100000;
+function treasurySource(T, sink, every = 4000) {
+  const rpcs = (T.rpc || []).filter(u => /^https:\/\//.test(u));
+  if (!rpcs.length || !Number.isFinite(T.block)) return null;
+  let from = T.block + 1, outFrom = T.block + 1, n = 0, timer = 0, dead = false, busy = false, at = 0;
+  const hex = x => '0x' + x.toString(16), pad = a => '0x' + '0'.repeat(24) + lc(a).slice(2);
+  const call = async (method, params) => {
+    for (let k = 0; k < rpcs.length; k++) {
+      const url = rpcs[(at + k) % rpcs.length];
+      try {
+        const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+        const d = await r.json();
+        if (d.error || d.result == null) throw new Error((d.error && d.error.message) || 'empty');
+        at = (at + k) % rpcs.length;
+        return d.result;
+      } catch { /* the next endpoint */ }
+    }
+    throw new Error('no endpoint answered');
+  };
+  const read = async (topics, a, b) => {
+    const logs = await call('eth_getLogs', [{ address: T.usdc, topics, fromBlock: hex(a), toBlock: hex(b) }]);
+    const need = [...new Set(logs.filter(l => !l.blockTimestamp).map(l => l.blockNumber))];
+    const times = new Map(await Promise.all(need.map(async x => [x, parseInt((await call('eth_getBlockByNumber', [x, false])).timestamp, 16)])));
+    return logs.map(l => ({ ts: isoS((l.blockTimestamp ? parseInt(l.blockTimestamp, 16) : times.get(l.blockNumber)) * 1000), usd: Number(BigInt(l.data)) / 1e6,
+      tx: l.transactionHash, to: '0x' + String(l.topics[2]).slice(-40), block: parseInt(l.blockNumber, 16), index: parseInt(l.logIndex, 16) }))
+      .sort((x, y) => x.block - y.block || x.index - y.index);
+  };
+  const poll = async () => {
+    if (busy || dead) return;
+    busy = true;
+    try {
+      const blk = await call('eth_getBlockByNumber', ['latest', false]);
+      const head = parseInt(blk.number, 16), headT = parseInt(blk.timestamp, 16);
+      if (head - from > CATCHUP) { dead = true; clearInterval(timer); sink.down('treasury'); busy = false; return; }
+      if (head >= from) {
+        const to = Math.min(head, from + 7199);
+        (await read([TRANSFER, null, pad(T.address)], from, to)).forEach(r => sink.treasury(r));
+        from = to + 1;
+        if (to === head) sink.treasuryAt(headT);
+      }
+      if (n++ % 15 === 0 && head >= outFrom && head - outFrom <= CATCHUP) {
+        (await read([TRANSFER, pad(T.address)], outFrom, head)).forEach(r => sink.treasuryOut(r));
+        outFrom = head + 1;
+      }
+      sink.up('treasury');
+    } catch { sink.down('treasury'); }
+    busy = false;
+  };
+  timer = setInterval(poll, every);
+  poll();
+  return { stop() { dead = true; clearInterval(timer); } };
+}
+
 // The replay: a recorded launch, a market minute a second; each minute's transfers at their own second within it,
 // tier two every ten market minutes
 /** One recorded minute: the venue's ticker and candle, then its transfers in order (`when(offset ms, fn)` schedules). */
@@ -488,10 +606,15 @@ export function start({ file, recipients, replay, redraw, status, reread }) {
     kline: k => mark(ledger.kline(k)),
     transfer: e => mark(ledger.transfer(e)),
     tier2: s => mark(ledger.tier2(s)),
-    up: name => { const was = !!up.size; up.add(name); if (!was) { state.on = true; status(); } },
+    treasury: e => mark(ledger.treasuryIn(e)),
+    treasuryOut: e => mark(ledger.treasuryOut(e)),
+    treasuryAt: t => mark(ledger.treasuryAt(t)),
+    // in a rehearsal the treasury's real clock does not make the token's page Live: only its own sources do
+    up: name => { if (name === 'treasury' && file.rehearsal) return; const was = !!up.size; up.add(name); if (!was) { state.on = true; status(); } },
     down: name => { up.delete(name); if (!up.size && state.on) { state.on = false; status(); } },
   };
   const sources = [];
+  if (file.treasury) sources.push(treasurySource(file.treasury, sink));
   if (replay) sources.push(replaySource(replay, sink));
   else if (file.live) {
     sources.push(venueSource(file.live, sink));
