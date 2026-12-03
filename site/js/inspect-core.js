@@ -41,14 +41,17 @@ export const SCOPE_SEGMENTS = {
   'tradfi.all': ['tradfi_perp', 'swap'], 'tradfi.perp': ['tradfi_perp'], 'tradfi.swap': ['swap'],
 };
 
-/** A day file's markets: [{ k, seg, cls, v, oi, long, lms }] in whole dollars (null where the market file has none
- *  that day), or null for a day without them. `lms` is long minus short: the open interest is long plus short, so it is
- *  twice the long less the whole. */
+/** A day file's markets: [{ k, seg, cls, v, oi, long, lms, pxOpen, pxClose, pxChg }] in whole dollars (null where the
+ *  market file has none that day), or null for a day without them. `lms` is long minus short: the open interest is
+ *  long plus short, so it is twice the long less the whole. From 17 Oct 2026 a row also carries the market's open and
+ *  close, Omni's own mark price at the readings that open the day and the next; `pxChg` is the close over the open. */
 export function dayMarkets(day) {
   if (!day || !Array.isArray(day.markets)) return null;
-  return day.markets.filter(m => Array.isArray(m) && m.length >= 6).map(m => ({
-    k: String(m[0]), seg: m[1], cls: m[2], v: m[3], oi: m[4], long: m[5], lms: m[6] != null && m[4] != null ? 2 * m[6] - m[4] : null,
-  }));
+  return day.markets.filter(m => Array.isArray(m) && m.length >= 6).map(m => {
+    const o = m[7] ?? null, cl = m[8] ?? null;
+    return { k: String(m[0]), seg: m[1], cls: m[2], v: m[3], oi: m[4], long: m[5], lms: m[6] != null && m[4] != null ? 2 * m[6] - m[4] : null,
+      pxOpen: o, pxClose: cl, pxChg: o > 0 && cl != null ? cl / o - 1 : null };
+  });
 }
 
 /** The markets of a week or a month as its bar draws it: a flow's days added up (each market's volume over the days,
@@ -162,6 +165,7 @@ export const weekOf = d => isoDay(dayNum(d) - ((new Date(dayNum(d) * 864e5).getU
 // and returns sections as plain data for inspect.js to draw with the site's own parts:
 //   bars    { k, kind: 'bars', title, unit, name, sign, rows: [{ k, label, value, color }] }
 //   table   { k, kind: 'table', title, cols: [{ label, sub, num, type, key }], rows: [{ k, ...cells, open }], cap, sort }
+//   map     { k, kind: 'map', title, size, span, rows: [markets_latest-shaped rows] }: the Markets page's map (treemap.js)
 //   tiles   { k, kind: 'tiles', tiles: [{ k, title, value, unit, text, label, chg }] }
 // `open` names what a row opens: { market }. Nothing in a panel is a figure the card's tooltip or headline gives for
 // the point: no segment or class bars, no tile of the card's own series.
@@ -178,7 +182,18 @@ const COLS = {
   share: () => ({ label: 'Share', num: true, type: 'pct', key: 'share', sortable: true }),
   lms: () => ({ label: 'Long minus short', num: true, type: 'chg', key: 'lms', sortable: true }),
   chg: () => ({ label: 'Change', num: true, type: 'chg', key: 'chg', sortable: true }),
+  // a day's price, Omni's own mark price: the close with the day's change in percent beneath it, sorting by the change
+  price: () => ({ label: 'Price', sub: '24h', num: true, type: 'price', key: 'pxChg', sortable: true }),
+  // the same as three columns, the owner's other form (PRICE below)
+  pxOpen: () => ({ label: 'Open', num: true, type: 'mark', key: 'pxOpen', sortable: true }),
+  pxClose: () => ({ label: 'Close', num: true, type: 'mark', key: 'pxClose', sortable: true }),
+  pxChg: () => ({ label: '24h', num: true, type: 'pctchg', key: 'pxChg', sortable: true }),
 };
+// the price columns of a volume table on a day that has prices: one column, `Price`; the three-column form would be
+// ['pxOpen', 'pxClose', 'pxChg'] (a panel of about 560 px)
+const PRICE = ['price'];
+// a price only on a day (not a week, a month or a span of days), and only on a day that has prices
+const priced = (c, rows) => c.kind === 'day' && !c.days && rows.some(r => r.pxClose != null);
 
 // What a change chart says under its title: what the point is put against, by name (the day, the week or the month
 // before); for a figure over a trailing span, that span ending on the comparison day. The owner asked what "Largest
@@ -204,6 +219,7 @@ function marketChanges(c, f, opt = {}) {
 // their volume), its change in figure f against the comparison; a market's row opens its page
 function marketTable(c, cols, f, opt = {}) {
   const rows = scoped(c.cur, c.scope, opt.segs), ch = changesOf(rows, c.cmp && scoped(c.cmp, c.scope, opt.segs), f);
+  if (opt.price && priced(c, rows)) cols = cols.concat(PRICE);
   const den = rows.reduce((a, r) => a + (r.v || 0), 0), sk = cols.find(k => k !== 'cls');
   const size = x => (x == null ? -Infinity : opt.abs ? Math.abs(x) : x);
   const out = rows.map(r => ({ ...r, share: den ? (r.v || 0) / den : null, chg: ch ? ch.get(r.k) : null, open: { market: r.k }, sub: opt.classLine ? classOf(r.cls)[1] : null }))
@@ -213,15 +229,25 @@ function marketTable(c, cols, f, opt = {}) {
     { cap: opt.top ? null : 10, sort: { key: sk, dir: -1, abs: !!opt.abs } });
 }
 
+// the point's markets within the card's scope as the Markets page's map draws them (treemap.js, as mk.map), sized by
+// volume or by one-sided open interest: the whole point at once, every market, under its table. `span` names what a
+// market's volume covers, for the map's tooltip: 24h on a day, the seven days of TradFi share, none for a week or month
+function marketMap(c, size, opt = {}) {
+  const rows = scoped(c.cur, c.scope, opt.segs)
+    .map(r => ({ ticker: r.k, cls: r.cls, type: r.seg === 'swap' ? 'swap' : 'perp', vol24h: r.v, oi: r.oi, long_share: r.long }))
+    .filter(r => (size === 'oi' ? r.oi : r.vol24h) > 0);
+  return rows.length ? { k: 'map', kind: 'map', title: 'Market map', size, rows, span: c.days ? `${c.days} days` : c.kind === 'day' ? '24h' : null } : null;
+}
+
 // No chart of the changes by market above a markets table (the owner, 3 Dec 2026: "its shown in the markets table
 // below"): the table's Change column is that chart. `marketChanges` stays for a chart the owner may ask back.
 export const DRILLS = {
   // trading volume, every scope and page: what moved the day (or the week, the month) market by market, the point in its
   // history, every market with its volume, its share and its change
-  markets: { needs: ['day'], build: c => [c.history, marketTable(c, ['v', 'share', 'chg'], 'v')] },
+  markets: { needs: ['day'], map: 'vol', build: c => [c.history, marketTable(c, ['v', 'share', 'chg'], 'v', { price: true }), marketMap(c, 'vol')] },
   // open interest: the same in open interest, with the Markets table's long share; positions stay open over a weekend,
   // so a day is put against the day before
-  markets_oi: { needs: ['day'], vs: 'd', build: c => [c.history, marketTable(c, ['oi', 'long', 'chg'], 'oi')] },
+  markets_oi: { needs: ['day'], vs: 'd', map: 'oi', build: c => [c.history, marketTable(c, ['oi', 'long', 'chg'], 'oi'), marketMap(c, 'oi')] },
   // the long/short ratio: what moved it market by market in long minus short (the card's tooltip names the scope's),
   // every market by the size of its imbalance, either way
   ls: {
@@ -229,20 +255,22 @@ export const DRILLS = {
     build: c => [c.history, marketTable(c, ['lms', 'long', 'chg'], 'lms', { abs: true })],
   },
   // the ten largest markets of the scope: the ten with their volume, share and change
-  top10: { needs: ['day'], build: c => [c.history, marketTable(c, ['v', 'share', 'chg'], 'v', { top: 10, title: 'Ten largest markets' })] },
+  top10: { needs: ['day'], map: 'vol', build: c => [c.history, marketTable(c, ['v', 'share', 'chg'], 'v', { top: 10, title: 'Ten largest markets', price: true }), marketMap(c, 'vol')] },
   // TradFi share, a trailing seven-day share: its own seven days (each market's volume over them) against the seven days
   // ending on the comparison day, so the markets, the two volumes the share divides and the header describe one span
   tradfi_share: {
-    needs: ['day'], segs: TRADFI, days: 7, head: { col: 'share_volume_7d', unit: 'pct' },
+    needs: ['day'], segs: TRADFI, days: 7, map: 'vol', head: { col: 'share_volume_7d', unit: 'pct' },
     build: c => [
       tiles('basis', [['volume_7d.tradfi', 'TradFi volume'], ['volume_7d.all', 'All volume']].map(([k, title]) => ({ k, title, value: c.col(k), unit: 'usd', label: '7 days', chg: [c.col(k), c.cmpCol(k)] }))),
       marketTable(c, ['v', 'share', 'chg'], 'v', { segs: TRADFI, classLine: true, title: 'TradFi markets' }),
+      marketMap(c, 'vol', { segs: TRADFI }),
     ],
   },
-  // TradFi volume by asset class: the header is the TradFi volume the classes divide; the TradFi markets by class
+  // TradFi volume by asset class: the header is the TradFi volume the classes divide; the TradFi markets, each with its
+  // class beneath its ticker (as TradFi share has it), so the price fits the row
   tradfi_class: {
-    needs: ['day'], segs: TRADFI, head: 'parts',
-    build: c => [c.history, marketTable(c, ['cls', 'v', 'chg'], 'v', { segs: TRADFI, title: 'TradFi markets' })],
+    needs: ['day'], segs: TRADFI, head: 'parts', map: 'vol',
+    build: c => [c.history, marketTable(c, ['v', 'chg'], 'v', { segs: TRADFI, title: 'TradFi markets', classLine: true, price: true }), marketMap(c, 'vol', { segs: TRADFI })],
   },
   // markets listed and removed: the month's markets (flow.json), each opening its page
   flow: {
@@ -310,6 +338,8 @@ function bars(k, title, rows, unit, name) { const r = rows.filter(x => has(x.val
 export const drillsOf = entry => ((entry && entry.drill) || []).map(d => (typeof d === 'string' ? [d, {}] : [d.k, d])).filter(([k]) => DRILLS[k]);
 /** The files a card's drills read besides the card's own (`day` is the day files of the point and its comparison). */
 export const drillNeeds = entry => [...new Set(drillsOf(entry).flatMap(([k]) => DRILLS[k].needs || []))];
+/** What a card's market map is sized by ('vol' or 'oi'), or null for a panel without one. */
+export const drillMap = entry => (drillsOf(entry).map(([k]) => DRILLS[k].map).find(Boolean) || null);
 /** The days a card's drills add up to one point (TradFi share's seven), or null for the point's own. */
 export const drillDays = entry => (drillsOf(entry).map(([k]) => DRILLS[k].days).find(Boolean) || null);
 /** The segments a card's drills are about (the TradFi cards'), or null for the card's scope. */

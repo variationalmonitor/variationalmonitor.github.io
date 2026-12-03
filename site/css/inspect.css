@@ -58,6 +58,9 @@ a.ins-tk { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .ins-tiles > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 /* the markets table's header stays with its rows inside the panel, not under the page's stuck header */
 .ins .tbl-mk thead th { position: static; }
+/* a day's price: the close in the figure face, the day's change beneath it in the class line's style, both at the
+   column's right edge */
+.ins .tbl-mk .px { align-items: flex-end; }
 /* a bar card has no unit label above its plot, so its first row sits one row-step under the title, as rows do */
 .ins [data-kind="bars"] > .card-body { margin-top: 0; }
 
@@ -83,4 +86,6 @@ a.ins-tk { display: inline-flex; align-items: center; gap: var(--sp-1); }
   .ins-ctl { width: auto; margin: calc(-1 * var(--sp-2)) calc(-1 * var(--sp-3)) calc(-1 * var(--sp-2)) auto; }
   /* 44 px taps (X's in-app browser is a phone too): the four header buttons as 44 px boxes whose background stays 28 px */
   .ins-ctl .icon-btn { width: 44px; height: 44px; padding: var(--sp-2); background-clip: content-box; }
+  /* a table wider than the sheet scrolls sideways with its Market column pinned, as the Markets table does */
+  .ins .tbl-mk thead th:first-child { position: sticky; left: 0; z-index: 2; }
 }

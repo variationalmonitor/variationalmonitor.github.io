@@ -681,7 +681,10 @@ export class Chart {
     if (m && m.type === 'treemap') {
       // a map's watermark sits in its largest tile, whose label is at the top left: anywhere else it lands on labels
       const big = this.leaves().reduce((a, l) => (l.box && (!a || l.box.width * l.box.height > a.width * a.height) ? l.box : a), null);
-      this.ec.setOption({ graphic: big && big.width >= 220 && big.height >= 110 ? [watermark(big.x, big.y, big.width, big.height)] : [] }, { replaceMerge: ['graphic'] }); return;
+      // the drill-down panel's map (a bare chart, about 300 px high) carries it in its largest tile wherever the word
+      // fits there, so a screenshot of a panel says where it is from
+      const fits = big && (this.bare ? big.width >= 140 && big.height >= 60 : big.width >= 220 && big.height >= 110);
+      this.ec.setOption({ graphic: fits ? [watermark(big.x, big.y, big.width, big.height)] : [] }, { replaceMerge: ['graphic'] }); return;
     }
     const g = [];
     // what is drawn at a series' end fades in as the marks arrive there

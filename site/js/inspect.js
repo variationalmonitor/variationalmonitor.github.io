@@ -11,6 +11,7 @@
 //   table      the markets table's rows (table.js, tbl-mk), sortable: { cols, rows, sort, open(row), more }
 //   tiles      stat tiles, two to a row: { tiles: [{ k, title, value, unit, text, label, delta }] }
 //   chart      the time chart at the smallest card height (card.js buildTime): { model }
+//   map        the Markets page's market map of the point (treemap.js, as mk.map): { rows, size, span }
 // It reads what is already on the site: the day files (data/day/<date>.json, every market of the day) and the month
 // files (data/month/<YYYY-MM>.json, a whole month's markets added up), the card's own
 // file and model (card.js `at`), financials.json and the files a drill names. It loads on the first click, with its
@@ -46,6 +47,7 @@ let back = null;              // where focus goes back to when the panel closes
 let seq = 0, more = false;
 const sorts = new Map();      // each table's sort while the panel is open on its card
 let roomy = null;             // the full-width card whose plot is kept clear of the panel
+let TREE = null;              // treemap.js's model builder (the market map), loaded with the first map a panel draws
 const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const phone = () => window.matchMedia('(max-width: 760px)').matches;
 const top = () => stack[stack.length - 1] || null;
@@ -283,6 +285,9 @@ const CELL = {
   market: (v, r) => mkt(String(v), r.sub), label: v => mkt(String(v)), class: v => CLASS_LABEL[v] || String(v || '—'), day: v => (v ? fmtDate(v) : '—'),
   long: longCell, usd: v => fmt(v, 'usd'), pct: v => fmt(v, 'pct'), times: v => fmt(v, 'times'), count: v => fmt(v, 'count'),
   chg: v => (v == null ? '—' : fmt(v, 'usd', { sign: true })),
+  // a day's price: the close, and beneath it in the class line's muted style the day's change in percent
+  price: (v, r) => (r.pxClose == null ? '—' : h('div', { class: 'mkt px' }, h('span', { text: fmt(r.pxClose, 'mark') }), r.pxChg == null ? null : h('span', { class: 'mkt-n', text: fmt(r.pxChg, 'pct', { sign: true }) }))),
+  mark: v => (v == null ? '—' : fmt(v, 'mark')), pctchg: v => (v == null ? '—' : fmt(v, 'pct', { sign: true })),
 };
 const TEXT = { class: 'c-txt' };
 // the change a tile carries ([its figure, the figure it is put against]), put as the headlines put it
@@ -533,10 +538,11 @@ function clear() { [...body.children].forEach(drop); body.replaceChildren(); }
 function make(s) {
   if (s.kind === 'tiles') return h('div', { class: 'ins-tiles', 'data-k': s.k, 'data-kind': s.kind });
   const el = h('section', { class: 'card is-fit' + (s.kind === 'chart' ? ' is-sm' : ''), 'data-k': s.k, 'data-kind': s.kind },
-    h('header', { class: 'card-head' }, h('div', { class: 'card-t' }, h('h3', { class: 'card-title' }))), h('div', { class: 'card-body' }));
-  if (s.kind === 'bars' || s.kind === 'chart') {
+    h('header', { class: 'card-head' }, h('div', { class: 'card-t' }, h('h3', { class: 'card-title' }))), h('div', { class: 'card-body' }),
+    s.kind === 'map' ? h('div', { class: 'legend' }) : null);
+  if (s.kind === 'bars' || s.kind === 'chart' || s.kind === 'map') {
     const plot = h('div', { class: 'plot' });
-    el.lastChild.append(plot);
+    el.querySelector('.card-body').append(plot);
     el.__chart = new Chart(plot, { label: `${s.title}. Use the arrow keys to read values.` });
     el.__chart.bare = true;   // no date marker inside the panel; the watermark follows chart.js's rule (220 px of plot)
   }
@@ -547,7 +553,7 @@ function fill(el, s, how) {
   const instant = how !== 'step' || calm();
   if (s.kind === 'tiles') { fillTiles(el, s, how); return; }
   el.querySelector('.card-title').textContent = s.title;
-  const bodyEl = el.lastChild;
+  const bodyEl = el.querySelector(':scope > .card-body');
   if (s.kind === 'bars') {
     // the horizontal-bar form, its plot as tall as its rows (card.js buildHbar); a change diverges from a zero line
     const n = s.rows.length, plotH = n * (n > 7 ? 30 : 40) + 12, st = bodyEl.firstChild.style, hh = plotH + (s.unitLabel ? 14 : 0);
@@ -558,6 +564,18 @@ function fill(el, s, how) {
     }, instant);
   } else if (s.kind === 'chart') {
     el.__chart.render(s.model, instant);
+  } else if (s.kind === 'map') {
+    // the Markets page's map of the point (treemap.js, loaded with the first map): its colours, labels, tooltip,
+    // watermark and legend; its box is held at its height while the code comes, so nothing moves when it arrives
+    const plotH = phone() ? 260 : 300, st = bodyEl.firstChild.style;
+    st.minHeight = st.height = `${plotH}px`; st.flex = '0 0 auto';
+    if (!TREE) { import('./treemap.js').then(m => { TREE = m.buildTreemap; if (el.isConnected) fill(el, s, 'fill'); }); return; }
+    const model = TREE({ size: s.size }, { rows: s.rows }, {}, A);
+    if (!model) return;
+    const vol = s.span ? `Volume, ${s.span}` : 'Volume';
+    Object.assign(model, { plotH, onPick: it => toMarket(it.ticker), tip: it => [[fmt(it.vol, 'usd'), vol], [fmt(it.oi, 'usd'), 'Open interest'], [fmt(it.long, 'pct'), 'Long share']] });
+    el.__chart.render(model, instant);
+    el.querySelector('.legend').replaceChildren(...model.legend.map(l => { const key = h('span', { class: `lg-key ${l.key}` }); key.style.background = colorOf(l.color); return h('span', { class: 'lg' }, key, h('span', { text: l.label })); }));
   } else if (s.kind === 'table') {
     const opens = s.open && s.rows.some(r => s.open(r));
     const t = renderTable({ cols: s.cols, rows: s.rows, sort: s.sort, onSort: s.onSort, caption: s.title, rowClass: s.rowClass || null, onRow: opens ? r => { const go = s.open(r); if (go) go(); } : null });

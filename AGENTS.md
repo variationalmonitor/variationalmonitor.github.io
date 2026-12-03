@@ -691,9 +691,22 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   of implied revenue: volume and revenue per dollar; `ov.profit`: gross revenue, market-making costs, rewards; OLP
   PnL: net profit and Protocol Treasury inflow, or OLP PnL and volume per dollar); deposits the accounts that
   deposited and withdrew; the monthly account cards both parts of their ratio.
+- Price (spec 25): on a day that has prices, the volume tables (`ov.volume`, `mk.volume`, `mk.concentration`,
+  `tf.classes`, whose class moves under the ticker) end with one `Price` column, sub-label `24h`: the close as a price
+  (`$89,192`, `$151.02`, `$0.01523`, the format unit `mark`, never a magnitude) and the day's change in percent beneath
+  it, sorting by the change. Not on a week, a month, TradFi share's seven days or a day before 17 Oct 2026; not on the
+  open interest tables (their long-share bar leaves about 20 px, the column needs 88). The owner's other form, `Open`,
+  `Close`, `24h`, is `PRICE` in `inspect-core.js` and wants a panel of about 580 px. The price is never a headline, a
+  tile or a chart. On a phone the table scrolls sideways with `Market` pinned.
+- Market map (3 Dec 2026, the owner: "market map of that day"): the last section of the volume panels (sized by
+  volume; TradFi share over its seven days) and `ov.oi`, `mk.oi` (by open interest): the point's markets in the card's
+  scope drawn by the Markets page's own treemap (`treemap.js`), a tile opening its market, the legend under it; 300 px
+  high (260 on a phone). The whole point at once, never bars by market.
 - What the panel reads beyond the files the pages load, each with a builder check and a gate tie: every market of each
   day in the day files (`markets`: ticker, segment, class, volume, open interest, long share, long open interest,
-  whole dollars; `volume.market_total` their sum per segment, `check_days`, every market against the market files on
+  whole dollars; from 17 Oct 2026 also open and close, Omni's own mark price at the readings that open the day and the
+  next, from the store's sealed days and the raw readings they name, eight significant digits, a day's close the next
+  day's open, every priced day tied to the readings in `check_days`; `volume.market_total` their sum per segment, `check_days`, every market against the market files on
   a sample of days); `data/month/<YYYY-MM>.json`, a whole month's markets added up, so a month of a flow reads two
   files and not sixty (`check_days`, exactly the sum of its days); `accounts.json` `depositors` and `withdrawers`, the
   on-chain aggregates' `unique_depositors` and `unique_withdrawers` (`check_depositors`; the largest deposit and
