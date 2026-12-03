@@ -176,13 +176,14 @@ def og(args):
     except (OSError, ValueError) as exc:
         print("og: no og/index.json in %s (%s); nothing to fill" % (site, exc))
         return 0
-    started, kept, general, missing = time.time(), 0, 0, 0
+    started, kept, general, missing, named = time.time(), 0, 0, 0, 0
     fallback = os.path.join(site, "og.png")
     for it in images:
         rel = str(it.get("file") or "")
         target = os.path.abspath(os.path.join(site, rel))
         if not rel.endswith(".png") or not target.startswith(os.path.join(os.path.abspath(site), "og") + os.sep):
             continue        # only images under og/
+        named += 1
         if os.path.isfile(target):
             continue
         body = b""
@@ -201,9 +202,8 @@ def og(args):
             general += 1
         else:
             missing += 1
-    drawn = len(images) - kept - general - missing
     print("og: %d images; %d drawn (or already in the folder), %d kept from %s, %d with the general image%s"
-          % (len(images), drawn, kept, BASE, general, ", %d missing" % missing if missing else ""))
+          % (named, named - kept - general - missing, kept, BASE, general, ", %d missing" % missing if missing else ""))
     return 0
 
 
