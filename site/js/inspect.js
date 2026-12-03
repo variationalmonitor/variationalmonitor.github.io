@@ -406,6 +406,8 @@ function viewModel() {
   const colors = Object.fromEntries(((c.cfg && c.cfg.series) || []).map(s => [String(s.col).split('.').pop(), s.color]));
   const ctx = {
     kind: lv.v, key: lv.key, cmpKey: cmp && cmp.key, cur: mk.cur, cmp: mk.cmp, history, scope, days: drillDays(c.entry),
+    // what the point is put against, by name, for a change chart to say under its title
+    cmpName: !cmp ? null : lv.v === 'day' ? dayName(cmp.key) : lv.v === 'bucket' ? bucketName(cmp) : null,
     col: n => colOf(lv, n), cmpCol: n => colOf(cmp, n), file: n => peek(n), colors, view: c.st || {},
   };
   vm.sections = unshown(drillSections(c.entry, ctx), lv, m).map(s => drawn(s, c));

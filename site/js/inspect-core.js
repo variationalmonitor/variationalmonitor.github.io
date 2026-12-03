@@ -180,6 +180,12 @@ const COLS = {
   chg: () => ({ label: 'Change', num: true, type: 'chg', key: 'chg', sortable: true }),
 };
 
+// What a change chart says under its title: what the point is put against, by name (the day, the week or the month
+// before); for a figure over a trailing span, that span ending on the comparison day. The owner asked what "Largest
+// changes" meant (3 Dec 2026): the title now names the figure and what it is split by, this line what it is against.
+export const versusLabel = (c, days) => (!c.cmpName ? null : days ? `${days} days, versus ${days} days to ${c.cmpName}` : `Versus ${c.cmpName}`);
+const CHANGE_OF = { v: 'Volume', oi: 'Open interest', lms: 'Long minus short' };
+
 // the largest changes by market in figure f, each in the colour the card gives its market: its segment's, or its
 // class's where the card's bands are classes (a TradFi card, a scope of one TradFi segment)
 function marketChanges(c, f, opt = {}) {
@@ -192,7 +198,7 @@ function marketChanges(c, f, opt = {}) {
     const r = meta.get(k);
     return { k, label: k, value: v, color: byClass ? classOf(r.cls)[2] : segColor(r.seg) };
   }));
-  return rows.length ? { k: 'chg', kind: 'bars', title: 'Largest changes', unit: 'usd', name: 'Change', sign: true, rows, unitLabel: opt.unitLabel || null } : null;
+  return rows.length ? { k: 'chg', kind: 'bars', title: `${CHANGE_OF[f]} change, by market`, unit: 'usd', name: 'Change', sign: true, rows, unitLabel: versusLabel(c, c.days) } : null;
 }
 // every market of the point in the card's scope: its figures, its share of the point's markets where they add up (of
 // their volume), its change in figure f against the comparison; a market's row opens its page
@@ -218,7 +224,7 @@ export const DRILLS = {
   // every market by the size of its imbalance, either way
   ls: {
     needs: ['day'], vs: 'd',
-    build: c => [marketChanges(c, 'lms', { unitLabel: 'Long minus short' }), c.history, marketTable(c, ['lms', 'long', 'chg'], 'lms', { abs: true })],
+    build: c => [marketChanges(c, 'lms'), c.history, marketTable(c, ['lms', 'long', 'chg'], 'lms', { abs: true })],
   },
   // the ten largest markets of the scope: the ten with their volume, share and change
   top10: { needs: ['day'], build: c => [c.history, marketTable(c, ['v', 'share', 'chg'], 'v', { top: 10, title: 'Ten largest markets' })] },
@@ -227,7 +233,7 @@ export const DRILLS = {
   tradfi_share: {
     needs: ['day'], segs: TRADFI, days: 7, head: { col: 'share_volume_7d', unit: 'pct' },
     build: c => [
-      marketChanges(c, 'v', { segs: TRADFI, byClass: true, unitLabel: 'Volume, 7 days' }),
+      marketChanges(c, 'v', { segs: TRADFI, byClass: true }),
       tiles('basis', [['volume_7d.tradfi', 'TradFi volume'], ['volume_7d.all', 'All volume']].map(([k, title]) => ({ k, title, value: c.col(k), unit: 'usd', label: '7 days', chg: [c.col(k), c.cmpCol(k)] }))),
       marketTable(c, ['v', 'share', 'chg'], 'v', { segs: TRADFI, classLine: true, title: 'TradFi markets' }),
     ],
@@ -270,7 +276,7 @@ export const DRILLS = {
       const moved = rows.filter(r => has(r.chg)).map(r => ({ k: r.k, label: r.label, value: r.chg, color: r.color })).sort((x, y) => y.value - x.value);
       const levels = !(a.of === 'peers' && c.view && c.view.venues);
       return [
-        moved.length ? { k: 'chg', kind: 'bars', title: 'Change', unit: a.pct ? 'pct' : 'usd', name: 'Change', sign: true, rows: moved, unitLabel: [a.name, a.sub].filter(Boolean).join(', ') } : null,
+        moved.length ? { k: 'chg', kind: 'bars', title: `${a.name} change, by venue`, unit: a.pct ? 'pct' : 'usd', name: 'Change', sign: true, rows: moved, unitLabel: versusLabel(c, a.of === 'volume_7d' ? 7 : null) } : null,
         levels ? table('venues', 'Venues', [{ label: 'Venue', type: 'label', key: 'label' }, { label: a.name, sub: a.sub, num: true, type: 'usd', key: 'value' }], rows, { cap: null }) : null,
       ];
     },
