@@ -109,42 +109,11 @@ const TOP = prefix => [S(`${prefix}.crypto_majors`, 'Crypto majors', 'blue'), S(
 
 export const CATALOG = [
   // ------------------------------------------------------------------ Overview: all products
-  // The summary page, and the one page allowed to repeat (owner, 23 Nov 2026). The run-rate strip, the live strip
-  // (app.js puts it in after the run-rate strip) and four totals, then the headline chart of every section in its
-  // plainest form: totals, no splits. Each card names its home card (`pointer`), where the same series is broken down, and its
-  // title opens that card. When a second product is live the figures here are Omni plus Pro. A tile marked `spark`
-  // draws its own series (the counter, or the running sum of what it adds up) as a faint line along its bottom edge.
-  {
-    // The business as one line (runrate.js, runrate.json): five stages, each opening its home card (`home`), each
-    // with its change against 12 weeks earlier and its own series; between two stages the rate at which one becomes
-    // the next (`rates`, printed before the stage named by `to`). Every figure is the pipeline's. No valuation and no
-    // all-time figure (the owner, 3 Dec 2026): the four tiles below print those.
-    id: 'ov.runrate', tab: 'overview', span: 12, form: 'runrate', title: 'Annualised run-rate',
-    unitLabel: 'Latest two weeks \u00d7 26', changeLabel: '12 weeks',
-    info: "Volume, gross revenue (reported as spreads paid), net profit and Protocol Treasury inflow from Variational's latest biweekly update, multiplied by 26. Accounts that traded were charged a spread in the last 30 days. Changes are against 12 weeks earlier. Company-reported and unaudited.",
-    source: 'Variational reports, Arbitrum', file: 'runrate', keys: ['stages'],
-    stages: [
-      { key: 'accounts', label: 'Accounts that traded', unit: 'count', home: 'ac.traded', note: 'Last 30 days' },
-      { key: 'volume', label: 'Trading volume', unit: 'usd', home: 'mk.volume' },
-      { key: 'gross_revenue', label: 'Gross revenue', unit: 'usd', home: 'fin.waterfall' },
-      { key: 'net_profit', label: 'Net profit', unit: 'usd', home: 'fin.waterfall' },
-      { key: 'treasury', label: 'Protocol Treasury inflow', unit: 'usd', home: 'tr.inflow' },
-    ],
-    rates: [
-      { to: 'gross_revenue', key: 'per_dollar', unit: 'bps', caption: 'of volume' },
-      { to: 'net_profit', key: 'margin', unit: 'pct', caption: 'margin' },
-      { to: 'treasury', key: 'treasury_share', unit: 'pct', caption: 'of gross revenue' },
-    ],
-  },
-  {
-    // The reporting period in progress (card.js buildPeriod, period.json): this period's cumulative implied gross
-    // revenue by complete UTC day, the live strip's figure for today as its tip, against the last period's line on the
-    // same 14-day axis; a click on a day opens the panel on it. No projection. The Range control does not change it.
-    id: 'ov.period', tab: 'overview', span: 12, form: 'period', title: 'Implied gross revenue, current period', pointer: 'fin.daily',
-    unitLabel: 'USD, cumulative by day', unit: 'usd',
-    info: "Gross revenue implied from on-chain Protocol Treasury inflow (USDC received divided by its share of gross revenue), summed by UTC day over the reporting period in progress, against the latest reported period at the same day. Day 1 follows a report's end date. The last point is today so far.",
-    source: 'Arbitrum, Variational reports', file: 'period',
-  },
+  // The summary page, and the one page allowed to repeat (owner, 23 Nov 2026). Four totals, then the headline
+  // chart of every section in its plainest form: totals, no splits. Each card names its home card (`pointer`),
+  // where the same series is broken down, and its title opens that card. When a second product is live the
+  // figures here are Omni plus Pro. A tile marked `spark` draws its own series (the counter, or the running sum of
+  // what it adds up) as a faint line along its bottom edge.
   {
     id: 'ov.t_volume', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Cumulative volume', pointer: 'mk.volume',
     info: "Total USD notional traded on Variational since launch, as reported by the Omni API's cumulative volume counter.",
@@ -1024,7 +993,6 @@ export const CATALOG = [
     headline: { rule: 'value', path: 'top10_share', label: 'Top 10 share', unit: 'pct' },
   },
 ];
-
 
 // an alias may carry presets (`mk.volume?asset=tradfi`): the card id is the part before the `?`
 export const byId = id => CATALOG.find(c => c.id === (CARD_ALIAS[id] || id).split('?')[0]);

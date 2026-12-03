@@ -811,66 +811,7 @@ function buildUnlock(cfg, file) {
   };
 }
 
-// The reporting period in progress (ov.period, period.json): this period's cumulative implied gross revenue by complete
-// UTC day, the live strip's figure for today as its tip while the strip runs on that day, against the last period's line
-// (quiet) on the same 14-day axis. The headline is the period to date and its change against the last period at the same
-// day, both the pipeline's. A click on a day opens the panel on that day's implied gross revenue: this period's day where
-// it is complete, else the last period's day under the cursor. The Range control does not change it.
-let liveToday = null;                // { day, gross }: what the live strip prints for today (live.js `vm:live`), or null
-export const liveTip = v => { liveToday = v && typeof v.day === 'string' && Number.isFinite(v.gross) ? { day: v.day, gross: v.gross } : null; };
-if (typeof document !== 'undefined') document.addEventListener('vm:live', e => liveTip(e.detail));
-export function buildPeriod(cfg, file, st) {
-  const cur = file && file.current, prev = file && file.previous;
-  if (!cur || !prev || !Array.isArray(cur.days) || !Array.isArray(prev.days)) return null;
-  const cc = cur.cumulative || [], pc = prev.cumulative || [], k = cc.length;
-  const n = Math.max(cur.days.length, prev.days.length);
-  if (!n || (!k && !pc.length)) return null;
-  // today's tip: the day after the last complete one, only while the live strip reads that very day
-  const t = liveToday && k < cur.days.length && liveToday.day === cur.days[k] ? liveToday : null;
-  const tip = t ? Math.round(((k ? cc[k - 1] : 0) + t.gross) * 100) / 100 : null;
-  const named = p => `Period ending ${fmtDay(p.end)}`;
-  const slots = Array.from({ length: n }, (_, i) => i);
-  const cv = slots.map(i => (i < k ? cc[i] : i === k && tip != null ? tip : null));
-  const pv = slots.map(i => (i < pc.length ? pc[i] : null));
-  const mk = (id, p, values, labels, extra) => ({
-    id, label: named(p), lgLabel: named(p), lg: id, color: extra.color, mark: 'line', values, draw: values.slice(), labels,
-    stack: false, gappy: false, step: false, ...extra,
-  });
-  const series = [
-    mk('cur', cur, cv, slots.map(i => (i < k ? fmtDay(cur.days[i]) : i === k && tip != null ? `${fmtDay(cur.days[i])}, so far` : '')), { color: 'blue', strong: true }),
-    mk('prev', prev, pv, slots.map(i => (prev.days[i] ? fmtDay(prev.days[i]) : '')), { color: 'grey', dim: true }),
-  ];
-  const legend = series.map(s => ({ id: s.lg, label: s.lgLabel, color: s.color, key: 'line' }));
-  const iso = legend.some(l => l.id === st.iso) ? st.iso : null;
-  series.forEach(s => { s.hidden = !!iso && s.lg !== iso; });
-  // a slot opens this period's day once it is complete, else the last period's day at the same place
-  const keyOf = i => (i < k ? cur.days[i] : prev.days[i] || cur.days[i]);
-  const cmp = file.comparison;
-  return {
-    type: 'time', grain: 'd', unit: 'usd', stacked: false, total: null, share: false, absAxis: false, paired: false, single: false,
-    tipExtra: null, range: null, cat: true, sampled: 0, scattered: false, unitLabel: cfg.unitLabel || null,
-    pickAs: { by: 'd', src: 'implied' },
-    x: slots.map(i => ({ key: keyOf(i), from: keyOf(i), to: keyOf(i), label: `Day ${i + 1}`, tick: `Day ${i + 1}` })),
-    ticksAt: [0, Math.floor((n - 1) / 2), n - 1],
-    series, legend, iso, events: [],
-    headline: cur.to_date == null ? null : {
-      value: cur.to_date, unit: 'usd', label: cmp && cmp.change != null ? 'against the last period' : '',
-      delta: cmp && cmp.change != null ? { v: cmp.change, unit: 'pct' } : null, deltaTitle: 'Change versus the last period at the same day',
-    },
-    table: () => ({
-      cols: [{ label: 'Day' }].concat(series.map(s => ({ label: s.label, num: true }))),
-      rows: slots.filter(i => cv[i] != null || pv[i] != null).map(i => [`Day ${i + 1}`].concat(series.map(s => (s.values[i] == null ? '' : `${fmt(s.values[i], 'usd')}, ${s.labels[i]}`)))),
-    }),
-    // the figure the card plots at a date: the cumulative figure of whichever period holds it
-    at: key => {
-      const i = cur.days.indexOf(key), j = prev.days.indexOf(key);
-      const value = i >= 0 && i < k ? cc[i] : j >= 0 && j < pc.length ? pc[j] : null;
-      return value == null ? null : { parts: [{ col: i >= 0 ? 'cur' : 'prev', label: i >= 0 ? named(cur) : named(prev), color: i >= 0 ? 'blue' : 'grey', value }], total: null };
-    },
-  };
-}
-
-const BUILD = { time: buildTime, period: buildPeriod, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
+const BUILD = { time: buildTime, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
 
 // ---------- headline figures ----------
 export function change(v, p, kind) {
@@ -1009,16 +950,6 @@ export class Card {
       h('header', { class: 'card-head' }, h('div', { class: 'card-t' }, this.titleEl, this.infoBtn), this.ctlEl),
       this.hlEl, this.bodyEl, this.legendEl);
     this.el.__card = this; // the inspector finds a clicked chart's card from its element
-    // the current period's card draws again when the live strip's figure for today changes (its tip)
-    if (entry.form === 'period') {
-      this.onLive = () => {
-        const key = liveToday ? `${liveToday.day}|${liveToday.gross}` : '';
-        if (key === this.tipKey) return;
-        this.tipKey = key;
-        if (this.view) this.update();
-      };
-      document.addEventListener('vm:live', this.onLive);
-    }
   }
 
   title() { return this.titleEl.textContent || this.entry.title; }
@@ -1200,7 +1131,7 @@ export class Card {
       const d = hd.delta, txt = fmt(d.v, d.unit, { sign: true });
       const dir = /[1-9]/.test(txt) ? (d.v > 0 ? 'up' : 'down') : 'flat';
       const days = rangeDays(this.app.G.range, refOf(this.app));
-      kids.push(h('span', { class: `hl-d ${dir}`, title: hd.deltaTitle || (Number.isFinite(days) && view.type === 'time' && view.grain !== 'p' && view.grain !== 'wk' ? `Change versus the preceding ${days} days` : 'Change versus the preceding period') },
+      kids.push(h('span', { class: `hl-d ${dir}`, title: Number.isFinite(days) && view.type === 'time' && view.grain !== 'p' && view.grain !== 'wk' ? `Change versus the preceding ${days} days` : 'Change versus the preceding period' },
         dir === 'flat' ? null : icon(dir), h('span', { text: txt })));
     }
     kids.push(h('span', { class: 'hl-l', text: hd.label }));
@@ -1402,7 +1333,6 @@ export class Card {
   dispose() {
     this.dead = true;
     if (this.lazyIo) this.lazyIo.disconnect();
-    if (this.onLive) document.removeEventListener('vm:live', this.onLive);
     this.dropCharts();
   }
 }

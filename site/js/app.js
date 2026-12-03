@@ -30,23 +30,16 @@ const rangeCtx = (page, key) => (key && page.subRange ? `${page.id}/*` : 'main')
 const rangeDefault = (page, key) => (key && page.subRange ? page.subRange : '90d');
 const filtersOf = page => (page && page.filters) || [];
 const scopeKey = () => filtersOf(pageOf(tab)).map(f => G.f[f.key] || f.options[0][0]).join('.');
-const app = { G, meta: null, events: [], link, onState, open, openCard, pageOf, scopeKey, crumb, here, write, go, inspector: null };
+const app = { G, meta: null, events: [], link, onState, open, pageOf, scopeKey, crumb, here, write, go, inspector: null };
 let tab = null, sub = '', cards = [], focus = null, search = null;
 
-// ---------- the inspector: a click on a chart (`vm:pick`, chart.js) or a stage of the run-rate strip (`vm:inspect`) opens
-// the next level beside the page. Its code and stylesheet (inspect.js) load on the first click; the panel's place in the
-// address (`at`, `by`, `seg`, `stage`, with the card it is on as `card`) is written here ----------
+// ---------- the inspector: a click on a chart (`vm:pick`, chart.js) opens the next level beside the page. Its code and
+// stylesheet (inspect.js) load on the first click; the panel's place in the address (`at`, `by`, `seg`, with the card it
+// is on as `card`) is written here ----------
 let inspecting = null;
 const inspector = () => inspecting || (inspecting = import('./inspect.js').then(m => m.start(app)));
 document.addEventListener('vm:pick', e => { const { detail, target } = e; inspector().then(p => p.pick(detail, target)); });
-// the strip opens a stage's home card unless a listener takes it: the panel does
-document.addEventListener('vm:inspect', e => {
-  if (!e.detail || e.detail.kind !== 'stage') return;
-  e.preventDefault();
-  const { detail, target } = e;
-  inspector().then(p => p.stage(detail.stage, target));
-});
-const INSPECT = ['at', 'by', 'seg', 'stage'];
+const INSPECT = ['at', 'by', 'seg'];
 // an address without the panel's own parameters (nor the card it names): two that match differ only by the panel
 function bare(address) {
   const [p, q = ''] = String(address || '').split('?'), s = new URLSearchParams(q);
@@ -80,26 +73,6 @@ class LiveSlot {
   }
   hold() {}
   flash() {}
-  dispose() { this.dead = true; if (this.strip) this.strip.dispose(); }
-}
-
-// ---------- the run-rate strip on Overview: its code (runrate.js) loads only there, started with the page's files ----------
-// It takes the place of its catalog entry and keeps the card's own section, so the page holds it like any card.
-class RunRateSlot {
-  constructor(entry, a) {
-    this.app = a; this.entry = entry; this.strip = null;
-    this.el = h('section', { class: 'card span-12 rr', id: `card-${entry.id}`, 'data-card': entry.id, 'aria-labelledby': `t-${entry.id}` });
-  }
-  async update() {
-    if (!this.strip) {
-      const { RunRate } = await import('./runrate.js');
-      if (this.dead) return;
-      this.strip = new RunRate(this.entry, this.app, this.el);
-    }
-    await this.strip.update();
-  }
-  hold() { if (this.strip) this.strip.hold(); }
-  flash() { this.el.classList.add('is-target'); setTimeout(() => this.el.classList.remove('is-target'), 1600); }
   dispose() { this.dead = true; if (this.strip) this.strip.dispose(); }
 }
 
@@ -383,19 +356,15 @@ function build() {
     const few = builtFew = fewOf(page);
     const shown = e => !(few && e.few === 'hide') && (!e.only || Object.entries(e.only).every(([k, v]) => (k === 'scope' ? key === v : G.f[k] === v)));
     cards = cardsOf(tab).filter(shown).map(e => {
-      const c = e.form === 'table' ? new MarketsTable(e, app) : e.form === 'runrate' ? new RunRateSlot(e, app) : new Card(e, app);
+      const c = e.form === 'table' ? new MarketsTable(e, app) : new Card(e, app);
       // a card's width in a scope with few markets (`few: { span }`), or in one named scope (`spanIn: { 'all.all': 4 }`)
       const sp = (few && e.few && e.few.span) || (e.spanIn && e.spanIn[key]);
       if (sp) c.el.classList.replace(`span-${e.span}`, `span-${sp}`);
       if (e.pointer) point(c, e);
       return c;
     });
-    // Overview: the live strip (live.js) follows the run-rate strip, above the rest of the page. It leaves itself out
-    // without a base.
-    if (tab === HOME) {
-      const rr = cards.findIndex(c => c instanceof RunRateSlot);
-      cards.splice(rr + 1, 0, new LiveSlot(app));
-    }
+    // Overview opens with the live strip, above its four tiles (live.js): it leaves itself out without a base
+    if (tab === HOME) cards.unshift(new LiveSlot(app));
   }
   // every card is held back until its row is shown (present)
   cards.forEach(c => c.el.classList.add('is-held'));

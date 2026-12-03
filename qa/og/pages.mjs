@@ -5,7 +5,7 @@
 //
 // Each image carries the page's one or two headline figures as the page prints them: the site (the built folder,
 // served here from memory as the host serves it) is opened once, at 1440 x 900, and moved from page to page in place;
-// the first two cards that print a figure give it (title, figure, the headline's change and label). qa/og/page.html then draws
+// the first two cards that print a figure give it (title, figure, the headline's own label). qa/og/page.html then draws
 // the lockup, the page's name, those figures, the data time and "by Ponyo", and the image is saved to
 // <site>/og/<path>.png (written whole, then renamed into place).
 //
@@ -100,8 +100,7 @@ async function main() {
         const word = v.querySelector('.is-word');
         const value = [...v.childNodes].filter(n => n !== word).map(n => n.textContent).join('').trim();
         if (!/\d/.test(value)) continue;
-        // the change goes with its label (`+13.5% against the last period`), so a label never reads as the figure's own
-        out.push({ title: text(c.querySelector('.card-title')), value, word: text(word), label: [text(c.querySelector('.hl-d')), text(c.querySelector('.hl-l'))].filter(Boolean).join(' ') });
+        out.push({ title: text(c.querySelector('.card-title')), value, word: text(word), label: text(c.querySelector('.hl-l')) });
         if (out.length === 2) break;
       }
       return out;

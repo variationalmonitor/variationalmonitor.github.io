@@ -112,22 +112,15 @@ export function deltaKind(headline, unit) {
 }
 
 // ---------- the address ----------
-export const STAGES = {
-  accounts: 'Accounts that traded', volume: 'Trading volume', gross_revenue: 'Gross revenue', net_profit: 'Net profit',
-  treasury: 'Protocol Treasury inflow',
-};
 /** A level's own parameters in the address (app.js adds the card it is on). */
 export function addressOf(lv) {
   if (!lv) return [];
-  if (lv.v === 'stage') return [['stage', lv.stage]];
   return [['at', lv.key]].concat(lv.by ? [['by', lv.by]] : [], lv.seg ? [['seg', lv.seg]] : []);
 }
-/** What an address asks the panel for: { card, at, by, seg, stage }, or null when it names no level. Anything malformed
- *  is dropped. */
+/** What an address asks the panel for: { card, at, by, seg }, or null when it names no level. Anything malformed is
+ *  dropped. */
 export function wanted(params) {
   const g = k => params.get(k);
-  const stage = g('stage');
-  if (stage && Object.prototype.hasOwnProperty.call(STAGES, stage)) return { stage };
   const at = g('at');
   if (!isDay(at) && !isStamp(at)) return null;
   const by = ['w', 'm', 'p', 'd'].includes(g('by')) ? g('by') : null;
@@ -136,5 +129,5 @@ export function wanted(params) {
   return { card, at, by, seg };
 }
 /** Whether a level is the one an address asks for. */
-export const same = (lv, w, card) => !!lv && !!w && (w.stage ? lv.v === 'stage' && lv.stage === w.stage
-  : lv.v !== 'stage' && lv.key === w.at && (lv.by || null) === (w.by || null) && (lv.seg || null) === (w.seg || null) && (card || null) === (w.card || null));
+export const same = (lv, w, card) => !!lv && !!w && lv.key === w.at && (lv.by || null) === (w.by || null) && (lv.seg || null) === (w.seg || null)
+  && (card || null) === (w.card || null);

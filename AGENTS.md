@@ -615,30 +615,13 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 
 ## Overview, the clean build (preview, branch `clean1`, 3 Dec 2026; not on `main`)
 
-- No valuation anywhere on Overview (the owner, 3 Dec 2026: "i don't want to see any valuation"). The run-rate strip
-  (`ov.runrate`, `runrate.js`, `runrate.json` from `pipeline/reports/runrate.py`) has five stages, Accounts that traded,
-  Trading volume, Gross revenue, Net profit and Protocol Treasury inflow, and three rates between them (per dollar of
-  volume, margin, share of gross revenue). It reads financials.json and accounts.json only; no FDV, no multiple, no
-  all-time figure (the four tiles print those). The builder's check and the gate (`check_runrate`) fail a sixth stage,
-  a fourth rate or any field beyond a stage's own.
-- Order on Overview: the run-rate strip, the live strip, the current period's card, then the four tiles and the rest.
-  On a phone the strip's line runs unbroken down the left and each rate has its own row between its two stages, on a
-  short tick off the line.
-- "Implied gross revenue, current period" (`ov.period`, `form: 'period'`, `buildPeriod` in `card.js`): this period's
-  cumulative implied gross revenue by complete UTC day against the latest reported period's on one 14-day axis, the
-  live strip's figure for today as its tip (`vm:live` from `live.js`; the tip is the only figure added in the browser,
-  and only while the strip reads the day after the last complete one). Headline: to date and its change against the
-  last period at the same day, both from `period.json`. A click opens the panel on that day's implied gross revenue
-  (this period's day where complete, else the last period's under the cursor). No projection, no forecast, no score.
-- `period.json` (`pipeline/reports/period.py`, reports builder after `runrate.json`): `current` (start = the latest
-  report's end, the 14 days after it, the cumulative series over complete days, `to_date`), `previous` (the latest
-  report period, days start + 1 to end, the convention that ties best to the reports) and `comparison` (day, the
-  previous period's figure at that day, change). A complete day is a date of `spreads_daily.json` before its as_of day.
-  The builder's check rebuilds it; the gate (`check_period`) recomputes it from financials and spreads_daily.
+- Overview is `main`'s (the owner, 3 Dec 2026: the run-rate strip and the current period's card "need to go. just use
+  original overview as of now"): the live strip, the four tiles and the rest, with no run-rate strip (`runrate.js`,
+  `runrate.json`) and no current period's card (`period.json`). No valuation anywhere on Overview.
 - A phone, X's in-app browser included (390 x 670, 59% of visits come from X): the range buttons, the Markets tabs,
   every ⓘ, camera and ⋯, the menu and search buttons, the logo, the card controls, table pagers, a market's
   neighbours, the Markets search and the drill-down sheet's buttons and rows answer a tap 44 px square (the end of
-  `components.css`, the phone block of `inspect.css`, `live.js`, `runrate.js`). A control keeps its look: a transparent
+  `components.css`, the phone block of `inspect.css`, `live.js`). A control keeps its look: a transparent
   `::before` or a 44 px box whose background stays the old size takes the tap, and neighbours sit 44 px apart centre to
   centre. Left under 44 px: legend keys, sort headers, wallet links in rows, the Markets class chips (a sideways
   scrolling row), the funding heatmap's cells and the $VAR page. On a phone the Markets table reads Market (pinned),

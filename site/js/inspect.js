@@ -1,10 +1,10 @@
-// The inspector: a click on a bar, a point, a period or a stage opens the next level beside the page, as a panel on the
+// The inspector: a click on a bar, a point or a period opens the next level beside the page, as a panel on the
 // right edge (a sheet from the bottom on a phone); a click inside it goes one level further: a bucket's days, a day's
 // segments and markets, a market's own page with the day kept, a half-hourly reading, a period's statement and days, the
 // report itself. It reads what is already on the site: the day files (data/day/<date>.json), the card's own series
 // (card.js `at`), financials.json and the files a home card reads; a change is put as the cards' headlines put it
 // (card.js change()). It loads on the first click, with its stylesheet, so no page's first paint changes. app.js hands it
-// the clicks (`vm:pick` from chart.js, `vm:inspect` from the run-rate strip) and keeps its level in the address.
+// the clicks (`vm:pick` from chart.js) and keeps its level in the address.
 //
 // The panel is made of the dashboard's own parts, drawn by the code and classes the pages use (inspect.css only places
 // them): a card for its header (the card title, the figure in the headline style with its change, the date where a card
@@ -18,14 +18,14 @@
 import { load, peek, frame } from './data.js';
 import { fmt, fmtDate, fmtSpan, fmtMonth } from './format.js';
 import { byId, PAGES } from './catalog.js';
-import { change, headlineOf, figure, buildTime, tick } from './card.js';
+import { change, figure, buildTime, tick } from './card.js';
 import { Chart, markAt, colorOf } from './chart.js';
 import { renderTable } from './table.js';
 import { h, icon, toast, copyText } from './ui.js';
 import { stylesheet, pathTo, current } from './route.js';
 import {
   dayName, stampName, isStamp, SEGMENT_TAB, segLabel, measureOf, sameDay, blockOf, segments, markets, marketCount,
-  nextIndex, bucketSpan, daysOf, periodOf, rangeFor, deltaKind, STAGES, addressOf, wanted, same,
+  nextIndex, bucketSpan, daysOf, periodOf, rangeFor, deltaKind, addressOf, wanted, same,
 } from './inspect-core.js';
 
 // trusted markup, as ui.js's icons: the close cross and the link
@@ -52,7 +52,7 @@ const MARKETS = PAGES.find(p => p.sub === 'market');
 /** Start with the shell; resolves once the stylesheet is in, so the panel never shows unstyled. */
 export function start(app) {
   A = app;
-  const ctl = { pick, stage, sync, refresh, address };
+  const ctl = { pick, sync, refresh, address };
   app.inspector = ctl;
   return stylesheet('css/inspect.css').then(() => ctl);
 }
@@ -69,7 +69,7 @@ function address() {
 function held() {
   const q = new URLSearchParams(location.search), w = wanted(q);
   if (!w) return null;
-  return { card: w.card, params: w.stage ? [['stage', w.stage]] : addressOf({ key: w.at, by: w.by, seg: w.seg }) };
+  return { card: w.card, params: addressOf({ key: w.at, by: w.by, seg: w.seg }) };
 }
 let quiet = false;   // true while closing writes an address without the panel
 
@@ -115,9 +115,9 @@ function figureAt(c, m, key) {
 }
 
 // ---------- each level: what it is about, the keys it steps through, its figure ----------
-// A level is plain data (it rides in the history entry): { v, card, panel, key, from, to, by, seg, src, t, stage, page, href }.
+// A level is plain data (it rides in the history entry): { v, card, panel, key, from, to, by, seg, src, t, page, href }.
 //   bucket  a week or a month of a daily card     day      one UTC day          reading  one half-hourly reading
-//   point   one value of a monthly or weekly file period   one report period    stage    one stage of the strip
+//   point   one value of a monthly or weekly file period   one report period
 function sourceOf(lv) {
   const c = cardOf(lv.card), m = viewOf(lv, c), t = tickerOf(c, lv);
   if (lv.v === 'day' && lv.src === 'implied') {
@@ -157,7 +157,7 @@ function bucketFig(lv) {
 
 /** The level beside this one (dir -1 or +1): its new key (and a bucket's days), or null at either end. */
 function neighbour(lv, dir) {
-  if (!lv || lv.v === 'stage') return null;
+  if (!lv) return null;
   if (lv.v === 'bucket') {
     const m = viewOf(lv, cardOf(lv.card));
     const j = m && m.x ? m.x.findIndex(x => x.key === lv.key) : -1;
@@ -190,7 +190,6 @@ function periodSpan(end, short) {
   return short ? s.replace(/ \d{4}$/, '') : s;
 }
 function crumbName(lv, prev) {
-  if (lv.v === 'stage') return STAGES[lv.stage];
   if (lv.v === 'bucket') return bucketName(lv, true);
   if (lv.v === 'period') return periodSpan(lv.key, true);
   if (lv.v === 'reading') return stampName(lv.key, true);
@@ -308,85 +307,6 @@ function periodSections(lv) {
   return out;
 }
 
-// ---------- the run-rate strip's stages (spec 01): each tile is a figure a home card already prints, and opens it ----------
-const cardLink = (id, ctl, q) => {
-  const e = byId(id);
-  if (!e) return null;
-  const s = new URLSearchParams(q || {});
-  s.set('range', A.G.range); s.set('card', id);
-  Object.entries(ctl || {}).forEach(([k, v]) => s.set(k, v));
-  return pathTo(`${e.tab}?${s}`);
-};
-// what a card prints as its headline (or a tile's figure), with its controls set as given
-function printed(id, ctl) {
-  const e = byId(id);
-  if (!e) return null;
-  const file = peek(e.file);
-  if (!file) return null;
-  let cfg = { ...e };
-  (e.controls || []).forEach(c => { const o = c.options.find(x => x.v === ((ctl || {})[c.key] || c.default || c.options[0].v)); if (o && o.set) cfg = { ...cfg, ...o.set }; });
-  if (e.figure) { const v = e.figure.path.split('.').reduce((o, k) => (o == null ? o : o[k]), file); return v == null ? null : { value: v, unit: e.figure.unit, label: '' }; }
-  try { return headlineOf(e, cfg, file, A); } catch { return null; }
-}
-const pointer = (title, id, ctl, q, label) => {
-  const f = printed(id, ctl), href = cardLink(id, ctl, q);
-  return f && f.value != null ? { k: `${id}:${JSON.stringify(ctl || {})}`, title, label: label === undefined ? f.label : label, value: f.value, unit: f.unit, go: href ? () => A.go(href, null) : null } : null;
-};
-const fileOf = id => (byId(id) || {}).file;
-const latestPeriod = () => { const P = (peek('financials') || {}).periods || []; return P[P.length - 1] || null; };
-const periodTile = (title, field, unit, id) => {
-  const p = latestPeriod(), href = cardLink(id);
-  return p && p[field] != null ? { k: field, title, value: p[field], unit, label: fmtSpan(p.start || p.end, p.end), go: href ? () => A.go(href, null) : null } : null;
-};
-const tiles = (k, list) => ({ k, kind: 'tiles', tiles: list.filter(Boolean) });
-const STAGE_VIEW = {
-  accounts: {
-    needs: () => [fileOf('ac.traded'), fileOf('ac.volper')],
-    sections: () => [tiles('acc', [['1d', 'Traded within 1 day'], ['7d', 'Traded within 7 days'], ['30d', 'Traded within 30 days']].map(([w, l]) => pointer(l, 'ac.traded', { window: w }, null, ''))
-      .concat([pointer('Accounts first funded', 'ac.new'), pointer('Volume per active account', 'ac.volper')]))],
-  },
-  volume: {
-    needs: () => ['day/index'].concat(peek('day/index') ? [`day/${peek('day/index').last}`] : []),
-    sections: () => {
-      const d = lastDay(), day = peek(`day/${d}`), block = day && day.volume;
-      const ms = markets(block, null, false).slice(0, 5);
-      return [
-        bars('seg', 'Segments', segments(block).map(s => ({ k: s.k, label: s.label, value: s.value, color: s.color })), 'usd', 'Volume'),
-        ms.length ? { k: 'mk', kind: 'table', title: 'Largest markets', rows: ms, cols: [{ label: 'Market', cell: r => mkt(r.label) }, { label: 'Volume', num: true, cell: r => fmt(r.value, 'usd') }, { label: 'Share', num: true, cell: r => fmt(r.share, 'pct') }], open: r => () => toMarket(r.k, null) } : null,
-      ];
-    },
-    when: () => dayName(lastDay()),
-  },
-  gross_revenue: {
-    needs: () => ['financials'],
-    sections: () => {
-      const P = (peek('financials') || {}).periods || [];
-      const live = document.querySelector('#live .live-k .live-v');
-      const today = live && /\d/.test(live.textContent) ? { k: 'live', title: 'Implied gross revenue today', value: null, text: live.textContent.trim(), go: () => { const el = document.getElementById('live'); if (el) el.scrollIntoView({ block: 'start', behavior: calm() ? 'auto' : 'smooth' }); } } : null;
-      const rows = P.slice(-8).reverse();
-      return [
-        tiles('now', [pointer('Gross revenue', 'ov.revenue'), periodTile('Gross revenue per dollar of volume', 'spreads_bps', 'bps', 'fin.perdollar'), today]),
-        rows.length ? { k: 'periods', kind: 'table', title: 'Periods', rows, cols: [{ label: 'Period', cell: p => mkt(fmtSpan(p.start || p.end, p.end)) }, { label: 'Gross revenue', num: true, cell: p => fmt(p.spreads_paid, 'usd') }], open: p => () => descend({ v: 'period', key: p.end, by: 'p' }) } : null,
-      ];
-    },
-  },
-  net_profit: {
-    needs: () => ['financials'],
-    sections: () => [tiles('lines', [
-      periodTile('Market-making costs', 'mm_costs', 'usd', 'fin.waterfall'), periodTile('Net revenue', 'net_revenue', 'usd', 'fin.waterfall'),
-      periodTile('Rewards', 'rewards', 'usd', 'fin.waterfall'), periodTile('Net profit', 'net_profit', 'usd', 'fin.waterfall'),
-      periodTile('Net revenue margin', 'net_revenue_margin', 'pct', 'fin.margins'), periodTile('Net profit margin', 'net_profit_margin', 'pct', 'fin.margins'),
-    ])],
-  },
-  treasury: {
-    needs: () => [fileOf('tr.t_onchain'), 'financials'],
-    sections: () => [tiles('tr', [
-      pointer('Holdings, on-chain', 'tr.t_onchain'), pointer('Inflow, daily average', 'tr.t_inflow'), pointer('Inflow, annualised', 'tr.t_annual'),
-      periodTile('Share of gross revenue', 'treasury_share', 'pct', 'tr.share'),
-    ])],
-  },
-};
-
 // The header and the sections of the top level, from what is in memory now; `needs` names the files still to come.
 function viewModel() {
   const lv = top(), c = cardOf(lv.card), m = viewOf(lv, c);
@@ -397,14 +317,6 @@ function viewModel() {
     const d = change(cur.value, prev.value, deltaKind(c && c.entry.headline, unit));
     return d && Number.isFinite(d.v) ? { ...d, unit: d.unit || unit } : null;
   };
-  if (lv.v === 'stage') {
-    const sv = STAGE_VIEW[lv.stage];
-    vm.title = STAGES[lv.stage];
-    vm.when = sv && sv.when ? sv.when() : lv.title || '';
-    vm.needs = sv ? sv.needs().filter(Boolean) : [];
-    vm.sections = sv ? sv.sections().filter(s => s && (s.kind !== 'tiles' || s.tiles.length) && (s.kind !== 'bars' || s.rows.length)) : [];
-    return vm;
-  }
   if (lv.v === 'bucket') {
     const f = bucketFig(lv), nb = neighbour(lv, -1), pf = nb ? bucketFig({ ...lv, ...nb }) : null;
     vm.when = bucketName(lv); vm.title = titleOf(c, lv); vm.mark = lv.from;
@@ -511,7 +423,6 @@ function paint(vm, how) {
   head.when.hidden = !vm.when;
   head.prev.disabled = !neighbour(top(), -1);
   head.next.disabled = !neighbour(top(), 1);
-  head.prev.hidden = head.next.hidden = top().v === 'stage';
   draw(vm.sections, how);
 }
 
@@ -638,8 +549,8 @@ async function show(how, push) {
   else if (how === 'down' || how === 'up' || how === 'swap') slide(how === 'up' ? -1 : 1);
   // focus moves into the panel (a labelled dialog, so a screen reader names it) when it opens or changes level
   if (opening || how === 'down' || how === 'up') root.focus({ preventScroll: true });
-  // the files it still needs, read again once they are in (a stage learns its latest day from the first one)
-  for (let k = 0; k < 3 && vm.needs.some(n => peek(n) === undefined); k++) {
+  // the files it still needs, read again once they are in
+  for (let k = 0; k < 2 && vm.needs.some(n => peek(n) === undefined); k++) {
     root.classList.add('is-busy');
     await Promise.all(vm.needs.map(n => load(n)));
     if (s !== seq || !top()) return;
@@ -669,7 +580,7 @@ const placeSoon = () => { if (!placing) placing = requestAnimationFrame(() => { 
 // stay in view: the card's body (its plot) ends 16 px before the panel's edge and the chart draws again at that width.
 // The card keeps its place and its height; nothing else on the page changes. On a phone the sheet is below the chart.
 function room() {
-  const lv = top(), c = isOpen() && lv && lv.v !== 'stage' && lv.page === pathOf(current()) ? cardOf(lv.card) : null;
+  const lv = top(), c = isOpen() && lv && lv.page === pathOf(current()) ? cardOf(lv.card) : null;
   const el = c && !phone() && (c.chart || (c.charts && c.charts.length)) ? c.el : null;
   let px = 0;
   if (el) {
@@ -727,7 +638,7 @@ function pick(d, target) {
     if (g === 'p') lv = { v: 'period', card: id, panel, key: x.key };
     else if (g === 'i' || isStamp(x.key)) lv = { v: 'reading', card: id, panel, key: x.key };
     else if (g === 'd' && x.from !== x.to && !m.cat) lv = { v: 'bucket', card: id, panel, key: x.key, from: x.from, to: x.to, by: m.grain === 'm' ? 'm' : 'w' };
-    else if (g === 'd') lv = { v: 'day', card: id, panel, key: x.key, ...(m.pickAs || {}) };   // `pickAs`: the period card's days are implied gross revenue
+    else if (g === 'd') lv = { v: 'day', card: id, panel, key: x.key };
     else lv = { v: 'point', card: id, panel, key: x.key };
   }
   const t = tickerOf(c, null);
@@ -751,15 +662,6 @@ function inside(a, b) {
     return !!p && (p.start || p.end) <= day && day <= p.end;
   }
   return false;
-}
-
-// a stage of the run-rate strip
-function stage(name, target) {
-  if (!STAGES[name]) return;
-  const card = target && target.closest ? target.closest('[data-card]') : null, t = card && card.querySelector('.card-title');
-  const opening = !isOpen();
-  stack = [{ v: 'stage', stage: name, title: t ? t.textContent.trim() : '' }];
-  show(opening ? 'open' : 'swap', true);
 }
 
 function descend(lv) { stack.push(lv); show('down', true); }
@@ -807,6 +709,14 @@ function toMarket(ticker, day) {
 }
 
 // a measure of the same day: its home card, with the day kept (on this page, the panel moves to that card)
+const cardLink = (id, ctl, q) => {
+  const e = byId(id);
+  if (!e) return null;
+  const s = new URLSearchParams(q || {});
+  s.set('range', A.G.range); s.set('card', id);
+  Object.entries(ctl || {}).forEach(([k, v]) => s.set(k, v));
+  return pathTo(`${e.tab}?${s}`);
+};
 function toCard(id, day, q) {
   const e = byId(id);
   if (!e) return;
@@ -841,7 +751,6 @@ function sync() {
 
 // the levels an address names, with the path that leads to them where the card shows it (a bucket around a day)
 function derive(w) {
-  if (w.stage) return [{ v: 'stage', stage: w.stage, title: '' }];
   const at = pathOf(current()), pre = MARKETS ? pathTo(`${MARKETS.id}/`) : null;
   if (pre && at.startsWith(pre) && at.length > pre.length) {
     const t = decodeURIComponent(at.slice(pre.length));

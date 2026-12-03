@@ -119,21 +119,19 @@ test('the address names a level and nothing malformed', () => {
   assert.deepEqual(I.wanted(q('card=ov.volume&at=2026-11-23')), { card: 'ov.volume', at: '2026-11-23', by: null, seg: null });
   assert.deepEqual(I.wanted(q('at=2026-12-02T14%3A30Z')), { card: null, at: '2026-12-02T14:30Z', by: null, seg: null });
   assert.deepEqual(I.wanted(q('card=mk.volume&at=2026-11-01&by=m')), { card: 'mk.volume', at: '2026-11-01', by: 'm', seg: null });
-  assert.deepEqual(I.wanted(q('stage=gross_revenue')), { stage: 'gross_revenue' });
+  // the run-rate strip's stages are gone with the strip: a stage names nothing
+  assert.equal(I.wanted(q('stage=gross_revenue')), null);
   for (const bad of ['at=23-11-2026', 'at=2026-11-23T14:30', 'stage=nope', 'card=x', '']) assert.equal(I.wanted(q(bad)), null, bad);
   assert.deepEqual(I.wanted(q('at=2026-11-23&by=x&seg=bogus&card=a"b')), { card: null, at: '2026-11-23', by: null, seg: null });
   // a level's own parameters and back
   const lv = { v: 'day', card: 'ov.volume', key: '2026-11-26', seg: 'swap' };
   assert.deepEqual(I.addressOf(lv), [['at', '2026-11-26'], ['seg', 'swap']]);
   assert.deepEqual(I.addressOf({ v: 'bucket', key: '2026-11-01', by: 'm' }), [['at', '2026-11-01'], ['by', 'm']]);
-  assert.deepEqual(I.addressOf({ v: 'stage', stage: 'treasury' }), [['stage', 'treasury']]);
   const w = I.wanted(q('card=ov.volume&at=2026-11-26&seg=swap'));
   assert.ok(I.same(lv, w, 'ov.volume'));
   assert.ok(!I.same({ ...lv, seg: undefined }, w, 'ov.volume'));
   assert.ok(!I.same(lv, w, 'ov.oi'));
-  assert.ok(I.same({ v: 'stage', stage: 'treasury' }, I.wanted(q('stage=treasury')), null));
-  assert.deepEqual(Object.keys(I.STAGES), ['accounts', 'volume', 'gross_revenue', 'net_profit', 'treasury']);
-  assert.equal(I.wanted(q('stage=fdv')), null, 'no valuation stage');
+  assert.ok(!('STAGES' in I));
 });
 
 test('the marker finds the slot that holds a day or a reading on every kind of time axis', () => {
@@ -200,9 +198,9 @@ test('the inspector loads only on first use and its hooks stay in place', async 
   assert.ok(!/inspect/.test(route));
   assert.match(app, /import\('\.\/inspect\.js'\)/);
   assert.ok(!/^import .*inspect/m.test(app));
-  // a chart asks with `vm:pick`; the run-rate strip's `vm:inspect` stage is taken (preventDefault) before anything loads
+  // a chart asks with `vm:pick`; nothing sends a stage any more, so the shell listens for none
   assert.match(chart, /new CustomEvent\('vm:pick'/);
-  assert.match(app, /addEventListener\('vm:inspect'[\s\S]{0,200}e\.preventDefault\(\)/);
+  assert.ok(!/vm:inspect/.test(app));
   const css = await read('css/inspect.css');
   assert.ok(!/dashed/.test(css));
   assert.match(css, /@media \(max-width: 760px\)/);
