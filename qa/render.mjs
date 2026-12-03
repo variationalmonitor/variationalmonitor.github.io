@@ -298,7 +298,6 @@ async function legacySweep(browser, base, cases, home) {
   const problems = [];
   const visit = async link => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
-    await stubRpc(context);
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(String(e.message).slice(0, 160)));
