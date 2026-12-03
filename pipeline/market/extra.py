@@ -2,8 +2,9 @@
 per-market rows (history.per_market_days) and the scopes' own bands; integer cents throughout, rounded once on the way
 out.
 
-  flow.json      per calendar month from May 2026: markets first and last in the daily market data, and the median
-                 volume a month's new markets traded in their first 30 days
+  flow.json      per calendar month from May 2026: markets first and last in the daily market data, with the markets
+                 themselves and those days (the drill-down panel lists them), and the median volume a month's new
+                 markets traded in their first 30 days
   turnover       a key of every markets_scope block (scope.build), added here
 """
 from datetime import timedelta
@@ -22,7 +23,8 @@ def flow_json(rows_days, latest_tickers, as_of):
     """flow.json, shape `monthly`. Per calendar month from FLOW_FROM: markets whose first row in the daily market data
     falls in it (listed), markets absent from the latest reading whose last row falls in it (removed), and the median
     volume (USD) the month's new markets traded over their first FIRST_DAYS days, for months whose new markets all
-    have that many days."""
+    have that many days. listed_markets and removed_markets name them per month as [ticker, first or last day], in the
+    order of that day, then the ticker."""
     first, last = {}, {}
     for d in sorted(rows_days):
         for tk in rows_days[d]["rows"]:
@@ -35,8 +37,11 @@ def flow_json(rows_days, latest_tickers, as_of):
         while "%04d-%02d" % (y, m) <= end[:7]:
             months.append("%04d-%02d" % (y, m))
             y, m = (y + 1, 1) if m == 12 else (y, m + 1)
-    listed = [sum(1 for tk, d in first.items() if d[:7] == mo) for mo in months]
-    removed = [sum(1 for tk, d in last.items() if d[:7] == mo and tk not in latest_tickers) for mo in months]
+    listed_m = [sorted([[tk, d] for tk, d in first.items() if d[:7] == mo], key=lambda x: (x[1], x[0])) for mo in months]
+    removed_m = [sorted([[tk, d] for tk, d in last.items() if d[:7] == mo and tk not in latest_tickers], key=lambda x: (x[1], x[0]))
+                 for mo in months]
+    listed = [len(x) for x in listed_m]
+    removed = [len(x) for x in removed_m]
     med = []
     for mo in months:
         new = [tk for tk, d in first.items() if d[:7] == mo]
@@ -53,7 +58,8 @@ def flow_json(rows_days, latest_tickers, as_of):
         vols.sort()
         k = len(vols) // 2
         med.append(usd(vols[k] if len(vols) % 2 else (vols[k - 1] + vols[k]) // 2))
-    return {"as_of": as_of, "monthly": {"months": months, "listed": listed, "removed": removed, "first30_median": med}}
+    return {"as_of": as_of, "monthly": {"months": months, "listed": listed, "removed": removed, "first30_median": med,
+                                        "listed_markets": listed_m, "removed_markets": removed_m}}
 
 
 def crypto_band(bands):

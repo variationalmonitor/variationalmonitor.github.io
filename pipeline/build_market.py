@@ -246,6 +246,8 @@ def main(argv):
     # publish, daily volume once a UTC day); a failed fetch keeps the store's last copy and never stops the build.
     share.fetch(STORE, offline=offline, log=log)
     out["share.json"], share_notes = share.build(out["volume_daily.json"], out["oi_daily.json"], peers_out, live, STORE, log=log)
+    # the figures behind Market Share's ratios, per day, for the drill-down panel (read only when a chart is clicked)
+    out["share_levels.json"] = share_notes.pop("levels")
     # the majors' quoted spread from our own snapshots
     out["spread_majors.json"] = outputs.spread_majors_json(days)
     outputs.add_trailing_shares(out["tradfi.json"], out["volume_daily.json"], start=first_tradfi, oj=out["oi_daily.json"])

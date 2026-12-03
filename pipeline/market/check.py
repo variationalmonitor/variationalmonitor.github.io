@@ -16,7 +16,7 @@ from .common import (OUT, CONFIG, STORE, GROUPS, CLASSES, TOP, TRADFI_CLASSES, T
 FILES = ["meta.json", "events.json", "volume_daily.json", "oi_daily.json", "peers_oi.json",
          "markets_latest.json", "markets_listed.json", "market/index.json",
          "swap_pairs.json", "olp_market.json", "tradfi.json", "concentration.json", "spread_majors.json",
-         "markets_scope.json", "share.json", "funding_map.json"]
+         "markets_scope.json", "share.json", "share_levels.json", "funding_map.json"]
 TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ROW_KEYS = ["ticker", "name", "type", "group", "cls", "vol24h", "oi_long", "oi_short", "oi", "funding_ann",
@@ -96,6 +96,54 @@ class Checker:
                     continue
                 self.ok(d["total"][i] is not None and sum(c(v) for v in vals) == c(d["total"][i]),
                         "%s %s: %s sums to %.2f, total %s" % (name, ds, label, sum(vals), d["total"][i]))
+
+
+def check_share_levels(k, lv, s, vol, oi, peers):
+    """share_levels.json: each ratio is share.json's, Omni's figure is the site's own (volume_daily over seven days,
+    oi_daily or the latest snapshot's, peers_oi), the venue's the stored CoinGecko copy's or peers_oi's, and the ratio
+    is Omni's figure over the venue's."""
+    from . import share as share_mod
+    from sources import coingecko
+    k.as_of("share_levels", lv)
+    cfg = share_mod.config()
+    by = {x["key"]: x for x in cfg["venues"]}
+    cache = coingecko.load_volumes(STORE)
+    omni_vol = {d: t for d, t, x in zip(vol["dates"], vol["total"], vol["src"]) if t is not None and x in share_mod.OMNI_SRC_DAILY}
+    oi_at = dict(zip(oi["dates"], oi["total"]))
+    lt = s.get("latest") or {}
+    lt_omni = next((r["oi"] for r in lt.get("rows") or [] if r["omni"]), None)
+    for name, of, kinds in (("volume_7d", "volume_7d", ("exchange", "dex")), ("oi_exchange", "oi", ("exchange",)), ("oi_dex", "oi", ("dex",))):
+        b = lv.get(name) or {}
+        want_keys = [x["key"] for x in cfg["venues"] if x.get("chart") and x["kind"] in kinds]
+        if not k.ok(b.get("dates") == s["dates"] and [x["key"] for x in b.get("venues") or []] == want_keys,
+                    "share_levels %s: dates or venues differ from share.json and config/share.json" % name):
+            continue
+        for x in b["venues"]:
+            vd = coingecko.venue_daily_usd(cache, by[x["key"]]["cg"]) if name == "volume_7d" else None
+            for i, d in enumerate(b["dates"]):
+                pct, om, val = s[of][x["key"]][i], b["omni"][i], x["values"][i]
+                k.ok(x["pct"][i] == pct, "share_levels %s.%s %s: pct %s, share.json %s" % (name, x["key"], d, x["pct"][i], pct))
+                if pct is None:
+                    k.ok(val is None, "share_levels %s.%s %s: a figure without a ratio" % (name, x["key"], d))
+                    continue
+                if name == "volume_7d":
+                    win = [(date.fromisoformat(d) - timedelta(days=j)).isoformat() for j in range(7)]
+                    want_o, want_v = share_mod.usd(sum(omni_vol[w] for w in win)), share_mod.usd(sum(vd[w] for w in win))
+                    k.ok(om == want_o and val == want_v, "share_levels volume_7d.%s %s: %s / %s, recomputed %s / %s" % (x["key"], d, om, val, want_o, want_v))
+                elif name == "oi_exchange":
+                    want_o = lt_omni if lt and d == lt["at"][:10] and lt["at"][11:13] != "00" else oi_at.get(d)
+                    k.ok(om == want_o, "share_levels oi_exchange %s: Omni %s, the site's %s" % (d, om, want_o))
+                else:
+                    j = peers["dates"].index(d) if d in peers["dates"] else None
+                    pv = next((pp["values"] for pp in peers["venues"] if pp["name"] == by[x["key"]].get("defillama")), None)
+                    k.ok(j is not None and om == peers["variational"][j] and pv and val == pv[j],
+                         "share_levels oi_dex.%s %s: %s / %s against peers_oi" % (x["key"], d, om, val))
+                k.ok(om is not None and val and share_mod.ratio(om, val) == pct, "share_levels %s.%s %s: %s / %s is not %s" % (name, x["key"], d, om, val, pct))
+    pb = lv.get("peers") or {}
+    k.ok(pb.get("dates") == peers["dates"] and pb.get("omni") == peers["variational"]
+         and [x["values"] for x in pb.get("venues") or []] == [pp["values"] for pp in peers["venues"]]
+         and all(x["pct"] == [share_mod.ratio(a, b) if a is not None and b else None for a, b in zip(peers["variational"], x["values"])] for x in pb.get("venues") or []),
+         "share_levels peers: not peers_oi's figures and Omni's share of each")
 
 
 def check_share(k, s, vol, oi, peers):
@@ -384,6 +432,7 @@ def _run(k):
 
     # ---- share (Market Share): Omni's figures from the site's own files and snapshots, the other venues' from the store
     check_share(k, data["share.json"], v, o, p)
+    check_share_levels(k, data["share_levels.json"], data["share.json"], v, o, p)
 
     # ---- markets_latest
     olp_dates = data["olp_market.json"]["dates"]      # our own snapshot days
@@ -787,6 +836,11 @@ def _run(k):
             got_v, got_o = tf["share_volume_7d"][i], tf["share_oi_7d"][i]
             k.ok((got_v is None) == (not okv) and (got_v is None or (0 <= got_v <= 1 and ratio_ok(got_v, num, den))),
                  "tradfi %s: share_volume_7d %s" % (ds, got_v))
+            # the two sums the share divides, which the drill-down panel prints
+            b7 = tf.get("volume_7d") or {}
+            bt, ba = (b7.get("tradfi") or [None] * n)[i], (b7.get("all") or [None] * n)[i]
+            k.ok((bt is None and ba is None) if got_v is None else (bt is not None and ba is not None and c(bt) == num and c(ba) == den),
+                 "tradfi %s: volume_7d %s / %s, the daily figures give %s / %s" % (ds, bt, ba, num / 100.0, den / 100.0))
             k.ok((got_o is None) == (not oko) and (got_o is None or (0 <= got_o <= 1 and abs(got_o - sum(sh) / 7.0) <= 6e-5)),
                  "tradfi %s: share_oi_7d %s" % (ds, got_o))
     ls = tf["listed"]

@@ -178,6 +178,8 @@ test('Market Share: Omni and each venue of the chart that day, with Omni as a pe
   assert.deepEqual(t.cols.map(c => c.label), ['Venue', 'Volume', 'Omni as % of venue']);
   assert.equal(I.drillHead(byId('sh.vol_ex')), 'none');
   assert.deepEqual(run('mk.peers', { file: () => null }), []);
+  // Omni's share of on-chain open interest keeps its own figure, the one line it draws
+  assert.equal(I.drillHead(byId('mk.peers')), null);
 });
 
 test('a market\'s own page: its figures for the day in its cards\' colours, the header\'s own left out', () => {

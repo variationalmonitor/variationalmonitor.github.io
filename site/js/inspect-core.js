@@ -248,9 +248,13 @@ function periodSpan(c) {
 export const drillsOf = entry => ((entry && entry.drill) || []).map(d => (typeof d === 'string' ? [d, {}] : [d.k, d])).filter(([k]) => DRILLS[k]);
 /** The files a card's drills read besides the card's own (`day` is the day file of the date). */
 export const drillNeeds = entry => [...new Set(drillsOf(entry).flatMap(([k]) => DRILLS[k].needs || []))];
-/** The header's figure a card's drills name: 'none', a { col, unit } of the card's file, or null for the card's own. */
+/** The header's figure a card's drills name: 'none', a { col, unit } of the card's file, or null for the card's own (a
+ *  drill's `head: 'card'` keeps the card's own where the drill would print none). */
 export function drillHead(entry) {
-  for (const [k] of drillsOf(entry)) if (DRILLS[k].head) return DRILLS[k].head;
+  for (const [k, a] of drillsOf(entry)) {
+    const hd = a.head || DRILLS[k].head;
+    if (hd) return hd === 'card' ? null : hd;
+  }
   return null;
 }
 /** The sections a card's drills give for a date, in the catalog's order, the empty ones left out. */

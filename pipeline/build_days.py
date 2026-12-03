@@ -5,8 +5,8 @@
     /usr/bin/python3 pipeline/build_days.py --check    rebuild them in memory and compare with the files on disk
 
 Runs after the market, chain and reports builders (pipeline/build.py). It reads only their outputs in site/data
-(volume_daily, oi_daily, spreads_daily, accounts, tvl, treasury, financials, events, markets_latest, market/index and
-market/<TICKER>) and pipeline/config/classification.json (the first TradFi listing); it calls nothing and never opens
+(volume_daily, oi_daily, spreads_daily, accounts, tvl, treasury, financials, events, markets_latest, markets_scope,
+market/index and market/<TICKER>) and pipeline/config/classification.json (the first TradFi listing); it calls nothing and never opens
 the store or the team's supplied rows, so a day file holds nothing the site does not already publish for that day.
 The page's drill-down panel reads one file when a reader opens a day; it adds nothing up itself.
 
@@ -18,10 +18,19 @@ means no data, never zero):
             (volume_daily.cls); markets, the 25 largest by the day's volume as [ticker, value, segment, class] from the
             market files, and n, the markets with a row that day (per-market days only). A market's value is its
             market file's: on our own days from 17 Oct 2026 its 24-hour volume at the day's boundary reading, so the
-            rows need not sum to the day's total, which is the counter's difference
-  oi        the same for one-sided open interest at the day's end (oi_daily; markets by open interest), without n
-  revenue   {implied}: spreads_daily.implied
-  accounts  {traded, active, first_funded}: accounts.json traded_1d, active_1d, first_funded
+            rows need not sum to the day's total, which is the counter's difference; market_total {crypto, tradfi_perp,
+            swap}, those rows' volume summed per segment (every market with a row that day, not only the 25), which a
+            market's share is of in the drill-down panel (per-market days only)
+  oi        the same for one-sided open interest at the day's end (oi_daily; markets by open interest, each row with
+            the market file's long_share as a fifth element where it has one), without n and market_total
+  turnover  {<scope>: {<band>: {volume, oi}}}: for each markets_scope scope and each line of its Volume to open interest
+            card (crypto as one band, market/extra.py), the seven-day averages of the band's volume and one-sided open
+            interest that the line divides, on the days the line has a value (extra.add_scope_series's rule)
+  revenue   {implied, period_to_date}: spreads_daily.implied, and implied gross revenue summed over the report period's
+            days up to this one (a reported period's days start + 1 to end; after the latest report, the 14 days of the
+            period in progress), stopping at the first day without a figure (reports/period.py's rule)
+  accounts  {traded, active, first_funded, funded_to_date}: accounts.json traded_1d, active_1d, first_funded, and
+            first_funded summed over every date to this one
   flows     {deposits, withdrawals}: accounts.json
   tvl       tvl.json total
   treasury  {balance, inflow}: treasury.json
@@ -48,12 +57,14 @@ import argparse
 import os
 import sys
 import time
+from datetime import date, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from market import classify   # noqa: E402
 from market.common import CLASSES, read_json, write_if_changed   # noqa: E402
+from market.extra import CRYPTO_PARTS, WINDOW, crypto_band   # noqa: E402
 from reports.spreads import period_days   # noqa: E402
 from sources.variational import COMPLETE_FROM   # noqa: E402  (a date only; the sealed rows are never opened here)
 
@@ -65,8 +76,10 @@ SEGMENTS = (("crypto", ("crypto_majors", "other_crypto")), ("tradfi_perp", ("tra
 SEGMENT_OF = {"crypto_majors": "crypto", "other_crypto": "crypto", "unclassified": "crypto",
               "tradfi_perp": "tradfi_perp", "tradfi_swap": "swap"}
 SOURCES = ["volume_daily", "oi_daily", "spreads_daily", "accounts", "tvl", "treasury", "financials", "events",
-           "markets_latest", "market/index"]
-KEYS = ["date", "volume", "oi", "revenue", "accounts", "flows", "tvl", "treasury", "listed", "removed", "events", "period"]
+           "markets_latest", "markets_scope", "market/index"]
+KEYS = ["date", "volume", "oi", "turnover", "revenue", "accounts", "flows", "tvl", "treasury", "listed", "removed", "events",
+        "period"]
+PERIOD_DAYS = 14             # the period in progress after the latest report (reports/period.py)
 
 
 def out_dir():
@@ -117,22 +130,78 @@ def classes_of(doc, i):
 
 
 def market_rows(markets):
-    """{date: [(ticker, volume, open interest, segment, class)]} from the market files' daily arrays."""
+    """{date: [(ticker, volume, open interest, segment, class, long share)]} from the market files' daily arrays."""
     rows = {}
     for tk in sorted(markets):
         f = markets[tk]
         seg = SEGMENT_OF.get(f.get("group"))
         if seg is None:
             raise ValueError("market/%s.json: group %r has no segment" % (tk, f.get("group")))
+        ls = f.get("long_share") or []
         for i, d in enumerate(f.get("dates") or []):
-            rows.setdefault(d, []).append((tk, f["vol24h"][i], f["oi"][i], seg, f.get("cls")))
+            rows.setdefault(d, []).append((tk, f["vol24h"][i], f["oi"][i], seg, f.get("cls"), ls[i] if i < len(ls) else None))
     return rows
 
 
 def largest(rows, k):
-    """The TOP_N rows with the largest positive figure at position k, largest first, ties by ticker."""
+    """The TOP_N rows with the largest positive figure at position k, largest first, ties by ticker; a row of open
+    interest (k == 2) carries the market's long share as a fifth element where its file has one."""
     xs = sorted((r for r in rows if r[k] is not None and r[k] > 0), key=lambda r: (-r[k], r[0]))
-    return [[r[0], r[k], r[3], r[4]] for r in xs[:TOP_N]]
+    return [[r[0], r[k], r[3], r[4]] + ([r[5]] if k == 2 and r[5] is not None else []) for r in xs[:TOP_N]]
+
+
+def market_total(rows):
+    """{crypto, tradfi_perp, swap}: the day's market rows' volume summed per segment, in cents."""
+    tot = {k: 0 for k, _ in SEGMENTS}
+    for r in rows:
+        if r[1] is not None:
+            tot[r[3]] += c(r[1])
+    return {k: usd(v) for k, v in tot.items()}
+
+
+def turnover_bases(scopes):
+    """{date: {scope: {band: {volume, oi}}}}: the seven-day averages each Volume to open interest line divides, on
+    the days the line has a value. The bands and the crypto line as market/extra.py add_scope_series has them."""
+    out = {}
+    for name in sorted(scopes):
+        sc = scopes[name]
+        dates, turn = sc["dates"], sc.get("turnover") or {}
+        vb, ob = sc["volume"]["bands"], sc["oi"]["bands"]
+        for band in sorted(turn):
+            if band == "crypto" and "crypto" not in vb:
+                v, o = crypto_band(vb), crypto_band(ob)
+            else:
+                v, o = vb.get(band), ob.get(band)
+            if v is None or o is None:
+                continue
+            for i, d in enumerate(dates):
+                if turn[band][i] is None or i < WINDOW - 1:
+                    continue
+                idx = range(i - WINDOW + 1, i + 1)
+                if any(v[j] is None or o[j] is None for j in idx):
+                    continue
+                avg = lambda arr: usd(int(round(sum(c(arr[j]) for j in idx) / float(WINDOW))))
+                out.setdefault(d, {}).setdefault(name, {})[band] = {"volume": avg(v), "oi": avg(o)}
+    return out
+
+
+def period_to_date(spreads, periods):
+    """{date: implied gross revenue summed over its report period's days up to it}: reported periods' days start + 1
+    to end, then the PERIOD_DAYS days after the latest report; a period's sum stops at its first day without a figure."""
+    by_day = {d: v for d, v in zip(spreads.get("dates") or [], spreads.get("implied") or []) if v is not None}
+    spans = [period_days(p["start"], p["end"]) for p in periods]
+    if periods:
+        last = periods[-1]["end"]
+        spans.append(period_days(last, (date.fromisoformat(last) + timedelta(days=PERIOD_DAYS)).isoformat()))
+    out = {}
+    for days in spans:
+        run = 0
+        for d in days:
+            if d not in by_day:
+                break
+            run += c(by_day[d])
+            out[d] = usd(run)
+    return out
 
 
 def markets_from(dates, have):
@@ -181,6 +250,13 @@ def build(out=None, first_tf=None):
     sp, ac, tvl, tr = docs["spreads_daily"], docs["accounts"], docs["tvl"], docs["treasury"]
     vi, oi_i, sp_i, ac_i, tv_i, tr_i = at(vol), at(oi), at(sp), at(ac), at(tvl), at(tr)
     rows = market_rows(markets)
+    turn = turnover_bases(docs["markets_scope"]["scopes"])
+    to_date = period_to_date(sp, docs["financials"]["periods"])
+    funded, run = {}, 0
+    for d, v in zip(ac["dates"], ac["first_funded"]):
+        if v is not None:
+            run += v
+            funded[d] = run
     latest = {r["ticker"] for r in docs["markets_latest"]["rows"]}
     listed, removed = {}, {}
     for r in docs["markets_latest"]["rows"]:
@@ -202,15 +278,23 @@ def build(out=None, first_tf=None):
         doc = {"date": d}
         v = block(vol, vi[d], d, first_tf, rd, 1, True)
         if v is not None:
+            if rd is not None:
+                v["market_total"] = market_total(rd)
             doc["volume"] = v
         o = block(oi, oi_i.get(d), d, first_tf, rd, 2, False)
         if o is not None:
             doc["oi"] = o
+        if d in turn:
+            doc["turnover"] = turn[d]
         j = sp_i.get(d)
         if j is not None and sp["implied"][j] is not None:
             doc["revenue"] = {"implied": sp["implied"][j]}
+            if d in to_date:
+                doc["revenue"]["period_to_date"] = to_date[d]
         a = pick(ac, ac_i.get(d), (("traded", "traded_1d"), ("active", "active_1d"), ("first_funded", "first_funded")))
         if a:
+            if "first_funded" in a:
+                a["funded_to_date"] = funded[d]
             doc["accounts"] = a
         fl = pick(ac, ac_i.get(d), (("deposits", "deposits"), ("withdrawals", "withdrawals")))
         if fl:
@@ -302,6 +386,24 @@ def invariants(index, days, docs):
                 bad.append("day/%s: volume segments do not match volume_daily.split" % d)
         if "markets" in b and b["n"] < len(b["markets"]):
             bad.append("day/%s: n %d below the markets listed" % (d, b["n"]))
+        # what a market's share is of: present with the markets, and never below the markets it lists
+        if ("market_total" in b) != ("markets" in b):
+            bad.append("day/%s: market_total present %s, markets present %s" % (d, "market_total" in b, "markets" in b))
+        elif "market_total" in b:
+            listed = {}
+            for m in b["markets"]:
+                listed[m[2]] = listed.get(m[2], 0) + c(m[1])
+            if any(c(b["market_total"].get(k, 0)) < v for k, v in listed.items()):
+                bad.append("day/%s: market_total %s below the markets it lists" % (d, b["market_total"]))
+        # each seven-day average pair divides to the Volume to open interest line of its scope that day
+        scopes = (docs.get("markets_scope") or {}).get("scopes") or {}
+        for name, bands in (doc.get("turnover") or {}).items():
+            sc = scopes.get(name) or {}
+            i = (sc.get("dates") or []).index(d) if d in (sc.get("dates") or []) else None
+            for band, x in bands.items():
+                line = ((sc.get("turnover") or {}).get(band) or [None] * (i + 1 if i is not None else 1))[i] if i is not None else None
+                if line is None or not x["oi"] or abs(x["volume"] / x["oi"] - line) > 0.011:
+                    bad.append("day/%s: turnover %s %s %s does not divide to the line %s" % (d, name, band, x, line))
     # removed per calendar month: flow.json's count, where flow.json has the month
     flow = docs.get("flow")
     if flow:

@@ -14,16 +14,16 @@ def _pipeline():
     saved_path = list(sys.path)
     sys.path[:] = [str(ROOT / "pipeline")] + [p for p in sys.path if Path(p or ".").resolve() != ROOT / "tools"]
     try:
-        from market import extra
+        from market import extra, outputs
     finally:
         sys.path[:] = saved_path
         for k in [k for k in sys.modules if own(k)]:
             del sys.modules[k]
         sys.modules.update(saved_modules)
-    return extra
+    return extra, outputs
 
 
-extra = _pipeline()
+extra, outputs = _pipeline()
 
 
 def day(s, k):
@@ -53,6 +53,24 @@ class Flow(unittest.TestCase):
         self.assertEqual(f["removed"], [0, 1, 0])
         # May's new markets in their first 30 days: A 300, B 30, C 17 days x 4 = 68; median 68
         self.assertEqual(f["first30_median"], [68.0, None, None])
+        # the markets themselves, in the order of their day, for the drill-down panel's two lists
+        self.assertEqual(f["listed_markets"], [[["A-PERP", "2026-05-01"], ["B-PERP", "2026-05-10"], ["C-PERP", "2026-05-20"]], [], [["D-PERP", "2026-07-10"]]])
+        self.assertEqual(f["removed_markets"], [[], [["C-PERP", "2026-06-05"]], []])
+        self.assertEqual([len(x) for x in f["listed_markets"]], f["listed"])
+
+
+class TradfiBasis(unittest.TestCase):
+    def test_the_seven_day_share_keeps_the_two_sums_it_divides(self):
+        dates = [day("2026-05-17", k) for k in range(10)]
+        tj = {"dates": dates[2:], "volume_inst": {"perp": [10.0] * 8, "swap": [0.0] * 3 + [20.01] * 5}, "share_oi": [0.1] * 8}
+        vj = {"dates": dates, "total": [100.0] * 10}
+        outputs.add_trailing_shares(tj, vj, start="2026-05-19")
+        # the first window, 19 to 25 May: TradFi 7 x 10 + 4 x 20.01, all 7 x 100
+        i = tj["dates"].index("2026-05-25")
+        self.assertEqual((tj["volume_7d"]["tradfi"][i], tj["volume_7d"]["all"][i]), (150.04, 700.0))
+        self.assertEqual(tj["share_volume_7d"][i], round(150.04 / 700.0, 4))
+        self.assertEqual((tj["volume_7d"]["tradfi"][0], tj["volume_7d"]["all"][0]), (None, None))      # not seven days yet
+        self.assertEqual(len(tj["volume_7d"]["tradfi"]), len(tj["dates"]))
 
 
 class ScopeSeries(unittest.TestCase):

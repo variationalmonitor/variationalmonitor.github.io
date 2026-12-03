@@ -108,7 +108,8 @@ def add_trailing_shares(tj, vj, window=7, start=None, oj=None):
     """Seven-day TradFi shares for tradfi.json, which smooth the weekend gap left by closed swaps.
 
     share_volume_7d: TradFi volume summed over the trailing seven calendar days over total volume
-    summed over the same days. share_oi_7d: the mean of the daily share_oi over the same days.
+    summed over the same days, both sums kept as volume_7d {tradfi, all} (USD; the drill-down panel's two tiles).
+    share_oi_7d: the mean of the daily share_oi over the same days.
     Each is null unless all seven days have a figure. A day before `start` (classify.first_tradfi) has TradFi at zero, no
     TradFi market having existed, and counts with volume_daily's total and a share of zero (where `oj` has a total),
     so both lines start on the first TradFi day.
@@ -116,11 +117,13 @@ def add_trailing_shares(tj, vj, window=7, start=None, oj=None):
     at = {d: i for i, d in enumerate(tj["dates"])}
     total = dict(zip(vj["dates"], vj["total"]))
     oi_total = dict(zip(oj["dates"], oj["total"])) if oj else {}
-    vol7, oi7 = [], []
+    vol7, oi7, sum_tf, sum_all = [], [], [], []
     for d in tj["dates"]:
         if start and d < start:          # our own day before TradFi existed: no window
             vol7.append(None)
             oi7.append(None)
+            sum_tf.append(None)
+            sum_all.append(None)
             continue
         days_ = [(to_date(d) - timedelta(days=k)).isoformat() for k in range(window)]
         idx = [at.get(x) for x in days_]
@@ -153,7 +156,10 @@ def add_trailing_shares(tj, vj, window=7, start=None, oj=None):
                 shares.append(tj["share_oi"][i])
         vol7.append(r4(tf_c / float(tot_c)) if ok_v and tot_c > 0 else None)
         oi7.append(r4(sum(shares) / window) if ok_o else None)
+        sum_tf.append(round(tf_c / 100.0, 2) if ok_v and tot_c > 0 else None)
+        sum_all.append(round(tot_c / 100.0, 2) if ok_v and tot_c > 0 else None)
     tj["share_volume_7d"], tj["share_oi_7d"] = vol7, oi7
+    tj["volume_7d"] = {"tradfi": sum_tf, "all": sum_all}
 
 
 def add_range_share(tj, vj, start):

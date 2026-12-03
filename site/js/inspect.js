@@ -149,7 +149,9 @@ function sourceOf(lv) {
   // a drill may name the header's figure (the TradFi share's seven-day volume share) or none (a table of venues)
   const fr = c && frameOf(c.file, c.cfg && c.cfg.shape), head = c ? drillHead(c.entry) : null;
   const fig = head === 'none' ? () => null : head && head.col ? k => { const v = colAt(fr, head.col, k); return v == null ? null : { value: v, unit: head.unit }; } : k => figureAt(c, m, k);
-  return { title: titleOf(c, lv), keys: fr ? fr.dates : [], fig };
+  // a date counts for stepping when the card has any figure there, whether or not the header prints one
+  const any = k => { const got = m && typeof m.at === 'function' ? m.at(k) : null; return !!got && got.parts.some(p => p.value != null); };
+  return { title: titleOf(c, lv), keys: fr ? fr.dates : [], fig, has: k => !!fig(k) || any(k) };
 }
 
 // a bucket's figure is its days' figures added up (a flow) or its last day's (a level), as its bar is
@@ -179,7 +181,7 @@ function neighbour(lv, dir) {
   }
   const src = sourceOf(lv), i = src.keys.indexOf(lv.key);
   if (i < 0) return null;
-  const k = nextIndex(src.keys.length, i, dir, j => !!src.fig(src.keys[j]));
+  const k = nextIndex(src.keys.length, i, dir, j => (src.has ? src.has(src.keys[j]) : !!src.fig(src.keys[j])));
   return k < 0 ? null : { key: src.keys[k] };
 }
 const shiftDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
@@ -224,7 +226,7 @@ const CLASS_LABEL = Object.fromEntries(CLASSES.map(([k, l]) => [k, l]));
 // a column of a drill's table (inspect-core) as the Markets table draws it: the market, a figure in Geist Mono, the long
 // share with its bar, a class or a label in the text face
 const CELL = {
-  market: v => mkt(String(v)), label: v => String(v), class: v => CLASS_LABEL[v] || String(v || '\u2014'), day: v => (v ? fmtDate(v) : '\u2014'),
+  market: v => mkt(String(v)), label: v => mkt(String(v)), class: v => CLASS_LABEL[v] || String(v || '\u2014'), day: v => (v ? fmtDate(v) : '\u2014'),
   long: longCell, usd: v => fmt(v, 'usd'), pct: v => fmt(v, 'pct'), times: v => fmt(v, 'times'), count: v => fmt(v, 'count'),
 };
 const TEXT = { class: 'c-txt' };

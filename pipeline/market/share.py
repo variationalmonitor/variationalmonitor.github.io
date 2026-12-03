@@ -19,6 +19,17 @@ DEXs' open interest history, from DefiLlama through peers_oi.json.
               day, until it ends, takes the latest reading. Perp DEXs: peers_oi's Omni over peers_oi's venue.
 
 Ratios are written to four decimals; a venue smaller than Omni gives a ratio above 1.
+
+share_levels.json, built here beside it and read only by the drill-down panel (a click on a Market Share chart or on
+Omni's share of on-chain open interest): the figures each ratio divides, per UTC day, in USD, with the ratio itself.
+  volume_7d    dates (share.json's), omni (Omni's volume over the seven days to the day), venues [{key, name, values
+               (the venue's over the same days), pct (share.json's volume_7d ratio)}] for every charted venue
+  oi_exchange  dates, omni (oi_daily's one-sided open interest, or the latest snapshot's on the current day), venues
+               [{key, name, values (the day-end reading's open interest in USD), pct (share.json's oi ratio)}]
+  oi_dex       the same for the perp DEXs from peers_oi (Omni's and the venue's, DefiLlama)
+  peers        dates (peers_oi's), omni (peers_oi's Omni), venues [{key, name, values, pct}] for every venue of
+               peers_oi, pct Omni's open interest over the venue's
+Each figure is null where its ratio is.
 """
 import json
 import os
@@ -122,14 +133,19 @@ def latest_block(cfg, reading, ref):
     return {"at": iso(reading["fetched_at"]), "omni_at": iso(ref.t), "btc_usd": px, "rows": rows, "tiles": tiles}, missing
 
 
-def volume_7d(omni_days, venue_days, days):
-    """{day: ratio} over the seven days to each day; every day of both must be known."""
+def window_sums(omni_days, venue_days, days):
+    """{day: (Omni's sum, the venue's sum)} over the seven days to each day; every day of both must be known."""
     out = {}
     for d in days:
         win = [day(datetime.strptime(d, "%Y-%m-%d") - timedelta(days=k)) for k in range(7)]
         if all(w in omni_days for w in win) and all(w in venue_days for w in win):
-            out[d] = ratio(sum(omni_days[w] for w in win), sum(venue_days[w] for w in win))
+            out[d] = (sum(omni_days[w] for w in win), sum(venue_days[w] for w in win))
     return out
+
+
+def volume_7d(omni_days, venue_days, days):
+    """{day: ratio} over the seven days to each day; every day of both must be known."""
+    return {d: ratio(o, v) for d, (o, v) in window_sums(omni_days, venue_days, days).items()}
 
 
 def day_end_readings(readings):
@@ -164,24 +180,32 @@ def build(volume, oi, peers, refs, store=STORE, log=print):
     ends = day_end_readings(readings)
 
     series_v, series_o = {}, {}
+    # the figures behind each ratio, for share_levels.json: {key: {day: (Omni's, the venue's)}}
+    pairs_v, pairs_o = {}, {}
     cal = set()
     for v in charted:
         vd = coingecko.venue_daily_usd(cache, v["cg"])
-        series_v[v["key"]] = volume_7d(omni_vol, vd, sorted(set(omni_vol) & set(vd)))
+        pairs_v[v["key"]] = window_sums(omni_vol, vd, sorted(set(omni_vol) & set(vd)))
+        series_v[v["key"]] = {d: ratio(a, b) for d, (a, b) in pairs_v[v["key"]].items()}
+        po = {}
         if v["kind"] == "exchange":
-            o = {}
             for d, rd in ends.items():
                 ob = coingecko.venue_btc(rd, v["cg"], "open_interest_btc")
                 if d in oi_at and ob:
-                    o[d] = ratio(oi_at[d], usd(ob * rd["btc_usd"]))
+                    po[d] = (oi_at[d], usd(ob * rd["btc_usd"]))
+            o = {d: ratio(a, b) for d, (a, b) in po.items()}
             if latest and reading["fetched_at"] - reading["fetched_at"].replace(hour=0, minute=0, second=0) >= timedelta(minutes=DAY_END_WINDOW_MIN):
                 row = next((r for r in latest["rows"] if r["key"] == v["key"]), None)
+                om = next((r for r in latest["rows"] if r["omni"]), None)
                 if row and row["oi_pct"] is not None:
                     o[day(reading["fetched_at"])] = row["oi_pct"]
+                    po[day(reading["fetched_at"])] = (om["oi"] if om else None, row["oi"])
         else:
             pv = peer_at.get(v.get("defillama"), {})
-            o = {d: ratio(peer_omni.get(d), x) for d, x in pv.items() if x and peer_omni.get(d) is not None}
+            po = {d: (peer_omni.get(d), x) for d, x in pv.items() if x and peer_omni.get(d) is not None}
+            o = {d: ratio(a, b) for d, (a, b) in po.items()}
         series_o[v["key"]] = o
+        pairs_o[v["key"]] = po
         cal |= set(series_v[v["key"]]) | set(o)
 
     dates = []
@@ -202,4 +226,31 @@ def build(volume, oi, peers, refs, store=STORE, log=print):
     }
     notes = {"readings": len(readings), "day_ends": sorted(ends), "missing": missing,
              "reading": iso(reading["fetched_at"]) if reading else None, "snapshot": iso(ref.t) if ref else None}
+    notes["levels"] = levels_json(as_of, dates, charted, pairs_v, series_v, pairs_o, series_o, peers)
     return out, notes
+
+
+def levels_json(as_of, dates, charted, pairs_v, series_v, pairs_o, series_o, peers):
+    """share_levels.json (see the module's note) from the pairs build() divided."""
+    def block(venues, pairs, series):
+        omni = {}
+        for v in venues:
+            for d, (a, _) in pairs[v["key"]].items():
+                if series[v["key"]].get(d) is not None and a is not None:
+                    omni.setdefault(d, usd(a))
+        return {"dates": dates, "omni": [omni.get(d) for d in dates],
+                "venues": [{"key": v["key"], "name": v["name"],
+                            "values": [usd(pairs[v["key"]][d][1]) if series[v["key"]].get(d) is not None and d in pairs[v["key"]] else None for d in dates],
+                            "pct": [series[v["key"]].get(d) for d in dates]} for v in venues]}
+    exch = [v for v in charted if v["kind"] == "exchange"]
+    dex = [v for v in charted if v["kind"] != "exchange"]
+    pom = peers["variational"]
+    return {
+        "as_of": as_of,
+        "volume_7d": block(charted, pairs_v, series_v),
+        "oi_exchange": block(exch, pairs_o, series_o),
+        "oi_dex": block(dex, pairs_o, series_o),
+        "peers": {"dates": peers["dates"], "omni": pom,
+                  "venues": [{"key": str(p["name"]).lower(), "name": p["name"], "values": p["values"],
+                              "pct": [ratio(a, b) if a is not None and b else None for a, b in zip(pom, p["values"])]} for p in peers["venues"]]},
+    }

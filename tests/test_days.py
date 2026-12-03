@@ -54,9 +54,23 @@ def series(dates, total, group, cls, **extra):
     return dict({"as_of": "2026-04-06T00:00:00Z", "dates": dates, "total": total, "group": g, "cls": c}, **extra)
 
 
-def market(ticker, group, cls, dates, vol, oi):
-    return {"ticker": ticker, "group": group, "cls": cls, "type": "swap" if ticker.endswith("-SWAP") else "perp",
-            "dates": dates, "vol24h": vol, "oi": oi}
+def market(ticker, group, cls, dates, vol, oi, long_share=None):
+    m = {"ticker": ticker, "group": group, "cls": cls, "type": "swap" if ticker.endswith("-SWAP") else "perp",
+         "dates": dates, "vol24h": vol, "oi": oi}
+    if long_share is not None:
+        m["long_share"] = long_share
+    return m
+
+
+def scopes():
+    """markets_scope with one scope over the seven days to 5 Apr: a Crypto line from its seventh day, a Swaps line none."""
+    dates = ["2026-03-30", "2026-03-31", D1, D2, D3, D4, D5]
+    return {"scopes": {"all.all": {
+        "dates": dates,
+        "volume": {"bands": {"crypto_majors": [90.0] * 7, "other_crypto": [10.0] * 6 + [10.07], "swap": [None] * 3 + [10.0] * 4}},
+        "oi": {"bands": {"crypto_majors": [45.0] * 7, "other_crypto": [5.0] * 7, "swap": [None] * 3 + [5.0] * 4}},
+        "turnover": {"crypto": [None] * 6 + [2.0], "swap": [None] * 7},
+    }}}
 
 
 def site_files():
@@ -87,10 +101,11 @@ def site_files():
                      "inflow": [10.0, 10.0, 10.0, 10.0], "outflow": [0.0] * 4},
         "financials": {"periods": [{"start": D1, "end": D4}]},       # its days are 2 to 4 Apr
         "events": [{"date": D4, "label": "Swaps launch"}],
+        "markets_scope": scopes(),
         "markets_latest": {"rows": [{"ticker": "BTC-PERP", "listed": None}, {"ticker": "XAU-PERP", "listed": D4},
                                     {"ticker": "US100-SWAP", "listed": D4}, {"ticker": "KORU-PERP", "listed": D5}]},
         "market/BTC-PERP": market("BTC-PERP", "crypto_majors", "crypto", [D2, D3, D4, D5], [600.0, 700.1, 800.0, 900.0],
-                                  [300.0, 310.0, 320.0, 330.0]),
+                                  [300.0, 310.0, 320.0, 330.0], [0.6, 0.61, 0.62, 0.63]),
         # last row on 2 Apr, before every listed market had a row each day: not a removal
         "market/OLD-PERP": market("OLD-PERP", "other_crypto", "crypto", [D2], [50.0], [20.0]),
         # last row on 4 Apr and absent from the latest reading: removed that day; no volume on 3 Apr
@@ -136,13 +151,17 @@ class Builder(unittest.TestCase):
                        # a tie at $800 goes to the smaller ticker
                        "markets": [["BTC-PERP", 800.0, "crypto", "crypto"], ["US100-SWAP", 800.0, "swap", "index"],
                                    ["XAU-PERP", 20.0, "tradfi_perp", "commodity"], ["AAA-PERP", 10.55, "crypto", "crypto"]],
-                       "n": 4},
+                       "n": 4,
+                       # every market row's volume that day per segment: what a market's share is of in the panel
+                       "market_total": {"crypto": 810.55, "tradfi_perp": 20.0, "swap": 800.0}},
             "oi": {"total": 375.0, "segments": {"crypto": 325.0, "tradfi_perp": 10.0, "swap": 40.0},
                    "classes": {"crypto": 325.0, "equity": 0.0, "etf": 0.0, "index": 40.0, "commodity": 10.0, "fx": 0.0, "pre_ipo": 0.0},
-                   "markets": [["BTC-PERP", 320.0, "crypto", "crypto"], ["US100-SWAP", 40.0, "swap", "index"],
+                   # a market file's long share rides with its row of open interest
+                   "markets": [["BTC-PERP", 320.0, "crypto", "crypto", 0.62], ["US100-SWAP", 40.0, "swap", "index"],
                                ["XAU-PERP", 10.0, "tradfi_perp", "commodity"], ["AAA-PERP", 5.0, "crypto", "crypto"]]},
+            # the period's days run 2 to 4 Apr and 2 Apr has no figure: no period to date in it
             "revenue": {"implied": 222.0},
-            "accounts": {"traded": 9, "active": 14, "first_funded": 4},
+            "accounts": {"traded": 9, "active": 14, "first_funded": 4, "funded_to_date": 10},
             "flows": {"deposits": 400.0, "withdrawals": 80.0},
             "tvl": 1.3e4,
             "treasury": {"balance": 30.0, "inflow": 10.0},
@@ -158,7 +177,7 @@ class Builder(unittest.TestCase):
         self.assertEqual(d1, {"date": D1,
                               "volume": {"total": 1000.0, "segments": {"crypto": 1000.0, "tradfi_perp": 0.0, "swap": 0.0}},
                               "oi": {"total": 400.0, "segments": {"crypto": 400.0, "tradfi_perp": 0.0, "swap": 0.0}},
-                              "accounts": {"active": 11, "first_funded": 1}, "flows": {"deposits": 100.5, "withdrawals": 50.25},
+                              "accounts": {"active": 11, "first_funded": 1, "funded_to_date": 1}, "flows": {"deposits": 100.5, "withdrawals": 50.25},
                               "tvl": 1e4})
 
     def test_an_absent_key_means_no_data(self):
@@ -173,6 +192,19 @@ class Builder(unittest.TestCase):
         self.assertEqual([m[0] for m in ds[D3]["volume"]["markets"]], ["BTC-PERP"])
         self.assertEqual(ds[D3]["volume"]["n"], 2)
         self.assertEqual([m[0] for m in ds[D3]["oi"]["markets"]], ["BTC-PERP", "AAA-PERP"])
+
+    def test_the_panels_figures_period_to_date_funded_to_date_and_the_seven_day_averages(self):
+        ds = self.build()[1]
+        # after the latest report (ending 4 Apr) the period in progress runs 14 days: 5 Apr is its first
+        self.assertEqual(ds[D5]["revenue"], {"implied": 333.25, "period_to_date": 333.25})
+        self.assertEqual([ds[d]["accounts"]["funded_to_date"] for d in (D1, D2, D3, D4, D5)], [1, 3, 6, 10, 15])
+        # the Crypto line's seven days: crypto majors and other crypto as one band, averaged to the cent
+        self.assertEqual(ds[D5]["turnover"], {"all.all": {"crypto": {"volume": 100.01, "oi": 50.0}}})
+        self.assertNotIn("turnover", ds[D4])
+        self.assertNotIn("market_total", ds[D1]["volume"])      # no market rows that day
+        self.assertEqual(ds[D5]["volume"]["market_total"], {"crypto": 901.0, "tradfi_perp": 30.0, "swap": 100.0})
+        to_date = days.period_to_date({"dates": [D2, D3, D4], "implied": [1.0, 2.5, None]}, [{"start": D1, "end": D4}])
+        self.assertEqual(to_date, {D2: 1.0, D3: 3.5})
 
     def test_listings_and_removals_only_where_every_market_has_a_row(self):
         ds = self.build()[1]
@@ -275,6 +307,17 @@ class Gate(unittest.TestCase):
         bad = self.failing(docs)
         self.assertIn("day/<date>: segments and classes sum to the day's total", bad)
         self.assertTrue(any(k.startswith("day/<date>: the largest markets") for k in bad))
+
+    def test_the_panels_figures_tie_market_totals_long_shares_turnover_and_sums_to_date(self):
+        for edit, where in ((lambda d: d["day/" + D4]["volume"]["market_total"].update(crypto=810.56), "market_total"),
+                            (lambda d: d["day/" + D4]["oi"]["markets"][0].__setitem__(4, 0.621), "the largest markets"),
+                            (lambda d: d["day/" + D5]["turnover"]["all.all"]["crypto"].update(oi=50.01), "turnover"),
+                            (lambda d: d["day/" + D5]["revenue"].update(period_to_date=333.26), "revenue"),
+                            (lambda d: d["day/" + D3]["accounts"].update(funded_to_date=7), "accounts")):
+            docs = copy.deepcopy(self.docs)
+            edit(docs)
+            det = [x for v in self.failing(docs).values() for x in v] + list(self.failing(docs))
+            self.assertTrue(any(where in x for x in det), where)
 
     def test_markets_must_be_where_the_market_files_have_rows(self):
         docs = copy.deepcopy(self.docs)

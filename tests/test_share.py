@@ -341,6 +341,30 @@ class Build(unittest.TestCase):
             self.assertEqual(len(out["dates"]), (datetime(2026, 11, 30) - datetime.strptime(out["dates"][0], "%Y-%m-%d")).days + 1)
             self.assertEqual(notes["day_ends"], ["2026-11-29"])
 
+            # share_levels.json: the figures behind each ratio, null where the ratio is
+            lv = notes["levels"]
+            self.assertEqual(sorted(lv), ["as_of", "oi_dex", "oi_exchange", "peers", "volume_7d"])
+            vb = lv["volume_7d"]
+            self.assertEqual((vb["dates"], [v["key"] for v in vb["venues"]]), (out["dates"], ["binance", "hyperliquid"]))
+            i = vb["dates"].index("2026-11-29")
+            self.assertEqual((vb["omni"][i], vb["venues"][0]["values"][i], vb["venues"][0]["pct"][i]), (350000.0, 700000.0, 0.5))
+            self.assertIsNone(vb["venues"][0]["values"][vb["dates"].index("2026-11-27")])
+            ex = lv["oi_exchange"]
+            self.assertEqual([v["key"] for v in ex["venues"]], ["binance"])
+            j = ex["dates"].index("2026-11-29")
+            self.assertEqual((ex["omni"][j], ex["venues"][0]["values"][j]), (1e8, 500000.0 * 40000.0))
+            # the current day until it ends: Omni's open interest from the latest snapshot against the latest reading's
+            k = ex["dates"].index("2026-11-30")
+            om = next(r for r in out["latest"]["rows"] if r["omni"])
+            bn = next(r for r in out["latest"]["rows"] if r["key"] == "binance")
+            self.assertEqual((ex["omni"][k], ex["venues"][0]["values"][k]), (om["oi"], bn["oi"]))
+            dx = lv["oi_dex"]
+            m = dx["dates"].index("2026-11-27")
+            self.assertEqual((dx["omni"][m], dx["venues"][0]["values"][m], dx["venues"][0]["pct"][m]), (1e8, 4e9, 0.025))
+            pb = lv["peers"]
+            self.assertEqual((pb["dates"], pb["omni"]), (days[-3:], [1e8] * 3))
+            self.assertEqual(pb["venues"][0], {"key": "hyperliquid", "name": "Hyperliquid", "values": [4e9, None, 5e9], "pct": [0.025, None, 0.02]})
+
 
 if __name__ == "__main__":
     unittest.main()
