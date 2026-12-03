@@ -89,7 +89,7 @@ RANGE_SPANS = (("7D", 7), ("30D", 30), ("90D", 90), ("180D", 180), ("YTD", "ytd"
 
 def span_days(span, last):
     return (last - last.replace(month=1, day=1)).days + 1 if span == "ytd" else span
-BUILDERS = ["market", "venues", "execution", "chain", "reports", "live"]
+BUILDERS = ["market", "venues", "execution", "chain", "reports"]
 BANNED = ["revolutionary", "game-changing", "notably", "comprehensive", "robust", "landscape", "delve"]
 
 INTRADAY_DAYS = 7                 # the intraday series: one point per snapshot over the trailing seven days

@@ -395,23 +395,13 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 
 ## Additions (30 Nov 2026, amended 1 Dec 2026)
 
-- Live strip on Overview (`site/js/live.js`, `live-core.js`). The browser reads Arbitrum itself from two public
-  endpoints named in `RPCS` and in the page's CSP (Tenderly's gateway, then arb1.arbitrum.io; both answer CORS). It
-  starts from `live.json` and `live_state.json`, which `pipeline/build_live.py` (after reports; never fails the build;
-  without an on-chain state complete through yesterday, or when Arbitrum cannot be read, `live.json` is still written
-  and says there is no base, `{as_of, day: null}`, and the page leaves the strip out) builds from the day's first block with
-  `pipeline/onchain/livebase.py`: step 5b of `aggregate.py` over the day's transfers to the fee receivers and pool
-  events. A source counts in the browser only once an `eth_call` of the verifier in `live-core.js` says the factory
-  maps it back from its poolUuid. `window.__vm.live()` returns what the strip shows; `livebase.base(..., top=N)` gives
-  the pipeline's figures at the same block. `tests/live-replay.test.mjs` and `tests/test_live.py` replay 26 Nov 2026
-  (`tests/fixtures/live_2026-11-26.json.gz`, recorded by `tests/fixtures/record_live_day.py` from the committed seed).
-- `qa/render.mjs` answers the strip's endpoints itself (a node at the base block); the checks never reach the network.
+- A live strip stood above Overview's tiles from 30 Nov to 3 Dec 2026: the browser read the day's Protocol Treasury
+  pulls from Arbitrum, starting from a base the publish job built (`live.json`, `live_state.json`). The owner removed
+  it on 3 Dec 2026 (see that day's changes); its code, tests and replay fixture are in git history at `b7eb683`.
 - Omni against Hyperliquid (`pipeline/build_venues.py` -> `venues.json`): 24-hour volume and one-sided open interest of
   each pair in `pipeline/config/hl_pairs.json` at every panel reading, from the store only. Hyperliquid's
   `openInterest x markPx` counts both sides and is halved (evidence in the config's `oi_basis`). Two reviewed pairs
   are not the same instrument (US100 against XYZ100, oil on different rolls); `match` and `differs` say so.
-- The strip's figures are whole dollars (a live counter); its tape lists pulls of $10 of gross revenue or more
-  (`TAPE_MIN` in `live.js`, `TAPE_MIN_USD` in `livebase.py`).
 - Markets gains a market map (also on Overview as a pointer), after the table, lazy (`lazy` in the catalog). Every
   plotted card has a camera button; Cmd K / Ctrl K opens quick search (`site/js/search.js`).
 - No page shows `venues.json` since 1 Dec 2026: the owner removed the Hyperliquid by-market cards from Market Share.
@@ -420,11 +410,10 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 ## Changes on 1 Dec 2026
 
 - Two hourly publishes were held (23:00 UTC on 30 Nov, 00:00 UTC on 1 Dec). Causes and fixes:
-  `live.json` used to be removed when there was no base, which is every day at the 00:00 UTC publish, and the page's
-  request for it then failed (`17c809c`: the file is always written); and two tiles on Market Share printed the same
+  `live.json` (the live strip's base, gone since 3 Dec 2026) was removed when there was no base, which was every day at
+  the 00:00 UTC publish, and the page's request for it then failed (`17c809c`); and two tiles on Market Share printed the same
   figure (`9f344a3`: the shared-markets tile is gone). After shipping anything that adds a step to the publish job
   or a tile to a page, watch the next two hourly runs and the 00:00 UTC run.
-- Known gap: the live strip is absent from 00:00 UTC until the on-chain day is sealed at about 01:05 UTC.
 - `9f344a3` Every info popover rewritten to the standard in "Rules for anything a reader sees". The Protocol Treasury
   and the Core OLP Vault are called addresses: neither has contract code on Arbitrum.
 - `df42b43` Protocol Treasury: the card setting reported inflow beside on-chain inflow is removed (the owner's call).
@@ -589,7 +578,14 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 - Left in place, with their checks: `markets_listed.json` (no card read it before either: `mk.listed` drew
   markets_scope's `listed`, which the page still reads for `few`), `accounts.json`'s daily `active_1d`, `active_7d`
   and `active_30d` (no card draws them now; `ac.volper` divides by the 30-day count at month end), and financials'
-  `treasury_share` (implied daily revenue, revenue by account, the live strip).
+  `treasury_share` (implied daily revenue, revenue by account).
+- The live strip is gone (the owner: "this live dashboard doesn't really do anything. pretty insignificant imo",
+  then "yeah remove live strip"). Overview opens with its four tiles. The page loads no strip code or file and opens
+  no connection to another host: the CSP's `connect-src` is `'self'` alone. The publish job no longer builds `live.json` or
+  `live_state.json` (`pipeline/build_live.py`, `pipeline/onchain/livebase.py` and the strip's tests and fixture are
+  removed; `qa/render.mjs` no longer stands in for Arbitrum). An old `card=ov.live` link opens Overview's first tile.
+  The gate's history check compares only the files `ci/live.py fetch` downloads (`FILES`), which never included the
+  two, so their absence holds no deploy. The code is in git history at `b7eb683` for the token launch.
 
 ## Checks before a push
 

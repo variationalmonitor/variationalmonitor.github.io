@@ -77,8 +77,9 @@ export const CARD_ALIAS = {
   'ex.median': 'mk.table', 'mk.slippage': 'mk.table', 'mk.funding': 'ex.funding', 'olp.net': 'mk.ls', 'olp.matched': 'olp.offset', 'olp.pnl_bps': 'olp.period',
   'ac.flows': 'dp.flows', 'ac.balances': 'dp.balances', 'ac.concentration': 'dp.tiers',
   'fin.treasury': 'tr.holdings', 'var.points': 'rw.points',
-  // removed by the owner on 3 Dec 2026: Markets listed, Active accounts (and its Overview copy), the treasury share line
-  'mk.listed': 'mk.flow', 'ac.active': 'ac.traded', 'ov.active': 'ov.traded', 'tr.share': 'tr.t_share',
+  // removed by the owner on 3 Dec 2026: Markets listed, Active accounts (and its Overview copy), the treasury share line,
+  // and the live strip, which stood above Overview's tiles
+  'mk.listed': 'mk.flow', 'ac.active': 'ac.traded', 'ov.active': 'ov.traded', 'tr.share': 'tr.t_share', 'ov.live': 'ov.t_volume',
 };
 
 // Asset classes, base to top, in Variational's own names. Class keys are read from the files;

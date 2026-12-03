@@ -11,7 +11,8 @@ test('every card alias opens a card the catalog has, and no alias is also a card
 });
 
 test('the cards removed on 3 Dec 2026 open the card nearest to them', () => {
-  assert.deepEqual(['ac.active', 'ov.active', 'mk.listed', 'tf.listed', 'tr.share'].map(id => byId(id).id),
-    ['ac.traded', 'ov.traded', 'mk.flow', 'mk.flow', 'tr.t_share']);
+  assert.deepEqual(['ac.active', 'ov.active', 'mk.listed', 'tf.listed', 'tr.share', 'ov.live'].map(id => byId(id).id),
+    ['ac.traded', 'ov.traded', 'mk.flow', 'mk.flow', 'tr.t_share', 'ov.t_volume']);
+  assert.equal(byId('ov.live').tab, 'overview');
   assert.equal(byId('ov.traded').pointer, 'ac.traded');
 });
