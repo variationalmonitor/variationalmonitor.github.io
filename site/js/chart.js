@@ -2,7 +2,7 @@
 // plain model built by card.js; the same model feeds the tooltip and the table view.
 //
 // model.type 'time'     { x:[{key,label}], series:[…], unit, total?, absAxis?, yMin?, yMax?, scale?, events? }
-// model.type 'hbar'     { cats:[label], values:[…], colors:[…], unit, name }
+// model.type 'hbar'     { cats:[label], values:[…], colors:[…], unit, name, sign }   (sign: every figure with its sign, as a change)
 // model.type 'dots'     { cats:[label], series:[{label,color,values}], unit }   one dot per series per row, joined by a hairline
 // model.type 'waterfall'{ cats:[label], bars:[{x0,x1,color,text,link}], unit }   floating horizontal bars on one zero baseline
 // model.type 'treemap'  { groups:[{name,color,items:[{name,value,...}]}], unit, tip(item)->[[value,label]], onPick(item), optionOf }
@@ -356,7 +356,8 @@ function hbarOption(m, W) {
   const labW = Math.ceil(Math.max(...m.cats.map(c => textWidth(c, font)))) + 20;
   // a second value per category (values2) draws as a second, lighter bar under the same label
   const two = Array.isArray(m.values2), all = two ? m.values.concat(m.values2) : m.values;
-  const valW = Math.ceil(Math.max(...all.map(v => textWidth(fmt(v, m.unit), vfont)))) + 14;
+  const f = v => fmt(v, m.unit, m.sign ? { sign: true } : {});
+  const valW = Math.ceil(Math.max(...all.map(v => textWidth(f(v), vfont)))) + 14;
   // values below zero run left of a zero line, with their figure at the left tip
   const lo = Math.min(0, ...all.map(v => v || 0)), pad = lo < 0 ? valW : 0;
   // a reference value (1.0x, parity) is marked by a dashed rule, and the axis always reaches it
@@ -369,7 +370,7 @@ function hbarOption(m, W) {
       label: { position: v < 0 ? 'left' : 'right' },
     })),
     emphasis: { disabled: true },
-    label: { show: true, position: 'right', distance: 8, color: t.text, fontFamily: t.mono, fontSize: 12, fontWeight: 500, formatter: p => fmt(p.value, m.unit) },
+    label: { show: true, position: 'right', distance: 8, color: t.text, fontFamily: t.mono, fontSize: 12, fontWeight: 500, formatter: p => f(p.value) },
     markLine: !k && m.ref != null ? {
       silent: true, symbol: 'none', animation: false,
       label: { show: true, position: 'start', formatter: fmt(m.ref, 'times'), color: t.text3, fontFamily: t.mono, fontSize: 11, distance: 4 },
@@ -1025,7 +1026,7 @@ function tipContent(m, i) {
   if (m.type === 'waterfall') {
     rows.append(tipRow(m.bars[i].color, m.bars[i].text, m.name, '', 'sq'));
   } else if (m.type === 'hbar') {
-    rows.append(tipRow(m.colors[i], fmt(m.values[i], m.unit), m.values2 ? m.names[0] : m.name, '', 'sq'));
+    rows.append(tipRow(m.colors[i], fmt(m.values[i], m.unit, m.sign ? { sign: true } : {}), m.values2 ? m.names[0] : m.name, '', 'sq'));
     if (m.values2) rows.append(tipRow(m.colors[i], fmt(m.values2[i], m.unit), m.names[1], '', 'sq'));
     (m.extra || []).forEach(x => rows.append(tipRow(null, fmt(x.values[i], x.unit), x.label)));
   } else {

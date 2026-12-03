@@ -656,25 +656,39 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 
 ### The drill-down panel, from the dashboard's own parts (preview, branch `panel2`; not on `main`)
 
-- The owner kept the panel (spec 22) and asked for two fixes: it must look like the dashboard, and each card must open
-  its own content. It is made of the site's parts, drawn by their code and classes (`site/js/inspect.js`): on the
-  page's background with a card's edge, a card for its header (card title, the figure in the headline style and its
-  change, the date where a card prints its unit label), then cards of the pages' forms: stat tiles two to a row (an odd
-  last one takes the row), the horizontal bars of `dp.tiers` and `var.fdv` (chart.js `hbar`) in the clicked chart's own
-  colours (asset classes as the market map colours them), the Markets table's rows (`tbl-mk`, the long/short bar),
-  the statement table and the time chart at the smallest card height (`is-sm`). `site/css/inspect.css` only places
-  them; `tests/inspect.test.mjs` fails it on a type size, colour or radius of its own. 464 px wide on a wide screen; a
-  full-width chart it opens from draws its plot clear of the panel (the card keeps its place and height, `ins-room`).
-- A card names in the catalog what its click opens (`drill`, `site/js/inspect-core.js` `DRILLS`); a chart whose card
-  names none is not clickable (chart.js `pick`). The generic Same day list is gone. The day files and the card's own
-  file and parts are read as they are; a share divides by a pipeline total and a net figure is the plus side less the
-  minus side, as the cards' Share views and tooltips do; nothing else is added up in the browser.
-- What the drills read beyond the files the pages load, each with a builder check and a gate tie: day files'
-  `volume.market_total` (each segment's market rows' volume), open-interest rows' long share (fifth element),
-  `turnover` (the seven-day averages behind every Volume to open interest line, per scope), `revenue.period_to_date`
-  and `accounts.funded_to_date` (`check_days`); `flow.json` `listed_markets` and `removed_markets`
-  (`check_markets_extra`); `tradfi.json` `volume_7d` (`check_tradfi_basis`); `share_levels.json`, the figures behind
-  Market Share's ratios and Omni's share of each on-chain venue, read only on a click (`check_share_levels`).
+- The owner kept the panel's look (spec 22) and rejected its content: it printed what the tooltip already says ("i can
+  see the same info when i hover on the bar man whats the use?"). The rule since spec 23: the panel never shows a
+  figure the card, its tooltip or its headline already gives for the point; only its header repeats the point's own
+  figure and date, to say what was clicked (and drops its change where the card's headline prints the same change). A
+  click answers what moved the point and what is inside it. A point with nothing inside it that we publish has no
+  panel: accounts, levels (TVL, the treasury, the OLP vault, pool balances), daily implied revenue, a market's own
+  page, cards whose parts are the tooltip, and half-hourly readings (7D) are not clickable, and an old link to one
+  opens the page at the card without a panel.
+- It is made of the site's parts, drawn by their code and classes (`site/js/inspect.js`): a card for its header (card
+  title, the figure in the headline style, its change, a `Versus` control in the cards' control style, the date, the
+  day's listings and removals within the card's scope, each ticker opening its market), then the pages' forms in this
+  order: `Largest changes` (chart.js `hbar` diverging from zero, signed labels, up to eight markets or venues in the
+  colour the card gives them), stat tiles placing the point in its own history (`7-day average`, `30-day average`,
+  `Rank` "5 of 647"; `6-week`, `6-month` or `6-period average` for buckets and periods), then the table of what is
+  inside (every market of the point with its figures, `Share` where they add up and `Change`; ten rows, `Show all`,
+  sortable as the Markets table). `site/css/inspect.css` only places them; `tests/inspect.test.mjs` fails it on a type
+  size, colour or radius of its own. 464 px wide on a wide screen; a full-width chart it opens from draws its plot clear
+  of the panel (`ins-room`).
+- `Versus` sets what a day is put against: a flow's day (`agg: 'sum'`) the same weekday a week earlier by default
+  (TradFi is shut at weekends), a level's the day before; a week, a month or a period the one before, with no control.
+  It stays while stepping and is in the address (`vs`). A card names its panel in the catalog (`drill`,
+  `site/js/inspect-core.js` `DRILLS`): 28 cards have one. Changes and shares are taken from the files as they are
+  (one point's figure less another's, a market over its point's markets); a week of a flow adds its days' markets in
+  the browser, as its bar adds its days.
+- What the panel reads beyond the files the pages load, each with a builder check and a gate tie: every market of each
+  day in the day files (`markets`: ticker, segment, class, volume, open interest, long share, whole dollars;
+  `volume.market_total` their sum per segment, `check_days`, every market against the market files on a sample of
+  days); `data/month/<YYYY-MM>.json`, a whole month's markets added up, so a month of a flow reads two files and not
+  sixty (`check_days`, exactly the sum of its days); `accounts.json` `depositors` and `withdrawers`, the on-chain
+  aggregates' `unique_depositors` and `unique_withdrawers` (`check_depositors`; the largest deposit and withdrawal are
+  not kept by the aggregator, which holds no single transfer); `flow.json` `listed_markets` and `removed_markets`
+  (`check_markets_extra`); `tradfi.json` `volume_7d` (`check_tradfi_basis`); `share_levels.json`
+  (`check_share_levels`).
 
 ## Checks before a push
 

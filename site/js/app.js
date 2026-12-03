@@ -34,12 +34,12 @@ const app = { G, meta: null, events: [], link, onState, open, pageOf, scopeKey, 
 let tab = null, sub = '', cards = [], focus = null, search = null;
 
 // ---------- the inspector: a click on a chart (`vm:pick`, chart.js) opens the next level beside the page. Its code and
-// stylesheet (inspect.js) load on the first click; the panel's place in the address (`at`, `by`, `seg`, with the card it
-// is on as `card`) is written here ----------
+// stylesheet (inspect.js) load on the first click; the panel's place in the address (`at`, `by`, `vs`, with the card it
+// is on as `card`; `seg`, of the second version, is still read off an old link and dropped) is written here ----------
 let inspecting = null;
 const inspector = () => inspecting || (inspecting = import('./inspect.js').then(m => m.start(app)));
 document.addEventListener('vm:pick', e => { const { detail, target } = e; inspector().then(p => p.pick(detail, target)); });
-const INSPECT = ['at', 'by', 'seg'];
+const INSPECT = ['at', 'by', 'vs', 'seg'];
 // an address without the panel's own parameters (nor the card it names): two that match differ only by the panel
 function bare(address) {
   const [p, q = ''] = String(address || '').split('?'), s = new URLSearchParams(q);

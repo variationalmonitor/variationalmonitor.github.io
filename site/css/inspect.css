@@ -1,8 +1,8 @@
 /* The inspector (js/inspect.js loads this with itself): the next level of a clicked chart, as a column on the right edge,
    or a sheet from the bottom on a phone, over the page, which neither moves nor dims. It is a narrow page: the page's
-   own background with a card's edge, a card for its header (title, figure and change, the date where a card prints its
-   unit label), then the dashboard's own parts: stat tiles, the horizontal bars, the markets table, the statement and the
-   time chart, drawn by the code and classes the pages use. This file only places them: no type size, colour, radius or
+   own background with a card's edge, a card for its header (title, figure and change with what it is put against, the
+   date where a card prints its unit label, the day's listings), then the dashboard's own parts: stat tiles, the
+   horizontal bars, the markets table, the statement and the time chart, drawn by the code and classes the pages use. This file only places them: no type size, colour, radius or
    bar dimension of its own. */
 
 .ins {
@@ -24,23 +24,22 @@
 }
 .ins-grip { display: none; }
 
-/* ---------- the header: the path taken, then a card with the title, the controls, the figure and the date ---------- */
+/* ---------- the header: a card with the title, the controls, the figure, its Versus and the date ---------- */
 .ins-head { flex: none; padding: var(--sp-4) var(--sp-4) 0; }
-.ins-crumbs {
-  display: flex; align-items: center; min-width: 0; height: var(--lh-12); margin: 0 0 var(--sp-3);
-  overflow: hidden; white-space: nowrap;
-  font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); font-variant-numeric: var(--nums);
-}
-.ins-crumbs > * { flex: none; }
-.ins-crumbs > :last-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }
-.ins-crumbs .crumb-s { margin: 0 var(--sp-1); }
 .ins-card > .card-head { flex-wrap: nowrap; align-items: flex-start; }
 .ins-card .card-t { padding-top: var(--sp-1); }
 .ins-ctl { flex-wrap: nowrap; gap: 0; margin-right: calc(-1 * var(--sp-1)); }
 .ins-card .icon-btn { color: var(--text-2); }
 .ins-card .icon-btn:disabled { color: var(--text-off); background: none; }
-/* the date, where a card prints what one bar is */
+/* the Versus control at the end of the figure's line, in the cards' control style */
+.ins-card > .hl { align-items: center; }
+.ins-card > .hl .ins-vs { margin-left: auto; }
+/* the date, where a card prints what one bar is; beneath it the day's listings, each ticker opening its market */
 .ins-when { margin-top: var(--sp-4); font: var(--fw-text) var(--fs-11)/var(--lh-11) var(--sans); letter-spacing: var(--tr-11); font-variant-numeric: var(--nums); color: var(--text-3); }
+.ins-listed { margin-top: var(--sp-1); }
+.ins-listed .ins-sep { margin: 0 var(--sp-2); }
+.ins-tk { padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; color: var(--text-2); cursor: pointer; }
+.ins-tk:hover { color: var(--brand); }
 
 /* ---------- the body: cards and tiles on the page's grid gap ---------- */
 .ins-body {
