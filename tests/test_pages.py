@@ -118,6 +118,11 @@ class Pages(Fixture):
         self.assertEqual(manifest[0]["file"], "og/overview.png")
         self.assertEqual(manifest[len(self.pages)]["path"], "/omni/markets/BIG00-PERP")
         self.assertEqual(manifest[len(self.pages)]["title"], "BIG00-PERP, Variational Monitor")
+        # the $VAR page's first figures are multiples: its image carries its name only, and its text names no FDV
+        bare = {m["path"]: m["figures"] for m in manifest[:len(self.pages)]}
+        self.assertIs(bare["/token/var"], False)
+        self.assertTrue(all(v for k, v in bare.items() if k != "/token/var"))
+        self.assertNotIn("FDV", self.tag("token/var/index.html", r'<meta name="description" content="([^"]+)"'))
 
     def test_fallback_sitemap_and_robots(self):
         self.assertIn('content="noindex"', self.head("404.html"))

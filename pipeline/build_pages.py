@@ -166,7 +166,7 @@ def build(data=SITE_DATA):
         desc = cfg["pages"][p["id"]].format(listed=len(latest))
         files[p["id"] + "/index.html"] = shell(head_block(title, desc, "%s/%s" % (origin, p["id"]), image_of(p["id"]), title))
         images.append({"file": "og/%s.png" % p["id"], "path": "/" + p["id"], "title": title, "name": p["label"],
-                       "section": p["section"]})
+                       "section": p["section"], "figures": p["id"] not in cfg.get("bare", [])})
 
     if markets_page:
         rows = {r["ticker"]: r for r in latest}

@@ -10,7 +10,7 @@
     "omni/olp": "PnL and offsetting open interest of Variational's OLP, and the Core OLP Vault balance.",
     "financials/results": "Gross revenue, net revenue, rewards and net profit of Variational, per two-week report period.",
     "financials/treasury": "Holdings and inflow of Variational's Protocol Treasury in on-chain USDC, and its share of gross revenue.",
-    "token/var": "$VAR before launch: Polymarket-implied FDV against revenue, points distributed and supply unlocks.",
+    "token/var": "$VAR before launch: points distributed, supply at genesis and supply unlocks.",
     "token/rewards": "Referral rewards, loss refunds and weekly points Variational has paid.",
     "research": "Published research on Variational.",
     "data": "Definitions and sources of every figure on Variational Monitor."
@@ -21,5 +21,7 @@
     "removed": "Trading volume, open interest and funding history for {ticker}, the {name} perpetual, removed from Variational Omni on {removed}.",
     "removed_swap": "Trading volume, open interest and financing history for {ticker}, {name}, removed from Variational Omni on {removed}."
   },
+  "bare_note": "Pages whose preview image carries the page's name and no headline figure: the $VAR page's first figures are valuation multiples, which no preview prints.",
+  "bare": ["token/var"],
   "fallback": "Independent analytics for Variational, updated hourly. Not affiliated with Variational."
 }

@@ -113,7 +113,7 @@ async function main() {
         if (first) { await site.goto(base + it.path, { waitUntil: 'load' }); first = false; }
         else await site.evaluate(h => { history.pushState(null, '', h); dispatchEvent(new PopStateEvent('popstate', { state: null })); }, it.path);
         await settled(it.title);
-        const figs = await figures();
+        const figs = it.figures === false ? [] : await figures();     // a bare page (pages.json `bare`): its name only
         const ok = await draw.evaluate(x => window.draw(x), { ...it, address: host + it.path, asOf: meta.data_as_of, figures: figs });
         if (!ok) { log(`${it.path}: a face did not load; not saved`); continue; }
         const png = await draw.screenshot({ type: 'png', clip: { x: 0, y: 0, width: 1200, height: 630 } });
