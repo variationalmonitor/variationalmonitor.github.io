@@ -113,11 +113,11 @@ function catTicks(x, plotW, bars, ends) {
 }
 
 // The watermark: the site's address in the page face at the weight and tracking of the name in the rail (base.css .lk),
-// white on a clear canvas at the screen's density, one per type size, kept once its face is in. No mark. Laid on at
-// about a quarter: it has to read over the dark plot and over a bright bar alike. At 16% it vanished on the bars, and
-// a grey vanished on the blue ones, so the bars seemed to cut the word.
+// slanted, white on a clear canvas at the screen's density, one per type size, kept once its face is in. No mark.
+// The owner's calls on 3 Dec 2026: small, faint, in italics, below and right of the plot's centre. Geist ships no
+// italic, so the slant is drawn here (the same in every browser) and not left to each browser's own synthesis.
 const SITE = 'varmonitor.xyz';
-const WM_FILL = '#fff', WM_OPACITY = 0.26;
+const WM = { opacity: 0.13, slant: 0.2, at: [0.74, 0.7], size: [12, 15] };
 const stamps = new Map();
 function stamp(size) {
   const dpr = window.devicePixelRatio || 1, key = `${size}@${dpr}`;
@@ -126,21 +126,29 @@ function stamp(size) {
   mctx.font = font; mctx.letterSpacing = track;
   const tw = mctx.measureText(SITE).width;
   mctx.letterSpacing = '0px';
-  const pad = 2, w = Math.ceil(tw) + 2 * pad, h = Math.ceil(size * 1.3) + 2 * pad;
+  const h = Math.ceil(size * 1.3) + 4, lean = Math.ceil(WM.slant * h / 2), w = Math.ceil(tw) + 2 * (lean + 2);
   const cv = document.createElement('canvas');
   cv.width = Math.ceil(w * dpr); cv.height = Math.ceil(h * dpr);
   const c = cv.getContext('2d');
   c.scale(dpr, dpr);
-  c.fillStyle = WM_FILL; c.font = font; c.letterSpacing = track; c.textAlign = 'left'; c.textBaseline = 'middle';
-  c.fillText(SITE, pad, h / 2);
+  c.transform(1, 0, -WM.slant, 1, WM.slant * h / 2, 0);     // a shear about the middle line: tops lean right
+  c.fillStyle = '#fff'; c.font = font; c.letterSpacing = track; c.textAlign = 'left'; c.textBaseline = 'middle';
+  c.fillText(SITE, lean + 2, h / 2);
   const st = { cv, w, h };
   if (document.fonts.check(font, SITE)) stamps.set(key, st);
   return st;
 }
-/** The watermark as an ECharts graphic, centred in a box: the type grows with the box (14 to 30 px). */
-function watermark(x, y, width, height) {
-  const st = stamp(Math.max(14, Math.min(30, Math.round(width / 26))));
-  return { type: 'image', silent: true, z: 9, style: { image: st.cv, x: Math.round(x + (width - st.w) / 2), y: Math.round(y + (height - st.h) / 2), width: st.w, height: st.h, opacity: WM_OPACITY } };
+/** The watermark as an ECharts graphic for a box: below and right of the box's centre, kept inside it. In a plot of
+ *  `rows` category rows it takes the gap between two of them, so that no row's rule or bar runs through the word. */
+function watermark(x, y, width, height, rows = 0) {
+  const st = stamp(Math.max(WM.size[0], Math.min(WM.size[1], Math.round(width / 72))));
+  const down = rows > 1 ? Math.max(1, Math.min(rows - 1, Math.round(WM.at[1] * rows))) / rows : WM.at[1];
+  const cx = x + width * WM.at[0], cy = y + height * down;
+  const x0 = Math.round(Math.max(x + 6, Math.min(x + width - st.w - 6, cx - st.w / 2)));
+  const y0 = Math.round(Math.max(y + 4, Math.min(y + height - st.h - 4, cy - st.h / 2)));
+  // added to what is beneath it, not laid over it: plain white at this strength shows on the dark plot and all but
+  // vanishes on a bar, so the bars seemed to cut the word; added, it lightens both by the same amount
+  return { type: 'image', silent: true, z: 9, style: { image: st.cv, x: x0, y: y0, width: st.w, height: st.h, opacity: WM.opacity, blend: 'lighter' } };
 }
 
 // ---------- option builders ----------
@@ -671,8 +679,9 @@ export class Chart {
   overlays(entering) {
     const m = this.model, t = theme(), r = this.rect();
     if (m && m.type === 'treemap') {
-      const W = this.ec.getWidth(), H = this.ec.getHeight();
-      this.ec.setOption({ graphic: W >= 220 && H >= 110 ? [watermark(0, 0, W, H)] : [] }, { replaceMerge: ['graphic'] }); return;
+      // a map's watermark sits in its largest tile, whose label is at the top left: anywhere else it lands on labels
+      const big = this.leaves().reduce((a, l) => (l.box && (!a || l.box.width * l.box.height > a.width * a.height) ? l.box : a), null);
+      this.ec.setOption({ graphic: big && big.width >= 220 && big.height >= 110 ? [watermark(big.x, big.y, big.width, big.height)] : [] }, { replaceMerge: ['graphic'] }); return;
     }
     const g = [];
     // what is drawn at a series' end fades in as the marks arrive there
@@ -716,10 +725,10 @@ export class Chart {
     }
     // a cross-section says which date it shows, where a bar chart says what one bar is
     if (m && (m.type === 'hbar' || m.type === 'waterfall' || m.type === 'dots') && m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: `400 11px ${t.sans}` } });
-    // The watermark: the site's address, centred in the plot and over the series, so the marks do not cut it into
+    // The watermark: the site's address, inside the plot and over the series, so the marks do not cut it into
     // pieces. On every plot wide enough to carry it, on the page and in an exported image, so a screenshot or a
     // download says where the chart is from.
-    if (m && r && r.width >= 220 && r.height >= 110) g.push(watermark(r.x, r.y, r.width, r.height));
+    if (m && r && r.width >= 220 && r.height >= 110) g.push(watermark(r.x, r.y, r.width, r.height, m.type !== 'time' && m.cats ? m.cats.length : 0));
     if (!m || m.type !== 'time' || !r) { this.ec.setOption({ graphic: g }, { replaceMerge: ['graphic'] }); return; }
     // bars say what one bar is: a small unit label at the top-left of the plot
     if (m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: `400 11px ${t.sans}` } });
@@ -807,7 +816,14 @@ export class Chart {
     const out = [];
     const series = this.ec && this.ec.getModel().getSeriesByIndex(0);
     const tree = series && series.getData && series.getData().tree;
-    if (tree) tree.eachNode(n => { if (!n.children.length && n.getModel().option.item) out.push({ item: n.getModel().option.item, layout: n.getLayout() }); });
+    // a node's layout is measured from its parent's corner: `box` is the same rectangle measured from the canvas's
+    if (tree) tree.eachNode(n => {
+      if (n.children.length || !n.getModel().option.item) return;
+      const layout = n.getLayout();
+      let box = null;
+      if (layout) { box = { x: layout.x, y: layout.y, width: layout.width, height: layout.height }; for (let a = n.parentNode; a; a = a.parentNode) { const al = a.getLayout(); if (al) { box.x += al.x; box.y += al.y; } } }
+      out.push({ item: n.getModel().option.item, layout, box });
+    });
     return out;
   }
 
@@ -907,7 +923,7 @@ export class Chart {
       if (emit) Chart.hideAll(this);
       this.idx = i;
       this.tip.replaceChildren(...treeTip(this.model, leaf.item));
-      const L = leaf.layout || {};
+      const L = leaf.box || {};   // measured from the canvas: the node's own layout is measured from its group
       this.placeTip((L.x || 0) + (L.width || 0) / 2, (L.y || 0) + (L.height || 0) / 2);
       return;
     }
@@ -957,12 +973,9 @@ export class Chart {
     if (emit && changed && this.onHover) this.onHover(i, this);
   }
 
-  /** The rendered plot as a canvas, for PNG export: with its watermark, without the inspector's marker. */
+  /** The rendered plot as a canvas, for PNG export: as on the page, watermark included, the inspector's marker left out. */
   snapshot(pixelRatio = 2) {
-    this.bare = true; this.overlays();
-    const cv = this.ec.getRenderedCanvas({ pixelRatio, backgroundColor: theme().card });
-    this.bare = false; this.overlays();
-    return cv;
+    return this.ec.getRenderedCanvas({ pixelRatio, backgroundColor: theme().card });
   }
 
   dispose() {

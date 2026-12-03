@@ -587,12 +587,18 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   The gate's history check compares only the files `ci/live.py fetch` downloads (`FILES`), which never included the
   two, so their absence holds no deploy. The code is in git history at `b7eb683` for the token launch.
 - The charts' watermark is the site's address, `varmonitor.xyz`, with no mark: the page face at 600 with the rail
-  name's tracking, white at 26%, centred in the plot of every chart wide enough to carry it (220 px) and drawn over the
-  series, so a screenshot shows where the chart is from (`stamp()` and `watermark()` in `site/js/chart.js`; the type
-  runs from 14 to 30 px with the plot's width). A downloaded image carries the same watermark in its plot and no mark
-  in its footer. The owner's words: in the middle of each chart, transparent like the reference he showed, no logo,
-  the rail name's font. White at 16% vanished on the bars and a grey vanished on the blue ones: do not lower it
-  without looking at a bar chart.
+  name's tracking, slanted (Geist ships no italic, so `stamp()` draws the slant), white at 13%, 12 to 15 px with the
+  plot's width, below and right of the plot's centre (74% across, 70% down), on every plot at least 220 px wide and
+  drawn over the series (`stamp()`, `watermark()` and `WM` in `site/js/chart.js`). It is added to what is beneath it
+  (`blend: 'lighter'`), not laid over it: plain white this faint shows on the dark plot and vanishes on a bar, so the
+  bars seemed to cut the word. On a chart of rows (bars across, dots, the waterfall) it takes the gap between two
+  rows, so no row's rule runs through the word. The market map carries it in its largest tile, whose label is at the top left: anywhere
+  else it lands on tile labels (`leaves()` gives each tile's `box`, measured from the canvas; a node's own layout is
+  measured from its group, which the keyboard's tooltip had wrong). A downloaded image carries the same watermark in
+  its plot and no mark in its footer.
+  The owner's words, in two rounds: in each chart so a screenshot still carries it, `varmonitor.xyz`, transparent, no
+  logo, the rail name's font; then "fainter", "in italics", "a bit more lower right", smaller letters (the first
+  version, 14 to 30 px at 26% in the centre, was "촌스러워").
 
 ### A market's own page, one level deeper (preview, branch `next-market`; not on `main`)
 
