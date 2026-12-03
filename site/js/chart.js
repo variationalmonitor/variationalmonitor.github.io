@@ -137,10 +137,12 @@ function stamp(size) {
   if (document.fonts.check(font, SITE)) stamps.set(key, st);
   return st;
 }
-/** The watermark as an ECharts graphic for a box: below and right of the box's centre, kept inside it. */
-function watermark(x, y, width, height) {
+/** The watermark as an ECharts graphic for a box: below and right of the box's centre, kept inside it. In a plot of
+ *  `rows` category rows it takes the gap between two of them, so that no row's rule or bar runs through the word. */
+function watermark(x, y, width, height, rows = 0) {
   const st = stamp(Math.max(WM.size[0], Math.min(WM.size[1], Math.round(width / 72))));
-  const cx = x + width * WM.at[0], cy = y + height * WM.at[1];
+  const down = rows > 1 ? Math.max(1, Math.min(rows - 1, Math.round(WM.at[1] * rows))) / rows : WM.at[1];
+  const cx = x + width * WM.at[0], cy = y + height * down;
   const x0 = Math.round(Math.max(x + 6, Math.min(x + width - st.w - 6, cx - st.w / 2)));
   const y0 = Math.round(Math.max(y + 4, Math.min(y + height - st.h - 4, cy - st.h / 2)));
   // added to what is beneath it, not laid over it: plain white at this strength shows on the dark plot and all but
@@ -709,7 +711,7 @@ export class Chart {
     // The watermark: the site's address, inside the plot and over the series, so the marks do not cut it into
     // pieces. On every plot wide enough to carry it, on the page and in an exported image, so a screenshot or a
     // download says where the chart is from.
-    if (m && r && r.width >= 220 && r.height >= 110) g.push(watermark(r.x, r.y, r.width, r.height));
+    if (m && r && r.width >= 220 && r.height >= 110) g.push(watermark(r.x, r.y, r.width, r.height, m.type !== 'time' && m.cats ? m.cats.length : 0));
     if (!m || m.type !== 'time' || !r) { this.ec.setOption({ graphic: g }, { replaceMerge: ['graphic'] }); return; }
     // bars say what one bar is: a small unit label at the top-left of the plot
     if (m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: `400 11px ${t.sans}` } });
