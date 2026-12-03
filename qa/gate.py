@@ -3414,7 +3414,7 @@ def check_pages(rep, docs):
     origin = re.search(r'<meta property="og:url" content="(https://[^/"]+)/', template).group(1)
     pages, markets = nav_pages()
     as_of = (docs.get("meta") or {}).get("data_as_of") or ""
-    v = "%s%s%sT%s%sZ" % (as_of[:4], as_of[5:7], as_of[8:10], as_of[11:13], as_of[14:16])
+    v = as_of[:10].replace("-", "")       # the data's UTC day
     tickers = [t for t in (docs.get("market/index") or {}).get("tickers") or [] if re.match(r"^[A-Za-z0-9._-]{1,80}$", t)]
     rank = {t: ((docs.get("market/" + t) or {}).get("facts") or {}).get("rank") for t in tickers}
     own = {t for t, r in rank.items() if isinstance(r, int) and r <= OWN_IMAGES}

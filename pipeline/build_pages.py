@@ -15,8 +15,9 @@ so the copy serves its path as the front page serves `/`. A path without a file 
 Preview images (qa/og/pages.mjs draws them in the publish job, after the gate): og/<page path>.png for every page and
 for the 30 largest markets by the latest table's 24-hour volume (ties by ticker, as market/<TICKER>.json `facts.rank`
 orders them); every other market names the Markets page's image. og/index.json lists the images to draw; ci/live.py og
-keeps the deployed image wherever one was not drawn. The image address carries the data time (`?v=`), so a preview
-read after a new build fetches the new figure.
+keeps the deployed image wherever one was not drawn. The image address carries the data's UTC day (`?v=20261203`): a
+preview cached by its image address is at most a day old, and the 700-odd page files change once a day, not at every
+hourly deploy (the images themselves are redrawn every hour at the same address).
 
 Pages come from the navigation in site/js/catalog.js (NAV and FOOT); markets from market/index.json, with their name
 and type from markets_latest.json, or from their own file once they are no longer listed. Paths: VM_SITE_DATA (the
@@ -149,8 +150,8 @@ def build(data=SITE_DATA):
     tickers = read_json(os.path.join(data, "market", "index.json")).get("tickers") or []
     origin = origin_of(template)
     as_of = meta.get("data_as_of") or meta.get("built_at") or ""
-    # the data time to the minute (20261203T0200Z): a new build's image is a new address for a preview read after it
-    version = "%s%s%sT%s%sZ" % (as_of[:4], as_of[5:7], as_of[8:10], as_of[11:13], as_of[14:16]) if len(as_of) >= 16 else "0"
+    # the data's UTC day (20261203): a cached preview is at most a day old, and the page files change once a day
+    version = re.sub(r"\D", "", as_of[:10]) or "0"
     home = pages[0]["id"]
     markets_page = next((p for p in pages if p.get("sub") == "market"), None)
     missing = [p["id"] for p in pages if p["id"] not in cfg["pages"]]

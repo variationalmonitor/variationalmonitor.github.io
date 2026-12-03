@@ -110,9 +110,9 @@ class Pages(Fixture):
     def test_the_30_largest_markets_have_their_own_image_the_rest_the_markets_page(self):
         img = lambda t: self.tag("omni/markets/%s/index.html" % t, r'<meta property="og:image" content="([^"]+)"')
         for t in self.top:
-            self.assertEqual(img(t), "https://varmonitor.xyz/og/omni/markets/%s.png?v=20261203T0200Z" % t)
+            self.assertEqual(img(t), "https://varmonitor.xyz/og/omni/markets/%s.png?v=20261203" % t)
         for t in set(self.tickers[:-1]) - set(self.top):
-            self.assertEqual(img(t), "https://varmonitor.xyz/og/omni/markets.png?v=20261203T0200Z")
+            self.assertEqual(img(t), "https://varmonitor.xyz/og/omni/markets.png?v=20261203")
         manifest = json.loads(self.read("og/index.json"))["images"]
         self.assertEqual(len(manifest), len(self.pages) + 30)
         self.assertEqual(manifest[0]["file"], "og/overview.png")

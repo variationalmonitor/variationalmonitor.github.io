@@ -603,7 +603,8 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 - Preview images: after the gate, `qa/og/pages.mjs` (30 s budget, continue-on-error) moves through the built site in
   the page checks' browser and draws `og/<path>.png` for the 13 pages and the 30 largest markets with the first two
   headline figures each prints; `ci/live.py og` fills any it did not draw with the deployed copy, else `og.png`. The
-  image address carries the data time (`?v=`). The standby runs both (`preview_images`).
+  image address carries the data's UTC day (`?v=20261203`), so the page files change once a day and an hourly deploy
+  uploads only the images and the few heads that changed. The standby runs both (`preview_images`).
 - Checks: `qa/gate.py check_pages` (page section) reads the files back; `qa/render.mjs` serves paths as the host does,
   moves in place with pushState and popstate, loads paths cold for the layout-shift check, and loads five old `#/`
   links cold (`page: old #/ links land on their path`). `tests/route.test.mjs`, `tests/test_pages.py`.
