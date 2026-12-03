@@ -424,8 +424,8 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 - Not on `main`, by the owner's decision: the `$VAR` launch-day state (branch `var-launch`) and a weekly active
   users chart (branch `users`). Do not merge either.
 - The logo, the owner's pick: the mark in the text colour, then "Variational Monitor" as one run in Geist 600
-  (`.lk` in `site/css/base.css`; `lockup()` and `drawLockup()` in `site/js/chart.js` for the plots' watermark and an
-  exported image's footer; `qa/og/card.html` for `site/og.png`). The name shows with the page, no longer after a
+  (`.lk` in `site/css/base.css`; `qa/og/card.html` for `site/og.png`). Since 3 Dec 2026 the charts' watermark is not
+  the lockup: see "Changes on 3 Dec 2026". The name shows with the page, no longer after a
   face of its own: Zalando Sans Expanded and `html.has-mark` are gone. `site/favicon.svg` stays blue.
 - The standby (see "The standby"): `ci/standby.py`, `ci/standby/` (the agent's template and `install.sh`),
   `tests/test_standby.py`; `ci/cf_deploy.py --login` deploys with wrangler's own login. Installed on the owner's Mac on 1 Dec 2026 and
