@@ -86,14 +86,12 @@ test('a day\'s markets, a week\'s added up, a level\'s last day, and each market
   assert.equal(I.largest([{ k: 'a', value: 0 }]).length, 0);
 });
 
-test('trading volume: what moved the day market by market, the day in its history, every market with its share and change', () => {
+test('trading volume: the day in its history, every market with its share and change, and no chart of the changes', () => {
   const history = I.historyTiles([1, 2, 3, 4, 5, 6, 7, 8], 7, 'd', 'usd');
-  const [chg, hist, mk] = run('ov.volume', { history, cmpName: 'Mon 16 Nov 2026' });
-  // the title names the figure and what it is split by, the line under it what the day is put against
-  assert.deepEqual([chg.kind, chg.title, chg.unitLabel, chg.sign, chg.unit], ['bars', 'Volume change, by market', 'Versus Mon 16 Nov 2026', true, 'usd']);
-  assert.equal(run('ov.volume', { history })[0].unitLabel, null);
-  assert.deepEqual(chg.rows.map(r => [r.label, r.value, r.color]), [['US100-SWAP', 76000000, 'amber'], ['NVDA-PERP', 66000000, 'coral'], ['M0-PERP', 12000000, 'blue'],
-    ['M1-PERP', 11000000, 'blue'], ['M2-PERP', 10000000, 'blue'], ['M3-PERP', 9000000, 'blue'], ['M4-PERP', 8000000, 'blue'], ['BTC-PERP', -128000000, 'blue']]);
+  const secs = run('ov.volume', { history, cmpName: 'Mon 16 Nov 2026' });
+  // the owner: the changes by market are the table's Change column, so no chart repeats them
+  assert.deepEqual(secs.map(s => s.kind), ['tiles', 'table']);
+  const [hist, mk] = secs;
   // a market gone since the comparison moved too, though it is not inside the day
   assert.ok(I.largest([...I.changesOf(I.dayMarkets(DAY), I.dayMarkets(WEEK), 'v')].map(([k, value]) => ({ k, value })), 20).some(r => r.k === 'OLD-PERP'));
   assert.equal(hist, history);
@@ -106,9 +104,8 @@ test('trading volume: what moved the day market by market, the day in its histor
   assert.deepEqual(mk.rows[0].open, { market: 'US100-SWAP' });
   // no segment or class bars: they are the tooltip
   assert.ok(!run('ov.volume').some(s => /^By /.test(s.title || '')));
-  // a scope of one TradFi segment colours by class, as its bands do; a comparison without markets has no changes
+  // a scope holds its own markets only; a comparison without markets has no changes
   const tf = run('mk.volume', { scope: 'tradfi.perp' });
-  assert.deepEqual(tf[0].rows.map(r => [r.label, r.color]), [['NVDA-PERP', 'amber']]);
   assert.deepEqual(tf.find(s => s.k === 'mk').rows.map(r => r.k), ['NVDA-PERP', 'XAU-PERP']);
   const none = run('ov.volume', { cmp: null });
   assert.deepEqual(none.map(s => s.k), ['mk']);
@@ -118,16 +115,13 @@ test('trading volume: what moved the day market by market, the day in its histor
 });
 
 test('open interest: changes in open interest, the Markets table\'s long share; long/short: its own, in long minus short', () => {
-  const [chg, mk] = run('ov.oi', { cmpName: 'Sun 22 Nov 2026' });
-  assert.equal(chg.rows[0].label, 'BTC-PERP');
-  assert.deepEqual([chg.title, chg.unitLabel], ['Open interest change, by market', 'Versus Sun 22 Nov 2026']);
+  const [mk] = run('ov.oi', { cmpName: 'Sun 22 Nov 2026' });
   assert.deepEqual(mk.cols.map(c => c.label), ['Market', 'Open interest', 'Long share', 'Change']);
   assert.equal(mk.rows[0].long, 0.5612);
   assert.notDeepEqual(I.drillsOf(byId('mk.ls')), I.drillsOf(byId('mk.oi')));
-  const [lchg, lmk] = run('mk.ls');
-  assert.equal(lchg.title, 'Long minus short change, by market');
+  const [lmk] = run('mk.ls');
   // BTC: 2 x 66.8M - 119M = +14.6M against 2 x 60M - 100M = +20M a week earlier
-  assert.equal(lchg.rows.find(r => r.k === 'BTC-PERP').value, 14565600 - 20000000);
+  assert.equal(lmk.rows.find(r => r.k === 'BTC-PERP').chg, 14565600 - 20000000);
   assert.deepEqual(lmk.cols.map(c => c.label), ['Market', 'Long minus short', 'Long share', 'Change']);
   // the largest imbalances first, either sign; a market without long open interest has no row
   assert.deepEqual(lmk.rows.slice(0, 3).map(r => [r.k, r.lms]), [['BTC-PERP', 14565600], ['US100-SWAP', -12000000], ['XAU-PERP', -80000]]);
@@ -137,9 +131,10 @@ test('open interest: changes in open interest, the Markets table\'s long share; 
 
 test('TradFi share and TradFi volume by class: the share\'s two parts with their own change, the TradFi markets only', () => {
   const col = k => ({ 'volume_7d.tradfi': 1.4e10, 'volume_7d.all': 2.1e10 })[k], cmpCol = k => ({ 'volume_7d.tradfi': 1.0e10, 'volume_7d.all': 2.0e10 })[k];
-  const [chg, basis, mk] = run('tf.share', { col, cmpCol, days: 7, cmpName: 'Mon 16 Nov 2026' });
-  assert.deepEqual(chg.rows.map(r => [r.label, r.color]), [['US100-SWAP', 'coral'], ['NVDA-PERP', 'amber']]);
-  assert.deepEqual([chg.title, chg.unitLabel], ['Volume change, by market', '7 days, versus 7 days to Mon 16 Nov 2026']);
+  const [basis, mk] = run('tf.share', { col, cmpCol, days: 7, cmpName: 'Mon 16 Nov 2026' });
+  assert.equal(I.versusLabel({ cmpName: 'Mon 16 Nov 2026' }, 7), '7 days, versus 7 days to Mon 16 Nov 2026');
+  assert.equal(I.versusLabel({ cmpName: 'Mon 16 Nov 2026' }), 'Versus Mon 16 Nov 2026');
+  assert.equal(I.versusLabel({}), null);
   assert.equal(I.drillDays(byId('tf.share')), 7);
   assert.equal(I.drillDays(byId('ov.volume')), null);
   assert.equal(mk.cols[1].sub, '7 days');

@@ -213,18 +213,20 @@ function marketTable(c, cols, f, opt = {}) {
     { cap: opt.top ? null : 10, sort: { key: sk, dir: -1, abs: !!opt.abs } });
 }
 
+// No chart of the changes by market above a markets table (the owner, 3 Dec 2026: "its shown in the markets table
+// below"): the table's Change column is that chart. `marketChanges` stays for a chart the owner may ask back.
 export const DRILLS = {
   // trading volume, every scope and page: what moved the day (or the week, the month) market by market, the point in its
   // history, every market with its volume, its share and its change
-  markets: { needs: ['day'], build: c => [marketChanges(c, 'v'), c.history, marketTable(c, ['v', 'share', 'chg'], 'v')] },
+  markets: { needs: ['day'], build: c => [c.history, marketTable(c, ['v', 'share', 'chg'], 'v')] },
   // open interest: the same in open interest, with the Markets table's long share; positions stay open over a weekend,
   // so a day is put against the day before
-  markets_oi: { needs: ['day'], vs: 'd', build: c => [marketChanges(c, 'oi'), c.history, marketTable(c, ['oi', 'long', 'chg'], 'oi')] },
+  markets_oi: { needs: ['day'], vs: 'd', build: c => [c.history, marketTable(c, ['oi', 'long', 'chg'], 'oi')] },
   // the long/short ratio: what moved it market by market in long minus short (the card's tooltip names the scope's),
   // every market by the size of its imbalance, either way
   ls: {
     needs: ['day'], vs: 'd',
-    build: c => [marketChanges(c, 'lms'), c.history, marketTable(c, ['lms', 'long', 'chg'], 'lms', { abs: true })],
+    build: c => [c.history, marketTable(c, ['lms', 'long', 'chg'], 'lms', { abs: true })],
   },
   // the ten largest markets of the scope: the ten with their volume, share and change
   top10: { needs: ['day'], build: c => [c.history, marketTable(c, ['v', 'share', 'chg'], 'v', { top: 10, title: 'Ten largest markets' })] },
@@ -233,7 +235,6 @@ export const DRILLS = {
   tradfi_share: {
     needs: ['day'], segs: TRADFI, days: 7, head: { col: 'share_volume_7d', unit: 'pct' },
     build: c => [
-      marketChanges(c, 'v', { segs: TRADFI, byClass: true }),
       tiles('basis', [['volume_7d.tradfi', 'TradFi volume'], ['volume_7d.all', 'All volume']].map(([k, title]) => ({ k, title, value: c.col(k), unit: 'usd', label: '7 days', chg: [c.col(k), c.cmpCol(k)] }))),
       marketTable(c, ['v', 'share', 'chg'], 'v', { segs: TRADFI, classLine: true, title: 'TradFi markets' }),
     ],
@@ -241,7 +242,7 @@ export const DRILLS = {
   // TradFi volume by asset class: the header is the TradFi volume the classes divide; the TradFi markets by class
   tradfi_class: {
     needs: ['day'], segs: TRADFI, head: 'parts',
-    build: c => [marketChanges(c, 'v', { segs: TRADFI, byClass: true }), c.history, marketTable(c, ['cls', 'v', 'chg'], 'v', { segs: TRADFI, title: 'TradFi markets' })],
+    build: c => [c.history, marketTable(c, ['cls', 'v', 'chg'], 'v', { segs: TRADFI, title: 'TradFi markets' })],
   },
   // markets listed and removed: the month's markets (flow.json), each opening its page
   flow: {

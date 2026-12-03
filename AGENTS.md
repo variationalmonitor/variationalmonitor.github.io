@@ -669,11 +669,11 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 - It is made of the site's parts, drawn by their code and classes (`site/js/inspect.js`): a card for its header (card
   title, the figure in the headline style, its change, a `Versus` control in the cards' control style, at the end of
   the date's line when there is no figure, the date, the day's listings within the card's scope or a period's
-  `Biweekly update` link in the label style), then the pages' forms: the change chart (chart.js `hbar` diverging from
-  zero, signed labels, the watermark on every one; titled by what it shows, `Volume change, by market`, `Open interest
-  change, by market`, `Long minus short change, by market`, `Volume change, by venue`, with what the point is put
-  against named under it, `Versus Mon 23 Nov 2026`, `Versus Oct 2026`, `7 days, versus 7 days to Mon 23 Nov 2026`:
-  the owner asked what its first title, "Largest changes", meant), stat tiles, the
+  `Biweekly update` link in the label style), then the pages' forms: on a venue panel the change chart (chart.js
+  `hbar` diverging from zero, signed labels, the watermark; titled by what it shows, `Volume change, by venue`, with
+  what the point is put against named under it, `Versus Sun 29 Nov 2026`, `7 days, versus 7 days to Mon 23 Nov 2026`:
+  the owner asked what its first title, "Largest changes", meant), and no such chart above a markets table (the owner:
+  "its shown in the markets table below", the `Change` column), stat tiles, the
   table of what is inside (every market of the point, `Share` where they add up, `Change`; ten rows, `Show all`,
   sortable as the Markets table; no `24h` sub-label, the header gives the day). History tiles read `Versus 7-day
   average` (30-day; 6-week, 6-month, 6-period): the point's difference from the average as the figure, the average
