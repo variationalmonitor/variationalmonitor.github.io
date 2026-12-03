@@ -4,7 +4,9 @@
     ci/hosting.py route                 read VM_HOST and VM_DOMAIN; write pages, cloudflare, domain and site_url to
                                         $GITHUB_OUTPUT (publish.yml picks the deploy jobs and the gate's SITE_URL)
     ci/hosting.py forward --out DIR     write the forwarder (forward/index.html pointed at the new address) to DIR as
-                                        index.html and 404.html (forward.yml deploys it to GitHub Pages)
+                                        index.html and 404.html (forward.yml deploys it to GitHub Pages): an old
+                                        address's path, query and #/ route go on unchanged, and the new address turns
+                                        a #/ route into its path (site/js/route.js)
 
 VM_HOST     unset or empty   GitHub Pages only, SITE_URL https://variationalmonitor.github.io: today's behaviour
             both             GitHub Pages and Cloudflare; SITE_URL unchanged

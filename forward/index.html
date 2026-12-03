@@ -2,7 +2,8 @@
 <!--
   The old address's forwarder. .github/workflows/forward.yml fills in the new address (ci/hosting.py forward) and
   deploys this one file to GitHub Pages as index.html and 404.html, so every path of the old address lands here and
-  goes on to the same path, query and #/... route at the new address. Without JavaScript it goes to the front page.
+  goes on to the same path, query and #/... route at the new address, which serves each page at its path and turns
+  an old #/ route into its path itself (site/js/route.js). Without JavaScript it goes to the front page.
 -->
 <html lang="en">
 <head>

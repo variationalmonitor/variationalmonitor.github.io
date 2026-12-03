@@ -1,0 +1,105 @@
+// The router (site/js/route.js): addresses are paths under the site's root; an old #/ link lands on the matching path
+// with its parameters and without a history entry of its own; an unknown path opens the front page; a market path keeps
+// a ticker with odd characters and refuses one the router cannot open. Run against stand-ins for the browser's
+// location and history.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+// route.js reads the faces from the page's tokens when it loads
+globalThis.document = { documentElement: {} };
+globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' });
+const calls = [];
+function at(href) {
+  const u = new URL(href, 'https://varmonitor.xyz');
+  globalThis.location = { origin: u.origin, pathname: u.pathname, search: u.search, hash: u.hash, href: u.href };
+  globalThis.history = {
+    state: null, length: 1,
+    replaceState(state, _t, to) { calls.push(['replace', to]); at(to); },
+    pushState(state, _t, to) { calls.push(['push', to]); at(to); this.length++; },
+  };
+}
+at('/');
+const R = await import('../site/js/route.js');
+const { HOME } = await import('../site/js/catalog.js');
+const route = href => { at(href); return R.parse(); };
+const q = p => Object.fromEntries(p.params);
+
+test('a path is its page, with its parameters', () => {
+  const r = route('/omni/markets?range=30d&asset=tradfi&inst=perp');
+  assert.equal(r.tab, 'omni/markets');
+  assert.equal(r.sub, '');
+  assert.deepEqual(q(r), { range: '30d', asset: 'tradfi', inst: 'perp' });
+  assert.equal(route('/omni/markets/').tab, 'omni/markets');            // a trailing slash is the same page
+  assert.equal(route('/omni/markets/index.html').tab, 'omni/markets');  // and so is its file
+  assert.equal(route('/financials/results').tab, 'financials/results');
+});
+
+test('an old #/ link names the same page as its path, its own parameters kept', () => {
+  for (const [old, path] of [
+    ['/#/omni/markets?range=30d', '/omni/markets?range=30d'],
+    ['/#/omni/markets/BTC-PERP?range=30d&at=2026-11-30', '/omni/markets/BTC-PERP?range=30d&at=2026-11-30'],
+    ['/#/financials/results?card=fin.waterfall&range=all', '/financials/results?card=fin.waterfall&range=all'],
+    ['/index.html#/omni/share', '/omni/share'],
+    ['/?utm_source=x#/token/var?range=7d', '/token/var?range=7d'],
+  ]) {
+    assert.deepEqual({ ...route(old), params: q(route(old)) }, { ...route(path), params: q(route(path)) }, old);
+  }
+  // routes and card ids of earlier versions still land where they did
+  const tradfi = route('/#/omni/tradfi?range=90d');
+  assert.equal(tradfi.tab, 'omni/markets');
+  assert.deepEqual(q(tradfi), { range: '90d', asset: 'tradfi', inst: 'perp' });
+  const market = route('/#/markets/BTC-PERP');
+  assert.deepEqual([market.tab, market.sub], ['omni/markets', 'BTC-PERP']);
+  const card = route('/#/financials?card=fin.waterfall');
+  assert.deepEqual([card.tab, card.target && card.target.id], ['financials/results', 'fin.waterfall']);
+  // the same old routes typed as paths (a link without the #) land the same way
+  assert.deepEqual([route('/markets/BTC-PERP').tab, route('/markets/BTC-PERP').sub], ['omni/markets', 'BTC-PERP']);
+});
+
+test('adopt turns an old link into its path in place: one replaceState, no new entry', () => {
+  calls.length = 0;
+  at('/#/omni/markets?range=30d');
+  assert.equal(R.adopt(), true);
+  assert.deepEqual(calls, [['replace', '/omni/markets?range=30d']]);
+  assert.equal(location.hash, '');
+  assert.equal(history.length, 1);
+  calls.length = 0;
+  at('/omni/markets?range=30d');
+  assert.equal(R.adopt(), false);
+  at('/omni/share#');
+  assert.equal(R.adopt(), false);
+  assert.deepEqual(calls, []);
+});
+
+test('an unknown path opens the front page', () => {
+  for (const p of ['/', '/nothing-here', '/omni/nowhere/at/all', '/#/', '/#']) assert.equal(route(p).tab, HOME, p);
+});
+
+test('a market path keeps a ticker with odd characters and refuses one the router cannot open', () => {
+  for (const t of ['RE_ETH-PERP', 'OPN_OPINION-PERP', '1000000MOG-PERP', 'BRK.B-PERP', 'x-y.z_1']) {
+    const r = route(`/omni/markets/${t}?range=7d`);
+    assert.deepEqual([r.tab, r.sub, r.params.get('range')], ['omni/markets', t, '7d'], t);
+  }
+  assert.equal(route('/omni/markets/RE%5FETH-PERP').sub, 'RE_ETH-PERP');    // percent-encoded, as a browser may send it
+  for (const bad of ['BTC%20PERP', 'a%2Fb', '%3Cscript%3E', 'x'.repeat(81)]) assert.equal(route(`/omni/markets/${bad}`).sub, '', bad);
+  assert.equal(route('/omni/markets?m=BTC-PERP').sub, 'BTC-PERP');           // the first version's ?m=
+});
+
+test('pathTo and routeOf are each other\'s inverse under the root', () => {
+  for (const r of ['overview', 'omni/markets/BTC-PERP?range=30d', 'data', 'token/var?card=var.fdv']) {
+    at(R.pathTo(r));
+    assert.equal(R.routeOf(), r);
+  }
+  assert.equal(R.pathTo('#/omni/share'), '/omni/share');
+  assert.equal(R.pathTo('/omni/share'), '/omni/share');
+});
+
+test('a link to a page is followed in place; a file or another site is not', () => {
+  at('/overview');
+  const u = s => new URL(s, 'https://varmonitor.xyz/overview');
+  for (const s of ['/omni/markets', '/omni/markets/BTC-PERP?range=30d', '/data', '/#/omni/share', '/markets'])
+    assert.equal(R.isRoute(u(s)), true, s);
+  for (const s of ['/data/meta.json', '/og/overview.png', '/store/manifest.json', '/sitemap.xml', '/favicon.svg',
+    '/css/base.css', 'https://arbiscan.io/address/0x1', 'https://research.example/piece'])
+    assert.equal(R.isRoute(u(s)), false, s);
+});
