@@ -138,10 +138,57 @@ class Builder(unittest.TestCase):
         self.tmp.cleanup()
 
     def build(self):
-        return days.build(self.out, first_tf=FIRST_TF)
+        return days.build(self.out, first_tf=FIRST_TF, marks={})
 
     def test_the_constant_is_the_supplied_rows_own(self):
         self.assertEqual(gate.DAY_COMPLETE_FROM, COMPLETE_FROM)
+        self.assertEqual(gate.DAY_PRICES_FROM, days.PRICES_FROM)
+
+    def test_open_and_close_from_the_boundary_readings_and_none_before_our_own(self):
+        # (prices from 3 Apr in this invented history) a day's open is the mark at the reading that opens it, the
+        # boundary of the day before; its close at its own boundary, which opens the next day
+        marks = {D2: {"BTC-PERP": 100.0}, D3: {"BTC-PERP": 101.5, "AAA-PERP": 2.0}, D4: {"BTC-PERP": 99.25, "XAU-PERP": 2410.5}}
+        with mock.patch.object(days, "PRICES_FROM", D3):
+            index, ds = days.build(self.out, first_tf=FIRST_TF, marks=marks)
+            self.assertEqual(days.invariants(index, ds, days.load(self.out)[0]), [])
+        self.assertEqual(len(ds[D2]["markets"][0]), 7)                       # before: no price
+        btc = {d: next(m for m in ds[d]["markets"] if m[0] == "BTC-PERP") for d in (D3, D4, D5)}
+        self.assertEqual([btc[D3][7:], btc[D4][7:], btc[D5][7:]], [[100.0, 101.5], [101.5, 99.25], [99.25, None]])
+        # a market listed in the day has no open; one with no reading at the close has none either
+        xau = next(m for m in ds[D4]["markets"] if m[0] == "XAU-PERP")
+        self.assertEqual(xau[7:], [None, 2410.5])
+        aaa = next(m for m in ds[D4]["markets"] if m[0] == "AAA-PERP")
+        self.assertEqual(aaa[7:], [2.0, None])
+        # the invariants: a close that is not the next day's open, a price before our own readings
+        bad = copy.deepcopy(ds)
+        next(m for m in bad[D4]["markets"] if m[0] == "BTC-PERP")[7] = 101.4
+        with mock.patch.object(days, "PRICES_FROM", D3):
+            self.assertTrue(any("close is not" in x for x in days.invariants(index, bad, days.load(self.out)[0])))
+        early = copy.deepcopy(ds)
+        early[D2]["markets"][0] += [1.0, 2.0]
+        with mock.patch.object(days, "PRICES_FROM", D3):
+            self.assertTrue(any("a price before" in x or "markets not one row" in x for x in days.invariants(index, early, days.load(self.out)[0])))
+
+    def test_a_mark_price_keeps_eight_significant_digits(self):
+        self.assertEqual(days.price("163.7285884743461"), 163.72859)
+        self.assertEqual(days.price("0.0000123456789012"), 1.2345679e-05)
+        self.assertEqual(days.price("89192.123456"), 89192.123)
+        self.assertIsNone(days.price(None))
+
+    def test_the_boundary_marks_come_from_the_readings_the_sealed_days_name(self):
+        import gzip
+        store = os.path.join(self.tmp.name, "store")
+        snaps = os.path.join(store, "snapshots")
+        os.makedirs(os.path.join(store, "days")); os.makedirs(snaps)
+        for d, src, off, approx in (("2026-11-29", "snapshots/20261130T0000Z.json.gz", 0.0, False),
+                                    ("2026-11-30", "snapshots/20261201T0020Z.json.gz", 20.0, True)):
+            with open(os.path.join(store, "days", d + ".json"), "w") as fh:
+                json.dump({"date": d, "boundary_src": src, "offset_minutes": off, "approx": approx}, fh)
+            with gzip.open(os.path.join(store, src), "wt") as fh:
+                json.dump({"listings": [{"ticker": "BTC-PERP", "mark_price": "89192.12345678"}]}, fh)
+        with mock.patch.object(days, "SNAPSHOT_DIRS", [snaps]):
+            # the second day's boundary is twenty minutes from midnight, beyond the tolerance: no close from it
+            self.assertEqual(days.boundary_marks(store), {"2026-11-29": {"BTC-PERP": 89192.123}})
 
     def test_a_day_with_markets_in_full(self):
         index, ds = self.build()
@@ -268,8 +315,24 @@ class Gate(unittest.TestCase):
 
     def test_every_day_file_ties(self):
         rows = self.rows()
-        self.assertEqual(len(rows), 5)
-        self.assertEqual([st for st, _ in rows.values()], ["pass"] * 5)
+        self.assertEqual(len(rows), 6)
+        self.assertEqual([st for st, _ in rows.values()], ["pass"] * 6)
+
+    def test_open_and_close_tie_to_the_readings_and_chain(self):
+        marks = {D2: {"BTC-PERP": 100.0}, D3: {"BTC-PERP": 101.5}, D4: {"BTC-PERP": 99.25}, D5: {"BTC-PERP": 98.0}}
+        name = "day/<date>: each market's open and close are Omni's mark price at the day's boundary readings, from %s" % D3
+        with mock.patch.object(days, "PRICES_FROM", D3):
+            index, ds = days.build(self.tmp.name, first_tf=FIRST_TF, marks=marks)
+        docs = dict(self.docs, **{"day/" + d: doc for d, doc in ds.items()})
+        with mock.patch.object(gate, "DAY_PRICES_FROM", D3), mock.patch.object(gate, "day_reading_marks", side_effect=lambda d: marks.get(d)):
+            self.assertNotIn(name, self.failing(docs))
+            off = copy.deepcopy(docs)
+            next(m for m in off["day/" + D4]["markets"] if m[0] == "BTC-PERP")[8] = 99.26     # not the reading, nor D5's open
+            det = self.failing(off).get(name, [])
+            self.assertTrue(any("readings give" in x for x in det) and any("close is not" in x for x in det))
+            early = copy.deepcopy(docs)
+            early["day/" + D2]["markets"][0] += [1.0, 2.0]
+            self.assertIn(name, self.failing(early))
 
     def test_a_month_file_ties_to_its_days(self):
         # a whole month of days with markets (the fixture's April, filled out), its file their sums

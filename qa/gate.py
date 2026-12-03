@@ -58,6 +58,7 @@ import argparse
 import calendar
 import csv
 import datetime as dt
+import decimal
 import glob
 import gzip
 import hashlib
@@ -2610,6 +2611,7 @@ DAY_SAMPLE = 20                  # per-market days whose markets are recomputed,
 DAY_SEGMENTS = (("crypto", ("crypto_majors", "other_crypto")), ("tradfi_perp", ("tradfi_perp",)), ("swap", ("tradfi_swap",)))
 DAY_SEGMENT_OF = {"crypto_majors": "crypto", "other_crypto": "crypto", "unclassified": "crypto", "tradfi_perp": "tradfi_perp",
                   "tradfi_swap": "swap"}
+DAY_PRICES_FROM = "2026-10-17"    # pipeline/build_days.py PRICES_FROM: our own readings, and a day's open and close, from it
 DAY_COMPLETE_FROM = "2026-04-03"  # pipeline/sources/variational.py COMPLETE_FROM: from it every listed market has a row
 
 
@@ -2646,6 +2648,27 @@ def day_markets(rows):
     whole = lambda x: None if x is None else int(round(x))
     xs = sorted(rows, key=lambda r: (r[1] is None, -(r[1] or 0), r[0]))
     return [[r[0], r[3], r[4], whole(r[1]), whole(r[2]), r[5], whole(r[6])] for r in xs]
+
+
+def day_reading_marks(d):
+    """{ticker: mark price} at the store's sealed day `d`'s boundary reading (the one that opens the next day), to eight
+    significant digits; None when the day is not sealed, its boundary is beyond ten minutes of midnight, or its raw
+    reading is not on disk."""
+    path = os.path.join(STORE, "days", d + ".json")
+    if not os.path.exists(path):
+        return None
+    day = strict_load(path)
+    if day.get("approx") or abs(day.get("offset_minutes") or 0) > 10:
+        return None
+    name = os.path.basename(day.get("boundary_src") or "")
+    for folder in SNAPSHOT_DIRS:
+        p = os.path.join(folder, name)
+        if name and os.path.exists(p):
+            with gzip.open(p, "rt", encoding="utf-8") as fh:
+                raw = json.load(fh)
+            return {l["ticker"]: (float(format(decimal.Decimal(str(l["mark_price"])), ".8g")) if l.get("mark_price") not in (None, "") else None)
+                    for l in raw.get("listings", [])}
+    return None
 
 
 def day_sample(days):
@@ -2769,7 +2792,7 @@ def check_days(rep, docs):
         if isinstance(ms, list) and "volume" in want:
             tot = {k: 0 for k, _ in DAY_SEGMENTS}
             for m in ms:
-                if isinstance(m, list) and len(m) == 7 and m[1] in tot and num(m[3]):
+                if isinstance(m, list) and len(m) in (7, 9) and m[1] in tot and num(m[3]):
                     tot[m[1]] += m[3]
             if not same_figures(vb_.get("market_total"), {k: float(v) for k, v in tot.items()}):
                 bad.append("day/%s: volume.market_total %s, its markets sum to %s" % (d, vb_.get("market_total"), tot))
@@ -2784,15 +2807,47 @@ def check_days(rep, docs):
     rep.check("ties", "day/<date>: every figure is volume_daily's, oi_daily's, spreads_daily's, accounts', tvl's, treasury's, financials' period, "
               "events', markets_latest's and markets_scope's for the day, its market totals the market files'", bad[:12], "%d day files" % len(days))
 
-    # every market of the latest day and DAY_SAMPLE other days, against the market files
+    # every market of the latest day and DAY_SAMPLE other days, against the market files (its price, below)
     bad, sample = [], day_sample([d for d in dates if d in rows])
     for d in sample:
         got, want = (days.get(d) or {}).get("markets"), day_markets(rows[d])
+        got = [m[:7] if isinstance(m, list) else m for m in got] if isinstance(got, list) else got
         if got != want:
             off = [m for m, w in zip(got or [], want) if m != w] or [len(got or []), len(want)]
             bad.append("day/%s: markets differ from the market files (%s)" % (d, json.dumps(off[:2])[:160]))
     rep.check("ties", "day/<date>: every market of the latest day and %d other days is the market files'" % DAY_SAMPLE, bad[:12],
               "%d days: %s" % (len(sample), ", ".join(sample[:2] + ["..."] + sample[-2:]) if len(sample) > 4 else ", ".join(sample)))
+
+    # each market's open and close: none before DAY_PRICES_FROM; from it on every row, a day's close the next day's open,
+    # and Omni's own mark price at the store's boundary readings (the sealed day before's and the day's own), to eight
+    # significant digits
+    bad = []
+    for d in dates:
+        ms = (days.get(d) or {}).get("markets")
+        if not isinstance(ms, list):
+            continue
+        if any(isinstance(m, list) and len(m) != (9 if d >= DAY_PRICES_FROM else 7) for m in ms):
+            bad.append("day/%s: rows of %s elements; prices %s" % (d, sorted({len(m) for m in ms if isinstance(m, list)}), "from %s only" % DAY_PRICES_FROM if d < DAY_PRICES_FROM else "on every row"))
+            continue
+        nxt = (dt.date.fromisoformat(d) + dt.timedelta(days=1)).isoformat()
+        opens = {m[0]: m[7] for m in ((days.get(nxt) or {}).get("markets") or []) if isinstance(m, list) and len(m) == 9}
+        off = [m[0] for m in ms if len(m) == 9 and m[8] is not None and opens.get(m[0]) is not None and opens[m[0]] != m[8]]
+        if off:
+            bad.append("day/%s: close is not %s's open for %s" % (d, nxt, ", ".join(off[:3])))
+    # (every priced day: its two readings cost a few milliseconds each)
+    priced = [d for d in dates if d >= DAY_PRICES_FROM and isinstance((days.get(d) or {}).get("markets"), list)]
+    for d in priced:
+        before = (dt.date.fromisoformat(d) - dt.timedelta(days=1)).isoformat()
+        o, c = day_reading_marks(before) or {}, day_reading_marks(d)
+        if c is None:
+            bad.append("day/%s: the store has no boundary reading within the tolerance to tie its close to" % d)
+            continue
+        for m in days[d]["markets"]:
+            if [m[7], m[8]] != [o.get(m[0]), c.get(m[0])]:
+                bad.append("day/%s %s: open %s close %s, the readings give %s and %s" % (d, m[0], m[7], m[8], o.get(m[0]), c.get(m[0])))
+                break
+    rep.check("ties", "day/<date>: each market's open and close are Omni's mark price at the day's boundary readings, from %s" % DAY_PRICES_FROM, bad[:12],
+              "%d priced days, %d tied to the raw readings" % (sum(1 for d in dates if d >= DAY_PRICES_FROM and (days.get(d) or {}).get("markets")), len(priced)))
 
     # month/<YYYY-MM>: one per calendar month whose every day has markets, up to the last day; each market's volume
     # the sum of its days' (whole dollars, exactly), its segment and class its last day's

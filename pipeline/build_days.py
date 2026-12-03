@@ -6,7 +6,7 @@
 
 Runs after the market, chain and reports builders (pipeline/build.py). It reads only their outputs in site/data
 (volume_daily, oi_daily, spreads_daily, accounts, tvl, treasury, financials, events, markets_latest, market/index and
-market/<TICKER>) and pipeline/config/classification.json (the first TradFi listing); it calls nothing and never opens
+market/<TICKER>), and for the prices the store's sealed days (<VM_STORE>/days) and the raw readings they name and pipeline/config/classification.json (the first TradFi listing); it calls nothing and never opens
 the store or the team's supplied rows, so a day file holds nothing the site does not already publish for that day.
 The page's drill-down panel reads one file when a reader opens a day; it adds nothing up itself.
 
@@ -21,7 +21,12 @@ means no data, never zero):
   markets   every market with a row in the market files that day, largest volume first (ties by ticker), as [ticker,
             segment, class, volume, open interest, long share, long open interest] (per-market days only): the market
             file's vol24h, oi and oi_long in whole dollars and its long_share, null where the file has none (long
-            minus short is twice the long less the open interest, which is long plus short). A market's volume is its market file's:
+            minus short is twice the long less the open interest, which is long plus short). From 17 Oct 2026, when
+            our own readings begin, two more: [..., open, close], Omni's own mark price at the reading that opens the
+            UTC day and at the one that opens the next (the sealed days' boundary readings, within their ten-minute
+            tolerance), to eight significant digits, null where the market has no such reading (listed or removed in
+            the day, a reading missing). A day's close is the next day's open. Before 17 Oct 2026 no day has a price:
+            the team's rows carry none, and our lone early reading (22 Jan 2026, 45 minutes from midnight) opens no day. A market's volume is its market file's:
             on our own days from 17 Oct 2026 its 24-hour volume at the day's boundary reading, so the markets need not
             sum to the day's total, which is the counter's difference. The panel compares one day's markets with
             another's for the change of each
@@ -57,20 +62,28 @@ change is not rewritten; files for dates no longer in volume_daily are removed. 
 """
 import argparse
 import calendar
+import glob
+import gzip
+import json
 import os
 import sys
 import time
+from datetime import date, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+from decimal import Decimal   # noqa: E402
+
 from market import classify   # noqa: E402
+from market.common import MIDNIGHT_TOLERANCE, SNAPSHOT_DIRS, STORE   # noqa: E402
 from market.common import CLASSES, read_json, write_if_changed   # noqa: E402
 from reports.spreads import period_days   # noqa: E402
 from sources.variational import COMPLETE_FROM   # noqa: E402  (a date only; the sealed rows are never opened here)
 
 FOLDER = "day"
 MONTHS = "month"
+PRICES_FROM = "2026-10-17"   # our own readings, continuous from here; the team's rows before carry no price
 INDEX = "index.json"
 SEGMENTS = (("crypto", ("crypto_majors", "other_crypto")), ("tradfi_perp", ("tradfi_perp",)), ("swap", ("tradfi_swap",)))
 # a market file's group to the segment its row counts in (unclassified listings count under other crypto)
@@ -149,11 +162,61 @@ def dollars(x):
     return None if x is None else int(round(x))
 
 
-def markets_of(rows):
+def price(x):
+    """A mark price as the API gives it (a string), to eight significant digits."""
+    return None if x in (None, "") else float(format(Decimal(str(x)), ".8g"))
+
+
+def reading_path(src):
+    """The raw reading a sealed day names (`snapshots_seed/20261018T0000Z.json.gz`), in the snapshot folders."""
+    folder, name = os.path.split(src)
+    for d in SNAPSHOT_DIRS:
+        if os.path.basename(os.path.normpath(d)) == folder and os.path.exists(os.path.join(d, name)):
+            return os.path.join(d, name)
+    for d in SNAPSHOT_DIRS:
+        if os.path.exists(os.path.join(d, name)):
+            return os.path.join(d, name)
+    return None
+
+
+def boundary_marks(store=None):
+    """{date: {ticker: mark price}} at each sealed day's boundary reading (the one that opens the next day), for the
+    days from the day before PRICES_FROM whose boundary is within the ten-minute tolerance of midnight."""
+    folder = os.path.join(store or STORE, "days")
+    out = {}
+    first = (date.fromisoformat(PRICES_FROM) - timedelta(days=1)).isoformat()
+    for path in sorted(glob.glob(os.path.join(folder, "*.json"))):
+        d = os.path.basename(path)[:10]
+        if d < first:
+            continue
+        day = read_json(path)
+        if day.get("approx") or abs(day.get("offset_minutes") or 0) > MIDNIGHT_TOLERANCE.total_seconds() / 60:
+            continue
+        src = reading_path(day.get("boundary_src") or "")
+        if not src:
+            continue
+        with gzip.open(src, "rt", encoding="utf-8") as fh:
+            raw = json.load(fh)
+        out[d] = {l["ticker"]: price(l.get("mark_price")) for l in raw.get("listings", [])}
+    return out
+
+
+def day_prices(marks, d):
+    """({ticker: open}, {ticker: close}) of a day: the marks at the readings that open it and the next day."""
+    before = (date.fromisoformat(d) - timedelta(days=1)).isoformat()
+    return marks.get(before, {}), marks.get(d, {})
+
+
+def markets_of(rows, prices=None):
     """Every market of a day as [ticker, segment, class, volume, open interest, long share, long open interest], largest
-    volume first (a market without volume last), ties by ticker; money in whole dollars."""
+    volume first (a market without volume last), ties by ticker; money in whole dollars. With `prices` ({ticker: open},
+    {ticker: close}), each row ends with the market's open and close."""
     xs = sorted(rows, key=lambda r: (r[1] is None, -(r[1] or 0), r[0]))
-    return [[r[0], r[3], r[4], dollars(r[1]), dollars(r[2]), r[5], dollars(r[6])] for r in xs]
+    out = [[r[0], r[3], r[4], dollars(r[1]), dollars(r[2]), r[5], dollars(r[6])] for r in xs]
+    if prices is not None:
+        for m in out:
+            m += [prices[0].get(m[0]), prices[1].get(m[0])]
+    return out
 
 
 def market_total(markets):
@@ -198,10 +261,11 @@ def pick(doc, i, fields):
     return out or None
 
 
-def build(out=None, first_tf=None):
-    """(index, {date: day file}) from the files in `out`."""
+def build(out=None, first_tf=None, marks=None):
+    """(index, {date: day file}) from the files in `out` (and the store's boundary readings for the prices, or `marks`)."""
     out = out or out_dir()
     docs, markets = load(out)
+    marks = boundary_marks() if marks is None else marks
     first_tf = first_tf if first_tf is not None else classify.first_tradfi()
     vol, oi = docs["volume_daily"], docs["oi_daily"]
     sp, ac, tvl, tr = docs["spreads_daily"], docs["accounts"], docs["tvl"], docs["treasury"]
@@ -226,7 +290,7 @@ def build(out=None, first_tf=None):
     for d in vol["dates"]:
         rd = rows.get(d)
         doc = {"date": d}
-        ms = markets_of(rd) if rd is not None else None
+        ms = markets_of(rd, day_prices(marks, d) if d >= PRICES_FROM and marks else None) if rd is not None else None
         v = block(vol, vi[d], d, first_tf)
         if v is not None:
             if ms is not None:
@@ -283,7 +347,7 @@ def month_sums(index, days):
             continue
         vol, meta = {}, {}
         for d in ds:
-            for t, seg, cls, v, _oi, _ls, _lo in days[d]["markets"]:
+            for t, seg, cls, v in (m[:4] for m in days[d]["markets"]):
                 meta[t] = (seg, cls)
                 if v is not None:
                     vol[t] = vol.get(t, 0) + v
@@ -369,16 +433,28 @@ def invariants(index, days, docs):
         ms = doc.get("markets")
         if ms is not None:
             vals = [m[3] for m in ms if m[3] is not None]
-            if any(len(m) != 7 or not isinstance(m[0], str) or m[1] not in dict(SEGMENTS) for m in ms) \
+            if any(len(m) != (9 if d >= PRICES_FROM and len(ms[0]) == 9 else 7) or not isinstance(m[0], str) or m[1] not in dict(SEGMENTS) for m in ms) \
                     or vals != sorted(vals, reverse=True) or len({m[0] for m in ms}) != len(ms):
                 bad.append("day/%s: markets not one row per ticker, largest volume first, in a known segment" % d)
-            if any(m[6] is not None and (m[4] is None or not -1 <= m[6] <= m[4] + 1) for m in ms if len(m) == 7):
+            if any(m[6] is not None and (m[4] is None or not -1 <= m[6] <= m[4] + 1) for m in ms if len(m) >= 7):
                 bad.append("day/%s: a market's long open interest outside 0 to its open interest" % d)
+            if d < PRICES_FROM and any(len(m) > 7 for m in ms):
+                bad.append("day/%s: a price before %s, when our own readings begin" % (d, PRICES_FROM))
+            if any(len(m) == 9 and any(x is not None and not x > 0 for x in m[7:]) for m in ms):
+                bad.append("day/%s: a price not above zero" % d)
             # what a market's share is of: the markets' own volume per segment, exactly
             if "volume" in doc and b.get("market_total") != market_total(ms):
                 bad.append("day/%s: market_total %s, the markets sum to %s" % (d, b.get("market_total"), market_total(ms)))
         elif "market_total" in b:
             bad.append("day/%s: market_total without markets" % d)
+    # a day's close is the next day's open, market by market, wherever both are there
+    for d, doc in days.items():
+        nxt = (date.fromisoformat(d) + timedelta(days=1)).isoformat()
+        a, b = doc.get("markets") or [], (days.get(nxt) or {}).get("markets") or []
+        opens = {m[0]: m[7] for m in b if len(m) == 9}
+        off = [m[0] for m in a if len(m) == 9 and m[8] is not None and opens.get(m[0]) is not None and opens[m[0]] != m[8]]
+        if off:
+            bad.append("day/%s: close is not %s's open for %s" % (d, nxt, ", ".join(off[:3])))
     # removed per calendar month: flow.json's count, where flow.json has the month
     flow = docs.get("flow")
     if flow:
