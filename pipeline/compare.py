@@ -28,6 +28,9 @@ Figures, per range (7D to All, ending on the newest reading's day), market and s
   hl_fee, lighter_fee   two base taker fees in bps (median over the counted samples), null when unverified
   omni_n, hl_n, lighter_n   the samples behind each median; a median is null exactly where its count is 0
   funding               mean of each venue's readings over the range (omni, hl, lighter, and n readings)
+
+The same figures per UTC day for one market, fees added (daily, the market page's cost card): market_cost/<TICKER>.json
+for every market page with such a day, and market_cost/index.json listing them.
 """
 import glob
 import gzip
@@ -195,9 +198,10 @@ def start_of(label, span, last):
     return (last - timedelta(days=span - 1)).isoformat()
 
 
-def build(config, store, latest):
-    """The document, from the store and the latest table (markets_latest.json, as written)."""
-    cost, funding, pairing, n_snaps = read(store, config)
+def build(config, store, latest, samples=None):
+    """The document, from the store (or `samples`, what read() returned) and the latest table (markets_latest.json, as
+    written)."""
+    cost, funding, pairing, n_snaps = samples or read(store, config)
     rows = {r["ticker"]: r for r in latest.get("rows", [])}
     with_data = {tk for (tk, _), s in cost.items() if s} | {tk for tk, s in funding.items() if s}
     ranked = rank(with_data, rows)
@@ -227,6 +231,75 @@ def build(config, store, latest):
             m["funding"] = fund([f for f in (funding.get(tk) or {}).values() if start is None or f["day"] >= start])
             block[tk] = m
     return doc
+
+
+def daily(config, store, tickers, as_of=None, samples=None):
+    """{ticker: market_cost document}: a market's own history of the same figures, one point per UTC day (the market
+    page's cost card). For every market with a market page (`tickers`) and at least one day on which another venue's
+    book counts at some size:
+      dates                   the UTC days on which a venue counts at a size the file carries, ascending
+      cost.<size>.omni        Omni's daily median (bps of mid, round trip), over the samples where it quoted and a venue counts
+      cost.<size>.<venue>     the venue's daily median book cost plus its two base taker fees (cell's <venue>_fee), on the
+                              days that fee is verified; null on the others
+      cost.<size>.<venue>_book  in its place, the book cost alone, for a venue whose fee is verified on no day of the
+                              market at that size (a builder dex venues.json has not verified)
+      cost.<size>.n           the samples behind the day: the most any of Omni and the venues counts in
+    A size is carried when a venue counts at it on some day; a venue column when it has a figure on some day."""
+    cost, _, pairing, _ = samples or read(store, config)
+    per = {}
+    for (tk, size), held in cost.items():
+        if tk in tickers:
+            for s in held.values():
+                per.setdefault(tk, {}).setdefault(size, {}).setdefault(s["day"], []).append(s)
+    out = {}
+    for tk in sorted(per):
+        sp = spec(config, tk, pairing.get(tk, {}).get("hl"))
+        cells = {size: {day: cell(sp, rows) for day, rows in per[tk][size].items()} for size in SIZES if size in per[tk]}
+        cells = {size: by for size, by in cells.items() if any(c[v + "_n"] for c in by.values() for v in VENUES)}
+        days = sorted({day for by in cells.values() for day, c in by.items() if any(c[v + "_n"] for v in VENUES)})
+        if not days:
+            continue
+        block = {}
+        for size in SIZES:
+            if size not in cells:
+                continue
+            at = [cells[size].get(day) or {} for day in days]
+            cols = {"omni": [c.get("omni") for c in at]}
+            for v in VENUES:
+                if not any(c.get(v) is not None for c in at):
+                    continue
+                if any(c.get(v + "_fee") is not None for c in at if c.get(v) is not None):
+                    cols[v] = [r2(c[v] + c[v + "_fee"]) if c.get(v) is not None and c.get(v + "_fee") is not None else None for c in at]
+                else:
+                    cols[v + "_book"] = [c.get(v) for c in at]
+            cols["n"] = [max([c.get("omni_n") or 0] + [c.get(v + "_n") or 0 for v in VENUES]) for c in at]
+            block[size] = cols
+        out[tk] = {"as_of": as_of, "ticker": tk, "window_s": WINDOW_S, "dates": days,
+                   "venues": [{"key": v["key"], "label": v["label"]} for v in config["venues"]], "cost": block}
+    return out
+
+
+def check_daily(config, store, docs, index, tickers, as_of=None):
+    """Failures of the written market_cost files: their shape, and equality with a rebuild of the store."""
+    errors = []
+    for tk, doc in docs.items():
+        n = len(doc.get("dates") or [])
+        if not n or doc.get("dates") != sorted(set(doc["dates"])):
+            errors.append("market_cost/%s: dates missing, repeated or out of order" % tk)
+        for size, cols in (doc.get("cost") or {}).items():
+            if size not in SIZES or any(len(v) != n for v in cols.values()):
+                errors.append("market_cost/%s %s: a size outside %s or a column not the length of dates" % (tk, size, SIZES))
+                continue
+            for k, vals in cols.items():
+                if k != "n" and any(v is not None and (v < 0 or round(v, 2) != v) for v in vals):
+                    errors.append("market_cost/%s %s %s: not a non-negative bps figure" % (tk, size, k))
+            if any(v and not cols.get("n", [0] * n)[i] for k, vals in cols.items() if k != "n" for i, v in enumerate(vals)):
+                errors.append("market_cost/%s %s: a figure on a day without samples" % (tk, size))
+    if index.get("tickers") != sorted(docs):
+        errors.append("market_cost/index.json does not list the market_cost files")
+    if not errors and daily(config, store, tickers, as_of) != docs:
+        errors.append("market_cost/ differs from a rebuild of the store: run pipeline/build_execution.py")
+    return errors
 
 
 def notes(config, ranked, cost, pairing):

@@ -451,6 +451,33 @@ a.addr:hover { color: var(--brand); text-decoration: none; }
 
 /* the market page: five cards on the page grid */
 .mkpage { display: contents; }
+/* Its facts: quiet tags in one line under the title (instrument, class, listing, rank, share; the other instrument on
+   the same underlying as a link), wrapping to two rows at most (on a phone it sits in the title block). markets.js
+   fixes its height from what it holds when the page is drawn, so an update of its figures never moves the page. */
+.mk-facts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-content: flex-start; gap: var(--sp-2); min-height: 22px; max-height: 52px; overflow: hidden; margin: calc(-1 * var(--sp-2)) 0 0; padding: 0; list-style: none; }
+.mk-facts > li { display: flex; }
+.fact {
+  display: inline-flex; align-items: center; gap: var(--sp-1); height: 22px; padding: 0 var(--sp-2);
+  border: 1px solid var(--line-strong); border-radius: var(--r-sm);
+  font: var(--fw-label) var(--fs-12)/1 var(--sans); letter-spacing: var(--tr-12); font-variant-numeric: var(--nums);
+  color: var(--text-3); white-space: nowrap;
+}
+a.fact { color: var(--text-2); transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
+a.fact .ic { color: var(--text-3); margin-right: -2px; }
+a.fact:hover { color: var(--text); border-color: var(--line-hover); background: var(--fill); text-decoration: none; }
+a.fact:focus-visible { outline-offset: 1px; }
+/* previous and next market, beside the title */
+.crumb-x:empty { display: none; }
+.crumb-x { align-self: center; display: inline-flex; margin-left: var(--sp-2); }
+.mk-step { display: inline-flex; gap: 2px; }
+.mk-step .icon-btn { width: 26px; height: 26px; border-radius: var(--r-sm); }
+@media (max-width: 760px) {
+  /* in the title block: the facts under the name, the arrows at the right end of the name's line, under the as-of time
+     (the title keeps two lines' height, so the two never meet) */
+  .head-in > .mk-facts { grid-row: 2; margin: var(--sp-3) 0 0; }
+  .page-title.is-trail { min-height: 48px; }
+  .head-in > .mk-step { grid-column: 2; grid-row: 1; align-self: end; justify-self: end; margin-right: -5px; }
+}
 
 /* the Data page: the definitions, grouped by page */
 .th-group { margin: var(--sp-6) 0 var(--sp-1); font: var(--fw-strong) var(--fs-13)/var(--lh-13) var(--sans); color: var(--text-2); }

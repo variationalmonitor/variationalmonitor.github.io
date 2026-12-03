@@ -342,14 +342,17 @@ function build() {
   const label = sub && page.sub === 'market' ? sub : page.label;
   $('title').classList.toggle('is-trail', !!sub && page.sub === 'market');
   if (sub && page.sub === 'market') {
-    $('title').replaceChildren(h('a', { class: 'crumb', href: `#/${page.id}`, text: page.label }), h('span', { class: 'crumb-s', 'aria-hidden': 'true', text: '›' }),
-      h('span', { class: 'crumb-c', text: sub }), h('span', { class: 'crumb-n', id: 'crumb-n' }));
-  } else $('title').textContent = label;
+    // the sub-page may keep controls beside its name (`crumb-x`: a market's previous and next, markets.js); the heading
+    // is named by the trail alone
+    $('title').replaceChildren(h('a', { class: 'crumb', id: 'crumb-p', href: `#/${page.id}`, text: page.label }), h('span', { class: 'crumb-s', 'aria-hidden': 'true', text: '›' }),
+      h('span', { class: 'crumb-c', id: 'crumb-c', text: sub }), h('span', { class: 'crumb-n', id: 'crumb-n' }), h('span', { class: 'crumb-x', id: 'crumb-x' }));
+    $('title').setAttribute('aria-labelledby', 'crumb-p crumb-c crumb-n');
+  } else { $('title').textContent = label; $('title').removeAttribute('aria-labelledby'); }
   document.title = tab === HOME ? 'Variational Monitor' : `${label}, Variational Monitor`;
 }
 
-/** A sub-page names itself once its file has loaded: the plain name after the trail, then any further facts
- *  (the listing date), each its own element. */
+/** A sub-page names itself once its file has loaded: the plain name after the trail, then any further facts, each
+ *  its own element. */
 function crumb(parts) { const n = $('crumb-n'); if (n) n.replaceChildren(...[].concat(parts || []).filter(Boolean).map(t => h('span', { text: String(t) }))); }
 
 // ---------- showing a page ----------

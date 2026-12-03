@@ -441,7 +441,7 @@ function dotsOption(m, W) {
     yAxis: {
       type: 'category', inverse: true, data: m.cats, axisLine: { show: false }, axisTick: { show: false },
       axisLabel: { color: t.text2, fontFamily: t.sans, fontSize: 12, fontWeight: 500, align: 'left', margin: labW },
-      splitLine: { show: false },
+      splitLine: { show: false }, triggerEvent: !!m.onRow,
     },
     xAxis: ax.kind === 'log' ? {
       // the ticks, grid lines and labels of a log axis are drawn by overlays (round 1, 2, 5 values, not powers alone)
@@ -597,6 +597,8 @@ export class Chart {
     // a treemap answers by the rectangle under the pointer, and a click opens what it stands for
     this.ec.on('mousemove', p => { if (this.model && this.model.type === 'treemap') this.treeHover(p); });
     this.ec.on('click', p => { const it = p.data && p.data.item; if (it && this.model && this.model.onPick) this.model.onPick(it); });
+    // a dot plot whose rows open a page (`onRow`): its row label is the link
+    this.ec.on('click', p => { const m = this.model; if (m && m.onRow && p.componentType === 'yAxis') m.onRow(m.cats.indexOf(p.value)); });
     if (this.model) this.render(this.model, true);
   }
 
@@ -848,6 +850,7 @@ export class Chart {
     const fwd = this.model.type === 'time' || this.model.type === 'treemap' ? 'ArrowRight' : 'ArrowDown', back = this.model.type === 'time' || this.model.type === 'treemap' ? 'ArrowLeft' : 'ArrowUp';
     if (e.key === 'Escape') { this.leave(); return; }
     if (e.key === 'Enter' && this.model.type === 'treemap' && this.idx >= 0) { const leaf = this.leaves()[this.idx]; if (leaf && this.model.onPick) this.model.onPick(leaf.item); return; }
+    if (e.key === 'Enter' && this.model.onRow && this.idx >= 0) { this.model.onRow(this.idx); return; }
     if (e.key !== fwd && e.key !== back && e.key !== 'Home' && e.key !== 'End') return;
     e.preventDefault();
     const cur = this.idx < 0 ? n - 1 : this.idx;

@@ -504,6 +504,12 @@ def _run(k):
     intra_ts, intra_group, intra_at = [], {}, {}
     latest_row = {r["ticker"]: r for r in rows}
     latest_stamp = m["as_of"][:16] + "Z"
+    # what places a market on its page (facts), recomputed here from the latest table and config/pairs.json
+    ranked = [r["ticker"] for r in sorted(rows, key=lambda r: (-c(r["vol24h"]), r["ticker"]))]
+    vol_total = sum(c(r["vol24h"]) for r in rows)
+    twin_of = {}
+    for p_ in read_json(os.path.join(CONFIG, "pairs.json"))["pairs"]:
+        twin_of[p_["perp"]], twin_of[p_["swap"]] = p_["swap"], p_["perp"]
     for t in tick:
         p_ = os.path.join(OUT, "market", t + ".json")
         if not os.path.exists(p_):
@@ -515,6 +521,16 @@ def _run(k):
             perp_group[t] = f.get("group")
         want_listed = latest_row[t]["listed"] if t in latest_row else None
         k.ok(f.get("listed", "absent") == want_listed, "market/%s: listed %s, markets_latest gives %s" % (t, f.get("listed", "absent"), want_listed))
+        if t in latest_row:
+            i_ = ranked.index(t)
+            want_fx = {"rank": i_ + 1, "of": len(ranked), "share": round(c(latest_row[t]["vol24h"]) / float(vol_total), 6) if vol_total else None,
+                       "prev": ranked[i_ - 1] if i_ else None, "next": ranked[i_ + 1] if i_ + 1 < len(ranked) else None, "removed": None}
+        else:
+            ts_last = ((f.get("intraday") or {}).get("ts") or [None])[-1]
+            want_fx = {"rank": None, "of": None, "share": None, "prev": None, "next": None,
+                       "removed": f["dates"][-1] if f.get("dates") else ts_last[:10] if ts_last else None}
+        want_fx["twin"] = twin_of.get(t) if twin_of.get(t) in tick else None
+        k.ok(f.get("facts") == want_fx, "market/%s: facts %s, the latest table and pairs.json give %s" % (t, f.get("facts"), want_fx))
         k.ok(f["type"] in ("perp", "swap") and f["group"] in GROUPS + ["unclassified"] and f["cls"] in CLASSES,
              "market/%s: type, group or cls" % t)
         n = len(f["dates"])

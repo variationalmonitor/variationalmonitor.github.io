@@ -27,10 +27,11 @@ Blocking
                against the daily rows per market Variational supplied (pipeline/supplied/variational, re-read
                here), research.json against its configs, share.json
                (Market Share) against volume_daily, oi_daily, peers_oi, the raw snapshot and the stored CoinGecko copies,
-               funding_map against the market files, execution_compare recomputed from the sample store, every
-               day/<date> file against the daily series and its largest markets on a sample of days against the market
-               files, runrate (the run-rate strip on Overview) recomputed from financials, accounts, var and
-               volume_daily
+               funding_map against the market files, execution_compare and market_cost recomputed from the
+               sample store, each market file's facts (rank, share, neighbours, removal, same underlying) against
+               the latest table and swap_pairs, every day/<date> file against the daily series and its largest
+               markets on a sample of days against the market files, runrate (the run-rate strip on Overview)
+               recomputed from financials, accounts, var and volume_daily
   freshness    newest snapshot under 90 minutes old, on-chain under 26 hours, reports parsed; the intraday window
                (markets_scope.json, scope all.all) ends within 90 minutes of the data time and, once capture has
                run seven days, spans at least 6.5 days: a window cut short by missing raw snapshots fails
@@ -145,6 +146,7 @@ REQUIRED = {
     "execution_compare": ["as_of", "window_s", "sizes", "venues", "markets", "range", "readings"],
     # one file per UTC day, day/<YYYY-MM-DD>.json beside it (pipeline/build_days.py; check_days)
     "day/index": ["as_of", "first", "last", "markets_from"],
+    "market_cost/index": ["as_of", "tickers"],
 }
 # Market Share (share.json, 30 Nov 2026): Omni against other venues. The other venues' figures are CoinGecko's, read by
 # the publish job into <store>/coingecko/; a stale copy is a warning past these ages, never a block.
@@ -1011,6 +1013,30 @@ def check_ties(rep, docs):
     if off:
         bad.append("market files whose listed date is not the latest table's: %s" % ", ".join(off[:8]))
     rep.check("ties", "market/<TICKER> files match the index and the latest table", bad, "%d listings" % len(markets))
+
+    # what places a market on its page (facts): rank and share of the latest table's 24-hour volume, the markets either
+    # side by that rank, the last daily date of a removed market, the other instrument of a swap_pairs.json pair
+    bad = []
+    cents = lambda v: int(round((v or 0) * 100))
+    ranked = sorted(latest_rows, key=lambda t: (-cents(latest_rows[t].get("vol24h")), t))
+    at, total = {t: i for i, t in enumerate(ranked)}, sum(cents(r.get("vol24h")) for r in latest_rows.values())
+    twin = {}
+    for p in (docs.get("swap_pairs") or {}).get("pairs") or []:
+        twin[p.get("perp")], twin[p.get("swap")] = p.get("swap"), p.get("perp")
+    for t, m in sorted(markets.items()):
+        fx, i = m.get("facts") or {}, at.get(t)
+        if i is not None:
+            want = {"rank": i + 1, "of": len(ranked), "share": round(cents(latest_rows[t].get("vol24h")) / float(total), 6) if total else None,
+                    "prev": ranked[i - 1] if i else None, "next": ranked[i + 1] if i + 1 < len(ranked) else None, "removed": None}
+        else:
+            ts = ((m.get("intraday") or {}).get("ts") or [None])[-1]
+            want = {"rank": None, "of": None, "share": None, "prev": None, "next": None,
+                    "removed": m["dates"][-1] if m.get("dates") else ts[:10] if ts else None}
+        want["twin"] = twin.get(t) if twin.get(t) in markets else None
+        if fx != want:
+            bad.append("market/%s.json: facts %s, the latest table and swap_pairs.json give %s" % (t, fx, want))
+    rep.check("ties", "market/<TICKER> facts (rank, share, neighbours, removal, same underlying) against the latest table and swap_pairs", bad[:8],
+              "%d ranked, %d removed" % (len(ranked), sum(1 for t in markets if t not in at)))
 
     # the Markets page reads one scope at a time: markets_scope/<scope>.json is that scope of markets_scope.json
     whole, bad = docs.get("markets_scope") or {}, []
@@ -1926,20 +1952,10 @@ def _jsonl(path):
                     continue
 
 
-def check_execution_compare(rep, docs):
-    """execution_compare recomputed from the sample store: compare/ readings, the nine pairs' exec/ samples where a
-    reading has no compare line; rows ranked by the latest table's 24-hour volume; medians per venue over the samples
-    whose book is within window_s of Omni's quote, Omni's over those where it quoted and a venue counts; funding means.
-    Rows: at most 50 in each group (crypto perpetuals, TradFi perpetuals, swaps)."""
-    doc, bad = docs.get("execution_compare") or {}, []
-    try:
-        cfg = strict_load(os.path.join(ROOT, "pipeline", "config", "venues.json"))
-    except (OSError, ValueError) as exc:
-        rep.check("ties", "execution_compare against the sample store", ["venues.json unreadable: %s" % exc])
-        return
-    win = doc.get("window_s")
-    if win != cfg.get("match_window_s"):
-        bad.append("window_s %r, venues.json match_window_s %r" % (win, cfg.get("match_window_s")))
+def compare_samples(cfg):
+    """The comparison samples of the store, one per reading, market and size: ({(ticker, size): {snap: (day, row,
+    folder)}}, {ticker: {snap: (day, funding row)}}). compare/ readings; the nine pairs' exec/ samples where a reading
+    has no compare line (of two exec lines for one reading, the matched one)."""
     pairs = {m["key"]: m for m in cfg["markets"]}
     cost, fund = {}, {}
     for path in sorted(glob.glob(os.path.join(STORE, "compare", "*.jsonl*"))):
@@ -1961,6 +1977,24 @@ def check_execution_compare(rep, docs):
             prev = held.get(r["snap"])
             if prev is None or (prev[2] == "exec" and r.get("matched") and not prev[1].get("matched")):
                 held[r["snap"]] = (day, r, "exec")
+    return cost, fund
+
+
+def check_execution_compare(rep, docs):
+    """execution_compare recomputed from the sample store: compare/ readings, the nine pairs' exec/ samples where a
+    reading has no compare line; rows ranked by the latest table's 24-hour volume; medians per venue over the samples
+    whose book is within window_s of Omni's quote, Omni's over those where it quoted and a venue counts; funding means.
+    Rows: at most 50 in each group (crypto perpetuals, TradFi perpetuals, swaps)."""
+    doc, bad = docs.get("execution_compare") or {}, []
+    try:
+        cfg = strict_load(os.path.join(ROOT, "pipeline", "config", "venues.json"))
+    except (OSError, ValueError) as exc:
+        rep.check("ties", "execution_compare against the sample store", ["venues.json unreadable: %s" % exc])
+        return
+    win = doc.get("window_s")
+    if win != cfg.get("match_window_s"):
+        bad.append("window_s %r, venues.json match_window_s %r" % (win, cfg.get("match_window_s")))
+    cost, fund = compare_samples(cfg)
     rows = {r.get("ticker"): r for r in (docs.get("markets_latest") or {}).get("rows", [])}
     have = {t for (t, _), v in cost.items() if v} | {t for t, v in fund.items() if v}
     group = lambda r: {"tradfi_perp": "tradfi_perp", "tradfi_swap": "swap"}.get(r.get("group"), "crypto")
@@ -2014,6 +2048,103 @@ def check_execution_compare(rep, docs):
                         bad.append("%s %s funding %s: %r, the store gives %r" % (label, t, k, fu.get(k), x))
     rep.check("ties", "execution_compare against the sample store (rows, medians, funding means)", bad[:12],
               "%d markets, %d figures recomputed, readings %s" % (len(want), n, doc.get("readings")))
+
+
+def check_market_cost(rep, docs):
+    """market_cost/<TICKER>.json (a market page's cost card) recomputed from the sample store, as execution_compare is,
+    one UTC day at a time: a venue counts when its book is within window_s of Omni's quote; Omni's median over the
+    samples where it quoted and a venue counts; a venue's column carries its median book cost plus two taker fees
+    (`<venue>`, null on a day whose fees are not all verified rates) or the book cost alone (`<venue>_book`); n is the
+    most any of them counts. Files: every market page with a day on which a venue counts, and the index lists them."""
+    bad, n = [], 0
+    try:
+        cfg = strict_load(os.path.join(ROOT, "pipeline", "config", "venues.json"))
+    except (OSError, ValueError) as exc:
+        rep.check("ties", "market_cost against the sample store", ["venues.json unreadable: %s" % exc])
+        return
+    win = cfg.get("match_window_s") or 0
+    try:
+        extra = strict_load(os.path.join(ROOT, "pipeline", "config", "compare_pairs.json")).get("markets", [])
+    except (OSError, ValueError):
+        extra = []
+    reviewed = {m["omni"]: m for m in extra}
+    reviewed.update({m["omni"]: m for m in cfg["markets"]})
+    hl_ok, lt_ok = cfg["hyperliquid"]["verified_taker_bps"], list(cfg["lighter"]["verified_taker_bps"])
+
+    def rates(t, v, rs):
+        """The verified per-side taker rates a venue's fee may take in this market: a reviewed pair's dex (none when
+        its fee is null there); else Hyperliquid's by the dex of the market priced, Lighter's Standard account."""
+        m = reviewed.get(t)
+        if v == "lighter":
+            return [] if m and (m.get("lighter") or {}).get("taker_fee_bps") is None else lt_ok
+        if m:
+            return [] if m.get("taker_fee_bps") is None else hl_ok[m.get("hl_dex") or "core"]
+        coin = next((r.get("hl") for r in rs if r.get("hl")), "") or ""
+        return hl_ok["core"] if ":" not in coin else hl_ok.get(coin.split(":", 1)[0], [])
+    files = {k[len("market_cost/"):]: d for k, d in docs.items() if k.startswith("market_cost/") and k != "market_cost/index"}
+    pages = set((docs.get("market/index") or {}).get("tickers") or [])
+    cost, _ = compare_samples(cfg)
+
+    def med(xs):
+        xs = sorted(xs)
+        return None if not xs else (xs[len(xs) // 2] if len(xs) % 2 else (xs[len(xs) // 2 - 1] + xs[len(xs) // 2]) / 2)
+
+    def counts(r, v):
+        gap = r.get("gap_s" if v == "hl" else v + "_gap_s")
+        return r.get(v + "_book_bps") is not None and gap is not None and abs(gap) <= win
+
+    by = {}
+    for (t, size), held in cost.items():
+        if t in pages:
+            for d, r, _ in held.values():
+                by.setdefault(t, {}).setdefault(size, {}).setdefault(d, []).append(r)
+    want = sorted(t for t, sizes in by.items() if any(counts(r, v) for rows in sizes.values() for rs in rows.values() for r in rs for v in ("hl", "lighter")))
+    if sorted(files) != want:
+        bad.append("market_cost files for %s, the store gives %s" % (sorted(files)[:6], want[:6]))
+    if ((docs.get("market_cost/index") or {}).get("tickers")) != sorted(files):
+        bad.append("market_cost/index.json does not list the market_cost files")
+    for t in want:
+        doc = files.get(t) or {}
+        dates = doc.get("dates") or []
+        sized = {size: rows for size, rows in by[t].items() if any(counts(r, v) for rs in rows.values() for r in rs for v in ("hl", "lighter"))}
+        days = sorted({d for rows in sized.values() for d, rs in rows.items() if any(counts(r, v) for r in rs for v in ("hl", "lighter"))})
+        if dates != days or sorted(doc.get("cost") or {}) != sorted(sized):
+            bad.append("market_cost/%s: dates %s or sizes %s, the store gives %s and %s" % (t, len(dates), sorted(doc.get("cost") or {}), len(days), sorted(sized)))
+            continue
+        for size, rows in sized.items():
+            cols = doc["cost"][size]
+            every = [r for rs in rows.values() for r in rs]
+            for v in ("hl", "lighter"):
+                feed = [d for d, rs in rows.items() if [r for r in rs if counts(r, v)]
+                        and all(any(abs((r.get(v + "_fee_side_bps") if r.get(v + "_fee_side_bps") is not None else -1) - x) < 1e-6
+                                    for x in rates(t, v, every)) for r in rs if counts(r, v))]
+                if (v in cols) != bool(feed) and (v in cols or v + "_book" in cols):
+                    bad.append("market_cost/%s %s: %s carried %s fees, the store has a verified fee on %d days"
+                               % (t, size, v, "with" if v in cols else "without", len(feed)))
+            for i, d in enumerate(days):
+                rs = rows.get(d, [])
+                exp = {"omni": med([r["omni_bps"] for r in rs if r.get("omni_bps") is not None and (counts(r, "hl") or counts(r, "lighter"))])}
+                cnt = [sum(1 for r in rs if r.get("omni_bps") is not None and (counts(r, "hl") or counts(r, "lighter")))]
+                for v in ("hl", "lighter"):
+                    vr = [r for r in rs if counts(r, v)]
+                    cnt.append(len(vr))
+                    book = med([r[v + "_book_bps"] for r in vr])
+                    fees = [r.get(v + "_fee_side_bps") for r in vr]
+                    ok = bool(fees) and all(f is not None and any(abs(f - x) < 1e-6 for x in rates(t, v, every)) for f in fees)
+                    if v in cols:
+                        exp[v] = round(book + 2 * med(fees), 2) if book is not None and ok else None
+                    elif v + "_book" in cols:
+                        exp[v + "_book"] = book
+                    elif book is not None:
+                        bad.append("market_cost/%s %s %s: no %s column, the store has a figure" % (t, size, d, v))
+                exp["n"] = max(cnt)
+                for k, x in exp.items():
+                    n += 1
+                    got = cols.get(k, [None] * len(days))[i]
+                    if (x is None) != (got is None) or (x is not None and abs(x - got) > 0.011):
+                        bad.append("market_cost/%s %s %s %s: %r, the store gives %r" % (t, size, d, k, got, x))
+    rep.check("ties", "market_cost against the sample store (daily medians, fees, samples)", bad[:12],
+              "%d markets, %d figures recomputed" % (len(want), n))
 
 
 # ---- the contract's v3.1 additions that tie financials to the on-chain treasury
@@ -3335,6 +3466,7 @@ def main():
         ("ties", lambda: check_share(rep, docs, now)),
         ("ties", lambda: check_funding_map(rep, docs)),
         ("ties", lambda: check_execution_compare(rep, docs)),
+        ("ties", lambda: check_market_cost(rep, docs)),
         ("freshness", lambda: check_freshness(rep, docs, now)),
         ("history", lambda: check_history(rep, docs, args.previous, accept, now)),
         ("copy", lambda: check_copy(rep, docs)),

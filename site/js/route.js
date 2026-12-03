@@ -101,7 +101,7 @@ function shownOf(page, params) {
 export function prefetch({ tab, sub, params }) {
   const page = pageOf(tab);
   let set = FACES.sans;
-  if (page && sub && page.sub === 'market') load(`market/${sub}`);
+  if (page && sub && page.sub === 'market') { load(`market/${sub}`); load('market_cost/index'); }
   else if (tab === HOME) { load('live'); import('./live.js'); import('./runrate.js'); }   // the two strips' code, on Overview only
   if (page && !sub && !page.kind) {
     const lead = firstScreen(shownOf(page, params)), { scope } = filtersIn(page, params);

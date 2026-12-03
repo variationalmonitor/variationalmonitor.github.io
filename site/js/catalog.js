@@ -425,6 +425,22 @@ const ENTRIES = [
         info: "Daily median of half the indicative bid-ask spread at each order size, in basis points from the mid price, from Omni API snapshots. History begins 24 Jan 2026 at $100K and 17 Oct 2026 at the other sizes.",
         headline: { rule: 'last', col: 'slip100k_bps', label: '$100K, {date}' } },
     ],
+    // the sixth card, for a market Omni shares with another venue (market_cost/index.json lists them): its own history
+    // of what ex.venue pools per range, one daily median per venue, fees included (pipeline/compare.py, daily). No
+    // headline: Omni's figure would sit beside the slippage card's, and a comparison has no one figure.
+    cost: {
+      key: 'cost', title: 'Round-trip cost, Omni and other venues', file: 'market_cost/<TICKER>', unit: 'bps', agg: 'last', mark: 'line',
+      unitLabel: 'bps of notional, with fees', compactCtl: true, source: 'Omni API and venue order books',
+      info: "Round-trip cost: basis points to open and immediately close a position of the selected size, from Omni's quoted spread and the other venues' order books, with base taker fees. Daily median of half-hourly samples in which a venue's book is within 45 seconds of Omni's quote. Hyperliquid and Lighter.",
+      controls: [{ key: 'size', label: 'Size', default: '100k', options: [['1k', '$1K'], ['100k', '$100K'], ['1m', '$1M']].map(([v, label]) => ({
+        v, label, needs: `cost.${v}`, set: {
+          // a venue whose fee is verified on no day carries its book cost alone, under its own name
+          series: [S(`cost.${v}.omni`, 'Omni', 'blue'), S(`cost.${v}.hl`, 'Hyperliquid', VENUE_COLOR.hl), S(`cost.${v}.hl_book`, 'Hyperliquid, fee not included', VENUE_COLOR.hl),
+            S(`cost.${v}.lighter`, 'Lighter', VENUE_COLOR.lighter), S(`cost.${v}.lighter_book`, 'Lighter, fee not included', VENUE_COLOR.lighter)],
+          tip: [{ label: 'Samples', col: `cost.${v}.n`, unit: 'count' }],
+        },
+      })) }],
+    },
   },
 
   // ------------------------------------------------------------------ Products · Omni · Market Share
@@ -509,7 +525,8 @@ const ENTRIES = [
     // the Data page lists the card once, under this cost title
     id: 'ex.venue', tab: 'omni/execution', span: 12, form: 'dots', dots: 'venue', title: 'Round-trip cost, Omni and other venues',
     info: "Round-trip cost: basis points to open and immediately close a position of the selected size, from Omni's quoted spread and the other venues' order books, with base taker fees when included. Funding, when offered: the annualised rate longs pay. Markets Omni shares with either venue, ranked by Omni volume.",
-    source: 'Omni API and venue order books', file: 'execution_compare', unit: 'bps', keys: ['range'], showFirst: 15, compactCtl: true,
+    // a row's market name opens that market's page (`opens`), as a row of the Markets table does
+    source: 'Omni API and venue order books', file: 'execution_compare', unit: 'bps', keys: ['range'], showFirst: 15, compactCtl: true, opens: 'omni/markets',
     controls: [
       // one group of markets at a time, as the Markets tabs: the 15 largest compared markets of the group, Show all for the
       // rest; the card opens on Swaps (the owner, 2 Dec 2026), or on All when no swap is compared

@@ -569,6 +569,23 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   concentration, share) and the days DefiLlama filled (open interest that became null, Market Share's early dates).
   The gate's history check blocks it until the owner decides.
 
+## A market's own page, one level deeper (preview, branch `next-market`, 3 Dec 2026; not on `main`)
+
+- Every `market/<TICKER>.json` carries `facts` (`pipeline/market/facts.py`, market builder): `rank` and `of` by the
+  latest table's 24-hour volume (ties by ticker, as the Markets table sorts), `share` of that table's volume (six
+  decimals), `prev` and `next` (the tickers either side by that rank), `removed` (a market not in the table: the last
+  daily date, flow.json's rule) and `twin` (the other instrument of a `config/pairs.json` pair, when it has a page). The
+  market builder's check and the gate (`check_ties`) recompute them from markets_latest and swap_pairs.
+- `market_cost/<TICKER>.json` and `market_cost/index.json` (`compare.daily`, execution builder): the cost card's own
+  history, per UTC day, from the same samples and rules as execution_compare (a venue counts within 45 s of Omni's
+  quote): Omni's median and each venue's median book cost plus two verified base taker fees (`<venue>`, null on a day
+  whose fee is not verified), or the book cost alone (`<venue>_book`) for a venue whose fee is verified on no day; `n`
+  the samples behind the day. Every market page with such a day has a file (the nine pairs today; the wider set once
+  `compare/` fills). The builder's check rebuilds them; the gate (`check_market_cost`) recomputes them from the store.
+- The page: a facts line under the title (instrument, class, listed, rank, share, or the removal date; the twin as a
+  link; `site/js/facts.js`), previous and next by rank beside the title (`[` and `]`), the cost card as a sixth card
+  (`cost` in the `mk.market` entry), and Execution's dot rows open a market's page (`opens` on `ex.venue`).
+
 ## Checks before a push
 
     /usr/bin/python3 -m unittest discover -s tests -p "test_*.py"

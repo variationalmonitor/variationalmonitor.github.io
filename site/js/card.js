@@ -567,6 +567,8 @@ function buildDots(cfg, file, st, app) {
     // fee notes appear only inside the ⓘ: one per venue
     notes: funding ? [] : venues.map(v => v.fee_note).filter(Boolean),
   };
+  // a row's market name opens that market's page (`opens`), by pointer on the label or Enter on the focused row
+  if (cfg.opens) model.onRow = i => { if (rows[i]) app.open(cfg.opens, rows[i].label); };
   // a venue with no value in this range, metric and size has no dots, so it has no legend entry either
   model.series = model.series.filter((s, i) => i === 0 || s.values.some(v => v != null));
   model.legend = model.series.map((s, i) => ({ id: 's' + i, label: s.label, color: s.color, key: 'dot', fixed: true }));

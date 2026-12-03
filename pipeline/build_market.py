@@ -26,7 +26,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from market import check, classify, extra, financing, history, intraday, listings, outputs, scope, share, store   # noqa: E402
+from market import check, classify, extra, facts, financing, history, intraday, listings, outputs, scope, share, store   # noqa: E402
 from market.common import CONFIG, OUT, STORE, GROUPS, CLASSES, read_json, write_json   # noqa: E402
 from sources import defillama, relay, variational   # noqa: E402
 
@@ -267,8 +267,12 @@ def main(argv):
     # A market page names its listing date from its own file rather than from the whole latest table; a listing not
     # in that table (closed) has none, as before.
     listed_at = {r["ticker"]: r["listed"] for r in latest["rows"]}
+    # and what places it (market/facts.py): rank and share of the latest table's volume, the markets either side, the
+    # day a removed market was last seen, the other instrument on the same underlying
+    placed = facts.facts(files, latest["rows"], pairs)
     for tk, f in files.items():
         f["listed"] = listed_at.get(tk)
+        f["facts"] = placed[tk]
         out["market/%s.json" % tk] = f
     mdir = os.path.join(OUT, "market")
     os.makedirs(mdir, exist_ok=True)

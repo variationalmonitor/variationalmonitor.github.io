@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Execution package: <store>/exec/*.jsonl -> site/data/execution_venue.json, and <store>/compare/ with exec/ ->
-site/data/execution_compare.json (pipeline/compare.py, every market Omni shares with either venue). Python standard
+site/data/execution_compare.json (pipeline/compare.py, every market Omni shares with either venue) and
+site/data/market_cost/ (the same figures per UTC day for each market page, compare.daily). Python standard
 library only.
 
   /usr/bin/python3 pipeline/build_execution.py            rebuild the file from the store (safe to re-run)
@@ -58,6 +59,8 @@ SITE_DATA = os.environ.get("VM_SITE_DATA") or os.path.join(ROOT, "site", "data")
 OUT = os.path.join(SITE_DATA, "execution_venue.json")
 COMPARE_OUT = os.path.join(SITE_DATA, "execution_compare.json")     # every shared market: pipeline/compare.py
 LATEST = os.path.join(SITE_DATA, "markets_latest.json")              # the market builder's latest table (ranking)
+MARKET_INDEX = os.path.join(SITE_DATA, "market", "index.json")      # the market pages (market builder)
+COST_DIR = os.path.join(SITE_DATA, "market_cost")                   # a market page's cost card: compare.daily
 RANGES = [("7D", 7), ("30D", 30), ("90D", 90), ("180D", 180), ("YTD", "ytd"), ("1Y", 365), ("All", None)]   # YTD: from 1 Jan
 TIME = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 OTHERS = ("lighter",)  # venues added beside Hyperliquid; sample fields are prefixed with the key
@@ -476,6 +479,26 @@ def compare_summary(doc):
     return "execution_compare.json: %d markets (%d with funding), readings %s" % (shown, funded, doc["readings"])
 
 
+def write_daily(docs, as_of):
+    """market_cost/<TICKER>.json for each market with a day of samples, market_cost/index.json listing them; a file
+    left from a market that no longer has one is removed."""
+    os.makedirs(COST_DIR, exist_ok=True)
+    for name in os.listdir(COST_DIR):
+        if name.endswith(".json") and name != "index.json" and name[:-5] not in docs:
+            os.remove(os.path.join(COST_DIR, name))
+    for tk, d in docs.items():
+        write(d, os.path.join(COST_DIR, tk + ".json"))
+    write({"as_of": as_of, "tickers": sorted(docs)}, os.path.join(COST_DIR, "index.json"))
+
+
+def read_daily():
+    """The written market_cost files and their index."""
+    index = load(os.path.join(COST_DIR, "index.json"))
+    docs = {name[:-5]: load(os.path.join(COST_DIR, name)) for name in sorted(os.listdir(COST_DIR))
+            if name.endswith(".json") and name != "index.json"}
+    return docs, index
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--check", action="store_true", help="validate the written file; exit 1 on any failure")
@@ -484,32 +507,44 @@ def main():
     config = load(CONFIG)
     try:
         latest = load(LATEST)
+        pages = set(load(MARKET_INDEX)["tickers"])
     except Exception as error:
-        print("FAIL: cannot read %s (the market builder runs first): %s" % (LATEST, error))
+        print("FAIL: cannot read %s or %s (the market builder runs first): %s" % (LATEST, MARKET_INDEX, error))
         return 1
     if args.check:
         errors, doc, warnings = check(config, args.store)
         if doc is not None and not errors:
             print("\n".join(report(config, doc, args.store)))
+        cdoc = None
         try:
             cdoc = load(COMPARE_OUT)
             errors += compare.check(config, args.store, cdoc, latest)
             print(compare_summary(cdoc))
         except Exception as error:
             errors.append("cannot check %s: %s: %s" % (COMPARE_OUT, type(error).__name__, error))
+        try:
+            ddocs, dindex = read_daily()
+            errors += compare.check_daily(config, args.store, ddocs, dindex, pages, (cdoc or {}).get("as_of"))
+            print("market_cost/: %d markets" % len(ddocs))
+        except Exception as error:
+            errors.append("cannot check %s: %s: %s" % (COST_DIR, type(error).__name__, error))
         for text in warnings:
             print("warning: " + text)
         for text in errors:
             print("FAIL: " + text)
-        print("execution_venue.json and execution_compare.json: %s" % ("FAILED (%d)" % len(errors) if errors else "ok"))
+        print("execution_venue.json, execution_compare.json and market_cost/: %s" % ("FAILED (%d)" % len(errors) if errors else "ok"))
         return 1 if errors else 0
     doc, warnings = build(config, args.store)
     write(doc)
-    cdoc = compare.build(config, args.store, latest)
+    samples = compare.read(args.store, config)
+    cdoc = compare.build(config, args.store, latest, samples)
     write(cdoc, COMPARE_OUT)
+    ddocs = compare.daily(config, args.store, pages, cdoc["as_of"], samples)
+    write_daily(ddocs, cdoc["as_of"])
     for text in warnings:
         print("warning: " + text)
     print(compare_summary(cdoc))
+    print("market_cost/: %d markets (%s)" % (len(ddocs), ", ".join(sorted(ddocs))[:200]))
     print("wrote %s · as_of %s · %d dates · matched %d of %d" % (
         os.path.relpath(OUT, ROOT), doc["as_of"], len(doc["dates"]), doc["match"]["matched"], doc["match"]["quoted"]))
     return 0
