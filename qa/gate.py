@@ -472,8 +472,8 @@ def check_schema(rep, docs, now):
     problems = []
     for name, doc in docs.items():
         # the contract gives market/<TICKER> files no as_of of their own: they carry the dates of the sealed days; a
-        # day/<date> file is its date (day/index carries the as_of)
-        if name in ("events", "meta") or name.startswith("market/") or (name.startswith("day/") and name != "day/index") \
+        # day/<date> file is its date and a month/<YYYY-MM> file its month (day/index carries the as_of)
+        if name in ("events", "meta") or name.startswith("market/") or name.startswith("month/") or (name.startswith("day/") and name != "day/index") \
                 or not isinstance(doc, dict):
             continue
         as_of = doc.get("as_of")
@@ -2790,6 +2790,28 @@ def check_days(rep, docs):
             bad.append("day/%s: markets differ from the market files (%s)" % (d, json.dumps(off[:2])[:160]))
     rep.check("ties", "day/<date>: every market of the latest day and %d other days is the market files'" % DAY_SAMPLE, bad[:12],
               "%d days: %s" % (len(sample), ", ".join(sample[:2] + ["..."] + sample[-2:]) if len(sample) > 4 else ", ".join(sample)))
+
+    # month/<YYYY-MM>: one per calendar month whose every day has markets, up to the last day; each market's volume
+    # the sum of its days' (whole dollars, exactly), its segment and class its last day's
+    bad, want = [], {}
+    for d in sorted(days):
+        want.setdefault(d[:7], []).append(d)
+    have = {n[len("month/"):]: doc for n, doc in docs.items() if n.startswith("month/")}
+    months = {mo: ds for mo, ds in want.items() if len(ds) == calendar.monthrange(int(mo[:4]), int(mo[5:]))[1]
+              and ds[-1] <= (index.get("last") or "") and all(isinstance((days[d] or {}).get("markets"), list) for d in ds)}
+    for mo, ds in months.items():
+        vol, meta = {}, {}
+        for d in ds:
+            for m in days[d]["markets"]:
+                meta[m[0]] = (m[1], m[2])
+                vol[m[0]] = (vol.get(m[0]) or 0) + m[3] if m[3] is not None else vol.get(m[0])
+        rows = sorted(meta, key=lambda t: (vol[t] is None, -(vol[t] or 0), t))
+        doc = have.get(mo)
+        if doc != {"month": mo, "days": len(ds), "markets": [[t, meta[t][0], meta[t][1], vol[t]] for t in rows]}:
+            bad.append("month/%s: %s; its %d days sum to a different list" % (mo, "missing" if doc is None else "differs", len(ds)))
+    bad += ["month/%s: not a whole month of days with markets" % mo for mo in sorted(set(have) - set(months))]
+    rep.check("ties", "month/<YYYY-MM>: each market's volume is the sum of its days' in the day files, for every whole month", bad[:12],
+              "%d months" % len(months))
 
 
 def share_store():

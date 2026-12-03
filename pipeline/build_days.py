@@ -45,11 +45,17 @@ index.json: {as_of (volume_daily.as_of), first, last, markets_from}: markets_fro
 of per-market days that ends on the last day (24 Jan 2026; our lone snapshot day of 22 Jan 2026 stands before a day
 with no rows and carries its markets too).
 
+site/data/month/<YYYY-MM>.json, for every calendar month whose every day is a per-market day: {month, days, markets},
+each market of its days as [ticker, segment, class, volume], its volume the sum of its days' whole dollars (null where
+no day has one), its segment and class its last day's, largest first (ties by ticker). The drill-down panel reads a
+month of a flow's chart from it in place of its thirty-odd day files.
+
 Money is copied as the source files round it (cents), a market's figures to whole dollars; a segment is a sum in
 integer cents, market_total a sum of the markets' whole dollars. A file whose text did not
 change is not rewritten; files for dates no longer in volume_daily are removed. Python standard library only.
 """
 import argparse
+import calendar
 import os
 import sys
 import time
@@ -63,6 +69,7 @@ from reports.spreads import period_days   # noqa: E402
 from sources.variational import COMPLETE_FROM   # noqa: E402  (a date only; the sealed rows are never opened here)
 
 FOLDER = "day"
+MONTHS = "month"
 INDEX = "index.json"
 SEGMENTS = (("crypto", ("crypto_majors", "other_crypto")), ("tradfi_perp", ("tradfi_perp",)), ("swap", ("tradfi_swap",)))
 # a market file's group to the segment its row counts in (unclassified listings count under other crypto)
@@ -260,6 +267,45 @@ def build(out=None, first_tf=None):
     return index, days
 
 
+def month_sums(index, days):
+    """{YYYY-MM: month file} for every calendar month whose every day has markets and is complete (up to the index's
+    last day): each market's volume added up over its days."""
+    by = {}
+    for d in sorted(days):
+        by.setdefault(d[:7], []).append(d)
+    out = {}
+    for mo, ds in by.items():
+        if len(ds) != calendar.monthrange(int(mo[:4]), int(mo[5:]))[1] or ds[-1] > index["last"] \
+                or any("markets" not in days[d] for d in ds):
+            continue
+        vol, meta = {}, {}
+        for d in ds:
+            for t, seg, cls, v, _oi, _ls in days[d]["markets"]:
+                meta[t] = (seg, cls)
+                if v is not None:
+                    vol[t] = vol.get(t, 0) + v
+                else:
+                    vol.setdefault(t, None)
+        rows = sorted(meta, key=lambda t: (vol[t] is None, -(vol[t] or 0), t))
+        out[mo] = {"month": mo, "days": len(ds), "markets": [[t, meta[t][0], meta[t][1], vol[t]] for t in rows]}
+    return out
+
+
+def write_months(out, months):
+    """(written, removed, bytes) after writing every month file into out/month/."""
+    folder = os.path.join(out, MONTHS)
+    os.makedirs(folder, exist_ok=True)
+    written = size = 0
+    for mo, doc in months.items():
+        written += 1 if write_if_changed(os.path.join(folder, mo + ".json"), doc) else 0
+    stale = sorted(f for f in os.listdir(folder) if f.endswith(".json") and f[:-5] not in months)
+    for f in stale:
+        os.remove(os.path.join(folder, f))
+    for f in os.listdir(folder):
+        size += os.path.getsize(os.path.join(folder, f))
+    return written, len(stale), size
+
+
 def write(out, index, days):
     """(written, unchanged, removed, bytes) after writing every day file and the index into out/day/."""
     folder = os.path.join(out, FOLDER)
@@ -371,6 +417,11 @@ def check(out=None, first_tf=None):
         bad.append("%d day files differ from a rebuild from site/data: %s" % (len(differ), ", ".join(differ[:5])))
     if INDEX[:-5] not in on_disk or read_json(os.path.join(folder, INDEX)) != index:
         bad.append("day/index.json is missing or differs from a rebuild")
+    months, mfolder = month_sums(index, days), os.path.join(out, MONTHS)
+    m_disk = set(f[:-5] for f in os.listdir(mfolder) if f.endswith(".json")) if os.path.isdir(mfolder) else set()
+    m_bad = sorted(mo for mo in months if mo not in m_disk or read_json(os.path.join(mfolder, mo + ".json")) != months[mo])
+    if m_bad or m_disk - set(months):
+        bad.append("month files missing or differing from a rebuild: %s; stale: %s" % (", ".join(m_bad[:5]), ", ".join(sorted(m_disk - set(months))[:5])))
     for b in bad:
         print("FAIL " + b)
     if not bad:
@@ -399,8 +450,12 @@ def main():
         print("days: not built: %s" % exc)
         return 1
     written, unchanged, removed, size = write(out, index, days)
+    months = month_sums(index, days)
+    m_written, m_removed, m_size = write_months(out, months)
     print(summary(index, days, " (written %d, unchanged %d, stale removed %d; %.2f MB in %.1fs)"
                   % (written, unchanged, removed, size / 1e6, time.time() - t0)))
+    print("months: %d files %s (written %d, stale removed %d; %.0f KB)" % (len(months), ", ".join(sorted(months)[:1] + ["..."] + sorted(months)[-1:]) if months else "",
+                                                                      m_written, m_removed, m_size / 1e3))
     return 0
 
 

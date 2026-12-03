@@ -266,8 +266,29 @@ class Gate(unittest.TestCase):
 
     def test_every_day_file_ties(self):
         rows = self.rows()
-        self.assertEqual(len(rows), 4)
-        self.assertEqual([st for st, _ in rows.values()], ["pass"] * 4)
+        self.assertEqual(len(rows), 5)
+        self.assertEqual([st for st, _ in rows.values()], ["pass"] * 5)
+
+    def test_a_month_file_ties_to_its_days(self):
+        # a whole month of days with markets (the fixture's April, filled out), its file their sums
+        docs = copy.deepcopy(self.docs)
+        tpl = docs["day/" + D5]
+        april = ["2026-04-%02d" % i for i in range(1, 31)]
+        for d in april:
+            docs["day/" + d] = dict(copy.deepcopy(tpl), date=d)
+        docs["day/index"] = dict(docs["day/index"], last="2026-04-30")
+        index = docs["day/index"]
+        month = days.month_sums(index, {d: docs["day/" + d] for d in april})
+        self.assertEqual(list(month), ["2026-04"])
+        self.assertEqual(month["2026-04"]["markets"][0][:3], tpl["markets"][0][:3])
+        self.assertEqual(month["2026-04"]["markets"][0][3], tpl["markets"][0][3] * 30)
+        name = "month/<YYYY-MM>: each market's volume is the sum of its days' in the day files, for every whole month"
+        self.assertNotIn(name, self.failing(dict(docs, **{"month/2026-04": month["2026-04"]})))
+        off = copy.deepcopy(month["2026-04"])
+        off["markets"][0][3] += 1
+        self.assertIn(name, self.failing(dict(docs, **{"month/2026-04": off})))
+        self.assertIn(name, self.failing(docs))                                   # missing
+        self.assertIn(name, self.failing(dict(self.docs, **{"month/2026-03": off})))   # not a whole month of days
 
     def test_a_figure_off_by_a_cent_fails(self):
         docs = copy.deepcopy(self.docs)
