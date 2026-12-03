@@ -5,12 +5,22 @@
 // (card.js `at`), financials.json and the files a home card reads; a change is put as the cards' headlines put it
 // (card.js change()). It loads on the first click, with its stylesheet, so no page's first paint changes. app.js hands it
 // the clicks (`vm:pick` from chart.js, `vm:inspect` from the run-rate strip) and keeps its level in the address.
+//
+// The panel is made of the dashboard's own parts, drawn by the code and classes the pages use (inspect.css only places
+// them): a card for its header (the card title, the figure in the headline style with its change, the date where a card
+// prints its unit label), then cards of the forms the pages draw. A section is plain data, one of:
+//   bars       the horizontal-bar form (chart.js hbar, as var.fdv and dp.tiers): { rows: [{ k, label, value, color }], unit, name }
+//   table      the markets table's rows (table.js, tbl-mk): { cols, rows, open(row) -> fn | null, more: { n, on } }
+//   tiles      stat tiles, two to a row: { tiles: [{ k, title, value, unit, text, label, go }] }
+//   chart      the time chart at the smallest card height (card.js buildTime): { model, pick(index) -> fn | null }
+//   statement  the statement table's form: { head: [label], rows: [{ label, cells, strong, rule }], link: { label, href } }
 
 import { load, peek, frame } from './data.js';
 import { fmt, fmtDate, fmtSpan, fmtMonth } from './format.js';
 import { byId, PAGES } from './catalog.js';
-import { change, headlineOf, figure } from './card.js';
-import { markAt } from './chart.js';
+import { change, headlineOf, figure, buildTime, tick } from './card.js';
+import { Chart, markAt, colorOf } from './chart.js';
+import { renderTable } from './table.js';
 import { h, icon, toast, copyText } from './ui.js';
 import { stylesheet, pathTo, current } from './route.js';
 import {
@@ -31,6 +41,7 @@ const head = {};
 let stack = [];               // the levels, in the order they were opened
 let back = null;              // where focus goes back to when the panel closes
 let seq = 0, more = false;
+let roomy = null;             // the full-width card whose plot is kept clear of the panel
 const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const phone = () => window.matchMedia('(max-width: 760px)').matches;
 const top = () => stack[stack.length - 1] || null;
@@ -185,7 +196,7 @@ function crumbName(lv, prev) {
   if (lv.v === 'reading') return stampName(lv.key, true);
   if (lv.v === 'day' && lv.seg) return segLabel(lv.seg);
   if (lv.v === 'day' && lv.t && lv.first) return lv.t;
-  // the same day on another card (a row of Same day): the card's name
+  // the same day on another card (a tile of Same day): the card's name
   if (lv.v === 'day' && prev && prev.v === 'day' && prev.key === lv.key && prev.card !== lv.card && byId(lv.card)) return byId(lv.card).title;
   if (lv.v === 'day') return dayName(lv.key, true);
   return pointName(lv);
@@ -196,63 +207,83 @@ function pointName(lv) {
 }
 const AGO = { bucket: lv => (lv.by === 'w' ? 'week' : 'month'), day: () => 'day', reading: () => 'reading', period: () => 'period', point: () => 'value' };
 
-// ---------- the views: what the header says and what rows lie beneath ----------
-const segRow = (s, lv) => ({ k: s.k, label: s.label, value: fmt(s.value, 'usd'), share: s.share, p: fmt(s.share, 'pct'), color: s.color, on: lv.seg === s.k, go: () => narrow(s.k) });
+// ---------- the parts a section is drawn with ----------
+// a market's cell, as the Markets table draws it (its ticker; the day file carries no name)
+const mkt = t => h('div', { class: 'mkt' }, h('span', { class: 'mkt-t', text: t }));
+// the Markets table's long share: the figure, with its long and short split bar before it
+function longCell(v) {
+  if (v == null) return '—';
+  const k = Math.max(0, Math.min(1, v));
+  return h('span', { class: 'ls' }, h('span', { class: 'ls-bar', 'aria-hidden': 'true' }, h('i', { style: { width: `calc((100% - 1px) * ${k.toFixed(4)})` } }), h('i')), h('span', { text: fmt(v, 'pct') }));
+}
+const bars = (k, title, rows, unit, name) => ({ k, kind: 'bars', title, unit, name: name || title, rows: rows.filter(r => r.value != null) });
+// a day's largest markets: market, figure and share of the day's total, ten or all the file holds; each opens its page
+function marketTable(k, title, block, lv, valueName) {
+  const ms = markets(block, lv.seg, more);
+  if (!ms.length) return null;
+  const n = marketCount(block, lv.seg);
+  return {
+    k, kind: 'table', title, rows: ms, more: n > 10 ? { n, on: more } : null,
+    cols: [{ label: 'Market', cell: r => mkt(r.label) }, { label: valueName, num: true, cell: r => fmt(r.value, 'usd') }, { label: 'Share', num: true, cell: r => fmt(r.share, 'pct') }],
+    open: r => () => toMarket(r.k, lv.key),
+  };
+}
+// the days of a bucket or a period as the time chart draws them, at the smallest card height; a bar opens its day
+function dayChart(k, title, days, unit, open) {
+  const file = { dates: days.map(d => d[0]), v: days.map(d => d[1]) };
+  if (!file.dates.length) return null;
+  const cfg = { id: 'ins', form: 'time', unit, agg: 'sum', mark: 'bar', thin: false, series: [{ col: 'v', label: title, color: 'blue' }] };
+  // a range of 90 days draws every day of a month as its own bar (daily bars up to 90D)
+  const model = buildTime(cfg, file, { share: false, cum: false, events: false, iso: null }, { G: { range: '90d', f: {} }, events: [] });
+  if (!model) return null;
+  model.pick = true;
+  return { k, kind: 'chart', title, model, pick: i => { const x = model.x[i]; return x ? () => open(x.key) : null; } };
+}
 
+// ---------- the views: what the header says and what sections lie beneath ----------
 function daySections(lv, c, m, day) {
   const out = [];
   const measure = lv.src === 'implied' ? 'revenue' : c ? measureOf(c.entry, c.cfg) : null;
   const block = blockOf(day, measure);
-  const segs = segments(block);
-  if (segs.length) out.push({ k: 'seg', label: 'Segments', bar: true, p: true, rows: segs.map(s => segRow(s, lv)) });
-  const ms = markets(block, lv.seg, more);
-  if (ms.length) {
-    const n = marketCount(block, lv.seg);
-    out.push({
-      k: 'mk', label: 'Markets', rank: true, bar: true, p: true,
-      more: n > 10 ? { on: more, toggle: () => { more = !more; show('step'); } } : null,
-      rows: ms.map(r => ({ k: r.k, rank: r.rank, label: r.label, value: fmt(r.value, 'usd'), share: r.share, p: fmt(r.share, 'pct'), color: r.color, go: () => toMarket(r.k, lv.key) })),
-    });
-  }
+  const segs = segments(block), name = measure === 'oi' ? 'Open interest' : 'Volume';
+  if (segs.length) out.push(bars('seg', 'Segments', segs.map(s => ({ k: s.k, label: s.label, value: s.value, color: s.color })), 'usd', name));
+  const mt = marketTable('mk', 'Markets', block, lv, name);
+  if (mt) out.push(mt);
   // the card's own parts, where the day file has no segments for it (a stack, two mirrored sides, several lines)
   if (!segs.length && c && m && typeof m.at === 'function') {
     const got = m.at(lv.key), parts = got ? got.parts.filter(p => p.value != null) : [];
-    if (parts.length > 1) {
-      const whole = got.total, bars = !!m.stacked && whole > 0 && parts.every(p => p.value >= 0);
-      out.push({ k: 'parts', bar: bars, p: bars, rows: parts.map(p => ({ k: p.col, label: p.label, value: fmt(p.value, c.cfg.unit), share: bars ? p.value / whole : null, p: bars ? fmt(p.value / whole, 'pct') : '', color: p.color })) });
-    }
+    if (parts.length > 1) out.push(bars('parts', titleOf(c, lv), parts.map(p => ({ k: p.col, label: p.label, value: p.value, color: p.color })), c.cfg.unit));
   }
   const same = sameDay(day, measure);
-  if (same.length) out.push({ k: 'same', label: 'Same day', rows: same.map(s => ({ k: s.k, label: s.label, value: fmt(s.value, s.unit), go: () => toCard(s.home, lv.key, s.q) })) });
+  if (same.length) out.push({ k: 'same', kind: 'tiles', tiles: same.map(s => ({ k: s.k, title: s.label, value: s.value, unit: s.unit, go: () => toCard(s.home, lv.key, s.q) })) });
   const tickers = (k, label) => {
     const list = day && Array.isArray(day[k]) ? day[k].map(String).filter(t => /^[A-Za-z0-9._-]{1,40}$/.test(t)) : [];
-    if (list.length) out.push({ k, label, rows: list.map(t => ({ k: t, label: t, value: '', go: () => toMarket(t, lv.key) })) });
+    if (list.length) out.push({ k, kind: 'table', title: label, rows: list, cols: [{ label: 'Market', cell: t => mkt(t) }], open: t => () => toMarket(t, lv.key) });
   };
   tickers('listed', 'Listed');
   tickers('removed', 'Removed');
   const ev = day && Array.isArray(day.events) ? day.events.filter(e => typeof e === 'string') : [];
-  if (ev.length) out.push({ k: 'events', label: 'Events', rows: ev.map((e, i) => ({ k: `e${i}`, label: e, value: '' })) });
+  if (ev.length) out.push({ k: 'events', kind: 'table', title: 'Events', rows: ev, cols: [{ label: 'Event', cell: e => e }] });
   return out;
 }
 
-// A market's figures for a day (its daily file) or a reading (its half-hourly block): volume, open interest and its two
-// sides, funding or financing, slippage at the three sizes. The header's own figure is not repeated.
+// A market's figures for a day (its daily file) or a reading (its half-hourly block): volume, open interest, funding or
+// financing and the long/short ratio as tiles, the two sides of open interest and slippage at the three sizes as bars,
+// in the colours of the market page's own cards. The header's own figure is not repeated.
 function marketSections(file, key, own) {
   const fr = frameOf(file), at = col => colAt(fr, col, key);
   if (!fr || fr.dates.indexOf(key) < 0) return [];
   const swap = file.type === 'swap' || (!at('funding_ann') && (at('fin_long_ann') != null || at('fin_short_ann') != null));
-  const row = (col, label, unit) => (col === own || at(col) == null ? null : { k: col, label, value: fmt(at(col), unit) });
-  const main = [row('vol24h', 'Volume, trailing 24h', 'usd'), row('oi', 'Open interest, one-sided', 'usd')]
-    .concat(swap ? [row('fin_long_ann', 'Longs pay', 'rate'), row('fin_short_ann', 'Shorts receive', 'rate')] : [row('funding_ann', 'Funding, annualised', 'rate')], [row('ls_ratio', 'Long/short ratio', 'ratio')]).filter(Boolean);
-  const ls = at('long_share');
-  const side = (col, label, color, share) => (at(col) == null ? null : { k: col, label, value: fmt(at(col), 'usd'), share, p: share == null ? '' : fmt(share, 'pct'), color });
-  const sides = [side('oi_long', 'Long', 'long', ls), side('oi_short', 'Short', 'short', ls == null ? null : 1 - ls)].filter(Boolean);
-  const slip = [row('slip1k_bps', '$1K', 'bps'), row('slip100k_bps', '$100K', 'bps'), row('slip1m_bps', '$1M', 'bps')].filter(Boolean);
+  const tile = (col, title, unit) => (col === own || at(col) == null ? null : { k: col, title, value: at(col), unit });
+  const tiles = [tile('vol24h', 'Volume, trailing 24h', 'usd'), tile('oi', 'Open interest, one-sided', 'usd')]
+    .concat(swap ? [tile('fin_long_ann', 'Longs pay', 'rate'), tile('fin_short_ann', 'Shorts receive', 'rate')] : [tile('funding_ann', 'Funding, annualised', 'rate')], [tile('ls_ratio', 'Long/short ratio', 'ratio')]).filter(Boolean);
+  const sides = [{ k: 'oi_long', label: 'Long', value: at('oi_long'), color: 'long' }, { k: 'oi_short', label: 'Short', value: at('oi_short'), color: 'short' }];
+  const slip = [['slip1k_bps', '$1K', 'ramp:1'], ['slip100k_bps', '$100K', 'ramp:3'], ['slip1m_bps', '$1M', 'ramp:5']].map(([k, label, color]) => ({ k, label, value: at(k), color }));
   return [
-    main.length ? { k: 'main', rows: main } : null,
-    sides.length ? { k: 'sides', label: 'Open interest', bar: ls != null, p: ls != null, rows: sides } : null,
-    slip.length ? { k: 'slip', label: 'Slippage, quoted', rows: slip } : null,
-  ].filter(Boolean);
+    tiles.length ? { k: 'main', kind: 'tiles', tiles } : null,
+    bars('sides', 'Open interest, long and short', sides, 'usd', 'Open interest'),
+    bars('slip', 'Slippage by order size, quoted', slip, 'bps', 'Slippage'),
+  ].filter(s => s && (s.kind !== 'bars' || s.rows.length));
 }
 
 function periodSections(lv) {
@@ -263,22 +294,21 @@ function periodSections(lv) {
   const lines = ((byId('fin.table') || {}).lines || []).filter(l => p[l.field] != null).map(l => {
     const unit = l.unit === 'bare' ? 'bps' : l.unit;
     const d = q ? change(p[l.field], q[l.field], deltaKind(null, unit)) : null;
-    const txt = d && Number.isFinite(d.v) ? fmt(d.v, d.unit || unit, { sign: true }) : '';
-    return { k: l.field, label: l.label.replace(/, bps$/, ''), value: fmt(p[l.field], unit), p: txt, dir: /[1-9]/.test(txt) ? (d.v > 0 ? 'up' : 'down') : '', strong: !!l.strong };
+    return { label: l.label.replace(/, bps$/, ''), strong: !!l.strong, rule: !!l.rule, cells: [fmt(p[l.field], unit), d && Number.isFinite(d.v) ? fmt(d.v, d.unit || unit, { sign: true }) : '—'] };
   });
-  if (lines.length) out.push({ k: 'lines', p: true, rows: lines });
+  const link = typeof p.source_url === 'string' && /^https:\/\//.test(p.source_url) ? { label: 'Biweekly update', href: p.source_url } : null;
+  if (lines.length) out.push({ k: 'lines', kind: 'statement', title: 'Operating results', head: [fmtDate(p.end), 'Change'], rows: lines, link });
   // implied gross revenue for each day of the period, each opening that day
   const S = frameOf(peek('spreads_daily'));
   if (S && p.start) {
     const days = daysOf(p.start, p.end).map(d => [d, colAt(S, 'implied', d)]).filter(x => x[1] != null);
-    const most = Math.max(0, ...days.map(x => x[1]));
-    if (days.length) out.push({ k: 'days', label: 'Implied gross revenue, daily', bar: most > 0, rows: days.map(([d, v]) => ({ k: d, label: dayName(d, true), value: fmt(v, 'usd'), share: most ? Math.max(0, v) / most : 0, go: () => descend({ v: 'day', card: lv.card, panel: lv.panel, key: d, by: 'd', src: 'implied' }) })) });
+    const ch = dayChart('days', 'Implied gross revenue, daily', days, 'usd', d => descend({ v: 'day', card: lv.card, panel: lv.panel, key: d, by: 'd', src: 'implied' }));
+    if (ch) out.push(ch);
   }
-  if (typeof p.source_url === 'string' && /^https:\/\//.test(p.source_url)) out.push({ k: 'src', rows: [{ k: 'report', label: 'Report', value: '', href: p.source_url }] });
   return out;
 }
 
-// ---------- the run-rate strip's stages (spec 01): each row is a figure a home card already prints, and opens it ----------
+// ---------- the run-rate strip's stages (spec 01): each tile is a figure a home card already prints, and opens it ----------
 const cardLink = (id, ctl, q) => {
   const e = byId(id);
   if (!e) return null;
@@ -298,72 +328,69 @@ function printed(id, ctl) {
   if (e.figure) { const v = e.figure.path.split('.').reduce((o, k) => (o == null ? o : o[k]), file); return v == null ? null : { value: v, unit: e.figure.unit, label: '' }; }
   try { return headlineOf(e, cfg, file, A); } catch { return null; }
 }
-const pointer = (label, id, ctl, q, sub) => {
+const pointer = (title, id, ctl, q, label) => {
   const f = printed(id, ctl), href = cardLink(id, ctl, q);
-  return f && f.value != null ? { k: `${id}:${JSON.stringify(ctl || {})}`, label, sub: sub === undefined ? f.label : sub, value: fmt(f.value, f.unit), go: href ? () => A.go(href, null) : null } : null;
+  return f && f.value != null ? { k: `${id}:${JSON.stringify(ctl || {})}`, title, label: label === undefined ? f.label : label, value: f.value, unit: f.unit, go: href ? () => A.go(href, null) : null } : null;
 };
 const fileOf = id => (byId(id) || {}).file;
 const latestPeriod = () => { const P = (peek('financials') || {}).periods || []; return P[P.length - 1] || null; };
-const periodRow = (label, field, unit, id) => {
+const periodTile = (title, field, unit, id) => {
   const p = latestPeriod(), href = cardLink(id);
-  return p && p[field] != null ? { k: field, label, value: fmt(p[field], unit), go: href ? () => A.go(href, null) : null } : null;
+  return p && p[field] != null ? { k: field, title, value: p[field], unit, label: fmtSpan(p.start || p.end, p.end), go: href ? () => A.go(href, null) : null } : null;
 };
+const tiles = (k, list) => ({ k, kind: 'tiles', tiles: list.filter(Boolean) });
 const STAGE_VIEW = {
   accounts: {
     needs: () => [fileOf('ac.traded'), fileOf('ac.volper')],
-    rows: () => [
-      { k: 'traded', rows: [['1d', '1 day'], ['7d', '7 days'], ['30d', '30 days']].map(([w, l]) => pointer(l, 'ac.traded', { window: w }, null, '')) },
-      { k: 'more', rows: [pointer('Accounts first funded', 'ac.new'), pointer('Volume per active account', 'ac.volper')] },
-    ],
+    sections: () => [tiles('acc', [['1d', 'Traded within 1 day'], ['7d', 'Traded within 7 days'], ['30d', 'Traded within 30 days']].map(([w, l]) => pointer(l, 'ac.traded', { window: w }, null, ''))
+      .concat([pointer('Accounts first funded', 'ac.new'), pointer('Volume per active account', 'ac.volper')]))],
   },
   volume: {
     needs: () => ['day/index'].concat(peek('day/index') ? [`day/${peek('day/index').last}`] : []),
-    rows: () => {
+    sections: () => {
       const d = lastDay(), day = peek(`day/${d}`), block = day && day.volume;
-      const segs = segments(block).map(s => ({ ...segRow(s, {}), go: () => { const href = cardLink('mk.volume', null, SEGMENT_TAB[s.k]); if (href) A.go(href, null); } }));
-      const ms = markets(block, null, false).slice(0, 5).map(r => ({ k: r.k, rank: r.rank, label: r.label, value: fmt(r.value, 'usd'), share: r.share, p: fmt(r.share, 'pct'), color: r.color, go: () => toMarket(r.k, null) }));
+      const ms = markets(block, null, false).slice(0, 5);
       return [
-        { k: 'seg', label: dayName(d), bar: true, p: true, rows: segs },
-        { k: 'mk', label: 'Markets', rank: true, bar: true, p: true, rows: ms },
+        bars('seg', 'Segments', segments(block).map(s => ({ k: s.k, label: s.label, value: s.value, color: s.color })), 'usd', 'Volume'),
+        ms.length ? { k: 'mk', kind: 'table', title: 'Largest markets', rows: ms, cols: [{ label: 'Market', cell: r => mkt(r.label) }, { label: 'Volume', num: true, cell: r => fmt(r.value, 'usd') }, { label: 'Share', num: true, cell: r => fmt(r.share, 'pct') }], open: r => () => toMarket(r.k, null) } : null,
       ];
     },
+    when: () => dayName(lastDay()),
   },
   gross_revenue: {
     needs: () => ['financials'],
-    rows: () => {
+    sections: () => {
       const P = (peek('financials') || {}).periods || [];
       const live = document.querySelector('#live .live-k .live-v');
-      const today = live && /\d/.test(live.textContent) ? { k: 'live', label: 'Implied gross revenue today', value: live.textContent.trim(), go: () => { const el = document.getElementById('live'); if (el) el.scrollIntoView({ block: 'start', behavior: calm() ? 'auto' : 'smooth' }); } } : null;
+      const today = live && /\d/.test(live.textContent) ? { k: 'live', title: 'Implied gross revenue today', value: null, text: live.textContent.trim(), go: () => { const el = document.getElementById('live'); if (el) el.scrollIntoView({ block: 'start', behavior: calm() ? 'auto' : 'smooth' }); } } : null;
+      const rows = P.slice(-8).reverse();
       return [
-        { k: 'now', rows: [pointer('Gross revenue', 'ov.revenue'), periodRow('Gross revenue per dollar of volume', 'spreads_bps', 'bps', 'fin.perdollar'), today] },
-        { k: 'periods', label: 'Periods', rows: P.slice(-8).reverse().map(p => ({ k: p.end, label: fmtSpan(p.start || p.end, p.end), value: fmt(p.spreads_paid, 'usd'), go: () => descend({ v: 'period', key: p.end, by: 'p' }) })) },
+        tiles('now', [pointer('Gross revenue', 'ov.revenue'), periodTile('Gross revenue per dollar of volume', 'spreads_bps', 'bps', 'fin.perdollar'), today]),
+        rows.length ? { k: 'periods', kind: 'table', title: 'Periods', rows, cols: [{ label: 'Period', cell: p => mkt(fmtSpan(p.start || p.end, p.end)) }, { label: 'Gross revenue', num: true, cell: p => fmt(p.spreads_paid, 'usd') }], open: p => () => descend({ v: 'period', key: p.end, by: 'p' }) } : null,
       ];
     },
   },
   net_profit: {
     needs: () => ['financials'],
-    rows: () => {
-      const p = latestPeriod();
-      return [{ k: 'lines', label: p ? fmtSpan(p.start || p.end, p.end) : '', rows: [
-        periodRow('Market-making costs', 'mm_costs', 'usd', 'fin.waterfall'), periodRow('Net revenue', 'net_revenue', 'usd', 'fin.waterfall'),
-        periodRow('Rewards', 'rewards', 'usd', 'fin.waterfall'), periodRow('Net profit', 'net_profit', 'usd', 'fin.waterfall'),
-        periodRow('Net revenue margin', 'net_revenue_margin', 'pct', 'fin.margins'), periodRow('Net profit margin', 'net_profit_margin', 'pct', 'fin.margins'),
-      ] }];
-    },
+    sections: () => [tiles('lines', [
+      periodTile('Market-making costs', 'mm_costs', 'usd', 'fin.waterfall'), periodTile('Net revenue', 'net_revenue', 'usd', 'fin.waterfall'),
+      periodTile('Rewards', 'rewards', 'usd', 'fin.waterfall'), periodTile('Net profit', 'net_profit', 'usd', 'fin.waterfall'),
+      periodTile('Net revenue margin', 'net_revenue_margin', 'pct', 'fin.margins'), periodTile('Net profit margin', 'net_profit_margin', 'pct', 'fin.margins'),
+    ])],
   },
   treasury: {
     needs: () => [fileOf('tr.t_onchain'), 'financials'],
-    rows: () => [{ k: 'tr', rows: [
+    sections: () => [tiles('tr', [
       pointer('Holdings, on-chain', 'tr.t_onchain'), pointer('Inflow, daily average', 'tr.t_inflow'), pointer('Inflow, annualised', 'tr.t_annual'),
-      periodRow('Share of gross revenue', 'treasury_share', 'pct', 'tr.share'),
-    ] }],
+      periodTile('Share of gross revenue', 'treasury_share', 'pct', 'tr.share'),
+    ])],
   },
 };
 
-// The header and the rows of the top level, from what is in memory now; `needs` names the files still to come.
+// The header and the sections of the top level, from what is in memory now; `needs` names the files still to come.
 function viewModel() {
   const lv = top(), c = cardOf(lv.card), m = viewOf(lv, c);
-  const vm = { subject: '', title: '', fig: null, delta: null, ago: (AGO[lv.v] || (() => ''))(lv), sections: [], needs: [], mark: null };
+  const vm = { title: '', when: '', fig: null, delta: null, ago: (AGO[lv.v] || (() => ''))(lv), sections: [], needs: [], mark: null };
   vm.crumbs = stack.length > 1 ? stack.map((x, k) => ({ k, label: crumbName(x, stack[k - 1]) })) : [];
   const deltaOf = (cur, prev, unit) => {
     if (!cur || !prev) return null;
@@ -372,19 +399,20 @@ function viewModel() {
   };
   if (lv.v === 'stage') {
     const sv = STAGE_VIEW[lv.stage];
-    vm.subject = STAGES[lv.stage]; vm.title = lv.title || '';
+    vm.title = STAGES[lv.stage];
+    vm.when = sv && sv.when ? sv.when() : lv.title || '';
     vm.needs = sv ? sv.needs().filter(Boolean) : [];
-    vm.sections = sv ? sv.rows().map(s => ({ ...s, rows: s.rows.filter(Boolean) })).filter(s => s.rows.length) : [];
+    vm.sections = sv ? sv.sections().filter(s => s && (s.kind !== 'tiles' || s.tiles.length) && (s.kind !== 'bars' || s.rows.length)) : [];
     return vm;
   }
   if (lv.v === 'bucket') {
     const f = bucketFig(lv), nb = neighbour(lv, -1), pf = nb ? bucketFig({ ...lv, ...nb }) : null;
-    vm.subject = bucketName(lv); vm.title = titleOf(c, lv); vm.mark = lv.from;
+    vm.when = bucketName(lv); vm.title = titleOf(c, lv); vm.mark = lv.from;
     if (f) {
       vm.fig = f; vm.delta = deltaOf(f, pf, f.unit);
-      // each day's bar against the bucket's largest day, so the shape of the week or month reads
-      const top = Math.max(...f.days.map(x => x[1].value)), bars = top > 0 && f.days.every(x => x[1].value >= 0);
-      vm.sections.push({ k: 'days', label: 'Days', bar: bars, rows: f.days.map(([d, x]) => ({ k: d, label: dayName(d, true), value: fmt(x.value, x.unit), share: bars ? x.value / top : null, go: () => descend({ v: 'day', card: lv.card, panel: lv.panel, key: d }) })) });
+      // each day of the bucket as the time chart draws it, so the shape of the week or month reads; a bar opens its day
+      const ch = dayChart('days', titleOf(c, lv), f.days.map(([d, x]) => [d, x.value]), f.unit, d => descend({ v: 'day', card: lv.card, panel: lv.panel, key: d }));
+      if (ch) vm.sections.push(ch);
     }
     return vm;
   }
@@ -395,11 +423,11 @@ function viewModel() {
   vm.delta = deltaOf(vm.fig, pk ? src.fig(pk.key) : null, vm.fig && vm.fig.unit);
   vm.mark = lv.key;
   if (lv.v === 'period') {
-    vm.subject = periodSpan(lv.key);
+    vm.when = periodSpan(lv.key);
     vm.needs = ['financials', 'spreads_daily'];
     vm.sections = periodSections(lv);
   } else if (lv.v === 'day') {
-    vm.subject = dayName(lv.key);
+    vm.when = dayName(lv.key);
     if (t) {
       vm.needs = [`market/${t}`];
       vm.sections = marketSections(peek(`market/${t}`), lv.key, c && c.entry.headline && c.entry.headline.col);
@@ -408,10 +436,10 @@ function viewModel() {
       vm.sections = daySections(lv, c, m, peek(`day/${lv.key}`));
     }
   } else if (lv.v === 'reading') {
-    vm.subject = stampName(lv.key);
+    vm.when = stampName(lv.key);
     vm.sections = t && c ? marketSections(c.file, lv.key, c.entry.headline && c.entry.headline.col) : daySections(lv, c, m, null);
   } else {
-    vm.subject = pointName(lv);
+    vm.when = pointName(lv);
     vm.sections = daySections(lv, c, m, null);
   }
   return vm;
@@ -421,28 +449,32 @@ function viewModel() {
 function iconBtn(cls, label, onclick, kid) { return h('button', { class: `icon-btn ins-${cls}`, type: 'button', 'aria-label': label, title: label, onclick }, kid); }
 
 function build() {
-  root = h('aside', { class: 'ins', role: 'dialog', 'aria-modal': 'false', 'aria-labelledby': 'ins-s', tabindex: '-1', hidden: true });
+  root = h('aside', { class: 'ins', role: 'dialog', 'aria-modal': 'false', 'aria-labelledby': 'ins-t', tabindex: '-1', hidden: true });
   const grip = h('div', { class: 'ins-grip', 'aria-hidden': 'true' }, h('span'));
   head.crumbs = h('nav', { class: 'ins-crumbs', 'aria-label': 'Path' });
-  head.subject = h('h2', { class: 'ins-s', id: 'ins-s' });
+  head.title = h('h2', { class: 'card-title', id: 'ins-t' });
   head.prev = iconBtn('prev', 'Previous', () => step(-1), icon('prev'));
   head.next = iconBtn('next', 'Next', () => step(1), icon('next'));
   head.link = iconBtn('link', 'Copy link', () => copyText(location.href).then(() => toast('Link copied')), glyph('link'));
   head.close = iconBtn('close', 'Close', () => close(), glyph('close'));
-  head.title = h('div', { class: 'ins-t' });
-  head.fig = h('div', { class: 'ins-f' });
-  head.el = h('header', { class: 'ins-head' }, head.crumbs,
-    h('div', { class: 'ins-top' }, head.subject, h('div', { class: 'ins-ctl' }, head.prev, head.next, head.link, head.close)), head.title, head.fig);
+  head.hl = h('div', { class: 'hl' });
+  head.when = h('div', { class: 'ins-when' });
+  head.card = h('section', { class: 'card ins-card' },
+    h('header', { class: 'card-head' }, h('div', { class: 'card-t' }, head.title), h('div', { class: 'card-ctl ins-ctl' }, head.prev, head.next, head.link, head.close)),
+    head.hl, head.when);
+  head.el = h('header', { class: 'ins-head' }, head.crumbs, head.card);
   body = h('div', { class: 'ins-body' });
   said = h('div', { class: 'sr', role: 'status', 'aria-live': 'polite' });
   root.append(grip, head.el, body, said);
   document.body.append(root);
   root.addEventListener('keydown', onKey);
-  body.addEventListener('click', e => {
-    const r = e.target.closest && e.target.closest('.ins-r');
-    if (r && r.__go) { e.preventDefault(); r.__go(); }
-  });
   head.crumbs.addEventListener('click', e => { const b = e.target.closest && e.target.closest('button[data-k]'); if (b) up(+b.dataset.k); });
+  // a bar of the panel's own time chart opens its day here, not on the page (app.js never sees it)
+  root.addEventListener('vm:pick', e => {
+    e.stopPropagation();
+    const el = e.target.closest && e.target.closest('[data-kind="chart"]'), go = el && el.__pick ? el.__pick(e.detail.index) : null;
+    if (go) go();
+  });
   document.addEventListener('keydown', onDocKey, true);
   document.addEventListener('pointerdown', onOutside, true);
   window.addEventListener('scroll', placeSoon, { passive: true });
@@ -454,117 +486,124 @@ function paint(vm, how) {
   // the path, when there is more than one level: each crumb but the last goes back to its level
   const crumbs = [];
   vm.crumbs.forEach((x, i) => {
-    if (i) crumbs.push(h('span', { class: 'ins-sep', 'aria-hidden': 'true', text: '›' }));
-    crumbs.push(i === vm.crumbs.length - 1 ? h('span', { 'aria-current': 'location', text: x.label }) : h('button', { type: 'button', 'data-k': String(x.k), text: x.label }));
+    if (i) crumbs.push(h('span', { class: 'crumb-s', 'aria-hidden': 'true', text: '›' }));
+    crumbs.push(i === vm.crumbs.length - 1 ? h('span', { 'aria-current': 'location', text: x.label }) : h('button', { class: 'crumb', type: 'button', 'data-k': String(x.k), text: x.label }));
   });
   head.crumbs.replaceChildren(...crumbs);
   head.crumbs.hidden = !crumbs.length;
-  head.subject.textContent = vm.subject;
   head.title.textContent = vm.title;
-  head.title.hidden = !vm.title;
-  const f = vm.fig, kids = [];
+  // the figure in the headline style, its change in the headlines' delta style; a step ticks it to its new value
+  const f = vm.fig, was = head.shown;
+  head.shown = f && Number.isFinite(f.value) ? { value: f.value, unit: f.unit } : null;
+  const kids = [];
   if (f) {
-    kids.push(h('span', { class: 'ins-fv' }, figure(fmt(f.value, f.unit))));
+    kids.push(h('span', { class: 'hl-v' }, figure(fmt(f.value, f.unit))));
     const d = vm.delta;
     if (d) {
       const txt = fmt(d.v, d.unit, { sign: true }), dir = /[1-9]/.test(txt) ? (d.v > 0 ? 'up' : 'down') : 'flat';
-      kids.push(h('span', { class: `ins-d ${dir}`, title: `Change versus the previous ${vm.ago}` }, dir === 'flat' ? null : icon(dir), h('span', { text: txt })));
+      kids.push(h('span', { class: `hl-d ${dir}`, title: `Change versus the previous ${vm.ago}` }, dir === 'flat' ? null : icon(dir), h('span', { text: txt })));
     }
   }
-  head.fig.replaceChildren(...kids);
-  head.fig.hidden = !kids.length;
+  head.hl.replaceChildren(...(kids.length ? [' ', ...kids] : []));
+  head.hl.hidden = !kids.length;
+  if (how === 'step' && was && head.shown && was.unit === head.shown.unit && was.value !== head.shown.value) tick(kids[0], was.value, head.shown.value, f.unit);
+  head.when.textContent = vm.when;
+  head.when.hidden = !vm.when;
   head.prev.disabled = !neighbour(top(), -1);
   head.next.disabled = !neighbour(top(), 1);
   head.prev.hidden = head.next.hidden = top().v === 'stage';
-  rows(vm.sections, how);
+  draw(vm.sections, how);
 }
 
-// Sections and rows are kept by key, so a step to the next day moves each row to its new place and each bar to its new
-// length (short and eased; at once under reduced motion), and focus stays on the row it was on.
-function rows(sections, how) {
-  const animate = how === 'step' && !calm() && !root.hidden;
-  const was = animate ? new Map([...body.querySelectorAll('.ins-r')].map(r => [`${r.parentNode.parentNode.dataset.k}|${r.dataset.k}`, r.getBoundingClientRect().top])) : null;
-  const focus = document.activeElement && body.contains(document.activeElement) ? document.activeElement : null;
-  const fk = focus && focus.closest('.ins-r') ? `${focus.closest('.ins-sec').dataset.k}|${focus.closest('.ins-r').dataset.k}` : null;
-  const old = new Map([...body.children].map(s => [s.dataset.k, s]));
-  const secs = sections.map(s => {
-    const shape = [s.rank, s.bar, s.p].map(Number).join('');
+// Sections are kept by key: a step to the next day redraws each card in place, so a chart's bars ease to their new
+// lengths (chart.js, short and eased; at once under reduced motion) and a tile's figure ticks to its new value.
+function draw(sections, how) {
+  const old = new Map([...body.children].map(el => [el.dataset.k, el]));
+  const focused = document.activeElement && body.contains(document.activeElement);
+  const els = sections.map(s => {
     let el = old.get(s.k);
-    if (!el || el.dataset.shape !== shape) {
-      el = h('section', { class: 'ins-sec', 'data-k': s.k, 'data-shape': shape }, h('div', { class: 'ins-h' }), h('div', { class: 'ins-rows' }));
-    }
-    el.classList.toggle('has-n', !!s.rank); el.classList.toggle('has-b', !!s.bar); el.classList.toggle('has-p', !!s.p);
-    const hd = el.firstChild, list = el.lastChild;
-    const label = s.label ? [h('h3', { class: 'ins-hl', text: s.label })] : [];
-    if (s.more) {
-      const b = h('button', { class: 'ins-more', type: 'button', 'aria-pressed': String(!!s.more.on), text: 'All' });
-      b.addEventListener('click', s.more.toggle);
-      label.push(b);
-    }
-    hd.replaceChildren(...label);
-    hd.hidden = !label.length;
-    el.classList.toggle('no-h', !label.length);
-    const kept = new Map([...list.children].map(r => [r.dataset.k, r]));
-    list.replaceChildren(...s.rows.map(r => {
-      const kind = r.href ? 'A' : r.go ? 'BUTTON' : 'DIV';
-      let e = kept.get(r.k);
-      if (!e || e.tagName !== kind) e = rowEl(kind, r.k, animate && !!s.bar);
-      fill(e, r, s);
-      return e;
-    }));
+    if (!el || el.dataset.kind !== s.kind) el = make(s);
+    old.delete(s.k);
+    fill(el, s, how);
     return el;
   });
-  body.replaceChildren(...secs);
-  if (fk) {
-    const [sk, rk] = fk.split('|'), again = body.querySelector(`.ins-sec[data-k="${CSS.escape(sk)}"] .ins-r[data-k="${CSS.escape(rk)}"]`);
-    (again || root).focus({ preventScroll: true });
+  old.forEach(drop);
+  body.replaceChildren(...els);
+  if (focused && !body.contains(document.activeElement)) root.focus({ preventScroll: true });
+}
+function drop(el) { if (el.__chart) { el.__chart.dispose(); el.__chart = null; } }
+function clear() { [...body.children].forEach(drop); body.replaceChildren(); }
+
+// a card of the pages: its title in the card title style, then its body
+function make(s) {
+  if (s.kind === 'tiles') return h('div', { class: 'ins-tiles', 'data-k': s.k, 'data-kind': s.kind });
+  const el = h('section', { class: 'card is-fit' + (s.kind === 'chart' ? ' is-sm' : ''), 'data-k': s.k, 'data-kind': s.kind },
+    h('header', { class: 'card-head' }, h('div', { class: 'card-t' }, h('h3', { class: 'card-title' }))), h('div', { class: 'card-body' }));
+  if (s.kind === 'bars' || s.kind === 'chart') {
+    const plot = h('div', { class: 'plot' });
+    el.lastChild.append(plot);
+    el.__chart = new Chart(plot, { label: `${s.title}. Use the arrow keys to read values.` });
+    el.__chart.bare = true;   // no watermark and no marker inside the panel
   }
-  if (!was) return;
-  const t = { duration: 180, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' };
-  body.querySelectorAll('.ins-r').forEach(r => {
-    const y0 = was.get(`${r.parentNode.parentNode.dataset.k}|${r.dataset.k}`);
-    if (y0 == null) { r.animate([{ opacity: 0 }, { opacity: 1 }], t); return; }
-    const dy = y0 - r.getBoundingClientRect().top;
-    if (Math.abs(dy) > 0.5) r.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], t);
-  });
+  return el;
 }
 
-function rowEl(kind, k, grow) {
-  const e = document.createElement(kind.toLowerCase());
-  e.className = 'ins-r';
-  e.dataset.k = k;
-  if (kind === 'BUTTON') e.type = 'button';
-  if (kind === 'A') { e.target = '_blank'; e.rel = 'noopener noreferrer'; }
-  const bar = h('i');
-  // a new row's bar grows from nothing on a step, as the kept rows' bars ease to their new lengths
-  if (grow) bar.style.transform = 'scaleX(0)';
-  e.append(h('span', { class: 'ins-n' }), h('span', { class: 'ins-l' }, h('span', { class: 'ins-lt' }), h('span', { class: 'ins-lq' })),
-    h('span', { class: 'ins-b', 'aria-hidden': 'true' }, bar), h('span', { class: 'ins-p' }), h('span', { class: 'ins-v' }), h('span', { class: 'ins-c', 'aria-hidden': 'true' }));
-  return e;
+function fill(el, s, how) {
+  const instant = how !== 'step' || calm();
+  if (s.kind === 'tiles') { fillTiles(el, s, how); return; }
+  el.querySelector('.card-title').textContent = s.title;
+  const bodyEl = el.lastChild;
+  if (s.kind === 'bars') {
+    // the horizontal-bar form, its rows in the clicked chart's own colours, its plot as tall as its rows (card.js buildHbar)
+    const n = s.rows.length, plotH = n * (n > 7 ? 30 : 40) + 12, st = bodyEl.firstChild.style;
+    st.minHeight = st.height = `${plotH}px`; st.flex = '0 0 auto';
+    el.__chart.render({
+      type: 'hbar', cats: s.rows.map(r => r.label), values: s.rows.map(r => r.value), colors: s.rows.map(r => colorOf(r.color || 'blue')),
+      unit: s.unit, name: s.name, extra: [], legend: [], plotH, fit: true,
+    }, instant);
+  } else if (s.kind === 'chart') {
+    el.__pick = s.pick;
+    el.__chart.render(s.model, instant);
+  } else if (s.kind === 'table') {
+    const cols = s.cols.map(c => ({ ...c }));
+    const t = renderTable({ cols, rows: s.rows, caption: s.title, onRow: s.open ? r => { const go = s.open(r); if (go) go(); } : null });
+    t.classList.add('tbl-mk');
+    const kids = [h('div', { class: 'tscroll' }, t)];
+    if (s.more) kids.push(h('div', { class: 'pager' }, h('button', { class: 'ctl', type: 'button', 'aria-expanded': String(!!s.more.on), text: s.more.on ? 'Show fewer' : 'Show all', onclick: () => { more = !more; show('fill'); } })));
+    bodyEl.replaceChildren(...kids);
+  } else if (s.kind === 'statement') {
+    const headRow = h('tr', null, h('th', { scope: 'col', class: 'st-l' }), s.head.map(c => h('th', { scope: 'col', class: 'num', text: c })));
+    const rows = s.rows.map(r => h('tr', { class: (r.strong ? 'is-strong' : '') + (r.rule ? ' is-rule' : '') },
+      h('th', { scope: 'row', class: 'st-l', text: r.label }), r.cells.map(v => h('td', { class: 'num', text: v }))));
+    if (s.link) {
+      const a = h('a', { href: s.link.href, target: '_blank', rel: 'noopener noreferrer' }, h('span', { text: s.link.label }), icon('ext'));
+      const tr = h('tr', { class: 'is-link is-rule' }, h('th', { scope: 'row', class: 'st-l' }, a), h('td', { class: 'num', colspan: String(s.head.length) }));
+      tr.addEventListener('click', e => { if (e.target !== a && !a.contains(e.target)) a.click(); });
+      rows.push(tr);
+    }
+    bodyEl.replaceChildren(h('div', { class: 'tscroll hscroll' }, h('table', { class: 'tbl st' }, h('caption', { class: 'sr', text: s.title }), h('thead', null, headRow), h('tbody', null, rows))));
+  }
 }
 
-function fill(e, r, s) {
-  const [n, l, b, p, v, c] = e.children;
-  e.__go = r.go || null;
-  if (r.href) e.href = r.href;
-  n.textContent = r.rank != null ? String(r.rank) : '';
-  l.firstChild.textContent = r.label;
-  l.lastChild.textContent = r.sub || '';
-  e.classList.toggle('is-strong', !!r.strong);
-  if (s.bar) {
-    const k = Math.max(0, Math.min(1, r.share || 0)), i = b.firstChild;
-    i.style.background = `var(--s-${r.color || 'blue'})`;
-    // a bar that starts from nothing (a new row on a step) grows once its first frame is drawn; a kept one eases (CSS)
-    if (i.style.transform === 'scaleX(0)' && k > 0) requestAnimationFrame(() => requestAnimationFrame(() => { i.style.transform = `scaleX(${k})`; }));
-    else i.style.transform = `scaleX(${k})`;
-  }
-  p.textContent = r.p || '';
-  p.className = 'ins-p' + (r.dir ? ` is-${r.dir}` : '');
-  v.replaceChildren(...(r.value ? figure(r.value) : []));
-  c.replaceChildren(r.href ? icon('ext') : r.go ? h('span', { text: '›' }) : '');
-  if (r.on != null) e.setAttribute('aria-pressed', String(!!r.on)); else e.removeAttribute('aria-pressed');
-  const name = [r.rank != null ? `${r.rank}.` : '', r.label, r.sub || '', r.value || '', r.p || ''].filter(Boolean).join(' ');
-  if (e.tagName !== 'DIV') e.setAttribute('aria-label', name);
+// stat tiles at the pages' tile size: the title, the figure, then its basis on one line; a tile that names a card opens it
+function fillTiles(el, s, how) {
+  const was = new Map([...el.children].map(t => [t.dataset.k, t.__shown]));
+  el.replaceChildren(...s.tiles.map(t => {
+    const v = h('span', { class: 'hl-v' }, figure(t.text || fmt(t.value, t.unit)));
+    const e = h('section', { class: 'card is-stat' + (t.go ? ' is-pointer' : ''), 'data-k': t.k },
+      h('header', { class: 'card-head' }, h('div', { class: 'card-t' }, h('h3', { class: 'card-title', text: t.title }))),
+      h('div', { class: 'hl' }, ' ', v, h('span', { class: 'hl-sub' }, h('span', { class: 'hl-l', text: t.label || '' }))));
+    e.__shown = Number.isFinite(t.value) ? t.value : null;
+    if (t.go) {
+      e.tabIndex = 0;
+      e.setAttribute('role', 'link');
+      e.addEventListener('click', t.go);
+      e.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); t.go(); } });
+    }
+    const w = was.get(t.k);
+    if (how === 'step' && w != null && e.__shown != null && w !== e.__shown) requestAnimationFrame(() => tick(v, w, e.__shown, t.unit));
+    return e;
+  }));
 }
 
 // ---------- showing a level ----------
@@ -590,10 +629,11 @@ async function show(how, push) {
     root.classList.remove('is-tall');
     root.hidden = false;
   }
+  place();
   let vm = viewModel();
   paint(vm, how);
   markAt(vm.mark);
-  place();
+  room();
   if (opening) enter();
   else if (how === 'down' || how === 'up' || how === 'swap') slide(how === 'up' ? -1 : 1);
   // focus moves into the panel (a labelled dialog, so a screen reader names it) when it opens or changes level
@@ -608,7 +648,7 @@ async function show(how, push) {
     paint(vm, 'fill');
     markAt(vm.mark);
   }
-  said.textContent = [vm.subject, vm.title, vm.fig ? fmt(vm.fig.value, vm.fig.unit) : ''].filter(Boolean).join(', ');
+  said.textContent = [vm.title, vm.when, vm.fig ? fmt(vm.fig.value, vm.fig.unit) : ''].filter(Boolean).join(', ');
   // the days either side, so a step lands at once
   const lv = top();
   if (lv.v === 'day' && !tickerOf(cardOf(lv.card), lv)) [-1, 1].forEach(d => { const nb = neighbour(lv, d); if (nb) load(`day/${nb.key}`); });
@@ -623,7 +663,23 @@ function place() {
   const sub = document.getElementById('subhead'), hd = document.getElementById('head'), el = sub && !sub.hidden ? sub : hd;
   root.style.top = `${Math.max(0, Math.round(el ? el.getBoundingClientRect().bottom : 0))}px`;
 }
-const placeSoon = () => { if (!placing) placing = requestAnimationFrame(() => { placing = 0; place(); }); };
+const placeSoon = () => { if (!placing) placing = requestAnimationFrame(() => { placing = 0; place(); room(); }); };
+
+// A full-width chart the panel is open on keeps its plot clear of the panel, so the clicked bar and every bar beside it
+// stay in view: the card's body (its plot) ends 16 px before the panel's edge and the chart draws again at that width.
+// The card keeps its place and its height; nothing else on the page changes. On a phone the sheet is below the chart.
+function room() {
+  const lv = top(), c = isOpen() && lv && lv.v !== 'stage' && lv.page === pathOf(current()) ? cardOf(lv.card) : null;
+  const el = c && !phone() && (c.chart || (c.charts && c.charts.length)) ? c.el : null;
+  let px = 0;
+  if (el) {
+    const r = el.getBoundingClientRect(), edge = window.innerWidth - root.offsetWidth;
+    // only a card the panel would cut into across most of its width: a full-width one
+    if (r.right > edge && edge - r.left >= 480) px = Math.ceil(r.right - edge + 16);
+  }
+  if (roomy && (roomy !== el || !px)) { roomy.classList.remove('ins-room'); roomy.style.removeProperty('--ins-room'); roomy = null; }
+  if (el && px) { el.style.setProperty('--ins-room', `${px}px`); el.classList.add('ins-room'); roomy = el; }
+}
 
 function enter() {
   if (calm()) return;
@@ -633,18 +689,19 @@ function enter() {
 function slide(dir) {
   if (calm()) return;
   const k = [{ transform: `translateX(${8 * dir}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }], t = { duration: 180, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' };
-  head.el.animate(k, t); body.animate(k, t);
+  head.card.animate(k, t); body.animate(k, t);
 }
 
 /** Close the panel: the marker goes, focus returns to where it came from, and the address drops the level (a new
  *  history entry, so Back opens it again). */
 function close({ write = true, from = 0 } = {}) {
-  if (!root || root.hidden) { stack = []; markAt(null); return; }
+  if (!root || root.hidden) { stack = []; markAt(null); room(); return; }
   seq++;
   stack = [];
   markAt(null);
+  room();
   if (write) { quiet = true; A.write(null, true); quiet = false; }
-  const done = () => { root.hidden = true; delete root.dataset.closing; root.style.transform = ''; root.classList.remove('is-busy'); };
+  const done = () => { root.hidden = true; delete root.dataset.closing; root.style.transform = ''; root.classList.remove('is-busy'); clear(); };
   if (calm()) done();
   else {
     root.dataset.closing = '1';
@@ -714,18 +771,6 @@ function up(k) {
   if (lv.page && lv.page !== pathOf(current())) { A.go(lv.href, { vmi: stack.slice(0, k + 1).map(x => ({ ...x })) }); return; }
   stack = stack.slice(0, k + 1);
   show('up', true);
-}
-
-// a segment: narrows the day's markets to it (a level of its own, so Back undoes it); the same segment again widens them
-function narrow(seg) {
-  const lv = top();
-  if (lv.seg === seg) {
-    const p = stack[stack.length - 2];
-    if (p && p.v === 'day' && p.key === lv.key && p.card === lv.card && !p.seg) stack.pop();
-    else { const w = { ...lv }; delete w.seg; stack[stack.length - 1] = w; }
-    show('up', true);
-  } else if (lv.seg) { stack[stack.length - 1] = { ...lv, seg }; show('step', true); }
-  else descend({ ...lv, seg });
 }
 
 function step(dir) {
@@ -831,6 +876,8 @@ function refresh() {
 // ---------- keys, a tap outside, the sheet's handle ----------
 function onKey(e) {
   if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
+  // a chart in the panel that has focus moves its own crosshair with the arrows
+  if (e.defaultPrevented) return;
   if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); step(e.key === 'ArrowLeft' ? -1 : 1); }
 }
 function onDocKey(e) {
@@ -892,4 +939,4 @@ function reveal(plot) {
 }
 
 // for QA scripts: what the panel shows
-window.__vm = Object.assign(window.__vm || {}, { inspect: () => (isOpen() ? { levels: stack.map(x => ({ ...x })), subject: head.subject.textContent } : null) });
+window.__vm = Object.assign(window.__vm || {}, { inspect: () => (isOpen() ? { levels: stack.map(x => ({ ...x })), title: head.title.textContent, when: head.when.textContent, sections: [...body.children].map(e => e.dataset.k) } : null) });

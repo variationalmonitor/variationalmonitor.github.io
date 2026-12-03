@@ -207,3 +207,21 @@ test('the inspector loads only on first use and its hooks stay in place', async 
   assert.ok(!/dashed/.test(css));
   assert.match(css, /@media \(max-width: 760px\)/);
 });
+
+test('the panel is made of the dashboard\'s own parts: inspect.css places them and sets no type, colour or radius of its own', async () => {
+  const read = f => readFile(new URL(`../site/${f}`, import.meta.url), 'utf8');
+  const css = (await read('css/inspect.css')).replace(/\/\*[\s\S]*?\*\//g, '');
+  const decls = [...css.matchAll(/([a-z-]+)\s*:\s*([^;{}]+);/g)].map(m => [m[1], m[2].trim()]);
+  for (const [prop, value] of decls) {
+    // a face, a size, a colour or a radius is always one of the tokens the cards use
+    if (/^(font|font-size|font-weight|line-height|letter-spacing|color|border-radius|border-top-left-radius)$/.test(prop)) {
+      assert.ok(/^(var\(--[a-z0-9-]+\)\s*\/?\s*)+$|^inherit$/.test(value.replace(/var\(--[a-z0-9-]+\)\s*var/g, 'var(--x) var')) || value.split(/\s+/).every(v => /^var\(--[a-z0-9-]+\)(\/var\(--[a-z0-9-]+\))?$|^inherit$|^0$/.test(v)), `${prop}: ${value}`);
+    }
+    if (/^background(-color)?$/.test(prop)) assert.ok(/^var\(--[a-z0-9-]+\)$|^none$/.test(value), `${prop}: ${value}`);
+    // (the hairline's mask is the cards' own, components.css .card::before)
+    if (!/mask/.test(prop)) assert.ok(!/#[0-9a-f]{3,6}\b|rgba?\(/i.test(value), `no colour of its own: ${prop}: ${value}`);
+  }
+  // the parts: card, tile, the markets table, the statement, the hbar and time charts, all from the pages' own code
+  const js = await read('js/inspect.js');
+  for (const part of ["class: 'card is-fit'", "'card is-stat'", "t.classList.add('tbl-mk')", "class: 'tbl st'", "type: 'hbar'", 'buildTime(', "class: 'hl-v'", 'new Chart(']) assert.ok(js.includes(part), part);
+});

@@ -1,125 +1,89 @@
-/* The inspector (js/inspect.js loads this with itself): the next level of a clicked chart, as a panel on the right edge,
-   or a sheet from the bottom on a phone. It lies over the page, which neither moves nor dims. The floating layers'
-   surface, the tables' rows, Geist Mono for the figures that line up. Tokens only. */
+/* The inspector (js/inspect.js loads this with itself): the next level of a clicked chart, as a column on the right edge,
+   or a sheet from the bottom on a phone, over the page, which neither moves nor dims. It is a narrow page: the page's
+   own background with a card's edge, a card for its header (title, figure and change, the date where a card prints its
+   unit label), then the dashboard's own parts: stat tiles, the horizontal bars, the markets table, the statement and the
+   time chart, drawn by the code and classes the pages use. This file only places them: no type size, colour, radius or
+   bar dimension of its own. */
 
 .ins {
   position: fixed; z-index: 70; top: var(--fx-h); right: 0; bottom: 0;
-  width: 432px; max-width: 100vw;
+  width: 448px; max-width: 100vw;
   display: flex; flex-direction: column;
-  background: var(--pop);
-  border: 1px solid var(--line-strong); border-width: 1px 0 0 1px; border-top-left-radius: var(--r-card);
-  box-shadow: var(--hi-pop), -24px 0 48px -16px rgba(0, 0, 0, 0.55);
+  background: var(--bg);
+  border-top-left-radius: var(--r-card);
+  box-shadow: var(--hi);
   outline: none;
+}
+/* the cards' hairline, lighter toward the top left, along its left and top edges */
+.ins::before {
+  content: ""; position: absolute; inset: -1px 0 0 -1px; z-index: 0; border-radius: inherit; padding: 1px 0 0 1px; pointer-events: none;
+  background: var(--edge);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
 }
 .ins-grip { display: none; }
 
-/* ---------- the header: the path, the subject with its controls, the card, the figure ---------- */
-.ins-head { flex: none; padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--line); }
+/* ---------- the header: the path taken, then a card with the title, the controls, the figure and the date ---------- */
+.ins-head { flex: none; padding: var(--sp-4) var(--sp-4) 0; }
 .ins-crumbs {
-  display: flex; align-items: center; gap: var(--sp-1); min-width: 0; height: var(--lh-12); margin-bottom: var(--sp-2);
+  display: flex; align-items: center; min-width: 0; height: var(--lh-12); margin: 0 0 var(--sp-3);
   overflow: hidden; white-space: nowrap;
-  font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); font-variant-numeric: var(--nums); color: var(--text-3);
+  font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); font-variant-numeric: var(--nums);
 }
 .ins-crumbs > * { flex: none; }
 .ins-crumbs > :last-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }
-.ins-crumbs button { color: var(--text-3); border-radius: var(--r-sm); transition: color var(--t-fast) var(--ease); }
-.ins-crumbs button:hover { color: var(--text); }
-.ins-sep { padding: 0 2px; }
-.ins-top { display: flex; align-items: center; gap: var(--sp-2); min-height: 28px; }
-.ins-s {
-  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font: var(--fw-strong) var(--fs-15)/var(--lh-15) var(--sans); letter-spacing: var(--tr-15); font-variant-numeric: var(--nums); color: var(--text);
-}
-.ins-ctl { flex: none; display: flex; align-items: center; gap: 2px; margin-right: calc(-1 * var(--sp-2)); }
-.ins-ctl .icon-btn { color: var(--text-2); }
-.ins-ctl .icon-btn:disabled { color: var(--text-off); background: none; }
-.ins-link { margin-left: var(--sp-1); }
-.ins-t {
-  margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); color: var(--text-3);
-}
-.ins-f { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); margin-top: var(--sp-3); }
-.ins-fv {
-  font: var(--fw-figure) var(--fs-28)/var(--lh-28) var(--sans); letter-spacing: var(--tr-28);
-  font-variant-numeric: var(--nums); color: var(--text); white-space: nowrap;
-}
-.ins-d { display: inline-flex; align-items: center; gap: var(--sp-1); font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); font-variant-numeric: var(--nums); }
-.ins-d.up { color: var(--up); }
-.ins-d.down { color: var(--down); }
-.ins-d.flat { color: var(--text-3); }
+.ins-crumbs .crumb-s { margin: 0 var(--sp-1); }
+.ins-card > .card-head { flex-wrap: nowrap; align-items: flex-start; }
+.ins-card .card-t { padding-top: var(--sp-1); }
+.ins-ctl { flex-wrap: nowrap; gap: 0; margin-right: calc(-1 * var(--sp-1)); }
+.ins-card .icon-btn { color: var(--text-2); }
+.ins-card .icon-btn:disabled { color: var(--text-off); background: none; }
+/* the date, where a card prints what one bar is */
+.ins-when { margin-top: var(--sp-4); font: var(--fw-text) var(--fs-11)/var(--lh-11) var(--sans); letter-spacing: var(--tr-11); font-variant-numeric: var(--nums); color: var(--text-3); }
 
-/* ---------- the rows: label, then the bar and the share, then the figure at one right edge in every section ---------- */
-.ins-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--sp-5) var(--sp-6); transition: opacity var(--t-mid) var(--ease); }
+/* ---------- the body: cards and tiles on the page's grid gap ---------- */
+.ins-body {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: var(--gap);
+  padding: var(--gap) var(--sp-4) var(--sp-6);
+  transition: opacity var(--t-mid) var(--ease);
+}
+.ins-body > * { flex: none; }
 .ins.is-busy .ins-body { opacity: 0.6; }
-.ins-sec { margin-top: var(--sp-5); }
-.ins-sec.no-h { margin-top: var(--sp-3); }
-.ins-sec.no-h + .ins-sec.no-h { margin-top: var(--sp-4); }
-.ins-h { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); height: 24px; border-bottom: 1px solid var(--line-strong); }
-.ins-hl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fw-label) var(--fs-11)/var(--lh-11) var(--sans); letter-spacing: var(--tr-11); font-variant-numeric: var(--nums); color: var(--text-3); }
-.ins-more {
-  flex: none; height: 20px; padding: 0 var(--sp-2); border-radius: var(--r-sm);
-  font: var(--fw-label) var(--fs-11)/1 var(--sans); letter-spacing: var(--tr-11); color: var(--text-3);
-  transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
-}
-.ins-more:hover { color: var(--text); background: var(--fill-hover); }
-.ins-more[aria-pressed="true"] { color: var(--brand-tint); background: var(--brand-fill); }
-.ins-rows { display: flex; flex-direction: column; }
-.ins-r {
-  position: relative; display: flex; align-items: center; gap: var(--sp-2);
-  height: 36px; margin: 0 calc(-1 * var(--sp-2)); padding: 0 var(--sp-2);
-  border-bottom: 1px solid var(--line);
-  color: var(--text-2); text-align: left;
-  transition: background-color var(--t-fast) var(--ease);
-}
-.ins-r:last-child { border-bottom: 0; }
-a.ins-r:hover { text-decoration: none; }
-button.ins-r, a.ins-r { cursor: pointer; }
-button.ins-r:hover, a.ins-r:hover { background: var(--fill); }
-button.ins-r:active, a.ins-r:active { background: var(--fill-hover); }
-.ins-r:focus-visible { outline-offset: calc(-1 * var(--ring-off)); }
-/* the segment the markets are narrowed to: the markets table's selected row */
-.ins-r[aria-pressed="true"] { background: var(--brand-fill); box-shadow: inset 2px 0 0 var(--brand); }
-.ins-n { flex: 0 0 16px; font: var(--fw-text) var(--fs-11)/var(--lh-11) var(--mono); font-variant-numeric: var(--nums); color: var(--text-3); }
-.ins-l { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: var(--sp-2); overflow: hidden; }
-.ins-lt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fw-label) var(--fs-13)/var(--lh-13) var(--sans); letter-spacing: var(--tr-13); }
-.ins-lq { flex: none; white-space: nowrap; font: var(--fw-text) var(--fs-11)/var(--lh-11) var(--sans); letter-spacing: var(--tr-11); color: var(--text-3); }
-.ins-lq:empty { display: none; }
-.ins-r.is-strong .ins-lt, .ins-r.is-strong .ins-v { color: var(--text); }
-.ins-b { flex: 0 0 48px; height: 4px; overflow: hidden; border-radius: var(--r-mark); background: var(--fill); }
-.ins-b > i { display: block; width: 100%; height: 100%; transform: scaleX(0); transform-origin: 0 50%; transition: transform var(--t-mid) var(--ease); }
-.ins-p { flex: 0 0 56px; text-align: right; white-space: nowrap; font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--mono); font-variant-numeric: var(--nums); color: var(--text-3); }
-.ins-p.is-up { color: var(--up); }
-.ins-p.is-down { color: var(--down); }
-.ins-v { flex: 0 0 auto; min-width: 64px; text-align: right; white-space: nowrap; font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--mono); font-variant-numeric: var(--nums); color: var(--text); }
-.ins-v .hl-u.is-word { font-size: 0.92em; }
-.ins-v:empty { min-width: 0; }
-/* the slot for the arrow that says a row opens something, kept on every row so the figures line up */
-.ins-c { flex: 0 0 10px; display: flex; align-items: center; justify-content: flex-end; font: var(--fw-text) var(--fs-13)/1 var(--sans); color: var(--text-3); transition: color var(--t-fast) var(--ease); }
-button.ins-r:hover .ins-c, a.ins-r:hover .ins-c { color: var(--brand); }
-.ins-sec:not(.has-n) .ins-n, .ins-sec:not(.has-b) .ins-b, .ins-sec:not(.has-p) .ins-p { display: none; }
+/* stat tiles two to a row; an odd last one takes the row */
+.ins-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
+.ins-tiles > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+/* the markets table's header stays with its rows inside the panel, not under the page's stuck header */
+.ins .tbl-mk thead th { position: static; }
+/* the statement fits the panel's width: its label column gives up the page's minimum */
+.ins .st .st-l, .ins .st td { min-width: 0; }
+.ins .st .st-l { white-space: normal; }
+/* the row linking the period's update: a statement label, which takes the brand on hover as the statement's own links do */
+.ins .st tr.is-link { cursor: pointer; }
+.ins .st tr.is-link a { display: inline-flex; align-items: center; gap: var(--sp-1); color: inherit; }
+.ins .st tr.is-link:hover a { color: var(--brand); text-decoration: none; }
 
-/* ---------- a phone: a sheet from the bottom, at most 80% of the height, with a handle ---------- */
+/* a full-width chart the panel was opened from keeps its plot clear of the panel: the plot ends at the panel's edge */
+.card.ins-room > .card-body { margin-right: var(--ins-room); }
+
+/* ---------- a phone: a sheet from the bottom, half the height, up to 80% by its handle ---------- */
 @media (max-width: 760px) {
   .ins {
     top: auto; left: 0; width: auto; max-height: 56vh; max-height: 56dvh;
     transition: max-height var(--t-mid) var(--ease);
-    border-width: 1px 0 0; border-radius: var(--r-card) var(--r-card) 0 0;
-    box-shadow: var(--hi-pop), 0 -16px 40px -12px rgba(0, 0, 0, 0.7);
+    border-radius: var(--r-card) var(--r-card) 0 0;
     padding-bottom: env(safe-area-inset-bottom);
   }
+  .ins::before { inset: -1px 0 0; padding: 1px 0 0; }
   .ins.is-tall { max-height: 80vh; max-height: 80dvh; }
   .ins-grip { flex: none; display: flex; align-items: center; justify-content: center; height: 20px; touch-action: none; cursor: grab; }
-  .ins-grip > span { width: 36px; height: 4px; border-radius: 2px; background: var(--line-hover); }
-  .ins-head { padding: 0 var(--sp-4) var(--sp-3); touch-action: none; }
-  .ins-body { padding: 0 var(--sp-4) var(--sp-5); }
-  .ins-ctl { margin-right: calc(-1 * var(--sp-1)); }
-  .ins-r { height: 40px; }
-  /* 44 px taps (X's in-app browser is a phone too): the four header buttons as 44 px boxes whose background stays
-     28 px, each row 44 px tall, and the markets' All reaching up into the space above its section */
-  .ins-ctl { gap: 0; margin: calc(-1 * var(--sp-2)) calc(-1 * var(--sp-3)) calc(-1 * var(--sp-2)) 0; }
+  .ins-grip > span { width: 36px; height: 4px; border-radius: var(--r-mark); background: var(--line-hover); }
+  .ins-head { padding-top: 0; touch-action: none; }
+  .ins-body { padding-bottom: var(--sp-5); }
+  /* the header card keeps its controls on the title row, as a page card keeps its camera and menu */
+  .ins-card .card-t { padding-right: 0; }
+  .ins-ctl { width: auto; margin: calc(-1 * var(--sp-2)) calc(-1 * var(--sp-3)) calc(-1 * var(--sp-2)) auto; }
+  /* 44 px taps (X's in-app browser is a phone too): the four header buttons as 44 px boxes whose background stays 28 px */
   .ins-ctl .icon-btn { width: 44px; height: 44px; padding: var(--sp-2); background-clip: content-box; }
-  .ins-link { margin-left: 0; }
-  .ins-r { height: 44px; }
-  .ins-more { position: relative; }
-  .ins-more::before { content: ""; position: absolute; inset: -22px -7px -2px; }
 }

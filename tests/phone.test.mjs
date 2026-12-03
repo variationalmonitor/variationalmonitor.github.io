@@ -33,7 +33,10 @@ test('the phone block gives every listed control a 44 px tap', async () => {
 test('the drill-down sheet: 44 px header buttons and rows', async () => {
   const css = await read('css/inspect.css');
   assert.ok(css.includes('.ins-ctl .icon-btn { width: 44px; height: 44px; padding: var(--sp-2); background-clip: content-box; }'));
-  assert.ok(css.includes('.ins-r { height: 44px; }'));
+  // its rows are the Markets table's (tbl-mk), 44 px tall at every width (components.css)
+  const js = await read('js/inspect.js');
+  assert.ok(js.includes("t.classList.add('tbl-mk')"));
+  assert.ok((await read('css/components.css')).includes('.tbl-mk th, .tbl-mk td { height: 44px; }'));
 });
 
 test('on a phone the Markets table reads Market, Volume, Open interest, then Type and Class', async () => {
