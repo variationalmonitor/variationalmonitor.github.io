@@ -969,9 +969,9 @@ export const CATALOG = [
   },
   {
     id: 'var.t_volume', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Volume, 24h',
-    info: 'Trading volume over the trailing 24 hours across the exchanges CoinGecko tracks, in USD. Exchanges CoinGecko does not track are not counted.',
-    source: 'CoinGecko', file: 'var_live',
-    figure: { path: 'market.volume_24h', unit: 'usd', label: 'Across venues' },
+    info: "Trading volume over the trailing 24 hours on the exchange with the most spot volume in the token, as its own ticker reports it, in USD; where the token trades on several, their sum.",
+    source: 'Bybit', sourceFrom: 'market.exchange', file: 'var_live',
+    figure: { path: 'market.volume_24h', unit: 'usd', label: '{n}', n: 'market.volume_label', orLabel: 'Across venues' },
   },
   {
     // on the page from the first minute: 0 until the first burn; its label is what the buyback cost where the buyer's

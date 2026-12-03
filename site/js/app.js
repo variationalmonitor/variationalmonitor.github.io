@@ -4,7 +4,7 @@
 // History API; an old `#/...` link is turned into its path (route.js adopt).
 
 import { NAV, FOOT, HOME, CATALOG, PAGES, cardsOf, pageCard, byId, assertResidency } from './catalog.js';
-import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture, previewed, loadReplay, loadStep, walletsAt, forget, ROOT } from './data.js';
+import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture, previewed, previewStart, loadReplay, loadRecipients, rereadLive, walletsAt, forget, ROOT } from './data.js';
 import { Card, applyParams, paramsOf } from './card.js';
 import { MarketsTable, MarketPage } from './markets.js';
 import { LibraryPage } from './research.js';
@@ -84,6 +84,7 @@ function query(entry, extra = []) {
   if (!sub || entry) filtersOf(pageOf(entry ? entry.tab : tab)).forEach(f => { const v = G.f[f.key]; if (v && v !== f.options[0][0]) q.set(f.key, v); });
   if (entry) { q.set('card', entry.id); paramsOf(entry).forEach(([k, v]) => q.set(k, v)); }
   extra.forEach(([k, v]) => q.set(k, v));
+  if (previewStart()) q.set('start', previewStart());
   const s = q.toString();
   return s ? '?' + s : '';
 }
@@ -208,8 +209,10 @@ function drawAsOf() {
   const rh = rehearsalLine(), lv = app.live;
   // a page whose live sources are connected: Live and the time of the last event; once they stop, As of that time
   // (a phone gives the time alone: the title, the rehearsal's note and the time share one line)
-  const live = lv && lv.at ? [h('span', { text: lv.on ? 'Live ' : 'As of ' }), h('b', { class: 'long' + (lv.on ? ' is-live' : ''), text: `${fmtDate(lv.at.slice(0, 10))}, ${fmtTime(lv.at)}` }),
-    h('b', { class: 'short' + (lv.on ? ' is-live' : ''), text: fmtTime(lv.at) })] : null;
+  const sec = s => `${s.slice(11, 19)} UTC`;
+  const live = lv && lv.at ? [...(lv.on ? [h('span', { class: 'live-dot', 'aria-hidden': 'true' })] : []), h('span', { text: lv.on ? 'Live ' : 'As of ' }),
+    h('b', { class: 'long' + (lv.on ? ' is-live' : ''), text: `${fmtDate(lv.at.slice(0, 10))}, ${sec(lv.at)}` }),
+    h('b', { class: 'short' + (lv.on ? ' is-live' : ''), text: sec(lv.at) })] : null;
   if (rh || live) {
     els.forEach(e => {
       e.classList.remove('is-stale');
@@ -549,13 +552,15 @@ function liveFor(page) {
 async function startLive(seq) {
   const page = pageOf(tab), f = peek(page.state.file);
   if (!liveOf(page) || app.live || !f) return;
-  const replay = await loadReplay();
+  // after the first paint: the replay (a preview's) or the live file's sources, and the recipients file the transfers need
+  const [replay, recipients] = await Promise.all([loadReplay(), loadRecipients(f.live)]);
   if (seq !== routing || (!replay && !f.live)) return;
   const { start } = await import('./varlive.js');
   if (seq !== routing) return;
   livePage = page;
   cards.forEach(c => { c.live = true; });
-  app.live = start({ file: f, replay, redraw, status: drawAsOf, reload: loadStep });
+  const reread = async () => { const next = await rereadLive(); return next && next.as_of > f.as_of ? next : null; };
+  app.live = start({ file: f, recipients, replay, redraw, status: drawAsOf, reread });
 }
 /** Redraw the cards a live event changed (null: every card, a base file read afresh). */
 function redraw(ids) {

@@ -730,6 +730,23 @@ export class Chart {
     const q = p.coordinateSystem.getRect();
     return { x: r.x, y: r.y, width: r.width, height: q.y + q.height - r.y };
   }
+  /** A live line's last point pulses once, briefly (a ring that grows and fades); not under reduced motion. */
+  pulse() {
+    const m = this.model;
+    if (!m || m.type !== 'time' || still() || !this.ec) return;
+    const s = m.series.find(x => !x.hidden && x.mark === 'line' && !x.dim);
+    if (!s) return;
+    let i = s.draw.length - 1;
+    while (i >= 0 && s.draw[i] == null) i--;
+    if (i < 0) return;
+    const [cx, cy] = [this.ec.convertToPixel({ xAxisIndex: 0 }, i), this.ec.convertToPixel({ yAxisIndex: 0 }, s.draw[i])];
+    const ring = el('span', 'pulse');
+    ring.style.left = `${cx}px`; ring.style.top = `${cy}px`;
+    this.host.append(ring);
+    ring.animate([{ transform: 'translate(-50%, -50%) scale(0.6)', opacity: 0.7 }, { transform: 'translate(-50%, -50%) scale(2.6)', opacity: 0 }],
+      { duration: 700, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' }).onfinish = () => ring.remove();
+  }
+
   /** The main plot alone, without a pane beneath. */
   plotRect() {
     const g = this.ec && this.ec.getModel().getComponent('grid');

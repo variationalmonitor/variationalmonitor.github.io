@@ -629,7 +629,7 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
   .search-in { height: 44px; margin: -8px 0; }
 }
 
-/* ---------- a lead card with a tape ($VAR, Bought and burned) ---------- */
+/* ---------- a card with a tape ($VAR, Buyback and burn; Latest claims) ---------- */
 /* the two rates sit at the right end of the headline row; a thin bar of the share burned runs under the whole row */
 .hl-rates { display: inline-flex; align-items: baseline; gap: var(--sp-5); margin-left: auto; }
 .hl-rate { font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); color: var(--text-3); white-space: nowrap; }
@@ -706,3 +706,8 @@ a.tape-a:hover { color: var(--text-2); }
 .ins-wallet .legend { margin-top: var(--sp-3); }
 .addr-n { display: inline-flex; align-items: baseline; gap: var(--sp-2); }
 .addr-w { font: var(--fw-text) var(--fs-11)/var(--lh-11) var(--sans); letter-spacing: var(--tr-11); color: var(--text-3); white-space: nowrap; }
+/* the header's live state: a small steady dot before Live */
+.asof .live-dot { display: inline-block; width: 6px; height: 6px; margin-right: var(--sp-2); border-radius: 50%; background: var(--up); vertical-align: 1px; }
+/* a live line's last point, pulsing once when it moves (chart.js pulse) */
+.plot > .pulse { position: absolute; z-index: 3; width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--cyan, #3cc8ee); pointer-events: none; transform: translate(-50%, -50%); opacity: 0; }
+.tape-rows { overflow: hidden; }

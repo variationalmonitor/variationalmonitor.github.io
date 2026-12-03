@@ -80,14 +80,17 @@ class NotShipped(unittest.TestCase):
 
     def test_the_switch_is_only_in_preview_copies(self):
         html = (SITE / "index.html").read_text(encoding="utf-8")
-        for name in ("vm-preview", "vm-replay", "vm-wallets"):
+        for name in ("vm-preview", "vm-replay", "vm-recipients", "vm-wallets"):
             self.assertNotIn('name="%s"' % name, html)
         # the replay and the wallet files are honoured only beside the var_live switch, and only under preview/
         data_js = (SITE / "js" / "data.js").read_text(encoding="utf-8")
-        self.assertIn("return PREVIEW.var_live && re.test(v) ? v : null;", data_js)
+        self.assertIn("return PREVIEW.var_live && re.test(v) ? inStart(v) : null;", data_js)
         self.assertIn("metaPath('vm-replay', /^preview\\/[a-z0-9-]+\\.json$/)", data_js)
         self.assertIn("metaPath('vm-wallets', /^preview\\/[a-z0-9-]+\\/$/)", data_js)
-        self.assertIn("/^preview\\/steps\\/[0-9]+\\.json$/", data_js)
+        self.assertIn("metaPath('vm-recipients', /^preview\\/[a-z0-9-]+\\.json$/)", data_js)
+        # a second start reads from preview/<start>/ only, and only beside the switch
+        self.assertIn("path.replace(/^preview\\//, `preview/${START}/`)", data_js)
+        self.assertIn("export const previewStart = () => (PREVIEW.var_live ? START : null);", data_js)
         # the page honours the switch for var_live only, and only for a file under preview/
         data_js = (SITE / "js" / "data.js").read_text(encoding="utf-8")
         self.assertIn("name === 'var_live'", data_js)
@@ -148,20 +151,23 @@ class RehearsalFile(unittest.TestCase):
             for page in (out / "index.html", out / "token" / "var" / "index.html"):
                 self.assertEqual(page.read_text().count('<meta name="vm-preview" content="var_live=preview/var-rehearsal.json">'), 1, page)
             self.assertEqual((out / "preview" / "var-rehearsal.json").read_bytes(), day1.read_bytes())
-            # a replay, its base files and the lookup files go under preview/ with their own switches
+            # a replay, the recipients file and the lookup files go under preview/ with their own switches; a second
+            # start under preview/<start>/, the page files' switches as they were
             with tempfile.TemporaryDirectory() as extra:
                 extra = Path(extra)
-                (extra / "steps").mkdir()
-                (extra / "steps" / "1235.json").write_text(day1.read_text())
                 (extra / "wallets").mkdir()
                 (extra / "wallets" / "e7.json").write_text('{"rows":{}}')
                 (extra / "replay.json").write_text('{"replay":"x","minutes":[]}')
-                subprocess.run([sys.executable, str(PREVIEW / "build_sites.py"), "--into", str(out), "--file", str(day1), "--replay", str(extra / "replay.json"),
-                                "--steps", str(extra / "steps"), "--wallets", str(extra / "wallets")], check=True, stdout=subprocess.PIPE)
+                (extra / "recipients.json").write_text('{"rows":{}}')
+                common = ["--file", str(day1), "--replay", str(extra / "replay.json"), "--recipients", str(extra / "recipients.json"), "--wallets", str(extra / "wallets")]
+                subprocess.run([sys.executable, str(PREVIEW / "build_sites.py"), "--into", str(out)] + common, check=True, stdout=subprocess.PIPE)
+                subprocess.run([sys.executable, str(PREVIEW / "build_sites.py"), "--into", str(out), "--start", "burns"] + common, check=True, stdout=subprocess.PIPE)
             page = (out / "token" / "var" / "index.html").read_text()
-            for tag in ('<meta name="vm-replay" content="preview/var-replay.json">', '<meta name="vm-wallets" content="preview/var-wallets/">'):
+            for tag in ('<meta name="vm-replay" content="preview/var-replay.json">', '<meta name="vm-recipients" content="preview/var-recipients.json">',
+                        '<meta name="vm-wallets" content="preview/var-wallets/">'):
                 self.assertEqual(page.count(tag), 1, tag)
-            for f in ("preview/var-replay.json", "preview/steps/1235.json", "preview/var-wallets/e7.json"):
+            for f in ("preview/var-replay.json", "preview/var-recipients.json", "preview/var-wallets/e7.json", "preview/burns/var-rehearsal.json",
+                      "preview/burns/var-replay.json", "preview/burns/var-recipients.json", "preview/burns/var-wallets/e7.json"):
                 self.assertTrue((out / f).exists(), f)
             proc = subprocess.run([sys.executable, str(PREVIEW / "build_sites.py"), "--into", str(out), "--file", str(SITE / "index.html")],
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)

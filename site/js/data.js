@@ -21,37 +21,44 @@ export const ROOT = /^https?:$/.test(served.protocol) ? served.pathname : '/';
 // var-rehearsal.json"> to its own copy of index.html, and the file it names is served in place of that data file: the
 // $VAR page's launch state, rehearsed on a past launch. Only var_live can be swapped, only for a file under preview/.
 // The repository's index.html has no such tag, and the publish job packages site/, where no preview/ folder exists
-// (tests/test_rehearsal_not_shipped.py, the gate).
+// (tests/test_rehearsal_not_shipped.py, the gate). A preview may hold a second start of its rehearsal under
+// preview/<start>/ (`?start=<start>` in the address): every preview file is then read from there.
+const START = (() => {
+  try { const v = new URLSearchParams(location.search).get('start'); return /^[a-z0-9]{1,12}$/.test(v || '') ? v : null; } catch { return null; }
+})();
+const inStart = path => (START && path ? path.replace(/^preview\//, `preview/${START}/`) : path);
 const PREVIEW = (() => {
   try {
     const m = document.querySelector('meta[name="vm-preview"]');
     const [name, file] = String((m && m.content) || '').split('=');
-    return name === 'var_live' && /^preview\/[a-z0-9-]+\.json$/.test(file || '') ? { [name]: file } : {};
+    return name === 'var_live' && /^preview\/[a-z0-9-]+\.json$/.test(file || '') ? { [name]: inStart(file) } : {};
   } catch { return {}; }
 })();
 /** Whether a preview build serves its own file in place of this data file. */
 export const previewed = name => !!PREVIEW[name];
+/** The second start of a preview's rehearsal the address names, or null (never outside a preview build). */
+export const previewStart = () => (PREVIEW.var_live ? START : null);
 
-// Two more preview-only switches, honoured only beside the var_live one and only for paths under preview/: a recorded
-// launch to replay through the page's live code (<meta name="vm-replay" content="preview/var-replay.json">) and the
+// More preview-only switches, honoured only beside the var_live one and only for paths under preview/: a recorded launch
+// to replay through the page's live code (<meta name="vm-replay" content="preview/var-replay.json">), the recipients
+// file the browser applies transfers with (<meta name="vm-recipients" content="preview/var-recipients.json">) and the
 // rehearsal's wallet lookup files (<meta name="vm-wallets" content="preview/var-wallets/">).
 const metaPath = (name, re) => {
   try {
     const m = document.querySelector(`meta[name="${name}"]`), v = String((m && m.content) || '');
-    return PREVIEW.var_live && re.test(v) ? v : null;
+    return PREVIEW.var_live && re.test(v) ? inStart(v) : null;
   } catch { return null; }
 };
 const REPLAY = metaPath('vm-replay', /^preview\/[a-z0-9-]+\.json$/), WALLETS = metaPath('vm-wallets', /^preview\/[a-z0-9-]+\/$/);
+const RECIPIENTS = metaPath('vm-recipients', /^preview\/[a-z0-9-]+\.json$/);
+const fetchPath = async path => { try { const r = await fetch(`${ROOT}${path}`, { cache: 'no-cache' }); return r.ok ? await r.json() : null; } catch { return null; } };
 /** A preview's replay of a past launch, or null (never outside a preview build). */
-export async function loadReplay() {
-  if (!REPLAY) return null;
-  try { const r = await fetch(`${ROOT}${REPLAY}`, { cache: 'no-cache' }); return r.ok ? await r.json() : null; } catch { return null; }
-}
-/** A base file a replay names (preview/steps/<name>.json), read fresh. */
-export async function loadStep(path) {
-  if (!REPLAY || !/^preview\/steps\/[0-9]+\.json$/.test(String(path))) return null;
-  try { const r = await fetch(`${ROOT}${path}`, { cache: 'no-cache' }); return r.ok ? await r.json() : null; } catch { return null; }
-}
+export const loadReplay = () => (REPLAY ? fetchPath(REPLAY) : Promise.resolve(null));
+/** The recipients file beside the base: a preview's, or the one the live file names under data/. */
+export const loadRecipients = live => (RECIPIENTS ? fetchPath(RECIPIENTS)
+  : live && /^var_[a-z0-9_]+$/.test(live.recipients || '') ? fetchPath(`data/${live.recipients}.json`) : Promise.resolve(null));
+/** The live file read afresh, for a newer base (tier two); never a preview's, whose replay carries its own. */
+export const rereadLive = () => (PREVIEW.var_live ? Promise.resolve(null) : fetchPath('data/var_live.json'));
 /** Where the wallet lookup files are (one per first two hex characters of an address), or null where there are none. */
 export const walletsAt = () => WALLETS;
 

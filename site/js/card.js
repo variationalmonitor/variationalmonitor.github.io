@@ -1166,12 +1166,19 @@ export class Card {
     }
     const base = pick(file, explorer), when = r => (typeof r.ts === 'string' ? `${fmtDay(r.ts)}, ${fmtTime(r.ts)}` : '—');
     const ok = typeof base === 'string' && EXPLORER.test(base) ? base : 'https://arbiscan.io';
-    this.tapeRows.replaceChildren(...list.map(r => h('li', { class: 'tape-r' + (t.wallet ? ' is-claim' : '') },
+    const head = list.length ? `${list[0].tx || ''}${list[0].ts}` : '', fresh = this.tapeHead && head && head !== this.tapeHead ? list.findIndex(r => `${r.tx || ''}${r.ts}` === this.tapeHead) : -1;
+    this.tapeHead = head;
+    this.tapeRows.replaceChildren(...list.map((r, k) => h('li', { class: 'tape-r' + (t.wallet ? ' is-claim' : '') + (fresh > 0 && k < fresh ? ' is-new' : '') },
       // a claim: its time opens the transaction, then the tokens and the wallet; a burn: time, tokens, the transaction
       t.wallet && /^0x[0-9a-fA-F]{64}$/.test(r.tx || '') ? h('a', { class: 'tape-a', href: `${ok}/tx/${r.tx}`, target: '_blank', rel: 'noopener noreferrer', text: when(r) })
         : h('span', { class: 'tape-a', text: when(r) }),
       h('span', { class: 'tape-x', text: fmt(r.tokens, 'tokens') }),
       t.wallet ? address(r.wallet, base) : address(r.tx, base, 'tx'))));
+    // the rows that arrived enter at the top: the list slides down by them, the new ones fade in (not under reduced motion)
+    if (fresh > 0 && !calm() && typeof this.tapeRows.animate === 'function') {
+      this.tapeRows.animate([{ transform: `translateY(-${32 * Math.min(fresh, 5)}px)` }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+      this.tapeRows.querySelectorAll('.is-new').forEach(li => li.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 320, easing: 'ease-out' }));
+    }
   }
 
   sleep() {
@@ -1279,7 +1286,8 @@ export class Card {
     // a figure that changes in view (a new build, another range) ticks to its new value
     // a figure that changes in view ticks to its new value; on a live page (an event arrived) it fades in once instead
     if (was && this.shown && was.unit === this.shown.unit && was.value !== this.shown.value) {
-      if (this.live) fadeIn(value); else tick(value, was.value, this.shown.value, hd.unit);
+      if (this.live) { const now = Date.now(); if (!this.faded || now - this.faded > 1000) { this.faded = now; fadeIn(value); } }
+      else tick(value, was.value, this.shown.value, hd.unit);
     }
   }
 
@@ -1334,8 +1342,12 @@ export class Card {
       s.minHeight = view.plotH ? `${view.plotH}px` : '';
       s.flex = view.plotH && view.fit !== false && (view.fit || view.type === 'dots' || view.type === 'waterfall') ? '0 0 auto' : '';
       s.height = s.flex ? `${view.plotH}px` : '';
-      // a live event redraws at once: no transition for a bar that has only grown
+      // a live event redraws at once: no transition for a bar that has only grown; the line's last point pulses once
+      // when it has moved
       this.chart.render(view, !!this.live);
+      const end = view.type === 'time' ? lastPoint(view) : null;
+      if (this.live && end && this.lastEnd && (end.v !== this.lastEnd.v || end.i !== this.lastEnd.i)) this.chart.pulse();
+      this.lastEnd = end;
       this.renderPager(view);
       return;
     }
@@ -1525,6 +1537,14 @@ const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const onScreen = el => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < window.innerHeight && !el.closest('.is-held, [hidden]'); };
 /** A figure ticks from its old value to its new one over --t-slow on the page's curve. Its box keeps the wider of the
  *  two widths while it moves, so nothing beside it shifts until the last frame. */
+// the last value of a time chart's first visible line, to tell whether a live redraw moved it
+function lastPoint(view) {
+  const s = (view.series || []).find(x => !x.hidden && x.mark === 'line');
+  if (!s) return null;
+  for (let i = s.values.length - 1; i >= 0; i--) if (s.values[i] != null) return { i: view.x.length - i, v: s.values[i] };
+  return null;
+}
+
 /** A figure a live event changed fades in once, briefly; not under reduced motion. */
 export function fadeIn(el) {
   if (calm() || !el || typeof el.animate !== 'function') return;

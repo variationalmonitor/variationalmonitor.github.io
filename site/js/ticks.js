@@ -66,15 +66,15 @@ export function xTicks(x, grain, maxTicks, range, geo) {
     // half-hourly snapshots tick on days; a stretch shorter than two days names round hours as well
     const days = all.filter(i => (i > 0 ? d(i).slice(0, 10) !== d(i - 1).slice(0, 10) : d(i).slice(11, 16) === '00:00'));
     if (days.length >= 2) { const got = best(everyK(days, i => day(d(i)))); if (got) return put(got); }
-    // points closer than half an hour apart (five-minute candles): ticks on whole hours, every 1, 2, 3, 4, 6 or 12 hours
+    // points closer than half an hour apart (one- and five-minute candles): ticks on round times of day, every 5, 10, 15
+    // or 30 minutes or 1, 2, 3, 4, 6 or 12 hours, the finest that fits the plot
     const gap = n > 1 ? (Date.parse(d(1)) - Date.parse(d(0))) / 6e4 : 30;
     if (gap > 0 && gap < 30) {
-      const hours = (Date.parse(d(n - 1)) - Date.parse(d(0))) / 36e5;
-      // the coarsest step that fits the plot, or a finer one when that leaves fewer than two whole hours in view
-      const steps = [1, 2, 3, 4, 6, 12], from = Math.max(0, steps.findIndex(k => hours / k <= maxTicks));
-      for (let j = from; j >= 0; j--) {
+      const mins = (Date.parse(d(n - 1)) - Date.parse(d(0))) / 6e4, ofDay = i => +d(i).slice(11, 13) * 60 + +d(i).slice(14, 16);
+      for (const k of [5, 10, 15, 30, 60, 120, 180, 240, 360, 720].filter(k => k >= gap)) {
+        if (mins / k > maxTicks) continue;
         ticks.clear();
-        all.filter(i => d(i).slice(14, 16) === '00' && +d(i).slice(11, 13) % steps[j] === 0).forEach(i => ticks.set(i, d(i).slice(11, 16) === '00:00' ? day(d(i)) : d(i).slice(11, 16)));
+        all.filter(i => ofDay(i) % k === 0).forEach(i => ticks.set(i, d(i).slice(11, 16) === '00:00' ? day(d(i)) : d(i).slice(11, 16)));
         if (ticks.size >= 2) return ticks;
       }
       ticks.clear();
