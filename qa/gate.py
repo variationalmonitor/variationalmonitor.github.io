@@ -38,7 +38,11 @@ Blocking
   history      values already deployed may not change beyond the tolerances in HISTORY (a date whose source
                source changed is a restatement the contract defines: reported, not blocked); no date may vanish; a
                day/<date> file's figures follow the rule of the series they copy (DAY_HISTORY)
-  page         qa/render.mjs: every route, range and width; console errors; empty cards; horizontal scroll; residency
+  page         the page files (pipeline/build_pages.py): one per page and market address, site/index.html with its own
+               head (title, canonical, preview image: the market's own for the 30 largest by facts.rank, else the
+               Markets page's), 404.html, sitemap.xml, robots.txt, og/index.json;
+               qa/render.mjs: every route, range and width; console errors; empty cards; horizontal scroll; residency;
+               old #/ links landing on their paths
 Warnings: word budgets, banned words, colons in titles, non-monotone Polymarket strikes, stale external caches,
           a venue without a matched sample in 48 hours (a venue that refuses the runner's location is expected),
           a report post newer than the newest full report that is not full, or no full report for over 16 days
@@ -3384,6 +3388,108 @@ def check_copy(rep, docs):
 
 # ---------------------------------------------------------------- G. page
 
+# The page files pipeline/build_pages.py writes beside the data folder, read back here on their own terms: the pages from
+# the navigation in site/js/catalog.js, the markets from market/index.json, the 30 with an image of their own from each
+# market file's facts.rank (the market builder's ranking, not the page builder's own sort).
+SITE_ROOT = os.environ.get("VM_SITE_ROOT") or os.path.dirname(os.path.abspath(SITE_DATA))
+PAGE_HEAD = re.compile(r"(?s)  <!--head\b.*?<!--/head-->\n")
+OWN_IMAGES = 30
+
+
+def nav_pages():
+    """([(page id, label)] in navigation order, the id of the page that opens markets), from catalog.js."""
+    with open(os.path.join(ROOT, "site", "js", "catalog.js"), encoding="utf-8") as fh:
+        text = fh.read()
+    nav = text[text.index("export const NAV"):text.index("export const ROUTE_ALIAS")]
+    pages = re.findall(r"\bid:\s*'([a-z][a-z0-9/]*)',\s*label:\s*'([^']+)'", nav)
+    m = re.search(r"\bid:\s*'([a-z][a-z0-9/]*)',[^\n]*\bsub:\s*'market'", nav)
+    return pages, (m.group(1) if m else None)
+
+
+def check_pages(rep, docs):
+    problems = []
+    with open(os.path.join(ROOT, "site", "index.html"), encoding="utf-8") as fh:
+        template = fh.read()
+    shell = PAGE_HEAD.sub("", template, count=1)
+    origin = re.search(r'<meta property="og:url" content="(https://[^/"]+)/', template).group(1)
+    pages, markets = nav_pages()
+    as_of = (docs.get("meta") or {}).get("data_as_of") or ""
+    v = "%s%s%sT%s%sZ" % (as_of[:4], as_of[5:7], as_of[8:10], as_of[11:13], as_of[14:16])
+    tickers = [t for t in (docs.get("market/index") or {}).get("tickers") or [] if re.match(r"^[A-Za-z0-9._-]{1,80}$", t)]
+    rank = {t: ((docs.get("market/" + t) or {}).get("facts") or {}).get("rank") for t in tickers}
+    own = {t for t, r in rank.items() if isinstance(r, int) and r <= OWN_IMAGES}
+    tag = lambda text, pat: (re.search(pat, text) or [None, None])[1]
+
+    def page(rel, title, image, canonical=True):
+        try:
+            with open(os.path.join(SITE_ROOT, rel), encoding="utf-8") as fh:
+                text = fh.read()
+        except OSError:
+            problems.append("%s is missing" % rel)
+            return
+        heads = PAGE_HEAD.findall(text)
+        if len(heads) != 1 or PAGE_HEAD.sub("", text, count=1) != shell:
+            problems.append("%s is not site/index.html with one head block of its own" % rel)
+            return
+        head = heads[0]
+        url = "%s/%s" % (origin, rel[:-len("/index.html")]) if canonical else None
+        got = {"title": tag(head, r"<title>([^<]*)</title>"), "canonical": tag(head, r'<link rel="canonical" href="([^"]*)"'),
+               "og:url": tag(head, r'<meta property="og:url" content="([^"]*)"'),
+               "og:image": tag(head, r'<meta property="og:image" content="([^"]*)"'),
+               "twitter:image": tag(head, r'<meta name="twitter:image" content="([^"]*)"'),
+               "og:title": tag(head, r'<meta property="og:title" content="([^"]*)"')}
+        want = {"title": title, "canonical": url, "og:url": url, "og:image": image, "twitter:image": image, "og:title": title}
+        bad = ["%s %r, not %r" % (k, got[k], want[k]) for k in want if got[k] != (want[k] and html_escape(want[k]))]
+        if not tag(head, r'<meta name="description" content="([^"]+)"'):
+            bad.append("no description")
+        if bad:
+            problems.append("%s: %s" % (rel, "; ".join(bad)))
+
+    for i, (pid, label) in enumerate(pages):
+        page(pid + "/index.html", "Variational Monitor" if i == 0 else "%s, Variational Monitor" % label, "%s/og/%s.png?v=%s" % (origin, pid, v))
+    if markets:
+        for t in tickers:
+            path = "%s/%s" % (markets, t)
+            page(path + "/index.html", "%s, Variational Monitor" % t, "%s/og/%s.png?v=%s" % (origin, path if t in own else markets, v))
+    page("404.html", "Variational Monitor", origin + "/og.png", canonical=False)
+    try:
+        with open(os.path.join(SITE_ROOT, "404.html"), encoding="utf-8") as fh:
+            if 'content="noindex"' not in fh.read():
+                problems.append("404.html is not marked noindex")
+    except OSError:
+        pass
+    paths = [p for p, _ in pages] + (["%s/%s" % (markets, t) for t in tickers] if markets else [])
+    try:
+        with open(os.path.join(SITE_ROOT, "sitemap.xml"), encoding="utf-8") as fh:
+            locs = re.findall(r"<loc>([^<]*)</loc>", fh.read())
+        if sorted(locs) != sorted("%s/%s" % (origin, p) for p in paths):
+            problems.append("sitemap.xml lists %d addresses, not the %d page and market paths" % (len(locs), len(paths)))
+    except OSError:
+        problems.append("sitemap.xml is missing")
+    try:
+        with open(os.path.join(SITE_ROOT, "robots.txt"), encoding="utf-8") as fh:
+            if "Sitemap: %s/sitemap.xml" % origin not in fh.read():
+                problems.append("robots.txt does not name the sitemap")
+    except OSError:
+        problems.append("robots.txt is missing")
+    try:
+        images = strict_load(os.path.join(SITE_ROOT, "og", "index.json")).get("images") or []
+        want = sorted("og/%s.png" % p for p in [p for p, _ in pages] + ["%s/%s" % (markets, t) for t in own])
+        if sorted(x.get("file") for x in images) != want:
+            problems.append("og/index.json lists %d images, not one per page and one for each of the %d largest markets"
+                            % (len(images), len(own)))
+    except (OSError, ValueError) as exc:
+        problems.append("og/index.json: %s" % str(exc)[:120])
+    rep.check("page", "page files: one per page and market address, the shell with its own head, sitemap, robots, images to draw",
+              problems[:40] + (["... and %d more" % (len(problems) - 40)] if len(problems) > 40 else []),
+              "%d page and %d market files in %s, %d preview images to draw" % (len(pages), len(tickers), SITE_ROOT, len(pages) + len(own)))
+
+
+def html_escape(text):
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;").replace("'", "&#x27;")
+
+
+
 def run_render(rep, out, extra_args):
     script = os.path.join(HERE, "render.mjs")
     result = os.path.join(out, "render.json")
@@ -3469,6 +3575,7 @@ def main():
         ("ties", lambda: check_market_cost(rep, docs)),
         ("freshness", lambda: check_freshness(rep, docs, now)),
         ("history", lambda: check_history(rep, docs, args.previous, accept, now)),
+        ("page", lambda: check_pages(rep, docs)),
         ("copy", lambda: check_copy(rep, docs)),
     ]
     for section, fn in guarded:
