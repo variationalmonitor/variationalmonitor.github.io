@@ -667,22 +667,21 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   OLP PnL (the statement by period and the daily chart again), and half-hourly readings (7D). An old link to one
   opens the page at the card without a panel.
 - It is made of the site's parts, drawn by their code and classes (`site/js/inspect.js`): a card for its header (card
-  title, the figure in the headline style, its change, a `Versus` control in the cards' control style, at the end of
-  the date's line when there is no figure, the date, the day's listings within the card's scope or a period's
-  `Biweekly update` link in the label style), then the pages' forms: on a venue panel the change chart (chart.js
-  `hbar` diverging from zero, signed labels, the watermark; titled by what it shows, `Volume change, by venue`, with
-  what the point is put against named under it, `Versus Sun 29 Nov 2026`, `7 days, versus 7 days to Mon 23 Nov 2026`:
-  the owner asked what its first title, "Largest changes", meant), and no such chart above a markets table (the owner:
-  "its shown in the markets table below", the `Change` column), stat tiles, the
-  table of what is inside (every market of the point, `Share` where they add up, `Change`; ten rows, `Show all`,
-  sortable as the Markets table; no `24h` sub-label, the header gives the day). History tiles read `Versus 7-day
-  average` (30-day; 6-week, 6-month, 6-period): the point's difference from the average as the figure, the average
-  beneath, no arrow; `Rank` "5 of 647". `site/css/inspect.css` only places them; `tests/inspect.test.mjs` fails it on
-  a type size, colour or radius of its own.
-- `Versus`: a day is put against the same weekday a week earlier by default (Monday against Sunday is trivia for
-  anything built on volume, TradFi being shut at weekends); open interest panels (`ov.oi`, `mk.oi`, `mk.ls`,
-  `sh.oi_ex`, `sh.oi_dex`, `mk.peers`) against the day before, positions staying open over a weekend. A week, a month
-  or a period is put against the one before. It stays while stepping and is in the address (`vs`).
+  title, the figure in the headline style, its change and beside it in the label style what it is put against, by
+  its date: `vs Mon 23 Nov`, `vs 7 days to 23 Nov`, `vs 16–22 Nov`, `vs Oct 2026`; the date, the day's listings within
+  the card's scope or a period's `Biweekly update` link), then the pages' forms: on a venue panel the change chart
+  (chart.js `hbar` diverging from zero, signed labels, the watermark; titled `Volume change, by venue`, the comparison
+  under the title in the same words), and no such chart above a markets table (the owner: "its shown in the markets
+  table below", the `Change` column, whose sub-label names the comparison, `vs 23 Nov`); tiles that are content (the
+  two parts of a ratio, a period's parts, the deposit panel's accounts); the table of what is inside (every market of
+  the point, `Share` where they add up, `Change`; ten rows, `Show all`, sortable as the Markets table). No tiles of the
+  point against its averages and no rank (the owner, 4 Dec 2026: four yardsticks for one figure; the chart already
+  shows a day among its neighbours). `site/css/inspect.css` only places them; `tests/inspect.test.mjs` fails it on a
+  type size, colour or radius of its own.
+- One comparison per panel, no control (spec 27): a day of volume or anything built on it, and a seven-day figure,
+  against a week earlier (TradFi is shut at weekends); open interest panels (`ov.oi`, `mk.oi`, `mk.ls`, `sh.oi_ex`,
+  `sh.oi_dex`, `mk.peers`) against the day before, positions staying open over a weekend (`comparisonOf`, a drill's
+  `vs: 'd'`). A week, a month or a period against the one before. An old link's `vs` is ignored.
 - Per card: volume and open interest, what moved market by market and every market; `mk.ls` its own, in long minus
   short (twice the long open interest less the whole, the largest imbalances first); `tf.share` its own seven days,
   each market's volume over the seven days ending on the point against those ending on the comparison day; the four
