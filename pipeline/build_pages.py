@@ -169,8 +169,10 @@ def build(data=SITE_DATA):
 
     if markets_page:
         rows = {r["ticker"]: r for r in latest}
-        own = set(ranked(latest)[:OWN_IMAGES])
-        for t in ranked(latest)[:OWN_IMAGES]:
+        # the 30 largest by rank (facts.rank counts every listed market); one without a page file has no image either
+        top = [t for t in ranked(latest)[:OWN_IMAGES] if t in tickers and TICKER.match(t)]
+        own = set(top)
+        for t in top:
             images.append({"file": "og/%s/%s.png" % (markets_page["id"], t), "path": "/%s/%s" % (markets_page["id"], t),
                            "title": "%s, %s" % (t, SITE_NAME), "name": t, "sub": rows[t].get("name") or "",
                            "section": None, "market": True})
