@@ -11,15 +11,19 @@ import { load, scopeFile, ROOT } from './data.js';
 
 export const pageOf = id => PAGES.find(p => p.id === id);
 
+// the page path of an address under the root, without a trailing index.html
+const pathIn = loc => { const p = String(loc.pathname || '/'); return (p.startsWith(ROOT) ? p.slice(ROOT.length) : p.replace(/^\/+/, '')).replace(/(^|\/)index\.html$/, ''); };
+/** The old route an address carries, or null: a `#/...` fragment, or any fragment on the front page (every address was
+ *  the front page and its fragment before). A fragment on a page's own path is not a route. */
+function oldRoute(loc) {
+  const hash = String(loc.hash || '');
+  return hash.startsWith('#/') || (hash.length > 1 && !pathIn(loc)) ? hash.replace(/^#\/*/, '') : null;
+}
 /** The route an address names, `<page path>[?<query>]` without the leading slash: an old `#/` route when the address
- *  carries one (the path is then the front page), else the path under the site's root and its query. */
+ *  carries one, else the path under the site's root and its query. */
 export function routeOf(loc = location) {
-  const hash = String(loc.hash || '').replace(/^#/, '');
-  if (hash) return hash.replace(/^\/+/, '');
-  let path = String(loc.pathname || '/');
-  path = path.startsWith(ROOT) ? path.slice(ROOT.length) : path.replace(/^\/+/, '');
-  path = path.replace(/(^|\/)index\.html$/, '');
-  return path + String(loc.search || '');
+  const old = oldRoute(loc);
+  return old !== null ? old : pathIn(loc) + String(loc.search || '');
 }
 /** The address of a route: the root and the route (`omni/markets?range=30d` gives `/omni/markets?range=30d`). */
 export const pathTo = route => ROOT + String(route || '').replace(/^#?\/*/, '');
@@ -27,7 +31,7 @@ export const pathTo = route => ROOT + String(route || '').replace(/^#?\/*/, '');
 export const current = () => location.pathname + location.search;
 /** Turn an old `#/` link into the path it names, in place: no new history entry, nothing drawn yet. True when it did. */
 export function adopt() {
-  if (!location.hash || location.hash === '#') return false;
+  if (oldRoute(location) === null) return false;
   history.replaceState(history.state, '', pathTo(routeOf()));
   return true;
 }
@@ -36,7 +40,7 @@ const FILES = /^(data|store|og|css|js|fonts|vendor|next)\/|\.(json|png|svg|xml|t
 /** Whether a link (a URL) is one of the site's own pages, to be followed in place. */
 export function isRoute(url) {
   if (url.origin !== location.origin) return false;
-  if (url.hash && url.hash !== '#') return true;
+  if (oldRoute(url) !== null) return true;
   return url.pathname.startsWith(ROOT) && !FILES.test(url.pathname.slice(ROOT.length));
 }
 

@@ -71,6 +71,19 @@ test('adopt turns an old link into its path in place: one replaceState, no new e
   assert.deepEqual(calls, []);
 });
 
+test('a fragment on a page\'s own path is not a route; on the front page any fragment was one', () => {
+  assert.equal(route('/omni/markets#top').tab, 'omni/markets');
+  assert.equal(route('/omni/markets/BTC-PERP#x').sub, 'BTC-PERP');
+  assert.equal(route('/#omni/share').tab, 'omni/share');            // the first version's #page
+  calls.length = 0;
+  at('/omni/markets#top');
+  assert.equal(R.adopt(), false);
+  assert.deepEqual(calls, []);
+  at('/omni/markets#/omni/share');
+  assert.equal(R.adopt(), true);                                       // a #/ route wins wherever it is
+  assert.equal(location.pathname, '/omni/share');
+});
+
 test('an unknown path opens the front page', () => {
   for (const p of ['/', '/nothing-here', '/omni/nowhere/at/all', '/#/', '/#']) assert.equal(route(p).tab, HOME, p);
 });
@@ -99,7 +112,7 @@ test('a link to a page is followed in place; a file or another site is not', () 
   const u = s => new URL(s, 'https://varmonitor.xyz/overview');
   for (const s of ['/omni/markets', '/omni/markets/BTC-PERP?range=30d', '/data', '/#/omni/share', '/markets'])
     assert.equal(R.isRoute(u(s)), true, s);
-  for (const s of ['/data/meta.json', '/og/overview.png', '/store/manifest.json', '/sitemap.xml', '/favicon.svg',
+  for (const s of ['/data/meta.json', '/data/meta.json#x', '/og/overview.png', '/store/manifest.json', '/sitemap.xml', '/favicon.svg',
     '/css/base.css', 'https://arbiscan.io/address/0x1', 'https://research.example/piece'])
     assert.equal(R.isRoute(u(s)), false, s);
 });

@@ -154,7 +154,7 @@ function write(state, push) {
  *  history entry carrying `state` (the panel's path). The address already in the bar is not added again. */
 function go(href, state) {
   const url = new URL(href, location.href);
-  const next = url.hash && url.hash !== '#' ? pathTo(routeOf(url)) : url.pathname + url.search;
+  const next = pathTo(routeOf(url));
   if (next === current() && !state) return;
   history.pushState(state, '', next);
   route(false);
@@ -581,8 +581,8 @@ async function start() {
     route(false);
   };
   window.addEventListener('popstate', moved);
-  // a fragment change fires popstate too, which has already turned it into a path; a browser that fires only this does not
-  window.addEventListener('hashchange', () => { if (location.hash && location.hash !== '#') moved(); });
+  // a fragment change fires popstate too, which has already turned a route into a path; a browser that fires only this does not
+  window.addEventListener('hashchange', () => { if (adopt()) route(false); });
   // a link to one of the site's pages is followed in place; a modified click, a new tab or a file goes to the browser
   document.addEventListener('click', e => {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
