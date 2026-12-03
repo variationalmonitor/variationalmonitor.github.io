@@ -858,6 +858,14 @@ function headlineOf(entry, cfg, file, app, opts = {}) {
     return w.idx.length ? out(add(w.idx), w.prev.length ? add(w.prev) : null) : null;
   }
   if (hd.rule === 'sumAll') { const c = fr.col(hd.col); return c ? out(sumRange(c, 0, c.length - 1)) : null; }
+  if (hd.rule === 'since') {
+    // the latest value, dated by the first day of the unbroken run that ends with it (a share since it last changed)
+    const c = fr.col(hd.col), z = c ? lastIndex(c) : -1;
+    if (z < 0) return null;
+    let a = z;
+    while (a > 0 && c[a - 1] === c[z]) a--;
+    return out(c[z], null, label.replace('{date}', fmtPoint(String(fr.dates[a]))));
+  }
   if (hd.rule === 'annual30') {
     // the last 30 days, scaled to a year
     const c = fr.col(hd.col), z = c ? lastIndex(c) : -1;

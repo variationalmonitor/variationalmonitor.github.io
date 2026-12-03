@@ -379,8 +379,8 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 
 ## Active accounts and accounts that traded (30 Nov 2026)
 
-- `ac.active`, `ac.volper` and `ac.cohorts` (and `ov.active`) count settlement pools with any USDC movement, as their
-  info texts say, from 30 Jan 2025. Beside them, `ac.traded` and `ac.cohorts_traded` count accounts that traded: the
+- `ac.volper` and `ac.cohorts` count settlement pools with any USDC movement, as their info texts say, from 30 Jan
+  2025 (`ac.active` and Overview's `ov.active`, the daily counts, were removed on 3 Dec 2026). Beside them, `ac.traded` and `ac.cohorts_traded` count accounts that traded: the
   Protocol Treasury took its share of a spread from the account's pool, not counting the $0.10 deposit and
   withdrawal fees it sweeps about 12 hours later (`pipeline/onchain/findings.md`).
 - The treasury began pulling at about 02:00 UTC on 23 Jan 2026. `traded_*` start on 24 Jan 2026 (7 and 30 days once
@@ -515,11 +515,14 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   Markets TradFi volume by asset class (`tradfi.json`'s classes, perpetuals and swaps together) and Markets listed
   and removed (`flow.json`). The gate recomputes both (`check_markets_extra`). Removed by the owner: markets over $1M
   a day, volume from new listings, weekend volume and revenue by market segment, with their outputs and checks.
-- Markets layout, complete rows: All Markets long/short, listed, ten largest (4 each), TradFi share and TradFi volume
-  by asset class (6 each), turnover and flow (6 each); Crypto Perpetuals and TradFi Perpetuals long/short and listed,
-  then ten largest and turnover (6 each, `spanIn` keeps 4 in All Markets). Swaps lists fewer than 30 markets, so ten
-  largest is left out (`few`): long/short and listed (6 each), then pairs 8 and turnover 4. Ten largest is titled "Ten
-  largest markets", with "Share of volume" as its unit label. Operating Results is main's layout.
+- Markets layout, complete rows (since 3 Dec 2026, when Markets listed went): volume and open interest (6 each) open
+  every tab. All Markets: long/short and ten largest, TradFi share and TradFi volume by asset class, turnover and flow
+  (6 each). Crypto Perpetuals and TradFi Perpetuals: long/short and ten largest (6 each), then turnover across the row
+  (`spanIn`). Swaps lists fewer than 30 markets, so ten largest is left out (`few`): long/short and turnover (6 each),
+  then pairs across the row (it follows turnover in the catalog). Only halves and full rows, so the rows hold at 1024
+  px too; a scope that crosses 30 markets either way still fills its rows. While TradFi share is off the page, TradFi
+  volume by asset class takes its row (components.css). Ten largest is titled "Ten largest markets", with "Share of
+  volume" as its unit label. Operating Results is main's layout.
 - Funding and slippage line charts (`mk.funding`, `mk.slippage`) are off Markets (the owner: five lines read as a mess
   and show five assets only), with their series in markets_scope (`funding`, `slippage`, `slippage_1k`, `slippage_1m`,
   in each scope and its intraday block) and their checks. The Markets table keeps its funding and slippage columns and
@@ -568,6 +571,25 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 - The first deploy restates deployed history: the four approximate days (market files, tradfi, olp_market,
   concentration, share) and the days DefiLlama filled (open interest that became null, Market Share's early dates).
   The gate's history check blocks it until the owner decides.
+
+## Changes on 3 Dec 2026 (the owner's calls)
+
+- The owner: erase "Markets listed", "Active accounts" and "Treasury share of gross revenue" (a tile in its place),
+  "nothing else goes". `mk.listed`, `ac.active` with Overview's `ov.active`, and `tr.share` are gone. Their old links
+  open `mk.flow`, `ac.traded`, `ov.traded` and `tr.t_share` (`CARD_ALIAS`; `tests/catalog-links.test.mjs` holds every
+  alias to a card).
+- Overview's accounts card is `ov.traded`, "Accounts that traded", pointing to `ac.traded`, with its control, headline
+  and info text, in the old slot and size. On Accounts `ac.traded` takes the first row across; the pairs beneath are
+  as they were.
+- Protocol Treasury's fifth tile, `tr.t_share`, "Share of gross revenue": the latest day's share in
+  `spreads_daily.json`, labelled with the first day of the run that ends with it ("Since 25 Mar 2026"; headline rule
+  `since` in `card.js`). The gate already ties every day's share to the reports' `treasury_share`. Five quarter tiles
+  share one row from 1280 px wide, where the page runs on ten columns (base.css: tiles a fifth, halves and full rows
+  unchanged); narrower, two tiles to a row and the last of an odd number across the row.
+- Left in place, with their checks: `markets_listed.json` (no card read it before either: `mk.listed` drew
+  markets_scope's `listed`, which the page still reads for `few`), `accounts.json`'s daily `active_1d`, `active_7d`
+  and `active_30d` (no card draws them now; `ac.volper` divides by the 30-day count at month end), and financials'
+  `treasury_share` (implied daily revenue, revenue by account, the live strip).
 
 ## Checks before a push
 

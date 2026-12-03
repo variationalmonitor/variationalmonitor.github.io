@@ -214,6 +214,15 @@ main { flex: 1; padding: var(--sp-5) var(--pad) var(--sp-8); }
 .span-3 { grid-column: span 3; }
 /* a tall card may take two rows, with two short cards stacked beside it */
 .rows-2 { grid-row: span 2; }
+/* Five quarter tiles (Protocol Treasury) share one row: on a wide window the page runs on ten columns, so each tile is a
+   fifth and the halves and full rows beneath keep their widths. Narrower, the tiles go two to a row and the last of an
+   odd number takes the full row (responsive, below) */
+@media (min-width: 1280px) {
+  .page:has(> .span-3:nth-child(5 of .span-3)) { grid-template-columns: repeat(10, minmax(0, 1fr)); }
+  .page:has(> .span-3:nth-child(5 of .span-3)) > .span-3 { grid-column: span 2; }
+  .page:has(> .span-3:nth-child(5 of .span-3)) > .span-6 { grid-column: span 5; }
+  .page:has(> .span-3:nth-child(5 of .span-3)) > .span-12 { grid-column: span 10; }
+}
 
 /* ---------- foot: the credit, at the end of the content (the viewport's bottom on a short page) ---------- */
 .foot { flex: none; padding: 0 var(--pad); border-top: 1px solid var(--line); }
@@ -243,6 +252,7 @@ main { flex: 1; padding: var(--sp-5) var(--pad) var(--sp-8); }
 /* ---------- responsive ---------- */
 @media (max-width: 1279px) {
   .span-3 { grid-column: span 6; }
+  .page > .span-3:nth-child(odd of .span-3):nth-last-child(1 of .span-3) { grid-column: span 12; }
 }
 @media (max-width: 1180px) {
   .span-8 { grid-column: span 12; }

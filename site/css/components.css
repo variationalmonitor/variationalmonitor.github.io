@@ -537,13 +537,8 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
   .method-s { grid-column: 1; }
 }
 
-/* Markets, All markets: while the TradFi share card is off the page its two neighbours share the row */
-.page:has(> [data-card="tf.share"][hidden]) > [data-card="mk.listed"],
-.page:has(> [data-card="tf.share"][hidden]) > [data-card="mk.concentration"] { grid-column: span 6; }
-@media (max-width: 760px) {
-  .page:has(> [data-card="tf.share"][hidden]) > [data-card="mk.listed"],
-  .page:has(> [data-card="tf.share"][hidden]) > [data-card="mk.concentration"] { grid-column: span 12; }
-}
+/* Markets, All markets: while the TradFi share card is off the page, TradFi volume by asset class takes its row */
+.page:has(> [data-card="tf.share"][hidden]) > [data-card="tf.classes"] { grid-column: span 12; }
 
 /* ---------- quick search (js/search.js): a text control, then a box and a list; no icons ---------- */
 .qs-btn {

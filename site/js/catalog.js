@@ -72,11 +72,13 @@ export const ROUTE_ALIAS = {
 };
 export const CARD_ALIAS = {
   'ov.peers': 'mk.peers', 'mk.volume_class': 'mk.volume', 'mk.oi_class': 'mk.oi', 'mk.volume_group': 'mk.volume', 'mk.oi_group': 'mk.oi',
-  'tf.volume_class': 'mk.volume?asset=tradfi&inst=perp', 'tf.oi_class': 'mk.oi?asset=tradfi&inst=perp', 'tf.listed': 'mk.listed?asset=tradfi&inst=perp',
+  'tf.volume_class': 'mk.volume?asset=tradfi&inst=perp', 'tf.oi_class': 'mk.oi?asset=tradfi&inst=perp', 'tf.listed': 'mk.flow',
   'sw.volume': 'mk.volume?asset=tradfi&inst=swap', 'sw.oi': 'mk.oi?asset=tradfi&inst=swap', 'ex.pairs': 'sw.pairs', 'tf.pairs': 'sw.pairs',
   'ex.median': 'mk.table', 'mk.slippage': 'mk.table', 'mk.funding': 'ex.funding', 'olp.net': 'mk.ls', 'olp.matched': 'olp.offset', 'olp.pnl_bps': 'olp.period',
   'ac.flows': 'dp.flows', 'ac.balances': 'dp.balances', 'ac.concentration': 'dp.tiers',
   'fin.treasury': 'tr.holdings', 'var.points': 'rw.points',
+  // removed by the owner on 3 Dec 2026: Markets listed, Active accounts (and its Overview copy), the treasury share line
+  'mk.listed': 'mk.flow', 'ac.active': 'ac.traded', 'ov.active': 'ov.traded', 'tr.share': 'tr.t_share',
 };
 
 // Asset classes, base to top, in Variational's own names. Class keys are read from the files;
@@ -191,15 +193,15 @@ export const CATALOG = [
     headline: { rule: 'last', col: 'net_profit', label: 'Latest two weeks', delta: 'pct' },
   },
   {
-    id: 'ov.active', tab: 'overview', span: 6, title: 'Active accounts', pointer: 'ac.active',
-    info: "Accounts with any USDC movement in their settlement pool, including settlement of PnL and funding, during the 1, 7 or 30 days ending on each date.",
+    id: 'ov.traded', tab: 'overview', span: 6, title: 'Accounts that traded', pointer: 'ac.traded',
+    info: "Accounts charged a spread during the 1, 7 or 30 days ending on each date. A trade is identified on-chain when the Protocol Treasury collects its share of the spread from the account's settlement pool; $0.10 deposit and withdrawal fees are excluded. Available from 24 Jan 2026.",
     source: 'Arbitrum', file: 'accounts',
     unit: 'count', agg: 'last', mark: 'line',
     controls: [{
-      key: 'window', label: 'Active within', default: '1d', options: [
-        { v: '1d', label: '1 day', set: { series: [S('active_1d', 'Active, 1 day', 'blue')], windowLabel: '1 day' } },
-        { v: '7d', label: '7 days', needs: 'active_7d', set: { series: [S('active_7d', 'Active, 7 days', 'blue')], windowLabel: '7 days' } },
-        { v: '30d', label: '30 days', needs: 'active_30d', set: { series: [S('active_30d', 'Active, 30 days', 'blue')], windowLabel: '30 days' } },
+      key: 'window', label: 'Traded within', default: '1d', options: [
+        { v: '1d', label: '1 day', set: { series: [S('traded_1d', 'Traded, 1 day', 'blue')], windowLabel: '1 day' } },
+        { v: '7d', label: '7 days', needs: 'traded_7d', set: { series: [S('traded_7d', 'Traded, 7 days', 'blue')], windowLabel: '7 days' } },
+        { v: '30d', label: '30 days', needs: 'traded_30d', set: { series: [S('traded_30d', 'Traded, 30 days', 'blue')], windowLabel: '30 days' } },
       ],
     }],
     headline: { rule: 'last', label: 'Within {window}', delta: 'pct' },
@@ -268,7 +270,11 @@ export const CATALOG = [
     headline: { rule: 'last', col: 'oi.total', label: 'Latest', delta: 'pct' },
   },
   {
-    id: 'mk.ls', tab: 'omni/markets', span: 6, spanIn: { 'all.all': 4 }, scoped: true, title: 'Long/short ratio',
+    // Every scope keeps whole 12-column rows, and halves stay halves down to 1000 px wide. All Markets: long/short and
+    // ten largest, TradFi share and TradFi volume by asset class, turnover and flow (6 each). The crypto and TradFi
+    // perpetual tabs: long/short and ten largest (6 each), then turnover across the row. A scope with few markets
+    // (Swaps) drops ten largest: long/short and turnover (6 each), then pairs across the row.
+    id: 'mk.ls', tab: 'omni/markets', span: 6, scoped: true, title: 'Long/short ratio',
     info: "Traders' long open interest divided by their short open interest in the selected markets, at the end of each UTC day. The 7D range plots half-hourly values.",
     source: 'Omni API', file: 'markets_scope',
     unit: 'ratio', agg: 'last', mark: 'line',
@@ -279,20 +285,10 @@ export const CATALOG = [
     intraday: true, thinBars: { unit: 'usd', name: 'Open interest', series: [S('long', 'Long', 'long'), S('short', 'Short', 'short')] },
     headline: { rule: 'last', col: 'ls_ratio', label: 'Latest', unit: 'ratio', delta: 'abs' },
   },
+  // No Markets listed card (owner, 3 Dec 2026). markets_scope keeps `listed`: the page reads it to tell a scope with few
+  // markets (`few` in NAV).
   {
-    // Every scope keeps whole 12-column rows. All Markets: long/short, listed, ten largest (4 each); TradFi share and
-    // TradFi volume by asset class (6 each); turnover and flow (6 each). The crypto and TradFi perpetual tabs: long/short
-    // and listed, then ten largest and turnover (6 each). A scope with few markets (Swaps) drops ten largest: long/short
-    // and listed (6 each), then pairs 8 and turnover 4.
-    id: 'mk.listed', tab: 'omni/markets', span: 6, spanIn: { 'all.all': 4 }, scoped: true, title: 'Markets listed',
-    info: "Number of perpetual and swap markets listed on Omni. Counts are from Variational's reports until 1 Nov 2026 and from the Omni API thereafter.",
-    source: 'Variational reports, Omni API', file: 'markets_scope',
-    unit: 'count', agg: 'last', mark: 'line', step: true,
-    series: [S('listed', 'Markets listed', 'blue')],
-    headline: { rule: 'last', col: 'listed', label: 'Latest', delta: 'abs' },
-  },
-  {
-    id: 'mk.concentration', tab: 'omni/markets', span: 6, spanIn: { 'all.all': 4 }, few: 'hide', scoped: true, title: 'Ten largest markets',
+    id: 'mk.concentration', tab: 'omni/markets', span: 6, few: 'hide', scoped: true, title: 'Ten largest markets',
     info: "Share of each day's total volume traded in the ten most active markets.",
     source: 'Omni API', file: 'markets_scope',
     unit: 'pct', agg: 'last', mark: 'line', unitLabel: 'Share of volume',
@@ -320,7 +316,17 @@ export const CATALOG = [
     unit: 'pct', agg: 'sum', mark: 'bar', stack: true, shares: true, dynamic: 'classes', classes: 'volume_cls',
   },
   {
-    id: 'sw.pairs', tab: 'omni/markets', span: 12, few: { span: 8 }, only: { inst: 'swap' }, form: 'dots', dots: 'pairs', title: 'Perpetual and swap on the same underlying',
+    // across the row unless it shares one: with flow in All Markets, with long/short where ten largest is left out (`few`)
+    id: 'mk.turnover', tab: 'omni/markets', span: 6, spanIn: { 'crypto.all': 12, 'tradfi.perp': 12, 'tradfi.swap': 12 }, few: { span: 6 }, scoped: true, title: 'Volume to open interest',
+    info: "Average daily volume over the trailing seven days divided by average one-sided open interest over the same days, for each group of markets in the selection. A group appears once its open interest exceeds $1 million.",
+    source: 'Omni API', file: 'markets_scope', keys: ['turnover'],
+    // one line per band of the scope's volume card, named and coloured as the bands (`crypto`: the crypto bands as one);
+    // two or more lines carry their names at their ends, so this card never has a legend row to keep
+    unit: 'times', agg: 'last', mark: 'line', unitLabel: '7-day average', dynamic: 'bandlines', bandLines: 'turnover', valueName: 'Volume to open interest',
+  },
+  {
+    // after turnover, so on Swaps it takes the row beneath long/short and turnover
+    id: 'sw.pairs', tab: 'omni/markets', span: 12, only: { inst: 'swap' }, form: 'dots', dots: 'pairs', title: 'Perpetual and swap on the same underlying',
     info: "For each underlying listed as both a perpetual and a swap, compares the two instruments' quoted bid-ask spread for a $100,000 order or their cost of holding a long position. Carry is annualised funding for the perpetual and annualised long financing for the swap, on a 365-day basis.",
     source: 'Omni API', file: 'swap_pairs', keys: ['range'],
     points: [{ label: 'Perpetual', color: 'coral', side: 'perp' }, { label: 'Swap', color: 'amber', side: 'swap' }],
@@ -330,14 +336,6 @@ export const CATALOG = [
         { v: 'carry', label: 'Long carry', set: { field: 'carry', unit: 'rate' } },
       ],
     }],
-  },
-  {
-    id: 'mk.turnover', tab: 'omni/markets', span: 6, few: { span: 4 }, scoped: true, title: 'Volume to open interest',
-    info: "Average daily volume over the trailing seven days divided by average one-sided open interest over the same days, for each group of markets in the selection. A group appears once its open interest exceeds $1 million.",
-    source: 'Omni API', file: 'markets_scope', keys: ['turnover'],
-    // one line per band of the scope's volume card, named and coloured as the bands (`crypto`: the crypto bands as one);
-    // two or more lines carry their names at their ends, so this card never has a legend row to keep
-    unit: 'times', agg: 'last', mark: 'line', unitLabel: '7-day average', dynamic: 'bandlines', bandLines: 'turnover', valueName: 'Volume to open interest',
   },
   {
     id: 'mk.flow', tab: 'omni/markets', span: 6, only: { scope: 'all.all' }, title: 'Markets listed and removed',
@@ -503,23 +501,11 @@ export const CATALOG = [
   },
 
   // ------------------------------------------------------------------ Products · Omni · Accounts
+  // No Active accounts card (owner, 3 Dec 2026). accounts.json still carries the active counts: volume per active account
+  // divides by the 30-day count at each month end. Rows: traded across the row, then pairs (6 each), then the cohorts.
   {
-    id: 'ac.active', tab: 'omni/accounts', span: 6, title: 'Active accounts',
-    info: "Accounts with any USDC movement in their settlement pool, including settlement of PnL and funding, during the 1, 7 or 30 days ending on each date.",
-    source: 'Arbitrum', file: 'accounts',
-    unit: 'count', agg: 'last', mark: 'line',
-    controls: [{
-      key: 'window', label: 'Active within', default: '1d', options: [
-        { v: '1d', label: '1 day', set: { series: [S('active_1d', 'Active, 1 day', 'blue')], windowLabel: '1 day' } },
-        { v: '7d', label: '7 days', needs: 'active_7d', set: { series: [S('active_7d', 'Active, 7 days', 'blue')], windowLabel: '7 days' } },
-        { v: '30d', label: '30 days', needs: 'active_30d', set: { series: [S('active_30d', 'Active, 30 days', 'blue')], windowLabel: '30 days' } },
-      ],
-    }],
-    headline: { rule: 'last', label: 'Within {window}', delta: 'pct' },
-  },
-  {
-    // the stricter count beside it: accounts that paid a spread (the Protocol Treasury's pulls), from 24 Jan 2026
-    id: 'ac.traded', tab: 'omni/accounts', span: 6, title: 'Accounts that traded',
+    // accounts that paid a spread (the Protocol Treasury's pulls), from 24 Jan 2026
+    id: 'ac.traded', tab: 'omni/accounts', span: 12, title: 'Accounts that traded',
     info: "Accounts charged a spread during the 1, 7 or 30 days ending on each date. A trade is identified on-chain when the Protocol Treasury collects its share of the spread from the account's settlement pool; $0.10 deposit and withdrawal fees are excluded. Available from 24 Jan 2026.",
     source: 'Arbitrum', file: 'accounts',
     unit: 'count', agg: 'last', mark: 'line',
@@ -830,6 +816,15 @@ export const CATALOG = [
     headline: { rule: 'annual30', col: 'inflow', label: 'Last 30 days', unit: 'usd' },
   },
   {
+    // in place of the share line (owner, 3 Dec 2026): the share in force on the latest day and the day it began, from
+    // spreads_daily.json's daily share, which the gate ties to each report's treasury_share. Five tiles share one row on
+    // a wide window (base.css)
+    id: 'tr.t_share', tab: 'financials/treasury', span: 3, form: 'stat', title: 'Share of gross revenue',
+    info: "The Protocol Treasury's share of gross revenue, which it collects directly from settlement pools. Reported treasury inflow divided by reported gross revenue in Variational's biweekly updates. The share was 10% before 25 Mar 2026, when loss refunds ended. Variational describes it as subject to change.",
+    source: 'Variational reports, Variational announcements', file: 'spreads_daily',
+    headline: { rule: 'since', col: 'share', label: 'Since {date}', unit: 'pct' },
+  },
+  {
     id: 'tr.holdings', tab: 'financials/treasury', span: 6, title: 'Protocol Treasury holdings, on-chain USDC',
     info: "USDC held at the Protocol Treasury address on Arbitrum at the end of each UTC day. Markers indicate the holdings Variational reported.",
     source: 'Arbitrum, Variational reports', file: 'treasury',
@@ -847,13 +842,7 @@ export const CATALOG = [
   },
   // No card setting reported inflow beside on-chain inflow (owner, 1 Dec 2026): the two differ only by when the
   // report was cut, and the daily on-chain card above already shows the inflow. The gate still ties them.
-  {
-    id: 'tr.share', tab: 'financials/treasury', span: 12, title: 'Protocol Treasury share of gross revenue',
-    info: "Reported Protocol Treasury inflow divided by reported gross revenue in each two-week period. Variational describes this share as subject to change.",
-    source: 'Variational reports', file: 'financials', shape: 'periods',
-    unit: 'pct', agg: 'last', mark: 'line', step: true,
-    series: [S('treasury_share', 'Protocol Treasury share', 'blue')],
-  },
+  // No share line either (owner, 3 Dec 2026): the share is a tile above.
 
   // ------------------------------------------------------------------ Token · $VAR
   // Before the token trades: three tiles from var.json, the Polymarket and allocation cards, then the calculator, the
