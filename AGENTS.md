@@ -591,7 +591,10 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   plot's width, below and right of the plot's centre (74% across, 70% down), on every plot at least 220 px wide and
   drawn over the series (`stamp()`, `watermark()` and `WM` in `site/js/chart.js`). It is added to what is beneath it
   (`blend: 'lighter'`), not laid over it: plain white this faint shows on the dark plot and vanishes on a bar, so the
-  bars seemed to cut the word. A downloaded image carries the same watermark in its plot and no mark in its footer.
+  bars seemed to cut the word. The market map carries it in its largest tile, whose label is at the top left: anywhere
+  else it lands on tile labels (`leaves()` gives each tile's `box`, measured from the canvas; a node's own layout is
+  measured from its group, which the keyboard's tooltip had wrong). A downloaded image carries the same watermark in
+  its plot and no mark in its footer.
   The owner's words, in two rounds: in each chart so a screenshot still carries it, `varmonitor.xyz`, transparent, no
   logo, the rail name's font; then "fainter", "in italics", "a bit more lower right", smaller letters (the first
   version, 14 to 30 px at 26% in the centre, was "촌스러워").

@@ -660,8 +660,9 @@ export class Chart {
   overlays(entering) {
     const m = this.model, t = theme(), r = this.rect();
     if (m && m.type === 'treemap') {
-      const W = this.ec.getWidth(), H = this.ec.getHeight();
-      this.ec.setOption({ graphic: W >= 220 && H >= 110 ? [watermark(0, 0, W, H)] : [] }, { replaceMerge: ['graphic'] }); return;
+      // a map's watermark sits in its largest tile, whose label is at the top left: anywhere else it lands on labels
+      const big = this.leaves().reduce((a, l) => (l.box && (!a || l.box.width * l.box.height > a.width * a.height) ? l.box : a), null);
+      this.ec.setOption({ graphic: big && big.width >= 220 && big.height >= 110 ? [watermark(big.x, big.y, big.width, big.height)] : [] }, { replaceMerge: ['graphic'] }); return;
     }
     const g = [];
     // what is drawn at a series' end fades in as the marks arrive there
@@ -792,7 +793,14 @@ export class Chart {
     const out = [];
     const series = this.ec && this.ec.getModel().getSeriesByIndex(0);
     const tree = series && series.getData && series.getData().tree;
-    if (tree) tree.eachNode(n => { if (!n.children.length && n.getModel().option.item) out.push({ item: n.getModel().option.item, layout: n.getLayout() }); });
+    // a node's layout is measured from its parent's corner: `box` is the same rectangle measured from the canvas's
+    if (tree) tree.eachNode(n => {
+      if (n.children.length || !n.getModel().option.item) return;
+      const layout = n.getLayout();
+      let box = null;
+      if (layout) { box = { x: layout.x, y: layout.y, width: layout.width, height: layout.height }; for (let a = n.parentNode; a; a = a.parentNode) { const al = a.getLayout(); if (al) { box.x += al.x; box.y += al.y; } } }
+      out.push({ item: n.getModel().option.item, layout, box });
+    });
     return out;
   }
 
@@ -877,7 +885,7 @@ export class Chart {
       if (emit) Chart.hideAll(this);
       this.idx = i;
       this.tip.replaceChildren(...treeTip(this.model, leaf.item));
-      const L = leaf.layout || {};
+      const L = leaf.box || {};   // measured from the canvas: the node's own layout is measured from its group
       this.placeTip((L.x || 0) + (L.width || 0) / 2, (L.y || 0) + (L.height || 0) / 2);
       return;
     }
