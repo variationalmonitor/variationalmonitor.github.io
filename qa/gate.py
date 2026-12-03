@@ -147,6 +147,7 @@ REQUIRED = {
     "share": ["as_of", "sources", "venues", "latest", "dates", "volume_7d", "oi"],
     "var": ["as_of", "points", "genesis_share", "fdv", "per_point", "revenue", "inflow", "fdv_revenue", "inflow_fdv", "history",
             "calc", "unlock"],
+    "var_live": ["as_of", "token"],
     "flow": ["as_of", "monthly"],
     # the figures behind Market Share's ratios, per day, read only by the drill-down panel (market/share.py)
     "share_levels": ["as_of", "volume_7d", "oi_exchange", "oi_dex", "peers"],
@@ -411,6 +412,17 @@ def load_site(rep):
     rep.check("files", "every contract file is present and strict JSON", problems + missing,
               "%d files in %s; the catalog reads %d files" % (len(docs), os.path.relpath(SITE_DATA, ROOT) if SITE_DATA.startswith(ROOT) else SITE_DATA, len(wanted)))
     rep.check("files", "no file carries \"fixture\": true", fixtures)
+    # the $VAR launch rehearsal (preview/var-rehearsal.json) is for preview builds only and must never be in a build
+    rehearsal = ["%s.json carries rehearsal data (%r)" % (n, d.get("rehearsal")) for n, d in docs.items() if isinstance(d, dict) and "rehearsal" in d]
+    rehearsal += ["site/preview is in the site folder"] if os.path.isdir(os.path.join(ROOT, "site", "preview")) else []
+    rehearsal += ["%s is in the site folder" % os.path.relpath(f, ROOT) for f in glob.glob(os.path.join(ROOT, "site", "**", "var-rehearsal*"), recursive=True)
+                  if os.path.isfile(f)]
+    try:
+        with open(os.path.join(ROOT, "site", "index.html"), encoding="utf-8") as fh:
+            rehearsal += ["site/index.html carries the preview switch"] if 'name="vm-preview"' in fh.read() else []
+    except OSError:
+        pass
+    rep.check("files", "no rehearsal data and no preview switch in the build", rehearsal)
     return docs
 
 
@@ -973,6 +985,26 @@ def check_identities(rep, docs):
         if v.get("genesis_share") != share:
             bad.append("var.genesis_share %r is not the allocation's Genesis Distribution %r" % (v.get("genesis_share"), share))
     rep.check("identities", "var: FDV, weekly points and Genesis Distribution share are token.json's; value per point follows", bad)
+
+    # var_live.json: the $VAR page's launch state. Until a launch indexer is built it holds only its time and a null
+    # token; at no time does it carry a valuation (no market cap, FDV, multiple or Polymarket figure: the owner)
+    lv, bad = docs.get("var_live"), []
+    if isinstance(lv, dict):
+        def keys_of(node, out):
+            if isinstance(node, dict):
+                for k, x in node.items():
+                    out.add(str(k).lower())
+                    keys_of(x, out)
+            elif isinstance(node, list):
+                for x in node:
+                    keys_of(x, out)
+            return out
+        banned = sorted(keys_of(lv, set()) & {"market_cap", "fdv", "polymarket", "valuation", "multiple", "mcap", "implied"})
+        if banned:
+            bad.append("var_live carries a valuation (%s)" % ", ".join(banned))
+        if lv.get("token") is not None or sorted(lv) != ["as_of", "token"]:
+            bad.append("var_live is not {as_of, token: null}: no launch indexer is built")
+    rep.check("identities", "var_live: before launch, {as_of, token: null}; never a valuation", bad)
     if soft:
         rep.check("identities", "token: strike probabilities fall as the strike rises", soft, warn=True)
 

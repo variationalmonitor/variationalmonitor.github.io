@@ -156,5 +156,70 @@ class Build(unittest.TestCase):
             docs.unlocks(DOCS.replace("locked for 12 months after TGE", "locked for a while"))
 
 
+def live_doc():
+    """A small launch state in var_live.json's shape: three days, two burns, two recipients."""
+    ts = ["2026-04-01T%02d:00Z" % h for h in range(24)] + ["2026-04-02T%02d:00Z" % h for h in range(24)]
+    price = [1.0] * 23 + [1.0] + [1.1] * 23 + [1.2]
+    return {
+        "as_of": "2026-04-03T00:00:00Z",
+        "token": {"name": "T", "symbol": "T", "chain": "Ethereum", "contract": "0x" + "1" * 40, "distributor": "0x" + "2" * 40,
+                  "explorer": "https://etherscan.io", "coingecko_id": "t", "launch_at": "2026-04-01T00:00:00Z", "supply": 1000},
+        "market": {"price": 1.2, "change_24h": 0.2, "volume_24h": 50.0, "at": "2026-04-02T23:00Z"},
+        "genesis": {"tokens": 100.0, "claimed": 80.0, "share": 0.8, "recipients": 2},
+        "burn": {"tokens": 30.0, "usd": 33.0, "share": 0.03, "last_24h": 20.0, "per_hour": 20 / 24, "per_day": 30 / 7,
+                 "transfers": 2, "from": ["0x" + "3" * 40],
+                 "list": [{"ts": "2026-04-02T12:00:00Z", "tokens": 20.0, "tx": "0x" + "a" * 64},
+                          {"ts": "2026-04-01T12:00:00Z", "tokens": 10.0, "tx": "0x" + "b" * 64}]},
+        "did": {"at": "2026-04-03T00:00:00Z", "rows": [{"label": "Held by recipient", "tokens": 50.0, "share": 0.625},
+                                                        {"label": "Moved elsewhere", "tokens": 30.0, "share": 0.375}]},
+        "top": [{"address": "0x" + "4" * 40, "tokens": 60.0, "held": 40.0, "share": 0.6},
+                {"address": "0x" + "5" * 40, "tokens": 20.0, "held": 10.0, "share": 0.2}],
+        "hourly": {"ts": ts, "price": price, "claimed_share": [0.5] * 24 + [0.8] * 24},
+        "daily": {"dates": ["2026-04-01", "2026-04-02"], "burned": [10.0, 20.0], "burned_usd": [10.0, 23.0]},
+    }
+
+
+class LaunchState(unittest.TestCase):
+    def test_before_launch_holds_only_its_time(self):
+        live = var.build_live()
+        self.assertEqual(sorted(live), ["as_of", "token"])
+        self.assertIsNone(live["token"])
+        self.assertEqual(var.check_live(live), [])
+        self.assertTrue(var.check_live(dict(live, market={"price": 1})))
+
+    def test_a_launch_state_that_ties_passes(self):
+        self.assertEqual(var.check_live(live_doc()), [])
+
+    def test_no_valuation_ever(self):
+        for where, key in (("market", "market_cap"), ("market", "fdv"), (None, "polymarket")):
+            doc = live_doc()
+            (doc[where] if where else doc)[key] = 1
+            self.assertTrue(any("valuation" in e for e in var.check_live(doc)), key)
+        self.assertTrue(var.check_live({"as_of": "2026-04-03T00:00:00Z", "token": None, "fdv": 1}))
+
+    def test_the_ties_catch_a_figure_that_does_not_follow(self):
+        cases = [
+            ("burn", "tokens", 31.0), ("burn", "usd", 1.0), ("burn", "share", 0.5), ("burn", "last_24h", 5.0),
+            ("burn", "per_hour", 1.0), ("burn", "per_day", 1.0), ("genesis", "share", 0.5), ("market", "price", 9.0),
+            ("market", "change_24h", 0.5),
+        ]
+        for block, key, value in cases:
+            doc = live_doc()
+            doc[block][key] = value
+            self.assertTrue(var.check_live(doc), (block, key))
+        doc = live_doc()
+        doc["hourly"]["claimed_share"][30] = 0.1
+        self.assertTrue(var.check_live(doc))
+        doc = live_doc()
+        doc["burn"]["list"].reverse()
+        self.assertTrue(var.check_live(doc))
+        doc = live_doc()
+        doc["top"][1]["held"] = 25.0
+        self.assertTrue(var.check_live(doc))
+        doc = live_doc()
+        doc["daily"]["burned"].pop()
+        self.assertTrue(var.check_live(doc))
+
+
 if __name__ == "__main__":
     unittest.main()

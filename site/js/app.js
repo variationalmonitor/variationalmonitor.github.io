@@ -3,14 +3,14 @@
 // (`/omni/markets/<TICKER>`). Deep link: ?range=90d&card=<id>&<control>=<value>. Links are followed in place with the
 // History API; an old `#/...` link is turned into its path (route.js adopt).
 
-import { NAV, FOOT, HOME, CATALOG, cardsOf, pageCard, byId, assertResidency } from './catalog.js';
-import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture } from './data.js';
+import { NAV, FOOT, HOME, CATALOG, PAGES, cardsOf, pageCard, byId, assertResidency } from './catalog.js';
+import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture, previewed } from './data.js';
 import { Card, applyParams, paramsOf } from './card.js';
 import { MarketsTable, MarketPage } from './markets.js';
 import { LibraryPage } from './research.js';
 import { DataPage } from './datasets.js';
 import { Chart, drawCharts, markAt } from './chart.js';
-import { fmtDate, fmtDay, fmtTime } from './format.js';
+import { fmtDate, fmtDay, fmtTime, RANGE_DAYS } from './format.js';
 import { h, closePop } from './ui.js';
 import { parse, prefetch, pageOf, faces, FACES, firstScreen, hasTable, filesOf, pathTo, current, adopt, isRoute, routeOf, onNavigate } from './route.js';
 
@@ -26,8 +26,16 @@ const G = { range: '90d', f: {} };
 // The pages share one range. A sub-page whose page names a default of its own (a market page opens at 7D)
 // keeps a second one, so opening a market does not change the range of the page it was opened from.
 const chosen = {};
-const rangeCtx = (page, key) => (key && page.subRange ? `${page.id}/*` : 'main');
-const rangeDefault = (page, key) => (key && page.subRange ? page.subRange : '90d');
+// A page with two states ($VAR) keeps a range of its own in its live state, with its own options and default.
+const pick = (obj, path) => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
+function stateOf(page) {
+  if (!page || !page.state) return null;
+  const f = peek(page.state.file), v = f ? pick(f, page.state.live) : null;
+  return v != null && v !== false ? 'live' : 'before';
+}
+const liveOf = page => stateOf(page) === 'live';
+const rangeCtx = (page, key) => (key && page.subRange ? `${page.id}/*` : !key && liveOf(page) ? `${page.id}/live` : 'main');
+const rangeDefault = (page, key) => (key && page.subRange ? page.subRange : !key && liveOf(page) ? page.state.range : '90d');
 const filtersOf = page => (page && page.filters) || [];
 const scopeKey = () => filtersOf(pageOf(tab)).map(f => G.f[f.key] || f.options[0][0]).join('.');
 const app = { G, meta: null, events: [], link, onState, open, pageOf, scopeKey, crumb, here, write, go, inspector: null };
@@ -153,10 +161,19 @@ function open(pageId, key) { go(pathTo(`${pageId}/${encodeURIComponent(key)}`), 
 // ---------- header ----------
 // a page may set a shortest range; shorter options are shown disabled there
 const tooShort = (page, v) => !!page.minRange && RANGES.findIndex(x => x[0] === v) < RANGES.findIndex(x => x[0] === page.minRange);
+// a page in its live state offers its own ranges; one longer than its series (a token younger than 30 days) is disabled
+const rangesOf = page => (!sub && liveOf(page) ? RANGES.filter(([v]) => page.state.ranges.includes(v)) : RANGES);
+function beyond(page, v) {
+  if (sub || !liveOf(page) || !page.state.span) return false;
+  const ts = pick(peek(page.state.file), page.state.span), days = RANGE_DAYS[v];
+  if (!Array.isArray(ts) || ts.length < 2 || !Number.isFinite(days)) return false;
+  return days >= (Date.parse(ts[ts.length - 1]) - Date.parse(ts[0])) / 86400000;
+}
+const unoffered = (page, v) => tooShort(page, v) || beyond(page, v) || !rangesOf(page).some(x => x[0] === v);
 
 function drawRange() {
   const page = pageOf(tab);
-  $('range').replaceChildren(...RANGES.map(([v, label]) => h('button', { type: 'button', 'aria-pressed': String(G.range === v), disabled: tooShort(page, v), text: label, onclick: () => setRange(v) })));
+  $('range').replaceChildren(...rangesOf(page).map(([v, label]) => h('button', { type: 'button', 'aria-pressed': String(G.range === v), disabled: tooShort(page, v) || beyond(page, v), text: label, onclick: () => setRange(v) })));
   // a page without a range does not show the control at all
   $('range').classList.toggle('is-off', pageOf(tab).range === false);
 }
@@ -172,8 +189,18 @@ function setRange(v) {
   if (inspecting) drawn.then(() => inspector()).then(p => p.refresh());
 }
 
+// A preview's rehearsal of the $VAR launch on another token says so where the data time is, and nowhere else.
+function rehearsalLine() {
+  const page = tab && !sub ? pageOf(tab) : null;
+  if (!page || !page.state || !previewed(page.state.file) || !liveOf(page)) return null;
+  const f = peek(page.state.file), sym = f && f.rehearsal && f.token && f.token.symbol;
+  return sym ? `Rehearsal on ${sym}, not $VAR` : null;
+}
+
 function drawAsOf() {
   const m = app.meta, els = document.querySelectorAll('[data-asof]');
+  const rh = rehearsalLine();
+  if (rh) { els.forEach(e => { e.classList.remove('is-stale'); e.replaceChildren(h('b', { text: rh })); }); fitHead(); return; }
   if (!m || !m.data_as_of) { els.forEach(e => { e.textContent = ''; }); return; }
   const stale = Date.now() - Date.parse(m.data_as_of) > (m.stale_after_minutes || 120) * 60000;
   const day = m.data_as_of.slice(0, 10);
@@ -277,7 +304,8 @@ async function setFilters(set) {
 
 // ---------- rail: section, product, page ----------
 function navItem(p) {
-  const tag = p.tag ? h('span', { class: 'nav-tag', text: p.tag }) : null;
+  // a page with two states shows its tag (Not Live) only before it is live
+  const tag = p.tag && !(p.state && liveOf(p)) ? h('span', { class: 'nav-tag', text: p.tag }) : null;
   if (p.product) {
     // a product label is not a link; it is strong while one of its pages is open, and dimmed when it has none
     const kids = p.pages || [], cur = kids.some(c => c.id === tab);
@@ -315,7 +343,15 @@ async function layoutFile(page) {
   if (page && page.few && !sub && peekScope(page.few.file, scopeKey()) === undefined) {
     try { await loadScope(page.few.file, scopeKey()); } catch { /* the cards show the empty state */ }
   }
+  await stateFile(page);
 }
+// a page with two states waits for its state file once (prefetch has started it): its cards and its range follow it
+async function stateFile(page) {
+  if (page && page.state && peek(page.state.file) === undefined) {
+    try { await load(page.state.file); } catch { /* read as before launch */ }
+  }
+}
+let builtState = null;
 // once a Markets page is shown, the scopes of its other tabs load, so a tab opens at once
 function warmScopes(page) {
   if (!page || !page.few || sub) return;
@@ -333,7 +369,9 @@ function build() {
     const key = scopeKey();
     // in a scope with few markets a card may be left out (`few: 'hide'`) or take another width (`few: { span }`)
     const few = builtFew = fewOf(page);
-    const shown = e => !(few && e.few === 'hide') && (!e.only || Object.entries(e.only).every(([k, v]) => (k === 'scope' ? key === v : G.f[k] === v)));
+    // a card that names a state is on the page only in that state
+    const state = builtState = stateOf(page);
+    const shown = e => !(few && e.few === 'hide') && (!e.state || e.state === state) && (!e.only || Object.entries(e.only).every(([k, v]) => (k === 'scope' ? key === v : G.f[k] === v)));
     cards = cardsOf(tab).filter(shown).map(e => {
       const c = e.form === 'table' ? new MarketsTable(e, app) : new Card(e, app);
       // a card's width in a scope with few markets (`few: { span }`), or in one named scope (`spanIn: { 'all.all': 4 }`)
@@ -437,14 +475,20 @@ async function route(first) {
   }
   normaliseFilters(page);
   const changed = next !== tab || key !== sub || JSON.stringify(G.f) !== before;
+  // a page with two states knows its state before its range is chosen; in a preview, the rail's tags are known before
+  // the first page is drawn
+  if (!key) { await stateFile(page); if (seq !== routing) return; }
+  if (first) { await Promise.all(PAGES.filter(p => p.state && previewed(p.state.file)).map(stateFile)); if (seq !== routing) return; }
   // the range from the link; without one, the range last chosen in this context, or the context's default
   const r = params.get('range'), ctx = rangeCtx(page, key);
   if (r && RANGES.some(x => x[0] === r)) chosen[ctx] = r;
   G.range = chosen[ctx] || rangeDefault(page, key);
   if (target) { applyParams(target, params); focus = target.id; } else if (changed) focus = null;
   tab = next; sub = key;
-  // arriving on a page with a range shorter than it offers uses the page's shortest range (the URL follows)
+  // arriving on a page with a range shorter than it offers uses the page's shortest range (the URL follows); a page in
+  // its live state, with a range it does not offer, its own default
   if (tooShort(pageOf(tab), G.range)) G.range = chosen[ctx] = pageOf(tab).minRange;
+  if (unoffered(pageOf(tab), G.range)) G.range = chosen[ctx] = rangeDefault(pageOf(tab), sub);
   if (changed) { await layoutFile(page); if (seq !== routing) return; }
   // a new page without the panel in its address draws no marker while it is built
   const inspects = INSPECT.some(k => params.has(k));
@@ -456,6 +500,7 @@ async function route(first) {
   if (changed) { build(); drawNav(); }
   drawRange();
   drawFilters();
+  drawAsOf();
   syncUrl();
   if (!await present(seq, set, !!target)) return;
   if (target) {
@@ -491,9 +536,9 @@ async function refresh() {
         await loadMeta();
         await Promise.all(cards.map(c => c.update()));
         const page = pageOf(tab);
-        if (page.few && !sub) {
+        if ((page.few || page.state) && !sub) {
           await layoutFile(page);
-          if (fewOf(page) !== builtFew) { build(); await present(++routing, faces(FACES.sans)); }
+          if (fewOf(page) !== builtFew || stateOf(page) !== builtState) { build(); drawNav(); drawRange(); await present(++routing, faces(FACES.sans)); }
         }
       }
     }

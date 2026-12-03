@@ -17,9 +17,24 @@ export const hasFixture = () => fixtures.size > 0;
 const served = new URL('../', import.meta.url);
 export const ROOT = /^https?:$/.test(served.protocol) ? served.pathname : '/';
 
+// The preview switch. A preview build (preview/build_sites.py) adds <meta name="vm-preview" content="var_live=preview/
+// var-rehearsal.json"> to its own copy of index.html, and the file it names is served in place of that data file: the
+// $VAR page's launch state, rehearsed on a past launch. Only var_live can be swapped, only for a file under preview/.
+// The repository's index.html has no such tag, and the publish job packages site/, where no preview/ folder exists
+// (tests/test_rehearsal_not_shipped.py, the gate).
+const PREVIEW = (() => {
+  try {
+    const m = document.querySelector('meta[name="vm-preview"]');
+    const [name, file] = String((m && m.content) || '').split('=');
+    return name === 'var_live' && /^preview\/[a-z0-9-]+\.json$/.test(file || '') ? { [name]: file } : {};
+  } catch { return {}; }
+})();
+/** Whether a preview build serves its own file in place of this data file. */
+export const previewed = name => !!PREVIEW[name];
+
 async function fetchJson(name) {
   try {
-    const res = await fetch(`${ROOT}data/${name}.json`, { cache: 'no-cache' });
+    const res = await fetch(`${ROOT}${PREVIEW[name] || `data/${name}.json`}`, { cache: 'no-cache' });
     if (!res.ok) return null;
     const json = await res.json();
     if (json && json.fixture === true) {

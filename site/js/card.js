@@ -2,7 +2,7 @@
 // plot, legend. Source and as-of time live in the ⓘ. Everything is driven by the catalog entry.
 
 import { load, loadScope, frame, windowOf, buckets, aggregate, barGran, sumRange, lastAt, firstIndex, snapshotBlock, sumCols } from './data.js';
-import { fmt, fmtDate, fmtDay, fmtPoint, fmtSpan, fmtMonth, fmtStamp, RANGE_LABEL, rangeDays, dayNum, isoDay } from './format.js';
+import { fmt, fmtDate, fmtDay, fmtPoint, fmtSpan, fmtMonth, fmtStamp, fmtTime, RANGE_LABEL, rangeDays, dayNum, isoDay } from './format.js';
 import { Chart, drawCharts, colorOf, ramp, rampAt, theme } from './chart.js';
 import { VENUE_COLOR, CLASSES } from './catalog.js';
 import { h, icon, infoPop, menu, toast, download, copyText } from './ui.js';
@@ -159,9 +159,9 @@ function bucketLabel(b, gran, fr) {
 }
 
 // What one bar is: `USD per day`, `per week`, `Share at day end`, `USD per two weeks`.
-function unitLabelOf(unit, gran, { share, flow, cum }) {
+function unitLabelOf(unit, gran, { share, flow, cum, unitWord }) {
   const period = { d: 'day', w: 'week', m: 'month', p: 'two weeks', wk: 'week' }[gran];
-  const word = share ? 'Share' : unit === 'usd' ? 'USD' : '';
+  const word = share ? 'Share' : unit === 'usd' ? 'USD' : unitWord || '';
   if (cum) return `Cumulative${word ? ' ' + word : ''}`;
   if (!share && ['bps', 'pct', 'rate', 'times'].includes(unit)) return gran === 'p' ? 'per two-week period' : `per ${period}`;
   return `${word}${word ? ' ' : ''}${flow ? `per ${period}` : `at ${period} end`}`;
@@ -293,6 +293,8 @@ export function buildTime(cfg, file, st, app) {
   // bars take their period from the range; lines (and cumulative views) stay daily
   const barLike = baseMark === 'bar' && !cumOn;
   let gran = fr.grain === 'd' ? (barLike ? barGran(range, fr.dates[fr.dates.length - 1]) : 'd') : fr.grain;
+  // `dailyUpTo`: bars stay daily while the days in view are no more than that (a token in its first weeks at All)
+  if (barLike && fr.grain === 'd' && cfg.dailyUpTo && i1 - i0 + 1 <= cfg.dailyUpTo) gran = 'd';
 
   // A chart never shows an empty slot. Of the dates that hold a value inside the range:
   //  1. when they cover every period from the first to the last (a day, or the week or month one bar stands
@@ -458,7 +460,7 @@ export function buildTime(cfg, file, st, app) {
   }
 
   const hasBars = series.some(s => s.mark === 'bar');
-  let unitLabel = cfg.unitLabel === false ? null : hasBars ? unitLabelOf(cfg.unit, gran, { share: shareAxis, flow: agg === 'sum' || fr.grain !== 'd', cum: cumBars }) : cfg.unitLabel || null;
+  let unitLabel = cfg.unitLabel === false ? null : hasBars ? unitLabelOf(cfg.unit, gran, { share: shareAxis, flow: agg === 'sum' || fr.grain !== 'd', cum: cumBars, unitWord: cfg.unitWord }) : cfg.unitLabel || null;
   // a category axis of sampled dates says how many it holds: `USD per day, 13 sampled days`
   if (sampled) unitLabel = [unitLabel, `${sampled} sampled day${sampled === 1 ? '' : 's'}`].filter(Boolean).join(', ');
   // ticks name the day, with its year when the dates run across calendar years; a tooltip names the full date,
@@ -515,7 +517,9 @@ function buildHbar(cfg, file) {
     type: 'hbar', cats, values, unit: cfg.unit, name: cfg.name,
     colors: cfg.oneHue ? list.map(() => colorOf('blue')) : ramp(list.length), // date buckets are one series, one hue
     max: cfg.unit === 'pct' ? 1 : undefined, extra: other ? [other] : [], ref: cfg.ref,
-    plotH: list.length * (list.length > 7 ? 30 : 40) + 12 + (cfg.ref != null ? 14 : 0), fit: list.length < 5 || cfg.ref != null, legend: [],
+    // `asOf`: a cross-section names the time it was taken
+    unitLabel: cfg.asOf && typeof pick(file, cfg.asOf) === 'string' ? fmtPoint(pick(file, cfg.asOf)) : undefined,
+    plotH: list.length * (cfg.rowH || (list.length > 7 ? 30 : 40)) + 12 + (cfg.ref != null || cfg.asOf ? 14 : 0), fit: list.length < 5 || cfg.ref != null || !!cfg.asOf, legend: [],
   };
   model.table = () => ({
     cols: [{ label: cfg.category || 'Bucket' }, { label: cfg.name, num: true }].concat(other ? [{ label: other.label, num: true }] : []),
@@ -614,11 +618,13 @@ function buildStat(cfg, file) {
   const n = f.of ? pick(file, f.of) : null;
   if (f.of && n == null) return null;
   const when = f.date ? pick(file, f.date) : null;
-  const count = f.n ? pick(file, f.n) : null; // a number the label names (`To week {n}`)
-  const label = (f.label || '').replace('{date}', when ? fmtDate(String(when).slice(0, 10)) : '').replace('{n}', count == null ? '' : String(count));
+  const count = f.n ? pick(file, f.n) : null; // a number the label names (`To week {n}`), in its own unit (`nUnit`)
+  const label = (f.label || '').replace('{date}', when ? fmtDate(String(when).slice(0, 10)) : '').replace('{n}', count == null ? '' : f.nUnit ? fmt(count, f.nUnit) : String(count));
+  // `change`: the file's own change of the figure, a share (a price against 24 hours earlier)
+  const ch = f.change ? pick(file, f.change) : null;
   return {
     type: 'stat', legend: [], fit: true,
-    headline: { value: v, text: f.of ? `${fmt(v, 'count')} of ${fmt(n, 'count')}` : null, unit: f.unit, label, delta: null },
+    headline: { value: v, text: f.of ? `${fmt(v, 'count')} of ${fmt(n, 'count')}` : null, unit: f.unit, label, delta: Number.isFinite(ch) ? { v: ch, unit: 'pct' } : null },
   };
 }
 
@@ -789,19 +795,23 @@ export function calcFigures(view, st) {
 // launch spans it; a lock runs to its last month and what follows fades, with no end the docs do not give; what is
 // at someone's discretion is a label and is never placed on a date. The line counts years from launch.
 const UNLOCK_MONTHS = 48;
+// a month `m` months after an ISO day, as the axis names it (`Mar 2027`)
+const monthAfter = (day, m) => { const y = +day.slice(0, 4), mo = +day.slice(5, 7) - 1 + m; return `${y + Math.floor(mo / 12)}-${String(mo % 12 + 1).padStart(2, '0')}-01`; };
 function buildUnlock(cfg, file) {
   const u = file && file.unlock;
   if (!u || !Array.isArray(u.rows) || !u.rows.length) return null;
   const colors = ['blue', 'teal', 'grey'], lock = u.team_lock_months, years = u.team_min_years;
+  // once the token trades (`also`: its launch state), the line is dated from the launch day
+  const live = cfg.also && file[`@${cfg.also}`], at = live && live.token && typeof live.token.launch_at === 'string' ? live.token.launch_at.slice(0, 10) : null;
   const rows = u.rows.map((r, i) => {
     const k = String(r.label).toLowerCase(), color = colors[i] || 'grey';
     if (k.startsWith('genesis')) return { label: String(r.label), pct: r.pct, color, segs: u.genesis_unlocked === 1 ? [{ a: 0, b: UNLOCK_MONTHS, text: 'Unlocked at launch' }] : [], note: u.genesis_unlocked === 1 ? 'Unlocked at launch' : null };
     if (k.startsWith('ecosystem')) return { label: String(r.label), pct: r.pct, color, segs: [], free: "At the Foundation's discretion", note: "At the Foundation's discretion" };
     if (k.startsWith('team') && lock > 0) return { label: String(r.label), pct: r.pct, color, segs: [{ a: 0, b: lock, text: 'Locked' }, { a: lock, b: UNLOCK_MONTHS, text: `Unlocking over at least ${years} years`, fade: true }],
-      note: `Locked ${lock} months, then unlocking over at least ${years} years` };
+      note: at ? `Locked to ${fmtMonth(monthAfter(at, lock))}, then unlocking over at least ${years} years` : `Locked ${lock} months, then unlocking over at least ${years} years` };
     return { label: String(r.label), pct: r.pct, color, segs: [], free: 'No schedule published', note: 'No schedule published' };
   });
-  const ticks = [0, 12, 24, 36, 48].map(m => ({ m, label: m ? `${m / 12} year${m > 12 ? 's' : ''}` : 'Launch' }));
+  const ticks = [0, 12, 24, 36, 48].map(m => ({ m, label: at ? fmtMonth(monthAfter(at, m)) : m ? `${m / 12} year${m > 12 ? 's' : ''}` : 'Launch' }));
   return {
     type: 'unlock', fit: true, legend: [], rows, ticks,
     table: () => ({
@@ -840,7 +850,11 @@ function headlineOf(entry, cfg, file, app, opts = {}) {
     return L ? { value: L.v, unit: entry.unit, label: entry.cumulative.headline, delta: null } : null;
   }
   // `{range}` in a path picks the file's figure for the selected range (`share_volume_range.{range}`)
-  if (hd.rule === 'value') return out(pick(file, hd.path.replace('{range}', RANGE_KEY[range])));
+  if (hd.rule === 'value') {
+    // `n`: a number the label names (`{n} of supply`), in its own unit (`nUnit`)
+    const n = hd.n ? pick(file, hd.n) : null;
+    return out(pick(file, hd.path.replace('{range}', RANGE_KEY[range])), null, hd.n ? label.replace('{n}', n == null ? '' : fmt(n, hd.nUnit || 'count')) : label);
+  }
   if (hd.rule === 'listLast') {
     const list = file[hd.list], it = Array.isArray(list) && list.length ? list[list.length - 1] : null;
     return it ? out(it[hd.value], null, label.replace('{date}', it[hd.date] ? fmtDate(String(it[hd.date]).slice(0, 10)) : '')) : null;
@@ -947,6 +961,7 @@ export class Card {
     this.entry = entry; this.app = app; this.st = stateOf(entry);
     this.seq = 0; this.charts = [];
     this.titleEl = h('h2', { class: 'card-title', id: `t-${entry.id}`, text: entry.title });
+    this.setTitle(entry.title);
     this.infoBtn = h('button', { class: 'icon-btn info', type: 'button', 'aria-label': `About: ${entry.title}`, 'aria-expanded': 'false', onclick: () => this.openInfo() }, icon('info'));
     this.ctlEl = h('div', { class: 'card-ctl' });
     this.hlEl = h('div', { class: 'hl', id: `h-${entry.id}` });
@@ -960,8 +975,20 @@ export class Card {
     this.el.__card = this; // the inspector finds a clicked chart's card from its element
   }
 
-  title() { return this.titleEl.textContent || this.entry.title; }
-  source() { return (this.cfg || this.entry).source; }
+  title() { return this.titleText || this.titleEl.textContent || this.entry.title; }
+  // `titleShort`: a tile's title on a phone, where the full one would take three lines (the full one stays its name)
+  setTitle(text) {
+    this.titleText = text;
+    const short = this.entry.titleShort;
+    if (!short || text !== this.entry.title) { this.titleEl.textContent = text; this.titleEl.removeAttribute('aria-label'); return; }
+    this.titleEl.replaceChildren(h('span', { class: 't-long', text }), h('span', { class: 't-short', 'aria-hidden': 'true', text: short }));
+    this.titleEl.setAttribute('aria-label', text);
+  }
+  source() {
+    // `sourceFrom`: a source the file names (the token's chain, read on chain)
+    const e = this.entry, named = e.sourceFrom && this.file ? pick(this.file, e.sourceFrom) : null;
+    return typeof named === 'string' && named ? named : (this.cfg || e).source;
+  }
   asOf() { return this.file && this.file.as_of ? fmtStamp(this.file.as_of) : ''; }
 
   // the ⓘ: catalog text, any note the file carries for this card, then Source and As of beneath a hairline
@@ -976,11 +1003,12 @@ export class Card {
     const seq = ++this.seq, e = this.entry, st = this.st;
     // a scoped card reads the block the page filters select (its own file); its title may follow the scope. The
     // shell's meta and events (the reference day, event rules) load beside it
-    const [raw, extra] = await Promise.all([e.scoped ? loadScope(e.file, this.app.scopeKey()) : load(e.file),
-      e.headline && e.headline.denFile ? load(e.headline.denFile) : null, this.app.ready]);
+    const [raw, extra, also] = await Promise.all([e.scoped ? loadScope(e.file, this.app.scopeKey()) : load(e.file),
+      e.headline && e.headline.denFile ? load(e.headline.denFile) : null, e.also ? load(e.also) : null, this.app.ready]);
     if (this.dead || seq !== this.seq) return;
     this.el.classList.remove('is-loading');
-    let file = raw;
+    // `also`: a second file a card reads beside its own, kept under `@<name>`
+    let file = also && raw ? { ...raw, [`@${e.also}`]: also } : raw;
     // at 7D a snapshot-native card reads the file's half-hourly block, which carries the same names as the daily one;
     // a file with no daily date yet is read that way at every range, drawn as at 7D
     const snaps = e.intraday ? snapshotBlock(file, this.app.G.range) : null;
@@ -990,11 +1018,11 @@ export class Card {
       if (snaps.range !== app.G.range) app = Object.create(app, { G: { value: { ...app.G, range: snaps.range } } });
     }
     const by = e.titleBy && Object.values(this.app.G.f).find(v => e.titleBy[v]);
-    this.titleEl.textContent = by ? e.titleBy[by] : e.title;
+    this.setTitle(by ? e.titleBy[by] : e.title);
     if (!file) { this.file = null; this.empty(); return; }
     // a title that names what the file says (`titleFrom`: the largest shared market's ticker)
     const named = e.titleFrom && pick(file, e.titleFrom.path);
-    if (named) this.titleEl.textContent = e.titleFrom.format.replace('{}', String(named));
+    if (named) this.setTitle(e.titleFrom.format.replace('{}', String(named)));
     this.file = file;
     // the venue comparison's choices exist only where its range blocks hold them: a fee, a size, a funding reading
     const anyCell = fn => Object.values(file.range || {}).some(r => Object.values(r || {}).some(m => m && fn(m)));
@@ -1019,7 +1047,7 @@ export class Card {
     const res = resolve(dyn, st, has);
     let cfg = res.cfg;
     // a title that says what the chosen view draws (`set: { title }` on a control's option: Funding on ex.venue)
-    if (cfg.title !== e.title) this.titleEl.textContent = cfg.title;
+    if (cfg.title !== e.title) this.setTitle(cfg.title);
     if (cfg.snapshotUntil && !(file.launch || []).some(l => (l.history || []).filter(v => v != null).length >= cfg.snapshotUntil)) cfg = { ...cfg, ...cfg.snapshot };
     // a card that is a cross-section until its file holds enough days of history (`cross`: { path, min, set })
     if (cfg.cross && ((pick(file, cfg.cross.path) || []).length < cfg.cross.min)) cfg = { ...cfg, ...cfg.cross.set };
@@ -1058,6 +1086,24 @@ export class Card {
     this.el.classList.toggle('lg-held', !!e.legendRow && !(view.legend || []).length && !st.table);
     this.renderBody(cfg, view);
     this.renderLegend(view);
+    this.renderTape(file);
+  }
+
+  /** A tape beside the plot (`tape`: the latest entries of a list, newest first): time, amount, the transaction. */
+  renderTape(file) {
+    const t = this.entry.tape;
+    if (!t) return;
+    const list = (pick(file, t.list) || []).slice(0, t.n || 5), explorer = this.entry.tape.explorer || 'token.explorer';
+    if (!this.tapeEl) {
+      this.tapeRows = h('ol', { class: 'tape-rows' });
+      this.tapeEl = h('div', { class: 'tape' }, h('h3', { class: 'tape-t', text: t.title }), this.tapeRows);
+      this.el.classList.add('has-tape');
+      this.el.append(this.tapeEl);
+    }
+    this.tapeRows.replaceChildren(...list.map(r => h('li', { class: 'tape-r' },
+      h('span', { class: 'tape-a', text: typeof r.ts === 'string' ? `${fmtDay(r.ts)}, ${fmtTime(r.ts)}` : '—' }),
+      h('span', { class: 'tape-x', text: fmt(r.tokens, 'tokens') }),
+      address(r.tx, pick(file, explorer), 'tx'))));
   }
 
   sleep() {
@@ -1146,6 +1192,16 @@ export class Card {
         dir === 'flat' ? null : icon(dir), h('span', { text: txt })));
     }
     kids.push(h('span', { class: 'hl-l', text: hd.label }));
+    // `rates`: small figures beside the headline (a rate per day and per hour), each from the file
+    const e = this.entry, rates = (e.rates || []).map(r => ({ r, v: this.file ? pick(this.file, r.path) : null })).filter(x => Number.isFinite(x.v));
+    if (rates.length) kids.push(h('span', { class: 'hl-rates' }, rates.map(({ r, v }) => h('span', { class: 'hl-rate' }, h('b', { text: fmt(v, r.unit) }), ' ', h('span', { text: r.label })))));
+    // `progress`: a thin bar under the headline, the share the file names (supply burned)
+    const prog = e.progress && this.file ? pick(this.file, e.progress) : null;
+    if (Number.isFinite(prog)) {
+      const fill = h('span', { class: 'hl-fill' });
+      fill.style.width = `${Math.max(0, Math.min(1, prog)) * 100}%`;
+      kids.push(h('span', { class: 'hl-bar', role: 'img', 'aria-label': `${fmt(prog, 'pct')} of supply` }, fill));
+    }
     // a space before the figure, which the flex row does not draw, so a tile's text reads "<title> <figure>"
     if (view.type === 'stat') this.hlEl.replaceChildren(' ', kids[0], h('span', { class: 'hl-sub' }, kids.slice(1)));
     else this.hlEl.replaceChildren(' ', ...kids);
@@ -1276,7 +1332,7 @@ export class Card {
       cell: r => {
         const v = r.row[c.field];
         if (c.kind === 'rank') return String(r.i + 1);
-        if (c.kind === 'address') return address(v);
+        if (c.kind === 'address') return address(v, c.explorer ? pick(this.file, c.explorer) : null);
         if (c.kind === 'date') return v ? fmtDate(String(v).slice(0, 10)) : '—';
         if (c.kind === 'bare') return bare(v);
         if (c.kind === 'text') return Array.isArray(v) ? v.join(', ') : v == null ? '—' : String(v);
@@ -1400,11 +1456,16 @@ function sparkline(vals, id) {
 }
 
 // A wallet or pool address: shortened, linking to Arbiscan when it is a well-formed address.
-function address(v) {
+// an address, shortened, linking to the explorer the file names (`explorer` on the column: the token's chain), Arbiscan
+// otherwise; a transaction the same way (`kind`)
+const EXPLORER = /^https:\/\/[a-z0-9.-]+$/;
+function address(v, explorer, kind = 'address') {
   const s = String(v || '');
   const short = s.length > 14 ? `${s.slice(0, 6)}…${s.slice(-4)}` : s;
-  if (!/^0x[0-9a-fA-F]{40}$/.test(s)) return h('span', { class: 'addr', text: short || '—' });
-  return h('a', { class: 'addr', href: `https://arbiscan.io/address/${s}`, target: '_blank', rel: 'noopener noreferrer', title: s, text: short });
+  const ok = kind === 'tx' ? /^0x[0-9a-fA-F]{64}$/.test(s) : /^0x[0-9a-fA-F]{40}$/.test(s);
+  if (!ok) return h('span', { class: 'addr', text: short || '—' });
+  const base = typeof explorer === 'string' && EXPLORER.test(explorer) ? explorer : 'https://arbiscan.io';
+  return h('a', { class: 'addr', href: `${base}/${kind}/${s}`, target: '_blank', rel: 'noopener noreferrer', title: s, text: short });
 }
 
 // The unlock line: a label column (allocation and share) and a track per row over four years, then the axis.

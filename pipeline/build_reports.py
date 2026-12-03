@@ -10,7 +10,8 @@ Writes  <store>/reports.json
         site/data/financials.json, site/data/spreads_daily.json, site/data/token.json,
         site/data/revenue_accounts.json (gross revenue by account, per month, see reports/account_revenue.py),
         site/data/research.json (the Research Library: a plain list of pieces, see reports/research.py),
-        site/data/var.json (the $VAR page beyond Polymarket, see reports/var.py)
+        site/data/var.json (the $VAR page beyond Polymarket, see reports/var.py),
+        site/data/var_live.json (the $VAR page's launch state: {as_of, token: null} until the token trades)
 Reads   pipeline/config/research/<slug>.json (one per piece); site/data/treasury.json from the on-chain
         package (run that builder first) for the on-chain inflow per period and spreads_daily.json;
         <VM_ONCHAIN_DATA>/paying.json (the on-chain aggregates) for revenue_accounts.json
@@ -172,7 +173,12 @@ def build(args) -> int:
         errors = var.check(v, tok)
         if errors:
             raise ValueError("; ".join(errors))
+        live = var.build_live(now)
+        errors = var.check_live(live)
+        if errors:
+            raise ValueError("; ".join(errors))
         write_json(SITE_DATA / "var.json", v)
+        write_json(SITE_DATA / "var_live.json", live)
         p = v["points"]
         say("Var        %s points announced (to week %d, through %s; weeks never announced: %s); value per point %s; "
             "FDV to gross revenue %s; treasury inflow to FDV %s" % (
@@ -264,6 +270,15 @@ def check() -> int:
             errors += var.check(vf, tok)
             if vf != dict(var.build(tok, fin, treasury_file, posts, text), as_of=vf["as_of"]):
                 errors.append("var.json differs from a rebuild from token.json, financials.json, treasury.json and the store")
+            live = read_json_or_none(SITE_DATA / "var_live.json")
+            if live is None:
+                errors.append("var_live.json missing")
+            else:
+                errors += var.check_live(live)
+                if "rehearsal" in live:
+                    errors.append("var_live.json carries rehearsal data")
+                if live.get("token") is not None:
+                    errors.append("var_live.json is in its launch state, but no launch indexer is built")
 
     errors += research.check(SITE_DATA, utc_now())
 
@@ -272,7 +287,7 @@ def check() -> int:
             say("CHECK FAILED  " + e)
         return 1
     say("check passed: reports.json, financials.json (%d periods, identities exact), spreads_daily.json, revenue_accounts.json, token.json, "
-        "var.json, research.json (%d piece(s))" % (len(fin["periods"]), len(research.load_pieces(utc_now()))))
+        "var.json, var_live.json, research.json (%d piece(s))" % (len(fin["periods"]), len(research.load_pieces(utc_now()))))
     return 0
 
 

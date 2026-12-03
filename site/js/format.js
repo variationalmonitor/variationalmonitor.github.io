@@ -68,6 +68,10 @@ function plain(a, unit, axis, tight) {
         const s = a.toFixed(Math.min(12, 3 - Math.floor(Math.log10(a))));
         return '$' + (axis ? trim(s) : s);
       }
+    case 'tokens':
+      // a token amount: compact from 10,000 like a dollar figure, without the sign (11.1M, 858K)
+      if (a >= 9999.5 || (tight && a >= 1000)) return compact(a, axis);
+      return group(Number.isInteger(a) || a >= 100 ? a.toFixed(0) : trim(a.toFixed(1)));
     case 'count':
       if (axis && (a >= 9999.5 || (tight && a >= 1000))) return compact(a, true);
       return group(Number.isInteger(a) || a >= 100 ? a.toFixed(0) : trim(a.toFixed(1)));
@@ -96,7 +100,7 @@ function plain(a, unit, axis, tight) {
 
 /**
  * fmt(value, unit, opts)
- *   unit: usd | price | count | bps | pct | rate | pp | times | mult | ratio
+ *   unit: usd | price | tokens | count | bps | pct | rate | pp | times | mult | ratio
  *   opts.axis: round tick style (trailing zeros dropped)
  *   opts.compact: with axis, abbreviate from 1,000 (an axis that reaches 10,000 uses one style)
  *   opts.sign: always print the sign (deltas)

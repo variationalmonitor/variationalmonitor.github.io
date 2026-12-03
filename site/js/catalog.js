@@ -13,6 +13,10 @@
 //   range: false when the page does not use the Range control
 //   minRange: the shortest range the page offers (a seven-day window cannot hold a two-week report period);
 //             shorter options are shown disabled, and arriving with one uses this range instead
+//   state: { file, live, ranges, range, span } a page with a before and a live state ($VAR): live once `live` has a
+//          value in `file`. A card that names a `state` ('before' or 'live') is on the page only in that state; the
+//          others are in both. In the live state the page keeps a range of its own: the options `ranges` (one longer
+//          than the series at `span` is shown disabled), opening at `range`; the rail's tag is not shown
 // A card names its page in its own entry (`tab`); no code refers to a page by name.
 export const NAV = [
   { pages: [{ id: 'overview', label: 'Overview' }] },
@@ -52,7 +56,9 @@ export const NAV = [
     ],
   },
   { section: 'Financials', pages: [{ id: 'financials/results', label: 'Operating Results', minRange: '30d' }, { id: 'financials/treasury', label: 'Protocol Treasury' }] },
-  { section: 'Token', pages: [{ id: 'token/var', label: '$VAR', tag: 'Not Live' }, { id: 'token/rewards', label: 'Rewards and Points' }] },
+  // $VAR: before the token trades, and live once var_live.json carries the token (`state`; until a launch indexer is
+  // built, only a preview build's rehearsal of a past launch does)
+  { section: 'Token', pages: [{ id: 'token/var', label: '$VAR', tag: 'Not Live', state: { file: 'var_live', live: 'token', ranges: ['7d', '30d', '90d', 'all'], range: 'all', span: 'hourly.ts' } }, { id: 'token/rewards', label: 'Rewards and Points' }] },
   // one list of pieces; an old link to a piece (`/research/<slug>`, or `#/research/<slug>`) lands on the list
   { section: 'Research', pages: [{ id: 'research', label: 'Research Library', kind: 'research', range: false }] },
 ];
@@ -889,28 +895,31 @@ export const CATALOG = [
   // No share line either (owner, 3 Dec 2026): the share is a tile above.
 
   // ------------------------------------------------------------------ Token · $VAR
-  // Before the token trades: three tiles from var.json, the Polymarket and allocation cards, then the calculator, the
-  // unlocks and FDV against revenue.
+  // Two states (the page's `state`). Before the token trades: three tiles from var.json, the Polymarket and allocation
+  // cards, then the calculator, the unlocks and FDV against revenue. Live (var_live.json): four tiles, then in the order
+  // a holder checks them, whether the token is being bought (the burn), whether supply is reaching the market (the
+  // Genesis Distribution claimed, where claimed tokens are, the unlocks) and who holds it (the largest recipients), then
+  // the price. Clean data only: no market cap, no FDV, no multiple, no Polymarket figure (the owner, 3 Dec 2026).
   {
-    id: 'var.t_points', tab: 'token/var', span: 4, form: 'stat', title: 'Points distributed',
+    id: 'var.t_points', tab: 'token/var', span: 4, form: 'stat', state: 'before', title: 'Points distributed',
     info: "Points announced by Variational since the program began on 17 Dec 2025: 3,000,000 retroactive points plus weekly distributions. Excludes weeks 1, 2, 4 and 5, for which no figure was announced, and referral, boost and campaign points, for which no totals are published.",
     source: 'Variational announcements', file: 'var',
     figure: { path: 'points.total', unit: 'count', label: 'To week {n}', n: 'points.last_week' },
   },
   {
-    id: 'var.t_fdvrev', tab: 'token/var', span: 4, form: 'stat', title: 'FDV to gross revenue',
+    id: 'var.t_fdvrev', tab: 'token/var', span: 4, form: 'stat', state: 'before', title: 'FDV to gross revenue',
     info: "Polymarket-implied FDV one day after launch, divided by annualised gross revenue (the latest two-week period multiplied by 26). Variational reports gross revenue as spreads paid.",
     source: 'Polymarket, Variational reports', file: 'var',
     figure: { path: 'fdv_revenue', unit: 'times', label: 'Polymarket-implied FDV' },
   },
   {
-    id: 'var.t_inflow', tab: 'token/var', span: 4, form: 'stat', title: 'Treasury inflow to FDV',
+    id: 'var.t_inflow', tab: 'token/var', span: 4, form: 'stat', state: 'before', title: 'Treasury inflow to FDV',
     info: "Annualised Protocol Treasury inflow, based on the last 30 days, as a percentage of Polymarket-implied FDV. Variational's documentation states an intention to use 100% of revenue directed to the treasury to buy and burn $VAR.",
     source: 'Arbitrum, Polymarket', file: 'var',
     figure: { path: 'inflow_fdv', unit: 'pct', label: 'Last 30 days' },
   },
   {
-    id: 'var.fdv', tab: 'token/var', span: 6, rows: 2, title: 'FDV one day after launch, Polymarket-implied',
+    id: 'var.fdv', tab: 'token/var', span: 6, rows: 2, state: 'before', title: 'FDV one day after launch, Polymarket-implied',
     info: "Polymarket prices for \"Variational FDV above X one day after launch\", interpreted as probabilities. The implied median is the valuation at 50% probability, interpolated on a log scale between the two nearest strikes.",
     source: 'Polymarket', file: 'token', keys: ['fdv.strikes', 'fdv.history'],
     controls: [{
@@ -922,7 +931,7 @@ export const CATALOG = [
     headline: { rule: 'value', path: 'fdv.median', label: 'Implied median', unit: 'usd' },
   },
   {
-    id: 'var.launch', tab: 'token/var', span: 6, title: 'Token launch by date, Polymarket-implied',
+    id: 'var.launch', tab: 'token/var', span: 6, state: 'before', title: 'Token launch by date, Polymarket-implied',
     info: "Polymarket prices for \"Will Variational launch a token by\" each date, interpreted as probabilities.",
     source: 'Polymarket', file: 'token', shape: 'launch',
     unit: 'pct', agg: 'last', mark: 'line', dynamic: 'launch', keys: ['launch'],
@@ -931,14 +940,14 @@ export const CATALOG = [
     headline: { rule: 'launchP', label: 'By 31 Dec 2026', match: '31 Dec 2026', unit: 'pct', delta: 'pp' },
   },
   {
-    id: 'var.alloc', tab: 'token/var', span: 6, form: 'segmented', title: '$VAR supply at genesis, by allocation',
+    id: 'var.alloc', tab: 'token/var', span: 6, form: 'segmented', state: 'before', title: '$VAR supply at genesis, by allocation',
     info: "Token allocation at genesis, per Variational's $VAR documentation. The Genesis Distribution is fully unlocked at launch; team and investor tokens are locked for 12 months and then unlock over at least three years.",
     source: 'Variational docs', file: 'token', keys: ['allocation'],
     colors: ['blue', 'teal', 'grey'],
   },
   {
     // the reader's entries stay in the browser
-    id: 'var.calc', tab: 'token/var', span: 6, form: 'calc', title: 'Value of your points',
+    id: 'var.calc', tab: 'token/var', span: 6, form: 'calc', state: 'before', title: 'Value of your points',
     info: "Value per point equals FDV multiplied by the Genesis Distribution's 32% share of supply, divided by total points. Total points default to those Variational has announced; unannounced weeks and referral, boost and campaign points increase the actual total, so the realised value per point is likely lower.",
     source: 'Polymarket, Variational announcements, Variational docs', file: 'var',
     controls: [
@@ -946,13 +955,93 @@ export const CATALOG = [
       { key: 'pts', label: 'Points', choices: 'points', options: [{ v: 'custom', label: 'Custom' }] },
     ],
   },
+  // ---- live: the four tiles, the burn; then the Genesis Distribution claimed beside its largest recipients (the chart
+  // takes the table's height), and where claimed tokens are beside the unlocks (two short cards)
+  {
+    id: 'var.t_price', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Price',
+    info: "Latest price in USD and its change over the preceding 24 hours: CoinGecko's hourly price, aggregated across the exchanges it tracks.",
+    source: 'CoinGecko', file: 'var_live',
+    figure: { path: 'market.price', unit: 'price', label: '24 hours', change: 'market.change_24h' },
+  },
+  {
+    id: 'var.t_volume', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Volume, 24h',
+    info: 'Trading volume over the trailing 24 hours across the exchanges CoinGecko tracks, in USD. Exchanges CoinGecko does not track are not counted.',
+    source: 'CoinGecko', file: 'var_live',
+    figure: { path: 'market.volume_24h', unit: 'usd', label: 'Across venues' },
+  },
+  {
+    id: 'var.t_burn24', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Burned, 24h',
+    info: 'Tokens sent to the burn address in the 24 hours to the time stated, read from the token contract\'s transfers.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
+    figure: { path: 'burn.last_24h', unit: 'tokens', label: 'Tokens' },
+  },
+  {
+    id: 'var.t_claimed', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Genesis Distribution claimed', titleShort: 'Claimed',
+    info: 'Tokens that have left the Genesis Distribution contract for recipients, as a share of the tokens the contract received, and the number of distinct recipient addresses.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
+    figure: { path: 'genesis.share', unit: 'pct', label: '{n} recipients', n: 'genesis.recipients', nUnit: 'count' },
+  },
+  {
+    // the lead: burned to date over a thin bar of supply burned, the two rates beside it, the daily bars, and the five
+    // latest burns as a tape beside the plot (beneath it on a phone)
+    id: 'var.burn', tab: 'token/var', span: 12, state: 'live', title: 'Bought and burned',
+    info: 'Tokens the Protocol Treasury bought and sent to the burn address, per UTC day, in tokens or in USD at the hourly price of each burn. Burned to date is shown against total supply; per day averages the last 7 days, per hour the last 24 hours.',
+    source: 'On-chain, CoinGecko', file: 'var_live', shape: 'sub:daily',
+    mark: 'bar', agg: 'sum', dailyUpTo: 90, toggles: ['cum'],
+    controls: [{
+      // not keyed `unit`: a control's key takes the chosen value, which would stand in for the unit
+      key: 'measure', label: 'Unit', default: 'tokens', options: [
+        { v: 'tokens', label: 'Tokens', set: { unit: 'tokens', unitWord: 'Tokens', series: [S('burned', 'Burned', 'blue')] } },
+        { v: 'usd', label: 'USD', set: { unit: 'usd', series: [S('burned_usd', 'Burned, USD', 'blue')] } },
+      ],
+    }],
+    headline: { rule: 'value', path: 'burn.tokens', unit: 'tokens', label: '{n} of supply', n: 'burn.share', nUnit: 'pct' },
+    progress: 'burn.share',
+    rates: [{ path: 'burn.per_day', unit: 'tokens', label: 'per day' }, { path: 'burn.per_hour', unit: 'tokens', label: 'per hour' }],
+    tape: { list: 'burn.list', n: 5, title: 'Latest burns' },
+  },
+  {
+    id: 'var.claimed', tab: 'token/var', span: 6, state: 'live', title: 'Genesis Distribution claimed, by hour',
+    info: 'Tokens that have left the Genesis Distribution contract for recipients, cumulative at the end of each hour, as a share of the tokens the contract received.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', shape: 'sub:hourly',
+    unit: 'pct', agg: 'last', mark: 'line',
+    series: [S('claimed_share', 'Share claimed', 'blue')],
+  },
+  {
+    id: 'var.top', tab: 'token/var', span: 6, form: 'rows', state: 'live', title: 'Largest Genesis Distribution recipients',
+    info: 'Recipient addresses ranked by tokens claimed from the Genesis Distribution, the part of each claim still at the address at the time stated, and each claim as a share of the distribution.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['top'], list: 'top', pageSize: 10,
+    columns: [
+      { label: 'Wallet', field: 'address', kind: 'address', explorer: 'token.explorer' },
+      { label: 'Received', field: 'tokens', unit: 'tokens', num: true },
+      { label: 'Still held', field: 'held', unit: 'tokens', num: true },
+      { label: 'Share', field: 'share', unit: 'pct', num: true },
+    ],
+  },
+  {
+    id: 'var.where', tab: 'token/var', span: 6, form: 'hbar', state: 'live', title: 'Claimed tokens, by where they are',
+    info: "Claimed tokens by where they were at the time stated; tokens a recipient received from elsewhere count as moved first. Exchange: a deposit contract the exchange documents. Vesting: contracts with OpenZeppelin's VestingWallet schedule. DEX pools: sales and liquidity. Elsewhere: any other address, undocumented exchange wallets included.",
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['did.rows'],
+    list: 'did.rows', category: 'Where', field: 'share', unit: 'pct', name: 'Share of claimed tokens', oneHue: true,
+    other: { name: 'Tokens', unit: 'tokens', field: 'tokens' }, asOf: 'did.at', rowH: 32,
+  },
   {
     id: 'var.unlock', tab: 'token/var', span: 6, form: 'unlock', title: '$VAR supply unlocks',
     info: "Unlock terms per Variational's $VAR documentation. The Genesis Distribution is fully unlocked at launch. Team and investor tokens are locked for 12 months and then unlock over at least three years; no further dates are specified. The Ecosystem Reserve is allocated at the Foundation's discretion, with no published schedule.",
     source: 'Variational docs', file: 'var', keys: ['unlock'],
+    // once the token trades the line is dated from its launch (var_live.json token.launch_at)
+    also: 'var_live',
+  },
+  // ---- live: the price
+  {
+    id: 'var.price', tab: 'token/var', span: 12, state: 'live', title: 'Price since launch',
+    info: "Hourly price in USD from CoinGecko, aggregated across the exchanges it tracks, from the first hour it was quoted.",
+    source: 'CoinGecko', file: 'var_live', shape: 'sub:hourly',
+    unit: 'price', agg: 'last', mark: 'line',
+    series: [S('price', 'Price', 'blue')],
   },
   {
-    id: 'var.multiples', tab: 'token/var', span: 12, form: 'multiples', title: 'FDV against revenue, Polymarket-implied',
+    id: 'var.multiples', tab: 'token/var', span: 12, form: 'multiples', state: 'before', title: 'FDV against revenue, Polymarket-implied',
     info: "Each day's Polymarket-implied FDV relative to revenue known at that date: annualised gross revenue (the latest two-week period multiplied by 26) and annualised Protocol Treasury inflow (the preceding 30 days).",
     source: 'Polymarket, Variational reports, Arbitrum', file: 'var', shape: 'sub:history',
     panels: [

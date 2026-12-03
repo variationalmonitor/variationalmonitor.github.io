@@ -702,6 +702,22 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   `listed_markets` and `removed_markets` (`check_markets_extra`); `tradfi.json` `volume_7d` (`check_tradfi_basis`);
   `share_levels.json` (`check_share_levels`).
 
+## The $VAR page after launch (preview, branch `tge1`, 3 Dec 2026; not on `main`)
+
+- One page, two states: `token/var` names `state` in the navigation (`file: 'var_live'`, live once its `token` is not
+  null). A card with `state: 'before'` or `'live'` is drawn only in that state; `var.unlock` is in both and, live, is
+  dated from `token.launch_at` (`also: 'var_live'`). Live, the page keeps its own range (7D, 30D, 90D, All, opening at
+  All; one longer than the token's life is disabled) and the rail drops `Not Live`.
+- `var_live.json` is written every build as `{as_of, token: null}` (`var.build_live`); `var.check_live` holds the launch
+  shape (`LIVE_KEYS`: market, genesis, burn, did, top, hourly, daily) with its ties, and refuses any valuation key
+  (market cap, FDV, multiple, Polymarket: the owner, 3 Dec 2026). The builder's check and the gate fail a launch state
+  until a launch indexer exists, and the gate fails any file carrying `rehearsal` or an index.html carrying the switch.
+- The rehearsal: `preview/rehearsal.py` reads edgeX's EDGE launch (31 Mar to 14 Apr 2026) from Ethereum and CoinGecko
+  into `preview/var-rehearsal.json`; `preview/build_sites.py --into <preview copy>` serves it in place of
+  `data/var_live.json` through `<meta name="vm-preview">` (site/js/data.js honours it for var_live only). The header's
+  as-of line then reads `Rehearsal on EDGE, not $VAR`. `tests/test_rehearsal_not_shipped.py` keeps all of it out of
+  `site/`.
+
 ## Checks before a push
 
     /usr/bin/python3 -m unittest discover -s tests -p "test_*.py"
