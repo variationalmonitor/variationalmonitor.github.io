@@ -12,6 +12,7 @@ which serves that file in place of data/var_live.json, so the $VAR page draws it
 Serve the folder with any static server and open #/token/var.
 """
 import argparse
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -20,13 +21,22 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 REHEARSAL = HERE / "var-rehearsal.json"
 SWITCH = '<meta name="vm-preview" content="var_live=preview/var-rehearsal.json">'
+REPLAY = '<meta name="vm-replay" content="preview/var-replay.json">'
+WALLETS = '<meta name="vm-wallets" content="preview/var-wallets/">'
 ANCHOR = '<meta name="referrer" content="no-referrer">'
 
 
-def place(out: Path, rehearsal: Path = REHEARSAL):
+def place(out: Path, rehearsal: Path = REHEARSAL, replay: Path = None, steps: Path = None, wallets: Path = None):
+    """The rehearsal file and the switch; optionally a replay of the launch with the base files it reads on the way
+    (served at preview/var-replay.json and preview/steps/, named by <meta name="vm-replay">) and the wallet lookup files
+    (preview/var-wallets/, named by <meta name="vm-wallets">). Each comes from preview/rehearsal.py."""
     out, rehearsal = out.resolve(), rehearsal.resolve()
-    if rehearsal.parent != HERE or not rehearsal.name.startswith("var-rehearsal") or rehearsal.suffix != ".json":
-        sys.exit("the rehearsal file must be a preview/var-rehearsal*.json (%s)" % rehearsal)
+    try:
+        is_rehearsal = bool(json.loads(rehearsal.read_text(encoding="utf-8")).get("rehearsal"))
+    except (OSError, ValueError, AttributeError):
+        is_rehearsal = False
+    if not is_rehearsal:
+        sys.exit("the rehearsal file must be one preview/rehearsal.py wrote, carrying \"rehearsal\" (%s)" % rehearsal)
     if out == ROOT or ROOT in out.parents:
         sys.exit("refusing to write a preview inside the repository (%s)" % out)
     index = out / "index.html"
@@ -34,13 +44,26 @@ def place(out: Path, rehearsal: Path = REHEARSAL):
         sys.exit("%s is not a built preview (no index.html or data/var_live.json): run build_preview.sh first" % out)
     (out / "preview").mkdir(exist_ok=True)
     shutil.copy2(rehearsal, out / "preview" / REHEARSAL.name)
+    tags = [SWITCH]
+    for name, src, tag in (("steps", steps, None), ("var-wallets", wallets, WALLETS)):
+        if src:
+            dest = out / "preview" / name
+            if dest.exists():
+                shutil.rmtree(dest)
+            shutil.copytree(src, dest)
+            if tag:
+                tags.append(tag)
+    if replay:
+        shutil.copy2(replay, out / "preview" / "var-replay.json")
+        tags.append(REPLAY)
     pages = [index] + sorted(p for p in out.rglob("*.html") if p != index and "preview" not in p.relative_to(out).parts)
     placed = 0
     for page in pages:
         html = page.read_text(encoding="utf-8")
-        if SWITCH in html or ANCHOR not in html:
+        if ANCHOR not in html:
             continue
-        page.write_text(html.replace(ANCHOR, ANCHOR + "\n  " + SWITCH, 1), encoding="utf-8")
+        html = "\n".join(l for l in html.split("\n") if 'name="vm-preview"' not in l and 'name="vm-replay"' not in l and 'name="vm-wallets"' not in l)
+        page.write_text(html.replace(ANCHOR, ANCHOR + "".join("\n  " + t for t in tags), 1), encoding="utf-8")
         placed += 1
     if SWITCH not in index.read_text(encoding="utf-8"):
         sys.exit("index.html changed shape: no referrer meta to place the switch after")
@@ -51,8 +74,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--into", required=True, help="a preview copy built by build_preview.sh (outside the repository)")
     ap.add_argument("--file", default=str(REHEARSAL), help="the rehearsal file to serve (a preview/var-rehearsal*.json)")
+    ap.add_argument("--replay", help="a replay written by preview/rehearsal.py --replay-until, played on the page")
+    ap.add_argument("--steps", help="the folder of base files the replay reads again on the way")
+    ap.add_argument("--wallets", help="the folder of wallet lookup files written by preview/rehearsal.py --wallets")
     args = ap.parse_args()
-    place(Path(args.into), Path(args.file))
+    opt = lambda v: Path(v) if v else None
+    place(Path(args.into), Path(args.file), opt(args.replay), opt(args.steps), opt(args.wallets))
 
 
 if __name__ == "__main__":

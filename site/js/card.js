@@ -511,18 +511,18 @@ function timeTable({ gran, unit, series, total, x }) {
 // the range. Dated events (`events`) are marked on the candle that holds them; one outside the range is not drawn.
 const PRICE_MAX = 400;
 function buildPrice(cfg, file, st, app) {
-  const C = file.candles || {}, end = Date.parse(file.as_of), range = app.G.range;
-  const days = rangeDays(range, String(file.as_of).slice(0, 10));
+  const C = file.candles || {}, end = Date.parse(file.live_at || file.as_of), range = app.G.range;
+  const days = rangeDays(range, String(file.live_at || file.as_of).slice(0, 10));
   const from = Number.isFinite(days) ? end - days * 864e5 : -Infinity;
   let b = null, idx = [];
-  for (const blk of ['m5', 'h1'].map(k => C[k]).filter(x => x && Array.isArray(x.ts) && x.ts.length)) {
+  for (const blk of ['m1', 'm5', 'h1'].map(k => C[k]).filter(x => x && Array.isArray(x.ts) && x.ts.length)) {
     if (Date.parse(blk.ts[blk.ts.length - 1]) + 2 * blk.step * 6e4 < end) continue;   // stops before the as-of time
     b = blk; idx = blk.ts.map((_, i) => i).filter(i => Date.parse(blk.ts[i]) >= from);
     if (idx.length <= PRICE_MAX) break;
   }
   if (!b || idx.length < 2) return null;
   const at = k => idx.map(i => b[k][i]), close = at('c'), vol = at('v'), step = b.step;
-  const per = step === 5 ? '5 minutes' : step === 60 ? 'hour' : `${step} minutes`;
+  const per = step === 1 ? 'minute' : step === 5 ? '5 minutes' : step === 60 ? 'hour' : `${step} minutes`;
   const x = idx.map(i => ({ key: b.ts[i], from: b.ts[i], to: b.ts[i], label: fmtPoint(b.ts[i]) }));
   const events = (file.events || []).map(e => {
     const t = Date.parse(e.ts), k = idx.findIndex(i => t >= Date.parse(b.ts[i]) && t < Date.parse(b.ts[i]) + step * 6e4);
@@ -667,7 +667,8 @@ function buildSegmented(cfg, file) {
   return {
     // where the legend prints each share, the bar carries none of its own (a narrow part cannot hold its figure)
     type: 'segmented', segs, fit: true, asOf: typeof at === 'string' ? fmtPoint(at) : null, shares: !!cfg.list,
-    legend: segs.map((s, i) => ({ id: 's' + i, label: s.label, value: cfg.list ? fmt(s.pct, 'pct') : null, color: s.color, key: 'rect', fixed: true })),
+    // a part with nothing in it has no place in the legend either (no vesting yet in a launch's first hours)
+    legend: segs.filter(s => !cfg.list || s.pct > 0).map((s, i) => ({ id: 's' + i, label: s.label, value: cfg.list ? fmt(s.pct, 'pct') : null, color: s.color, key: 'rect', fixed: true })),
     table: () => ({
       cols: [{ label: 'Allocation' }, { label: 'Share of supply', num: true }],
       rows: segs.map(s => [s.label, fmt(s.pct, 'pct')]),
@@ -917,9 +918,11 @@ function headlineOf(entry, cfg, file, app, opts = {}) {
   }
   // `{range}` in a path picks the file's figure for the selected range (`share_volume_range.{range}`)
   if (hd.rule === 'value') {
-    // `n`: a number the label names (`{n} of supply`), in its own unit (`nUnit`)
-    const n = hd.n ? pick(file, hd.n) : null;
-    return out(pick(file, hd.path.replace('{range}', RANGE_KEY[range])), null, hd.n ? label.replace('{n}', n == null ? '' : fmt(n, hd.nUnit || 'count')) : label);
+    // `n`: a number the label names (`{n} of supply`), in its own unit (`nUnit`); `suffix`: a word after the figure the
+    // file names (the token's symbol: 2.9 EDGE)
+    const n = hd.n ? pick(file, hd.n) : null, v = pick(file, hd.path.replace('{range}', RANGE_KEY[range]));
+    const o = out(v, null, hd.n ? label.replace('{n}', n == null ? '' : fmt(n, hd.nUnit || 'count')) : label), sfx = hd.suffix && pick(file, hd.suffix);
+    return o && typeof sfx === 'string' && /^[A-Za-z0-9$]{1,12}$/.test(sfx) ? { ...o, text: `${fmt(v, unit)}\u00a0${sfx}` } : o;
   }
   if (hd.rule === 'listLast') {
     const list = file[hd.list], it = Array.isArray(list) && list.length ? list[list.length - 1] : null;
@@ -1170,10 +1173,14 @@ export class Card {
       this.el.classList.add('has-tape');
       this.el.append(this.tapeEl);
     }
-    this.tapeRows.replaceChildren(...list.map(r => h('li', { class: 'tape-r' },
-      h('span', { class: 'tape-a', text: typeof r.ts === 'string' ? `${fmtDay(r.ts)}, ${fmtTime(r.ts)}` : '—' }),
+    const base = pick(file, explorer), when = r => (typeof r.ts === 'string' ? `${fmtDay(r.ts)}, ${fmtTime(r.ts)}` : '—');
+    const ok = typeof base === 'string' && EXPLORER.test(base) ? base : 'https://arbiscan.io';
+    this.tapeRows.replaceChildren(...list.map(r => h('li', { class: 'tape-r' + (t.wallet ? ' is-claim' : '') },
+      // a claim: its time opens the transaction, then the tokens and the wallet; a burn: time, tokens, the transaction
+      t.wallet && /^0x[0-9a-fA-F]{64}$/.test(r.tx || '') ? h('a', { class: 'tape-a', href: `${ok}/tx/${r.tx}`, target: '_blank', rel: 'noopener noreferrer', text: when(r) })
+        : h('span', { class: 'tape-a', text: when(r) }),
       h('span', { class: 'tape-x', text: fmt(r.tokens, 'tokens') }),
-      address(r.tx, pick(file, explorer), 'tx'))));
+      t.wallet ? address(r.wallet, base) : address(r.tx, base, 'tx'))));
   }
 
   sleep() {
@@ -1279,7 +1286,10 @@ export class Card {
     if (view.type === 'stat') this.hlEl.replaceChildren(' ', kids[0], h('span', { class: 'hl-sub' }, kids.slice(1)));
     else this.hlEl.replaceChildren(' ', ...kids);
     // a figure that changes in view (a new build, another range) ticks to its new value
-    if (was && this.shown && was.unit === this.shown.unit && was.value !== this.shown.value) tick(value, was.value, this.shown.value, hd.unit);
+    // a figure that changes in view ticks to its new value; on a live page (an event arrived) it fades in once instead
+    if (was && this.shown && was.unit === this.shown.unit && was.value !== this.shown.value) {
+      if (this.live) fadeIn(value); else tick(value, was.value, this.shown.value, hd.unit);
+    }
   }
 
   /** `rates`: small figures beside the headline, each from the file: a figure and what it is (`per day`), or the label
@@ -1333,7 +1343,8 @@ export class Card {
       s.minHeight = view.plotH ? `${view.plotH}px` : '';
       s.flex = view.plotH && view.fit !== false && (view.fit || view.type === 'dots' || view.type === 'waterfall') ? '0 0 auto' : '';
       s.height = s.flex ? `${view.plotH}px` : '';
-      this.chart.render(view);
+      // a live event redraws at once: no transition for a bar that has only grown
+      this.chart.render(view, !!this.live);
       this.renderPager(view);
       return;
     }
@@ -1448,7 +1459,8 @@ export class Card {
     // a list that fits one page has no pager (replaceChildren would print a null as text)
     const onSort = cfg.sortable ? key => { st.sort = st.sort && st.sort.key === key ? { key, dir: -st.sort.dir } : { key, dir: -1 }; st.page = 0; this.renderRows(cfg, this.view); } : null;
     const sort = cfg.sortable ? st.sort || { key: (cfg.columns.find(c => c.sort) || {}).field, dir: -1 } : null;
-    this.bodyEl.replaceChildren(...[h('div', { class: 'tscroll' }, renderTable({ cols, rows, caption: this.title(), rowClass, sort, onSort })), pager].filter(Boolean));
+    const onRow = cfg.opens === 'wallet' && this.app.openWallet ? r => this.app.openWallet(r.row.address) : null;
+    this.bodyEl.replaceChildren(...[h('div', { class: 'tscroll' }, renderTable({ cols, rows, caption: this.title(), rowClass, sort, onSort, onRow })), pager].filter(Boolean));
   }
 
   renderLegend(view) {
@@ -1509,7 +1521,7 @@ const ink = c => (lum(c) > 0.183 ? '#010612' : '#fff');
 // ---------- the figure ----------
 // A figure is one colour: sign, digits and suffix alike. A unit that is a word (bps, pp) is set smaller, in the same
 // tone, so it reads as a unit rather than a second word of the figure; the text is unchanged.
-const FIG = /^(.*?\d)(\u00a0(?:bps|pp))$/;
+const FIG = /^(.*?\d)(\u00a0(?:bps|pp|[A-Z0-9$]{2,12}))$/;
 export function figure(text) {
   const m = FIG.exec(text);
   return m ? [m[1], h('span', { class: 'hl-u is-word', text: m[2] })] : [text];
@@ -1518,6 +1530,11 @@ const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const onScreen = el => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < window.innerHeight && !el.closest('.is-held, [hidden]'); };
 /** A figure ticks from its old value to its new one over --t-slow on the page's curve. Its box keeps the wider of the
  *  two widths while it moves, so nothing beside it shifts until the last frame. */
+/** A figure a live event changed fades in once, briefly; not under reduced motion. */
+export function fadeIn(el) {
+  if (calm() || !el || typeof el.animate !== 'function') return;
+  el.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 480, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+}
 export function tick(el, from, to, unit) {
   if (calm() || !onScreen(el)) return;
   const t = theme(), final = el.textContent, round = unit === 'count';

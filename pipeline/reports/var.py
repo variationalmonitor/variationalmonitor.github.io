@@ -179,7 +179,8 @@ def check(var: dict, token: dict) -> list[str]:
 
 # ------------------------------------------------------------------ launch state (var_live.json)
 
-LIVE_KEYS = ["as_of", "token", "market", "candles", "events", "genesis", "burn", "did", "bands", "top", "hourly", "daily", "peers"]
+LIVE_KEYS = ["as_of", "token", "market", "candles", "events", "claims_latest", "chain", "genesis", "burn", "did", "bands", "top",
+             "hourly", "daily", "peers"]
 VALUATION_KEYS = {"market_cap", "fdv", "polymarket", "valuation", "multiple", "mcap", "implied"}
 WHERE = ["held", "locked", "exchange", "pool", "elsewhere"]
 _STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z")
@@ -297,7 +298,7 @@ def check_live(live: dict) -> list[str]:
             errors.append("var_live: a top row's where does not split its claim")
             break
     c = live["candles"]
-    last = max((x for x in (("m5", 300), ("h1", 3600)) if c.get(x[0], {}).get("ts")),
+    last = max((x for x in (("m1", 60), ("m5", 300), ("h1", 3600)) if c.get(x[0], {}).get("ts")),
                key=lambda x: parse_time(c[x[0]]["ts"][-1]).timestamp() + x[1], default=None)
     if last is None or not _close(c[last[0]]["c"][-1], m["price"], 1e-9):
         errors.append("var_live: market.price is not the last closed candle's close")
@@ -305,8 +306,13 @@ def check_live(live: dict) -> list[str]:
         errors.append("var_live: market.launch_price is not the first five-minute close")
     if not _close(m["price"] / m["launch_price"] - 1, m["since_launch"], 1e-4):
         errors.append("var_live: market.since_launch is not price / launch_price - 1")
-    if not m["low"] <= m["high"]:
+    if m["low"] is not None and m["high"] is not None and not m["low"] <= m["high"]:
         errors.append("var_live: market.low is above market.high")
+    cl = live["claims_latest"]
+    if [x["ts"] for x in cl] != sorted((x["ts"] for x in cl), reverse=True) or len(cl) > 5:
+        errors.append("var_live: claims_latest is not the latest claims, newest first")
+    if not isinstance(live["chain"].get("block"), int):
+        errors.append("var_live: chain.block, the block live events are counted from, is not a block number")
     for line in live["peers"]["lines"]:
         if line["index"] and abs(line["index"][0] - 100) > 1e-9:
             errors.append("var_live: %s is not indexed to 100 at its first daily close" % line["symbol"])

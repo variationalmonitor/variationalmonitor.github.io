@@ -726,6 +726,27 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   `build_pages.figures_of`, `qa/og/pages.mjs` named cards); a copied card link on the page carries `v=<meta.code>`; on a
   phone the camera button opens the share sheet with the image where the browser shares files (`share` in card.js),
   else downloads.
+- Alive (spec 28; `site/js/varlive.js`, loaded with the live page): real events only, added to the file after its as-of.
+  The venue's one-minute kline stream (an adapter per venue in `VENUES`; Bybit's is written) moves the Price tile and the
+  price chart's forming bar; a public JSON-RPC endpoint, polled from `chain.block`, moves the claimed tile, the claimed
+  line's last point, `Latest claims` and the burn card. A figure changes only on an event, fades in once (`fadeIn`, not
+  under reduced motion), and the chart redraws at once. The header reads `Live` and the last event's time while a source
+  is connected, `As of` once all have stopped; a failure stops the source and nothing on the face says so. The rest of
+  the page keeps its files' as-of. Launch day: `var_live.json` gains `live: {venue, symbol, rpc: [...], token,
+  distributor}` beside `chain`, and the hosts (the venue's WebSocket host, the RPC host) join `connect-src` in
+  `site/index.html` (today `'self'` only).
+- Wallet lookup (`site/js/wallet.js`): a `Wallet` field in the title row of the live page (a row of its own on a phone)
+  and a row of the recipients table open the side panel (`aside.ins.ins-wallet`, the chart panel's parts) for one
+  address: rank, Received and Held (with their value at the latest price), its bar of where its tokens are, its
+  transfers (50 kept a wallet, ten shown, Show all), a share card (1200 x 675; the share sheet on a phone). It reads one
+  file of the lookup folder, by the address's first two hex characters. Typing never writes the address into the page's
+  address; Copy link makes `?wallet=`. Preview: `preview/rehearsal.py --wallets <dir>`; on launch the indexer writes
+  `data/var_wallets/` (not built).
+- Replay (preview only): `preview/rehearsal.py --as-of <start> --replay-until <end> --steps <time=path,...>` records a
+  launch (Bybit's one-minute candles, claims and burns per minute); `build_sites.py --replay --steps --wallets` serves it
+  with `<meta name="vm-replay">` and `<meta name="vm-wallets">`, which data.js honours only beside the var_live switch and
+  under `preview/`. It plays a market minute a second through `varlive.js`'s own calls and reads each step's base file
+  afresh on the way.
 - The rehearsal: `preview/rehearsal.py [--as-of <UTC>]` reads edgeX's EDGE launch from Ethereum, Bybit's spot candles
   (the most spot volume on day one), CoinGecko, Hyperliquid's and Aster's APIs into `preview/var-rehearsal.json`
   (14 Apr 2026) and `preview/var-rehearsal-day1.json` (31 Mar 2026 18:30 UTC, six hours after Bybit's first trade);

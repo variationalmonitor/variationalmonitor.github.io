@@ -4,14 +4,14 @@
 // History API; an old `#/...` link is turned into its path (route.js adopt).
 
 import { NAV, FOOT, HOME, CATALOG, PAGES, cardsOf, pageCard, byId, assertResidency } from './catalog.js';
-import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture, previewed } from './data.js';
+import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture, previewed, loadReplay, loadStep, walletsAt, forget, ROOT } from './data.js';
 import { Card, applyParams, paramsOf } from './card.js';
 import { MarketsTable, MarketPage } from './markets.js';
 import { LibraryPage } from './research.js';
 import { DataPage } from './datasets.js';
 import { Chart, drawCharts, markAt } from './chart.js';
 import { fmtDate, fmtDay, fmtTime, RANGE_DAYS } from './format.js';
-import { h, closePop } from './ui.js';
+import { h, icon, infoPop, closePop } from './ui.js';
 import { parse, prefetch, pageOf, faces, FACES, firstScreen, hasTable, filesOf, pathTo, current, adopt, isRoute, routeOf, onNavigate } from './route.js';
 
 const RANGES = [['7d', '7D'], ['30d', '30D'], ['90d', '90D'], ['180d', '180D'], ['ytd', 'YTD'], ['1y', '1Y'], ['all', 'All']];
@@ -40,7 +40,7 @@ const rangeCtx = (page, key) => (key && page.subRange ? `${page.id}/*` : !key &&
 const rangeDefault = (page, key) => (key && page.subRange ? page.subRange : !key && liveOf(page) ? page.state.range : '90d');
 const filtersOf = page => (page && page.filters) || [];
 const scopeKey = () => filtersOf(pageOf(tab)).map(f => G.f[f.key] || f.options[0][0]).join('.');
-const app = { G, meta: null, events: [], link, onState, open, pageOf, scopeKey, crumb, here, write, go, inspector: null };
+const app = { G, meta: null, events: [], link, onState, open, pageOf, scopeKey, crumb, here, write, go, inspector: null, live: null, redraw, openWallet };
 let tab = null, sub = '', cards = [], focus = null, search = null;
 
 // ---------- the inspector: a click on a chart (`vm:pick`, chart.js) opens the next level beside the page. Its code and
@@ -205,8 +205,18 @@ function rehearsalLine() {
 
 function drawAsOf() {
   const m = app.meta, els = document.querySelectorAll('[data-asof]');
-  const rh = rehearsalLine();
-  if (rh) { els.forEach(e => { e.classList.remove('is-stale'); e.replaceChildren(h('b', { text: rh })); }); fitHead(); return; }
+  const rh = rehearsalLine(), lv = app.live;
+  // a page whose live sources are connected: Live and the time of the last event; once they stop, As of that time
+  // (a phone gives the time alone: the title, the rehearsal's note and the time share one line)
+  const live = lv && lv.at ? [h('span', { text: lv.on ? 'Live ' : 'As of ' }), h('b', { class: 'long' + (lv.on ? ' is-live' : ''), text: `${fmtDate(lv.at.slice(0, 10))}, ${fmtTime(lv.at)}` }),
+    h('b', { class: 'short' + (lv.on ? ' is-live' : ''), text: fmtTime(lv.at) })] : null;
+  if (rh || live) {
+    els.forEach(e => {
+      e.classList.remove('is-stale');
+      e.replaceChildren(...(rh ? [h('b', { text: rh })] : []), ...(rh && live ? [h('span', { class: 'asof-gap' })] : []), ...(live || []));
+    });
+    fitHead(); return;
+  }
   if (!m || !m.data_as_of) { els.forEach(e => { e.textContent = ''; }); return; }
   const stale = Date.now() - Date.parse(m.data_as_of) > (m.stale_after_minutes || 120) * 60000;
   const day = m.data_as_of.slice(0, 10);
@@ -267,6 +277,14 @@ function drawFilters() {
 let tuck = 0;
 function fitHead() {
   const head = $('head'), row = $('subhead'), range = $('range'), small = phone();
+  const page = tab && pageOf(tab), wants = !!(page && page.state && !sub && liveOf(page) && walletsAt());
+  if (wants) {
+    const w = walletField(), spot = small ? $('wallet-row') || (() => { const r = h('div', { class: 'wallet-row', id: 'wallet-row' }); $('page').before(r); return r; })() : $('head-in');
+    if (w.parentElement !== spot) spot.append(w);
+    head.classList.add('has-wallet');
+  } else if (walletEl && walletEl.parentElement) { walletEl.remove(); head.classList.remove('has-wallet'); }
+  const wr = $('wallet-row');
+  if (wr) wr.hidden = !(wants && small);
   const slot = small ? $('subhead-in') : $('head-in');
   if (range.parentElement !== slot) slot.append(range);
   $('scope2').replaceChildren(...filterEls);
@@ -508,7 +526,10 @@ async function route(first) {
   drawFilters();
   drawAsOf();
   syncUrl();
+  if (changed) liveFor(pageOf(tab));
   if (!await present(seq, set, !!target)) return;
+  if (changed && pageOf(tab).state && !sub) startLive(seq);
+  if (params.get('wallet') && pageOf(tab).state && !sub) openWallet(params.get('wallet'));
   if (target) {
     const c = cards.find(x => x.entry && x.entry.id === target.id);
     if (c && !c.el.hidden) { c.el.scrollIntoView({ block: 'start' }); c.flash(); }
@@ -516,6 +537,50 @@ async function route(first) {
   // the panel follows the address: it opens on a link that names a level, and closes on a page that names none
   if (inspects || inspecting) inspector().then(p => { if (seq === routing) { following = 0; p.sync(); } });
   else if (seq === routing) following = 0;
+}
+
+// ---------- the live page ($VAR once the token trades): real events added to its file (varlive.js, loaded with it) ----------
+// A preview's replay of a past launch runs through the same code. Leaving the page stops the sources and drops the file
+// from memory, so a return reads it afresh.
+let livePage = null;
+function liveFor(page) {
+  if (livePage && livePage !== page) { if (app.live) app.live.stop(); app.live = null; forget(livePage.state.file); livePage = null; drawAsOf(); }
+}
+async function startLive(seq) {
+  const page = pageOf(tab), f = peek(page.state.file);
+  if (!liveOf(page) || app.live || !f) return;
+  const replay = await loadReplay();
+  if (seq !== routing || (!replay && !f.live)) return;
+  const { start } = await import('./varlive.js');
+  if (seq !== routing) return;
+  livePage = page;
+  cards.forEach(c => { c.live = true; });
+  app.live = start({ file: f, replay, redraw, status: drawAsOf, reload: loadStep });
+}
+/** Redraw the cards a live event changed (null: every card, a base file read afresh). */
+function redraw(ids) {
+  cards.filter(c => c.entry && (!ids || ids.includes(c.entry.id))).forEach(c => { c.live = true; c.update().catch(err => console.error(err)); });
+  drawAsOf();
+}
+
+// ---------- the wallet lookup: a field in the title row of a live page with lookup files; Enter opens the side panel ----------
+let walletEl = null;
+function walletField() {
+  if (walletEl) return walletEl;
+  const input = h('input', { class: 'wallet-in', type: 'text', inputmode: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: '0x…', 'aria-label': 'Wallet',
+    onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); openWallet(input.value.trim()); } } });
+  walletEl = h('div', { class: 'wallet-f' }, h('span', { class: 'wallet-k', text: 'Wallet' }), input,
+    h('button', { class: 'icon-btn info', type: 'button', 'aria-label': 'About: Wallet', onclick: e => infoPop(e.currentTarget,
+      ["A wallet's Genesis Distribution: tokens received, the part still held, where the rest went and its transfers of them, read from the token's transfers on chain. An address with no allocation shows none."], []) }, icon('info')));
+  return walletEl;
+}
+let walletMod = null;
+async function openWallet(address) {
+  if (!walletsAt() || !/^0x[0-9a-fA-F]{40}$/.test(String(address || ''))) { if (walletEl) walletEl.classList.toggle('is-bad', !!address); return; }
+  if (walletEl) walletEl.classList.remove('is-bad');
+  if (inspecting) inspector().then(p => p.sync && null);
+  if (!walletMod) walletMod = await import('./wallet.js');
+  walletMod.open(app, address.toLowerCase(), walletsAt());
 }
 
 // ---------- data-level state ----------
@@ -532,7 +597,8 @@ async function loadMeta() {
 // showed a band it did not know by its raw key.
 async function refresh() {
   try {
-    const res = await fetch('data/meta.json', { cache: 'no-cache' });
+    // from the site's root: a page path (/token/var) would otherwise ask for /token/data/meta.json
+    const res = await fetch(`${ROOT}data/meta.json`, { cache: 'no-cache' });
     if (res.ok) {
       const meta = await res.json();
       if (app.meta && app.meta.code && meta.code && meta.code !== app.meta.code) { location.reload(); return; }
@@ -546,6 +612,8 @@ async function refresh() {
           await layoutFile(page);
           if (fewOf(page) !== builtFew || stateOf(page) !== builtState) { build(); drawNav(); drawRange(); await present(++routing, faces(FACES.sans)); }
         }
+        // a live page's sources start again on the new file, from its own as-of and block
+        if (app.live && livePage === page) { app.live.stop(); app.live = null; startLive(routing); }
       }
     }
   } catch { /* offline: keep what is on screen */ }

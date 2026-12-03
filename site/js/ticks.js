@@ -70,9 +70,13 @@ export function xTicks(x, grain, maxTicks, range, geo) {
     const gap = n > 1 ? (Date.parse(d(1)) - Date.parse(d(0))) / 6e4 : 30;
     if (gap > 0 && gap < 30) {
       const hours = (Date.parse(d(n - 1)) - Date.parse(d(0))) / 36e5;
-      const every = [1, 2, 3, 4, 6, 12].find(k => hours / k <= maxTicks) || 12;
-      all.filter(i => d(i).slice(14, 16) === '00' && +d(i).slice(11, 13) % every === 0).forEach(i => ticks.set(i, d(i).slice(11, 16) === '00:00' ? day(d(i)) : d(i).slice(11, 16)));
-      if (ticks.size >= 2) return ticks;
+      // the coarsest step that fits the plot, or a finer one when that leaves fewer than two whole hours in view
+      const steps = [1, 2, 3, 4, 6, 12], from = Math.max(0, steps.findIndex(k => hours / k <= maxTicks));
+      for (let j = from; j >= 0; j--) {
+        ticks.clear();
+        all.filter(i => d(i).slice(14, 16) === '00' && +d(i).slice(11, 13) % steps[j] === 0).forEach(i => ticks.set(i, d(i).slice(11, 16) === '00:00' ? day(d(i)) : d(i).slice(11, 16)));
+        if (ticks.size >= 2) return ticks;
+      }
       ticks.clear();
     }
     const per = Math.max(1, Math.ceil(n / maxTicks / 6) * 6); // three-hour steps or coarser

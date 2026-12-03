@@ -32,6 +32,29 @@ const PREVIEW = (() => {
 /** Whether a preview build serves its own file in place of this data file. */
 export const previewed = name => !!PREVIEW[name];
 
+// Two more preview-only switches, honoured only beside the var_live one and only for paths under preview/: a recorded
+// launch to replay through the page's live code (<meta name="vm-replay" content="preview/var-replay.json">) and the
+// rehearsal's wallet lookup files (<meta name="vm-wallets" content="preview/var-wallets/">).
+const metaPath = (name, re) => {
+  try {
+    const m = document.querySelector(`meta[name="${name}"]`), v = String((m && m.content) || '');
+    return PREVIEW.var_live && re.test(v) ? v : null;
+  } catch { return null; }
+};
+const REPLAY = metaPath('vm-replay', /^preview\/[a-z0-9-]+\.json$/), WALLETS = metaPath('vm-wallets', /^preview\/[a-z0-9-]+\/$/);
+/** A preview's replay of a past launch, or null (never outside a preview build). */
+export async function loadReplay() {
+  if (!REPLAY) return null;
+  try { const r = await fetch(`${ROOT}${REPLAY}`, { cache: 'no-cache' }); return r.ok ? await r.json() : null; } catch { return null; }
+}
+/** A base file a replay names (preview/steps/<name>.json), read fresh. */
+export async function loadStep(path) {
+  if (!REPLAY || !/^preview\/steps\/[0-9]+\.json$/.test(String(path))) return null;
+  try { const r = await fetch(`${ROOT}${path}`, { cache: 'no-cache' }); return r.ok ? await r.json() : null; } catch { return null; }
+}
+/** Where the wallet lookup files are (one per first two hex characters of an address), or null where there are none. */
+export const walletsAt = () => WALLETS;
+
 async function fetchJson(name) {
   try {
     const res = await fetch(`${ROOT}${PREVIEW[name] || `data/${name}.json`}`, { cache: 'no-cache' });
@@ -73,6 +96,9 @@ export function peekScope(name, key) {
   const all = peek(name);
   return all === undefined ? undefined : scopeOf(null, all, key);
 }
+
+/** Drop one file from memory, so it is read afresh (a live page's file, which its live sources change in place). */
+export function forget(name) { cache.delete(name); ready.delete(name); }
 
 export function reset() {
   cache.clear();

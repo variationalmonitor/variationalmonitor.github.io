@@ -677,3 +677,32 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
 /* a half card whose partner is not drawn (the perp DEX tokens before the token's second daily close) takes the row */
 @media (min-width: 1001px) { .page > .card.span-6.widen:has(+ .card[hidden]) { grid-column: span 12; } }
 @media (max-width: 760px) { .tbl .c-wide { display: none; } }
+
+/* ---------- $VAR alive: the Live time, the claims list in a half card, the wallet field ---------- */
+.asof .asof-gap { display: inline-block; width: var(--sp-4); }
+.asof b.is-live { color: var(--text); }
+/* in a half card the tape sits beneath the plot */
+.card.has-tape.span-6 { display: flex; }
+.card.has-tape.span-6 > .tape { margin-top: var(--sp-5); }
+.tape-r.is-claim { grid-template-columns: 118px minmax(0, 1fr) auto; }
+a.tape-a { color: var(--text-3); }
+a.tape-a:hover { color: var(--text-2); }
+.tape-r.is-claim .addr { color: var(--text-2); }
+/* the wallet field: in the title row on a wide screen, a row of its own on a phone; it gives way to the as-of time
+   once the header is stuck */
+.wallet-f { grid-column: 2; grid-row: 2; justify-self: end; display: inline-flex; align-items: center; gap: var(--sp-2); }
+.wallet-k { font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); color: var(--text-3); }
+.wallet-in { width: 220px; height: 28px; padding: 0 var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--fill);
+  font: var(--fw-text) var(--fs-12)/1 var(--mono); color: var(--text); outline: none; }
+.wallet-in::placeholder { color: var(--text-3); }
+.wallet-in:focus-visible { border-color: var(--line-strong); }
+.wallet-f.is-bad .wallet-in { border-color: var(--down); }
+.head.is-stuck .wallet-f { display: none; }
+.wallet-row { display: flex; padding: 0 0 var(--sp-3); }
+.wallet-row[hidden] { display: none; }
+.wallet-row .wallet-f { width: 100%; }
+.wallet-row .wallet-in { flex: 1 1 auto; width: auto; min-width: 0; height: 36px; font-size: 16px; }
+.ins-wallet .ins-when .ins-sep { display: inline-block; width: var(--sp-3); }
+.ins-wallet .tr-to .addr { color: var(--text-3); }
+.ins-wallet .segwrap { padding-top: 0; }
+.ins-wallet .legend { margin-top: var(--sp-3); }

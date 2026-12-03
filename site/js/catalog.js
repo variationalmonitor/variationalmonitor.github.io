@@ -997,11 +997,14 @@ export const CATALOG = [
       { path: 'market.since_launch', unit: 'pct', label: 'Since launch', pre: true, delta: true, when: 'market.change_24h' }],
   },
   {
-    id: 'var.claimed', tab: 'token/var', span: 6, rows: 2, state: 'live', title: 'Genesis Distribution, claimed and still held',
+    // lines from the first hours on (`thin: false`): a launch's first day has fewer than 14 hours
+    id: 'var.claimed', tab: 'token/var', span: 6, rows: 2, state: 'live', thin: false, title: 'Genesis Distribution, claimed and still held',
     info: "Tokens claimed from the Genesis Distribution and the part of them still held by their recipients (in their own address or a vesting contract they own), cumulative at the end of each hour, as shares of the distribution. The gap is what recipients moved on.",
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', shape: 'sub:hourly',
     unit: 'pct', agg: 'last', mark: 'line',
     series: [S('claimed_share', 'Claimed', 'blue'), S('held_share', 'Still held', 'teal')],
+    // the latest claims, each a transaction; live events add to it (varlive.js)
+    tape: { list: 'claims_latest', n: 5, title: 'Latest claims', wallet: true },
   },
   {
     id: 'var.where', tab: 'token/var', span: 6, form: 'segmented', state: 'live', title: 'Claimed tokens, by where they are',
@@ -1020,14 +1023,14 @@ export const CATALOG = [
         { v: 'share', label: 'Share', set: { field: 'share', unit: 'pct', name: 'Share of the distribution', other: { name: 'Recipients', unit: 'count', field: 'recipients' } } },
       ],
     }],
-    headline: { rule: 'value', path: 'bands.median', unit: 'tokens', label: 'Median allocation' },
+    headline: { rule: 'value', path: 'bands.median', unit: 'tokens', label: 'Median allocation', suffix: 'token.symbol' },
   },
   {
     // each wallet's own bar of where its claim is, in the colours of the card above; Holding and Exited filter by what
     // is still held; Received, Held and Share sort
     id: 'var.top', tab: 'token/var', span: 12, form: 'rows', state: 'live', title: 'Largest Genesis Distribution recipients',
     info: 'Recipient addresses ranked by tokens claimed from the Genesis Distribution, each with where its claim is at the time stated, what of it the recipient still holds and the claim as a share of the distribution. Exited: under 0.1% of the claim still held.',
-    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['top'], list: 'top', pageSize: 10, sortable: true,
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['top'], list: 'top', pageSize: 10, sortable: true, opens: 'wallet',
     controls: [{
       key: 'show', label: 'Show', default: 'all', options: [
         { v: 'all', label: 'All', set: { rowsWhere: null } },

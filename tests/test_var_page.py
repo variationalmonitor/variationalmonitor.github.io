@@ -171,6 +171,8 @@ def live_doc():
                    "high": 1.3, "low": 0.9, "volume_24h": 50.0, "at": "2026-04-01T00:15Z", "exchange": "Bybit"},
         "candles": {"m5": m5, "h1": h1},
         "events": [{"ts": "2026-04-01T00:00Z", "label": "Claiming opened"}],
+        "claims_latest": [{"ts": "2026-04-02T23:00:00Z", "tokens": 5.0, "wallet": "0x" + "5" * 40, "tx": "0x" + "c" * 64}],
+        "chain": {"block": 100, "decimals": 18, "burn": "0x" + "d" * 40, "exclude": []},
         "genesis": {"tokens": 100.0, "claimed": 80.0, "share": 0.8, "recipients": 2, "held": 50.0, "held_share": 0.625, "median": 40.0},
         "burn": {"tokens": 30.0, "usd": 33.0, "share": 0.03, "last_24h": 20.0, "per_hour": 20 / 24, "per_day": 30 / 7,
                  "transfers": 2, "from": ["0x" + "3" * 40],
