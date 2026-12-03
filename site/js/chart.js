@@ -112,11 +112,11 @@ function catTicks(x, plotW, bars, ends) {
 }
 
 // The watermark: the site's address in the page face at the weight and tracking of the name in the rail (base.css .lk),
-// slanted, white on a clear canvas at the screen's density, one per type size, kept once its face is in. No mark.
-// The owner's calls on 3 Dec 2026: small, faint, in italics, below and right of the plot's centre. Geist ships no
-// italic, so the slant is drawn here (the same in every browser) and not left to each browser's own synthesis.
+// upright, white on a clear canvas at the screen's density, one per type size, kept once its face is in. No mark.
+// The owner's calls on 3 Dec 2026, over three rounds: faint, below and right of the plot's centre, not in italics,
+// and between the first size (up to 30 px, "촌스러워") and the second (12 to 15 px, too small).
 const SITE = 'varmonitor.xyz';
-const WM = { opacity: 0.13, slant: 0.2, at: [0.74, 0.7], size: [12, 15] };
+const WM = { opacity: 0.08, at: [0.74, 0.7], size: [16, 22] };
 const stamps = new Map();
 function stamp(size) {
   const dpr = window.devicePixelRatio || 1, key = `${size}@${dpr}`;
@@ -125,14 +125,13 @@ function stamp(size) {
   mctx.font = font; mctx.letterSpacing = track;
   const tw = mctx.measureText(SITE).width;
   mctx.letterSpacing = '0px';
-  const h = Math.ceil(size * 1.3) + 4, lean = Math.ceil(WM.slant * h / 2), w = Math.ceil(tw) + 2 * (lean + 2);
+  const pad = 2, w = Math.ceil(tw) + 2 * pad, h = Math.ceil(size * 1.3) + 2 * pad;
   const cv = document.createElement('canvas');
   cv.width = Math.ceil(w * dpr); cv.height = Math.ceil(h * dpr);
   const c = cv.getContext('2d');
   c.scale(dpr, dpr);
-  c.transform(1, 0, -WM.slant, 1, WM.slant * h / 2, 0);     // a shear about the middle line: tops lean right
   c.fillStyle = '#fff'; c.font = font; c.letterSpacing = track; c.textAlign = 'left'; c.textBaseline = 'middle';
-  c.fillText(SITE, lean + 2, h / 2);
+  c.fillText(SITE, pad, h / 2);
   const st = { cv, w, h };
   if (document.fonts.check(font, SITE)) stamps.set(key, st);
   return st;
@@ -140,7 +139,7 @@ function stamp(size) {
 /** The watermark as an ECharts graphic for a box: below and right of the box's centre, kept inside it. In a plot of
  *  `rows` category rows it takes the gap between two of them, so that no row's rule or bar runs through the word. */
 function watermark(x, y, width, height, rows = 0) {
-  const st = stamp(Math.max(WM.size[0], Math.min(WM.size[1], Math.round(width / 72))));
+  const st = stamp(Math.max(WM.size[0], Math.min(WM.size[1], Math.round(width / 50))));
   const down = rows > 1 ? Math.max(1, Math.min(rows - 1, Math.round(WM.at[1] * rows))) / rows : WM.at[1];
   const cx = x + width * WM.at[0], cy = y + height * down;
   const x0 = Math.round(Math.max(x + 6, Math.min(x + width - st.w - 6, cx - st.w / 2)));
