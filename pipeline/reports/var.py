@@ -179,8 +179,9 @@ def check(var: dict, token: dict) -> list[str]:
 
 # ------------------------------------------------------------------ launch state (var_live.json)
 
-LIVE_KEYS = ["as_of", "token", "market", "genesis", "burn", "did", "top", "hourly", "daily"]
+LIVE_KEYS = ["as_of", "token", "market", "candles", "events", "genesis", "burn", "did", "bands", "top", "hourly", "daily", "peers"]
 VALUATION_KEYS = {"market_cap", "fdv", "polymarket", "valuation", "multiple", "mcap", "implied"}
+WHERE = ["held", "locked", "exchange", "pool", "elsewhere"]
 _STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -223,7 +224,7 @@ def check_live(live: dict) -> list[str]:
     ts = hr.get("ts") or []
     if not ts or ts != sorted(set(ts)) or not all(_STAMP.fullmatch(t or "") for t in ts):
         errors.append("var_live: hourly.ts is not ascending UTC hours")
-    for k in ("price", "claimed_share"):
+    for k in ("claimed_share", "held_share"):
         if len(hr.get(k) or []) != len(ts):
             errors.append("var_live: hourly.%s has %d values for %d hours" % (k, len(hr.get(k) or []), len(ts)))
     dates = dy.get("dates") or []
@@ -232,15 +233,27 @@ def check_live(live: dict) -> list[str]:
     for k in ("burned", "burned_usd"):
         if len(dy.get(k) or []) != len(dates):
             errors.append("var_live: daily.%s has %d values for %d days" % (k, len(dy.get(k) or []), len(dates)))
+    for name, c in (live["candles"] or {}).items():
+        n = len(c.get("ts") or [])
+        if any(len(c.get(k) or []) != n for k in "ohlcv") or c.get("ts") != sorted(set(c.get("ts") or [])):
+            errors.append("var_live: candles.%s is not aligned ascending candles" % name)
+        elif any(not (c["l"][i] <= min(c["o"][i], c["c"][i]) <= max(c["o"][i], c["c"][i]) <= c["h"][i]) for i in range(n)):
+            errors.append("var_live: candles.%s has a candle whose high and low do not hold its open and close" % name)
     if errors:
         return errors
-    share = [v for v in hr["claimed_share"] if v is not None]
+    share = hr["claimed_share"]
     if any(y < x - 1e-9 for x, y in zip(share, share[1:])):
         errors.append("var_live: hourly.claimed_share is cumulative but falls")
+    if any(h > c + 1e-6 for h, c in zip(hr["held_share"], share)):
+        errors.append("var_live: hourly.held_share exceeds the share claimed")
     if not g.get("tokens") or not _close(g["claimed"] / g["tokens"], g["share"], 1e-4):
         errors.append("var_live: genesis.share is not claimed / tokens")
     if share and not _close(share[-1], g["share"], 1e-4):
         errors.append("var_live: hourly.claimed_share does not end at genesis.share")
+    if g["claimed"] and not _close(g["held"] / g["claimed"], g["held_share"], 1e-4):
+        errors.append("var_live: genesis.held_share is not held / claimed")
+    if hr["held_share"] and not _close(hr["held_share"][-1], g["held"] / g["tokens"], 1e-4):
+        errors.append("var_live: hourly.held_share does not end at genesis.held / tokens")
     if not _close(sum(dy["burned"]), b["tokens"], 1e-6):
         errors.append("var_live: burn.tokens is not the sum of daily.burned")
     if not _close(sum(dy["burned_usd"]), b["usd"], 1e-6):
@@ -261,20 +274,40 @@ def check_live(live: dict) -> list[str]:
     if not _close(in_last(7) / 7, b["per_day"], 1e-6):
         errors.append("var_live: burn.per_day is not the last 7 days / 7")
     rows = did.get("rows") or []
-    if abs(sum(r["share"] for r in rows) - 1) > 1e-3 or not _close(sum(r["tokens"] for r in rows), g["claimed"], 1e-4):
+    if [r.get("key") for r in rows] != WHERE:
+        errors.append("var_live: did rows are not %s" % ", ".join(WHERE))
+    elif abs(sum(r["share"] for r in rows) - 1) > 1e-3 or not _close(sum(r["tokens"] for r in rows), g["claimed"], 1e-4):
         errors.append("var_live: did rows do not add up to the tokens claimed")
+    elif not _close(rows[0]["tokens"] + rows[1]["tokens"], g["held"], 1e-4):
+        errors.append("var_live: held and locked do not add up to genesis.held")
+    bands = live["bands"]
+    if sum(x["recipients"] for x in bands["rows"]) != g["recipients"] or not _close(sum(x["tokens"] for x in bands["rows"]), g["claimed"], 1e-4):
+        errors.append("var_live: the allocation bands do not add up to the recipients and the tokens claimed")
+    if bands.get("median") != g.get("median"):
+        errors.append("var_live: bands.median is not genesis.median")
     top = live["top"]
     if [r["tokens"] for r in top] != sorted((r["tokens"] for r in top), reverse=True):
         errors.append("var_live: top is not ranked by tokens received")
-    if any(r["held"] > r["tokens"] + 1e-6 or not _close(r["tokens"] / g["tokens"], r["share"], 1e-3) for r in top):
-        errors.append("var_live: a top row holds more than it received, or its share is not tokens / genesis.tokens")
-    prices = [(t, p) for t, p in zip(ts, hr["price"]) if p is not None]
-    if prices and not _close(prices[-1][1], m["price"], 1e-9):
-        errors.append("var_live: market.price is not the last hourly price")
-    if m.get("change_24h") is not None:
-        at = dict(prices)
-        k = ts.index(prices[-1][0])
-        prev = at.get(ts[k - 24]) if k >= 24 else None
-        if prev is None or not _close(prices[-1][1] / prev - 1, m["change_24h"], 1e-4):
-            errors.append("var_live: market.change_24h is not the last hourly price against the price 24 hours earlier")
+    for r in top:
+        if r["held"] > r["tokens"] + 1e-6 or not _close(r["tokens"] / g["tokens"], r["share"], 1e-3):
+            errors.append("var_live: a top row holds more than it received, or its share is not tokens / genesis.tokens")
+            break
+        w = r.get("where") or {}
+        if sorted(w) != sorted(WHERE) or (r["tokens"] > 0 and abs(sum(w.values()) - 1) > 2e-3):
+            errors.append("var_live: a top row's where does not split its claim")
+            break
+    c = live["candles"]
+    last = max((x for x in (("m5", 300), ("h1", 3600)) if c.get(x[0], {}).get("ts")),
+               key=lambda x: parse_time(c[x[0]]["ts"][-1]).timestamp() + x[1], default=None)
+    if last is None or not _close(c[last[0]]["c"][-1], m["price"], 1e-9):
+        errors.append("var_live: market.price is not the last closed candle's close")
+    if c.get("m5", {}).get("c") and not _close(m["launch_price"], c["m5"]["c"][0], 1e-9):
+        errors.append("var_live: market.launch_price is not the first five-minute close")
+    if not _close(m["price"] / m["launch_price"] - 1, m["since_launch"], 1e-4):
+        errors.append("var_live: market.since_launch is not price / launch_price - 1")
+    if not m["low"] <= m["high"]:
+        errors.append("var_live: market.low is above market.high")
+    for line in live["peers"]["lines"]:
+        if line["index"] and abs(line["index"][0] - 100) > 1e-9:
+            errors.append("var_live: %s is not indexed to 100 at its first daily close" % line["symbol"])
     return errors

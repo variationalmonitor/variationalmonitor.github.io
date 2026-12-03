@@ -222,6 +222,12 @@ export function windowOf(fr, range, minPoints = 6) {
   const i1 = n - 1;
   const days = rangeDays(range, fr.dates[i1]) ?? 90;
   if (days === Infinity) return { i0: 0, i1, clipped: false, want: null };
+  // the last 24 hours of a stamped series: the points after the latest less 24 hours
+  if (range === '24h' && fr.grain === 'i') {
+    const from = Date.parse(fr.dates[i1]) - 864e5;
+    const i0 = Math.max(0, fr.dates.findIndex(d => Date.parse(d) > from));
+    return { i0, i1, want: null, clipped: Date.parse(fr.dates[0]) > from };
+  }
   const want = isoDay(dayNum(fr.dates[i1]) - days + 1);
   let i0 = fr.dates.findIndex(d => d >= want);
   if (i0 < 0) i0 = i1;

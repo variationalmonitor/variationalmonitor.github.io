@@ -1,7 +1,10 @@
 #!/usr/bin/python3
 """One-off: the $VAR page's launch state, rehearsed on a past launch (edgeX, EDGE, Ethereum, 31 Mar 2026).
 
-    /usr/bin/python3 preview/rehearsal.py --cache <scratch folder>     writes preview/var-rehearsal.json
+    /usr/bin/python3 preview/rehearsal.py --cache <scratch folder> [--as-of 2026-03-31T18:30Z] [--out <file>]
+
+writes preview/var-rehearsal.json (as of 14 Apr 2026 00:00 UTC, two weeks in) or the page as of any moment after the
+first trade: every figure (claims, where claimed tokens are, the price, the tiles) is recomputed as of that time.
 
 Not part of the pipeline; nothing live reads its output. The file has the shape of site/data/var_live.json once the
 token trades (pipeline/reports/var.py: LIVE_KEYS, check_live) and carries "rehearsal": the page loads it only from a
@@ -13,9 +16,18 @@ Why edgeX: a perp DEX that airdropped to points holders, on an EVM chain, with i
 own tokenomics page (https://pro.edgex.exchange/en-US/tokenomics), daily buy and burn from launch week, and CoinGecko
 history.
 
-The window: from the hour the distributor first paid out (31 Mar 2026 01:00 UTC) to 00:00 UTC fourteen days later
-(14 Apr 2026), the as-of time. An hourly value is the state at the end of its hour (cumulative through hh:59:59);
-an hourly price is CoinGecko's reading inside that hour. A daily value is the UTC day's sum.
+The window: from the hour the distributor first paid out (31 Mar 2026 01:00 UTC, claiming opened) to the as-of time
+(by default 00:00 UTC fourteen days later, 14 Apr 2026). An hourly value is the state at the end of its hour, or at the
+as-of time in the hour that holds it. A daily value is the UTC day's sum.
+
+Price and volume: Bybit's spot EDGE/USDT market, from Bybit's public market-data API (v5 kline), the exchange with the
+most spot volume in EDGE on its first day (146.8M USDT on 31 Mar 2026; Bitget 4.5M; Binance listed no spot market,
+only a perpetual). Five-minute candles for the first seven days of trading, hourly candles throughout; volume is each
+candle's turnover in USDT. A candle counts once it has closed by the as-of time. Bybit's first trade was at 12:30 UTC on
+31 Mar 2026, eleven and a half hours after claiming opened. The tile's 24-hour volume across venues is CoinGecko's.
+Other perp DEX tokens, indexed at their own first daily close: HYPE from Hyperliquid's API (its spot market, @107, from
+its launch on 29 Nov 2024), ASTER from Aster's spot API (from 17 Sep 2025), LIT from CoinGecko's public API (HYPE's and
+ASTER's launches are beyond the public API's 365 days), EDGE from Bybit's daily candles, as its price chart.
 
 Addresses, each checked when this runs (it stops if any check fails):
   TOKEN        0xb0076de78dc50581770bba1d211ddc0ad4f2a241  the EDGE token: linked as the token on edgeX's tokenomics
@@ -51,6 +63,10 @@ from reports import var  # noqa: E402
 RPC = "https://mainnet.gateway.tenderly.co"          # archive logs and old blocks
 STATE_RPC = "https://ethereum-rpc.publicnode.com"     # code and calls at the latest block, 100 to a batch
 COINGECKO = "https://api.coingecko.com/api/v3"
+BYBIT = "https://api.bybit.com/v5/market/kline?category=spot&symbol=EDGEUSDT"
+EXCHANGE = "Bybit"
+PEERS = [   # (symbol, how its daily closes are read)
+    ("HYPE", "hyperliquid"), ("ASTER", "aster"), ("LIT", "coingecko:lighter")]
 UA = "Mozilla/5.0 (compatible; stats-builder/1.0)"
 NAME, SYMBOL, COINGECKO_ID = "edgeX", "EDGE", "edgex"
 TOKEN = "0xb0076de78dc50581770bba1d211ddc0ad4f2a241"
@@ -63,7 +79,9 @@ EXPLORER = "https://etherscan.io"
 SUPPLY = 10 ** 9
 DECIMALS = 18
 FIRST_BLOCK = 24774000            # 31 Mar 2026 00:4x UTC, before the distributor's first transfer
-DAYS = 14                         # the rehearsal shows the first two weeks, to 00:00 UTC
+DAYS = 14                         # by default the rehearsal shows the first two weeks, to 00:00 UTC
+BANDS = [0, 100, 1_000, 10_000, 100_000, 1_000_000]      # allocation size bands, tokens received
+EXITED = 0.001                    # a recipient whose claim is still held below 0.1% of it has exited
 TOP = 100
 BATCH = 100
 TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
@@ -265,142 +283,288 @@ def vesting(contracts, until: int, cache: Path):
     return {a: v > until for a, v in known.items()}
 
 
-# ------------------------------------------------------------------ CoinGecko
+# ------------------------------------------------------------------ market data
 
 def coingecko_hourly(t0, t1):
-    """CoinGecko's hourly readings in [t0, t1]: price and trailing 24-hour volume, each keyed by the hour it falls in."""
+    """CoinGecko's hourly readings in [t0, t1]: trailing 24-hour volume across venues, keyed by the hour it falls in."""
     d = json.loads(http("%s/coins/%s/market_chart/range?vs_currency=usd&from=%d&to=%d" % (COINGECKO, COINGECKO_ID, t0, t1)))
-    prices, volumes = {}, {}
-    for ms, p in d["prices"]:
-        prices.setdefault(iso_hour(ms // 1000), p)       # the first reading inside the hour
+    volumes = {}
     for ms, v in d["total_volumes"]:
         volumes.setdefault(iso_hour(ms // 1000), v)
-    return prices, volumes
+    return volumes
+
+
+def bybit(interval, t0, t1, cache: Path):
+    """Bybit spot EDGE/USDT candles starting in [t0, t1) (seconds): [[start, open, high, low, close, turnover]], cached."""
+    f = cache / ("bybit_%s_%d_%d.json" % (interval, t0, t1))
+    if f.exists():
+        return json.loads(f.read_text())
+    step = {"5": 300, "60": 3600, "D": 86400}[interval]
+    out, a = {}, t0
+    while a < t1:
+        b = min(t1, a + 1000 * step)
+        d = json.loads(http("%s&interval=%s&start=%d&end=%d&limit=1000" % (BYBIT, interval, a * 1000, b * 1000 - 1)))
+        for r in d["result"]["list"]:
+            t = int(r[0]) // 1000
+            if t0 <= t < t1:
+                out[t] = [t, float(r[1]), float(r[2]), float(r[3]), float(r[4]), float(r[6])]
+        a = b
+    rows = [out[t] for t in sorted(out)]
+    f.write_text(json.dumps(rows))
+    return rows
+
+
+def peer_closes(how, cache: Path):
+    """A token's daily closes from its first day: [(UTC day, close)], cached."""
+    f = cache / ("peer_%s.json" % how.replace(":", "_"))
+    if f.exists():
+        return [tuple(x) for x in json.loads(f.read_text())]
+    if how == "hyperliquid":
+        body = json.dumps({"type": "candleSnapshot", "req": {"coin": "@107", "interval": "1d", "startTime": 1732752000000,
+                                                               "endTime": 1732752000000 + 400 * 86400000}}).encode()
+        rows = [(datetime.fromtimestamp(c["t"] / 1000, timezone.utc).strftime("%Y-%m-%d"), float(c["c"]))
+                for c in json.loads(http("https://api.hyperliquid.xyz/info", body))]
+    elif how == "aster":
+        d = json.loads(http("https://sapi.asterdex.com/api/v1/klines?symbol=ASTERUSDT&interval=1d&startTime=1757980800000&limit=400"))
+        rows = [(datetime.fromtimestamp(r[0] / 1000, timezone.utc).strftime("%Y-%m-%d"), float(r[4])) for r in d]
+    else:
+        cid = how.split(":", 1)[1]
+        d = json.loads(http("%s/coins/%s/market_chart?vs_currency=usd&days=365&interval=daily" % (COINGECKO, cid)))
+        # a daily reading at 00:00 UTC is the close of the day before
+        # a daily reading at 00:00 UTC is the close of the day before; the first reading opens the series and closes no day
+        rows = [((datetime.fromtimestamp(ms / 1000, timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d"), p) for ms, p in d["prices"][1:]
+                if datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%H:%M") == "00:00"]
+    f.write_text(json.dumps(rows))
+    return rows
+
+
+def vesting_owners(contracts, cache: Path):
+    """owner() of each vesting contract (OpenZeppelin's VestingWallet: the beneficiary), cached."""
+    f = cache / "vesting_owner.json"
+    known = json.loads(f.read_text()) if f.exists() else {}
+    need = sorted(a for a in set(contracts) if a not in known)
+    for i in range(0, len(need), BATCH):
+        part = need[i:i + BATCH]
+        for a, o in zip(part, rpc_batch([("eth_call", [{"to": a, "data": "0x8da5cb5b"}, "latest"]) for a in part])):
+            known[a] = "0x" + o[-40:] if isinstance(o, str) and len(o) == 66 else None
+    f.write_text(json.dumps(known))
+    return known
+
+
+def utc(ts):
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
 
 
 # ------------------------------------------------------------------ build
 
-def build(cache: Path) -> dict:
+CATS = ["held", "locked", "exchange", "pool", "elsewhere"]
+CAT_LABEL = {"held": "Held by recipient", "locked": "Locked in vesting", "exchange": "Sent to an exchange",
+             "pool": "Into DEX pools", "elsewhere": "Moved elsewhere"}
+
+
+def build(cache: Path, as_of: datetime | None = None) -> dict:
     verify()
     # the distributor's first transfer out opens the distribution
     probe = transfers(FIRST_BLOCK, FIRST_BLOCK + 2999, cache)
     first = next(l for l in probe if l[2] == DISTRIBUTOR)
     t_open = stamp_of(first[0], cache)
     start = datetime.fromtimestamp(t_open, timezone.utc).replace(minute=0, second=0, microsecond=0)
-    end = (start + timedelta(days=DAYS)).replace(hour=0)
+    end = as_of or (start + timedelta(days=DAYS)).replace(hour=0)
+    if end <= start + timedelta(hours=1):
+        raise SystemExit("the as-of time must be at least an hour after claiming opened (%s)" % start.isoformat())
     end_block = block_at(int(end.timestamp()), first[0]) - 1
-    say("distribution opens at block %d (%s); window to %s, block %d" % (first[0], iso_hour(t_open), end.isoformat(), end_block))
+    say("distribution opens at block %d (%s); as of %s, block %d" % (first[0], iso_hour(t_open), end.isoformat(), end_block))
     logs = [l for l in transfers(FIRST_BLOCK, end_block, cache) if l[0] >= first[0] - 10]
     logs.sort(key=lambda l: (l[0], l[1]))
     say("%d EDGE transfers in the window" % len(logs))
 
-    # the distributor's inflow is the Genesis amount; transfers out (not to the Spot Contract) are claims
     funded = sum(l[4] for l in logs if l[3] == DISTRIBUTOR)
     claims = [l for l in logs if l[2] == DISTRIBUTOR and l[3] != SPOT]
     burns = [l for l in logs if l[3] == BURN]
     burners = sorted({l[2] for l in burns})
-
-    n_hours = int((end - start).total_seconds() // 3600)
+    n_hours = int((end - start).total_seconds() // 3600) + (1 if (end - start).total_seconds() % 3600 else 0)
     hours = [(start + timedelta(hours=i)).strftime("%Y-%m-%dT%H:00Z") for i in range(n_hours)]
-    edges = hour_blocks(hours, first[0] - 400, cache)        # edges[i]: the first block of hour i
+    edges = hour_blocks(hours, first[0] - 400, cache)
 
     def hour_of(block):
         return hours[max(0, bisect.bisect_right(edges, block) - 1)]
-    prices, volumes = coingecko_hourly(int(start.timestamp()), int(end.timestamp()) - 1)
 
-    claimed_h, per = defaultdict(float), defaultdict(float)
-    recipients = set()
-    for l in claims:
-        claimed_h[hour_of(l[0])] += l[4]
-        per[l[3]] += l[4]
-        recipients.add(l[3])
-    price_at, last = {}, None
-    for hh in hours:
-        last = prices.get(hh, last)
-        price_at[hh] = last
+    # ---- the market: Bybit's candles, closed by the as-of time
+    t_end = int(end.timestamp())
+    h1_all = bybit("60", int(start.timestamp()), t_end, cache)
+    if not h1_all:
+        raise SystemExit("Bybit has no EDGE/USDT trade before %s" % end.isoformat())
+    m5_all = bybit("5", h1_all[0][0], min(t_end, h1_all[0][0] + 7 * 86400) // 300 * 300, cache)
+    m5 = [c for c in m5_all if c[0] + 300 <= t_end]
+    h1 = [c for c in h1_all if c[0] + 3600 <= t_end]
+    first_trade = m5[0][0]
+    launch_price = m5[0][4]                       # the close of the first five minutes of trading
+    last = m5[-1] if m5 and (not h1 or m5[-1][0] + 300 >= h1[-1][0] + 3600) else h1[-1]
+    price = last[4]
+    at_price = last[0] + (300 if last in m5 else 3600)
+    young = t_end - first_trade < 86400
+    if young:
+        change = price / launch_price - 1
+    else:
+        back = at_price - 86400
+        ref = next((c for c in reversed(m5 + h1) if c[0] + (300 if c in m5 else 3600) <= back), None)
+        change = price / ref[4] - 1
+    after = [c for c in m5[1:]] + [c for c in h1 if c[0] >= first_trade + 7 * 86400]
+    high, low = max(c[2] for c in after), min(c[3] for c in after)
+    volumes = coingecko_hourly(int(start.timestamp()), t_end)
+    vol_hour = max((hh for hh in volumes if hh < end.strftime("%Y-%m-%dT%H:%MZ")), default=None)
+    if vol_hour is None:
+        raise SystemExit("CoinGecko has no volume reading before %s" % end.isoformat())
 
+    price_at = {}
+    for c in h1:
+        price_at[utc(c[0])[:13] + ":00Z"] = c[4]
+
+    def price_in(hh):
+        k = [x for x in sorted(price_at) if x <= hh]
+        return price_at[k[-1]] if k else None
+
+    # ---- recipients over time: claimed, where it went, still held (theirs: in their wallet or locked for them)
+    recipients = {l[3] for l in claims}
+    dests = {l[3] for l in logs if l[2] in recipients}
+    kind = kinds(dests, cache)
+    locks = vesting([d for d in dests if kind.get(d) == "contract"], t_end, cache)
+    owners = vesting_owners([d for d, v in locks.items() if v], cache)
+
+    def cat_of(r, d):
+        if d == SPOT:
+            return "exchange"
+        if locks.get(d):
+            return "locked" if owners.get(d) == r else "elsewhere"
+        if kind.get(d) == "pool" or d == POOL_MANAGER:
+            return "pool"
+        return "elsewhere"
+
+    st = {r: {"claimed": 0.0, "in": 0.0, "sent": 0.0, "to": defaultdict(float)} for r in recipients}
+
+    def kept(r):
+        """What of r's claim is still theirs: (held in the wallet, locked for them), tokens from elsewhere leaving first."""
+        x = st[r]
+        if x["claimed"] <= 0:
+            return 0.0, 0.0
+        moved = min(x["claimed"], max(0.0, x["sent"] - x["in"]))
+        locked = moved * x["to"]["locked"] / x["sent"] if x["sent"] > 0 else 0.0
+        return x["claimed"] - moved, locked
+
+    total_kept = 0.0
+    claimed_h, kept_h = {}, {}
+    c_total = 0.0
+    burned_h = defaultdict(float)
     burn_rows = []
-    for l in burns:
-        hh = hour_of(l[0])
-        if price_at.get(hh) is None:
-            raise SystemExit("a burn before the first CoinGecko price: %s" % hh)
-        burn_rows.append({"ts": datetime.fromtimestamp(stamp_of(l[0], cache), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                          "tokens": l[4], "usd": l[4] * price_at[hh], "tx": l[5], "day": hh[:10]})
+    li = 0
+    for hh_i, hh in enumerate(hours):
+        nxt = edges[hh_i + 1] if hh_i + 1 < len(edges) else end_block + 1
+        while li < len(logs) and logs[li][0] < nxt:
+            b, _, frm, to, amt, tx = logs[li]
+            li += 1
+            touched = {x for x in (frm, to) if x in recipients}
+            before = {r: sum(kept(r)) for r in touched}
+            if frm == DISTRIBUTOR and to in recipients and to != SPOT:
+                st[to]["claimed"] += amt
+                c_total += amt
+            else:
+                if frm in recipients:
+                    st[frm]["sent"] += amt
+                    st[frm]["to"][cat_of(frm, to)] += amt
+                if to in recipients and frm != DISTRIBUTOR:
+                    st[to]["in"] += amt
+            for r in touched:
+                total_kept += sum(kept(r)) - before[r]
+            if to == BURN:
+                burned_h[hh] += amt
+                p = price_in(hh) or launch_price
+                burn_rows.append({"ts": datetime.fromtimestamp(stamp_of(b, cache), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                  "tokens": amt, "usd": amt * p, "tx": tx, "day": hh[:10]})
+        claimed_h[hh], kept_h[hh] = c_total, total_kept
 
-    hourly = {"ts": hours, "price": [], "claimed_share": []}
-    c = 0.0
-    for hh in hours:
-        c += claimed_h[hh]
-        hourly["price"].append(round(prices[hh], 6) if hh in prices else None)
-        hourly["claimed_share"].append(round(c / funded, 6))
+    # ---- what each recipient's claim is now, by where it is
+    per = {}
+    for r in recipients:
+        x = st[r]
+        held, locked = kept(r)
+        moved = x["claimed"] - held
+        row = {"held": held, "locked": locked}
+        rest = moved - locked
+        out_sent = x["sent"] - x["to"]["locked"]
+        for k in ("exchange", "pool", "elsewhere"):
+            row[k] = rest * x["to"][k] / out_sent if out_sent > 0 else 0.0
+        per[r] = (x["claimed"], row)
+    total = {k: sum(v[1][k] for v in per.values()) for k in CATS}
+    claimed_total = sum(v[0] for v in per.values())
+    kept_total = total["held"] + total["locked"]
+
+    # ---- allocation size bands and the median
+    sizes = sorted(v[0] for v in per.values())
+    median = (sizes[len(sizes) // 2] if len(sizes) % 2 else (sizes[len(sizes) // 2 - 1] + sizes[len(sizes) // 2]) / 2) if sizes else None
+    bands = []
+    for i, lo in enumerate(BANDS):
+        hi = BANDS[i + 1] if i + 1 < len(BANDS) else None
+        inside = [s for s in sizes if s >= lo and (hi is None or s < hi)]
+        label = ("Under %s" % fmt_tokens(hi)) if lo == 0 else ("%s and over" % fmt_tokens(lo)) if hi is None else "%s to %s" % (fmt_tokens(lo), fmt_tokens(hi))
+        bands.append({"label": label, "recipients": len(inside), "tokens": round(sum(inside), 2),
+                      "share": round(sum(inside) / funded, 6) if funded else 0})
+
+    top = sorted(per.items(), key=lambda kv: -kv[1][0])[:TOP]
+    top_rows = []
+    for a, (got, row) in top:
+        still = row["held"] + row["locked"]
+        top_rows.append({"address": a, "tokens": round(got, 2), "held": round(still, 2), "share": round(got / funded, 6),
+                         "exited": still < EXITED * got,
+                         "where": {k: round(row[k] / got, 4) if got else 0 for k in CATS}})
+
+    # ---- the burn
     days = sorted({hh[:10] for hh in hours})
     daily = {"dates": days,
              "burned": [round(sum(r["tokens"] for r in burn_rows if r["day"] == d), 2) for d in days],
              "burned_usd": [round(sum(r["usd"] for r in burn_rows if r["day"] == d), 2) for d in days]}
-
-    # where claimed tokens were at the end of the window: what never left, and what left by destination
-    out_to = defaultdict(lambda: defaultdict(float))
-    inflow_other = defaultdict(float)
-    for l in logs:
-        if l[2] in recipients:
-            out_to[l[2]][l[3]] += l[4]
-        if l[3] in recipients and l[2] != DISTRIBUTOR:
-            inflow_other[l[3]] += l[4]
-    dests = [d for r in out_to for d in out_to[r]]
-    say("classifying %d destinations" % len(set(dests)))
-    kind = kinds(dests, cache)
-    locks = vesting([d for d in set(dests) if kind.get(d) == "contract"], int(end.timestamp()), cache)
-    did = defaultdict(float)
-    held_of = {}
-    for r, claimed in per.items():
-        sent = sum(out_to[r].values())
-        # tokens from other sources leave first; what is left of the claim is held
-        moved = min(claimed, max(0.0, sent - inflow_other[r]))
-        held_of[r] = claimed - moved
-        did["held"] += claimed - moved
-        if moved > 0:
-            for d, amt in out_to[r].items():
-                # the edgeX Spot Contract is named on edgeX's tokenomics page: EDGE sent there is deposited to the exchange
-                k = ("exchange" if d == SPOT else "vesting" if locks.get(d)
-                     else "pool" if kind.get(d) == "pool" or d == POOL_MANAGER else "elsewhere")
-                did[k] += moved * amt / sent
-    claimed_total = sum(per.values())
-    rows = [{"label": "Held by recipient", "key": "held"}, {"label": "In vesting contracts", "key": "vesting"},
-            {"label": "Sent to an exchange", "key": "exchange"}, {"label": "Into DEX pools", "key": "pool"},
-            {"label": "Moved elsewhere", "key": "elsewhere"}]
-    for r in rows:
-        r["tokens"] = round(did[r["key"]], 2)
-        r["share"] = round(did[r["key"]] / claimed_total, 6)
-    top = sorted(per.items(), key=lambda kv: -kv[1])[:TOP]
-
-    # the market at the last hour: CoinGecko's price and trailing 24-hour volume, and the price 24 hours before
-    end_hour = hours[-1]
-    if end_hour not in prices or hours[-25] not in prices or end_hour not in volumes:
-        raise SystemExit("CoinGecko has no reading in %s or 24 hours before it" % end_hour)
-    price, prev = round(prices[end_hour], 6), round(prices[hours[-25]], 6)
-
     burned = sum(r["tokens"] for r in burn_rows)
     since = lambda d: sum(r["tokens"] for r in burn_rows if (end - datetime.strptime(r["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)).total_seconds() <= d * 86400)
-    as_of = end.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    # ---- the peers: each indexed to 100 at its own first daily close, by days since its launch
+    own = bybit("D", first_trade // 86400 * 86400, t_end // 86400 * 86400, cache)
+    own_closes = [(datetime.fromtimestamp(c[0], timezone.utc).strftime("%Y-%m-%d"), c[4]) for c in own if c[0] + 86400 <= t_end]
+    span = len(own_closes)
+    lines = [{"symbol": SYMBOL, "self": True, "first": own_closes[0][0] if own_closes else None,
+              "index": [round(c / own_closes[0][1] * 100, 2) for _, c in own_closes]}]
+    for sym, how in PEERS:
+        rows = peer_closes(how, cache)[:max(span, 1)]
+        lines.append({"symbol": sym, "self": False, "first": rows[0][0], "index": [round(c / rows[0][1] * 100, 2) for _, c in rows]})
+
+    as_of_s = end.strftime("%Y-%m-%dT%H:%M:%SZ")
+    candles = lambda cs, step: {"step": step, "ts": [utc(c[0]) for c in cs], "o": [c[1] for c in cs], "h": [c[2] for c in cs],
+                                "l": [c[3] for c in cs], "c": [c[4] for c in cs], "v": [round(c[5], 2) for c in cs]}
     live = {
-        "as_of": as_of,
+        "as_of": as_of_s,
         "rehearsal": "%s (%s)" % (NAME, SYMBOL),
         "token": {"name": NAME, "symbol": SYMBOL, "chain": "Ethereum", "contract": TOKEN, "distributor": DISTRIBUTOR,
                   "explorer": EXPLORER, "coingecko_id": COINGECKO_ID, "launch_at": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
                   "supply": SUPPLY},
-        "market": {"price": price, "change_24h": round(price / prev - 1, 6), "volume_24h": round(volumes[end_hour], 2),
-                   "at": end_hour},
-        "genesis": {"tokens": round(funded, 2), "claimed": round(claimed_total, 2),
-                    "share": round(claimed_total / funded, 6), "recipients": len(per)},
+        "market": {"price": price, "change_24h": None if young else round(change, 6), "since_launch": round(price / launch_price - 1, 6),
+                   "launch_price": launch_price, "first_trade": utc(first_trade), "high": high, "low": low,
+                   "volume_24h": round(volumes[vol_hour], 2), "at": utc(at_price), "exchange": EXCHANGE},
+        "candles": {"m5": candles(m5, 5), "h1": candles(h1, 60)},
+        "events": [{"ts": start.strftime("%Y-%m-%dT%H:%MZ"), "label": "Claiming opened"}],
+        "genesis": {"tokens": round(funded, 2), "claimed": round(claimed_total, 2), "share": round(claimed_total / funded, 6),
+                    "recipients": len(per), "held": round(kept_total, 2), "held_share": round(kept_total / claimed_total, 6) if claimed_total else None,
+                    "median": round(median, 2) if median is not None else None},
         "burn": {"tokens": round(burned, 2), "usd": round(sum(r["usd"] for r in burn_rows), 2),
                  "share": round(burned / SUPPLY, 6), "last_24h": round(since(1), 2), "per_hour": round(since(1) / 24, 2),
                  "per_day": round(since(7) / 7, 2), "transfers": len(burn_rows), "from": burners,
                  "list": [{"ts": r["ts"], "tokens": round(r["tokens"], 2), "tx": r["tx"]}
                           for r in sorted(burn_rows, key=lambda r: r["ts"], reverse=True)]},
-        "did": {"at": as_of, "rows": [{k: r[k] for k in ("label", "tokens", "share")} for r in rows]},
-        "top": [{"address": a, "tokens": round(v, 2), "held": round(held_of[a], 2), "share": round(v / funded, 6)} for a, v in top],
-        "hourly": hourly,
+        "did": {"at": as_of_s, "rows": [{"key": k, "label": CAT_LABEL[k], "tokens": round(total[k], 2),
+                                         "share": round(total[k] / claimed_total, 6) if claimed_total else 0} for k in CATS]},
+        "bands": {"rows": bands, "median": round(median, 2) if median is not None else None},
+        "top": top_rows,
+        "hourly": {"ts": hours, "claimed_share": [round(claimed_h[hh] / funded, 6) for hh in hours],
+                   "held_share": [round(kept_h[hh] / funded, 6) for hh in hours]},
         "daily": daily,
+        "peers": {"days": span, "lines": lines},
     }
     errors = var.check_live(live)
     if errors:
@@ -408,21 +572,27 @@ def build(cache: Path) -> dict:
     return live
 
 
+def fmt_tokens(v):
+    return "{:,.0f}".format(v) if v < 1000 else ("%dK" % (v // 1000) if v < 1_000_000 else "%dM" % (v // 1_000_000))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--cache", required=True, help="scratch folder for raw logs (outside the repository)")
+    ap.add_argument("--as-of", help="UTC time to rebuild the page at, e.g. 2026-03-31T18:30Z (default: 14 days in, 00:00 UTC)")
     ap.add_argument("--out", default=str(HERE / "var-rehearsal.json"))
     args = ap.parse_args()
     cache = Path(args.cache)
     cache.mkdir(parents=True, exist_ok=True)
-    live = build(cache)
+    as_of = datetime.strptime(args.as_of, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc) if args.as_of else None
+    live = build(cache, as_of)
     Path(args.out).write_text(json.dumps(live, separators=(",", ":")) + "\n", encoding="utf-8")
     g, b, m = live["genesis"], live["burn"], live["market"]
-    say("wrote %s: %d hours, %d days; genesis %s, %.1f%% claimed by %d recipients; burned %s EDGE (%s in 24h, $%s); "
-        "price %s (%+.2f%% 24h), volume 24h $%s" % (
-            args.out, len(live["hourly"]["ts"]), len(live["daily"]["dates"]), "{:,.0f}".format(g["tokens"]), g["share"] * 100,
-            g["recipients"], "{:,.0f}".format(b["tokens"]), "{:,.0f}".format(b["last_24h"]), "{:,.0f}".format(b["usd"]),
-            m["price"], m["change_24h"] * 100, "{:,.0f}".format(m["volume_24h"])))
+    say("wrote %s as of %s: %d hours; %d 5-min and %d hourly candles; genesis %.1f%% claimed by %d recipients, %.1f%% still held; "
+        "burned %s; price %s (since launch %+.1f%%), high %s, low %s, volume 24h $%s; peers %d days" % (
+            args.out, live["as_of"], len(live["hourly"]["ts"]), len(live["candles"]["m5"]["ts"]), len(live["candles"]["h1"]["ts"]),
+            g["share"] * 100, g["recipients"], (g["held_share"] or 0) * 100, "{:,.0f}".format(b["tokens"]), m["price"],
+            m["since_launch"] * 100, m["high"], m["low"], "{:,.0f}".format(m["volume_24h"]), live["peers"]["days"]))
 
 
 if __name__ == "__main__":

@@ -13,8 +13,8 @@ const pick = (obj, path) => path.split('.').reduce((o, k) => (o == null ? undefi
 const hasValue = v => (Array.isArray(v) ? v.some(x => x != null) : v != null);
 const lastIndex = arr => { for (let i = arr.length - 1; i >= 0; i--) if (arr[i] != null) return i; return -1; };
 const bare = v => (v == null ? '—' : v.toFixed(1)); // a figure whose unit is in its column header
-const RANGE_KEY = { '7d': '7D', '30d': '30D', '90d': '90D', '180d': '180D', ytd: 'YTD', '1y': '1Y', all: 'All' };
-const TOGGLES = { share: 'Share', cum: 'Cumulative', venues: 'Venues' };
+const RANGE_KEY = { '24h': '24H', '7d': '7D', '30d': '30D', '90d': '90D', '180d': '180D', ytd: 'YTD', '1y': '1Y', all: 'All' };
+const TOGGLES = { share: 'Share', cum: 'Cumulative', venues: 'Venues', candles: 'Candles' };
 // headline rules that add up the selected range
 const RANGE_SUMS = ['sum', 'sumStack', 'net'];
 // the forms drawn as a plot: they offer the table view, the PNG and the camera button
@@ -37,7 +37,7 @@ export function periodsIn(ends, range, ref) {
 const states = new Map();
 export function stateOf(entry) {
   if (!states.has(entry.id)) {
-    const st = { share: false, cum: false, venues: false, table: false, iso: null, page: 0, events: entry.span === 12 };
+    const st = { share: false, cum: false, venues: false, candles: false, table: false, iso: null, page: 0, events: entry.span === 12 };
     // a control whose choices come from the files starts at its first choice, known once they arrive
     (entry.controls || []).forEach(c => { st[c.key] = c.choices ? null : c.default || c.options[0].v; });
     Object.assign(st, entry.defaults || {});
@@ -505,6 +505,67 @@ function timeTable({ gran, unit, series, total, x }) {
   return { cols, rows };
 }
 
+// ---------- the token's price since launch: the close as a line, the volume of each interval as bars beneath ----------
+// The candles are the reader's (var_live.json `candles`: five-minute for the first seven days of trading, hourly
+// throughout). The card takes the finest block that runs to the as-of time and holds no more than PRICE_MAX candles in
+// the range. Dated events (`events`) are marked on the candle that holds them; one outside the range is not drawn.
+const PRICE_MAX = 400;
+function buildPrice(cfg, file, st, app) {
+  const C = file.candles || {}, end = Date.parse(file.as_of), range = app.G.range;
+  const days = rangeDays(range, String(file.as_of).slice(0, 10));
+  const from = Number.isFinite(days) ? end - days * 864e5 : -Infinity;
+  let b = null, idx = [];
+  for (const blk of ['m5', 'h1'].map(k => C[k]).filter(x => x && Array.isArray(x.ts) && x.ts.length)) {
+    if (Date.parse(blk.ts[blk.ts.length - 1]) + 2 * blk.step * 6e4 < end) continue;   // stops before the as-of time
+    b = blk; idx = blk.ts.map((_, i) => i).filter(i => Date.parse(blk.ts[i]) >= from);
+    if (idx.length <= PRICE_MAX) break;
+  }
+  if (!b || idx.length < 2) return null;
+  const at = k => idx.map(i => b[k][i]), close = at('c'), vol = at('v'), step = b.step;
+  const per = step === 5 ? '5 minutes' : step === 60 ? 'hour' : `${step} minutes`;
+  const x = idx.map(i => ({ key: b.ts[i], from: b.ts[i], to: b.ts[i], label: fmtPoint(b.ts[i]) }));
+  const events = (file.events || []).map(e => {
+    const t = Date.parse(e.ts), k = idx.findIndex(i => t >= Date.parse(b.ts[i]) && t < Date.parse(b.ts[i]) + step * 6e4);
+    return k < 0 ? null : { index: k, label: String(e.label) };
+  }).filter(Boolean);
+  const candles = st.candles ? { o: at('o'), h: at('h'), l: at('l'), c: close } : null;
+  return {
+    type: 'time', grain: 'i', unit: 'price', range, x, events, legend: [], stacked: false, total: null,
+    series: [{ id: 'close', label: candles ? 'Close' : 'Price', color: 'blue', mark: 'line', lg: 'close', lgLabel: 'Price', values: close, draw: close, hidden: !!candles }],
+    candles, pane: { values: vol, label: `Volume, USD per ${per}`, unit: 'usd' },
+    tipExtra: (candles ? [['Open', 'o'], ['High', 'h'], ['Low', 'l']].map(([label, k]) => ({ label, unit: 'price', values: candles[k] })) : [])
+      .concat([{ label: 'Volume', unit: 'usd', values: vol }]),
+    table: () => ({
+      cols: [{ label: 'Time, UTC' }].concat(['Open', 'High', 'Low', 'Close', 'Volume, USD'].map(label => ({ label, num: true }))),
+      rows: [...idx].reverse().map(i => [fmtPoint(b.ts[i]).replace(' UTC', '')].concat(['o', 'h', 'l', 'c'].map(k => fmt(b[k][i], 'price')), [fmt(b.v[i], 'usd')])),
+    }),
+  };
+}
+
+// ---------- tokens since their launches: each indexed to 100 at its own first daily close, by days since launch ----------
+// As many days as this token has closed (var_live.json `peers`); this token's line strong, the others quiet, each named at
+// its end. Not drawn before this token's second close.
+function buildIndex(cfg, file) {
+  const P = file.peers || {}, lines = (P.lines || []).filter(l => Array.isArray(l.index) && l.index.length);
+  const self = lines.find(l => l.self), n = P.days || 0;
+  if (!self || self.index.length < 2 || n < 2) return null;
+  const x = Array.from({ length: n }, (_, i) => ({ key: `day${i + 1}`, from: '', to: '', label: `Day ${i + 1}`, tick: `Day ${i + 1}` }));
+  const ordered = [self].concat(lines.filter(l => !l.self));
+  const series = ordered.map(l => {
+    const v = Array.from({ length: n }, (_, i) => (l.index[i] ?? null));
+    return { id: l.symbol, label: String(l.symbol), color: l.self ? 'blue' : 'grey', mark: 'line', lg: l.symbol, lgLabel: String(l.symbol),
+      values: v, draw: v, strong: !!l.self, dim: !l.self, endLabel: true };
+  });
+  return {
+    type: 'time', grain: 'd', cat: true, unit: 'count', x, series, legend: [], stacked: false, total: null, events: [],
+    unitLabel: 'Index, first daily close = 100',
+    table: () => ({
+      cols: [{ label: 'Day' }].concat(series.map(s => ({ label: s.label, num: true }))),
+      rows: x.map((p, i) => [p.label].concat(series.map(s => fmt(s.values[i], 'count')))),
+    }),
+  };
+}
+
 // ---------- category forms ----------
 // Ordered buckets as horizontal bars with the value at the tip (pool tiers, FDV strikes, launch dates).
 function buildHbar(cfg, file) {
@@ -597,12 +658,16 @@ function buildDots(cfg, file, st, app) {
 }
 
 function buildSegmented(cfg, file) {
-  const list = file.allocation || [];
-  if (!list.length) return null;
-  const segs = list.map((r, i) => ({ label: String(r.label), pct: r.pct, color: (cfg.colors || [])[i] || 'grey' }));
+  // the allocation, or a list the entry names (`list`: rows of label, share and key; `colorsBy` colours by key), with
+  // each part's share in the legend and the time the split was taken (`asOf`)
+  const list = cfg.list ? pick(file, cfg.list) || [] : file.allocation || [];
+  if (!list.length || !list.some(r => r.pct > 0 || r.share > 0)) return null;
+  const segs = list.map((r, i) => ({ label: String(r.label), pct: r.pct ?? r.share, color: (cfg.colorsBy && cfg.colorsBy[r.key]) || (cfg.colors || [])[i] || 'grey' }));
+  const at = cfg.asOf ? pick(file, cfg.asOf) : null;
   return {
-    type: 'segmented', segs, fit: true,
-    legend: segs.map((s, i) => ({ id: 's' + i, label: s.label, color: s.color, key: 'rect', fixed: true })),
+    // where the legend prints each share, the bar carries none of its own (a narrow part cannot hold its figure)
+    type: 'segmented', segs, fit: true, asOf: typeof at === 'string' ? fmtPoint(at) : null, shares: !!cfg.list,
+    legend: segs.map((s, i) => ({ id: 's' + i, label: s.label, value: cfg.list ? fmt(s.pct, 'pct') : null, color: s.color, key: 'rect', fixed: true })),
     table: () => ({
       cols: [{ label: 'Allocation' }, { label: 'Share of supply', num: true }],
       rows: segs.map(s => [s.label, fmt(s.pct, 'pct')]),
@@ -621,10 +686,11 @@ function buildStat(cfg, file) {
   const count = f.n ? pick(file, f.n) : null; // a number the label names (`To week {n}`), in its own unit (`nUnit`)
   const label = (f.label || '').replace('{date}', when ? fmtDate(String(when).slice(0, 10)) : '').replace('{n}', count == null ? '' : f.nUnit ? fmt(count, f.nUnit) : String(count));
   // `change`: the file's own change of the figure, a share (a price against 24 hours earlier)
-  const ch = f.change ? pick(file, f.change) : null;
+  let ch = f.change ? pick(file, f.change) : null, lab = label;
+  if (!Number.isFinite(ch) && f.or) { ch = pick(file, f.or.change); lab = f.or.label; }
   return {
     type: 'stat', legend: [], fit: true,
-    headline: { value: v, text: f.of ? `${fmt(v, 'count')} of ${fmt(n, 'count')}` : null, unit: f.unit, label, delta: Number.isFinite(ch) ? { v: ch, unit: 'pct' } : null },
+    headline: { value: v, text: f.of ? `${fmt(v, 'count')} of ${fmt(n, 'count')}` : null, unit: f.unit, label: lab, delta: Number.isFinite(ch) ? { v: ch, unit: 'pct' } : null },
   };
 }
 
@@ -821,7 +887,7 @@ function buildUnlock(cfg, file) {
   };
 }
 
-const BUILD = { time: buildTime, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
+const BUILD = { time: buildTime, price: buildPrice, index: buildIndex, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
 
 // ---------- headline figures ----------
 export function change(v, p, kind) {
@@ -967,7 +1033,7 @@ export class Card {
     this.hlEl = h('div', { class: 'hl', id: `h-${entry.id}` });
     this.bodyEl = h('div', { class: 'card-body' });
     this.legendEl = h('div', { class: 'legend' });
-    const size = (entry.height ? ` is-${entry.height}` : '') + (entry.rows === 2 ? ' rows-2' : '') + (entry.spark ? ' has-spark' : '');
+    const size = (entry.height ? ` is-${entry.height}` : '') + (entry.rows === 2 ? ' rows-2' : '') + (entry.spark ? ' has-spark' : '') + (entry.widen ? ' widen' : '');
     // `compactCtl`: on a narrow card a dropdown shows its value alone (its name stays in its accessible label)
     this.el = h('section', { class: `card span-${entry.span}${size}${entry.compactCtl ? ' ctl-compact' : ''}`, id: `card-${entry.id}`, 'data-card': entry.id, 'aria-labelledby': `t-${entry.id}` },
       h('header', { class: 'card-head' }, h('div', { class: 'card-t' }, this.titleEl, this.infoBtn), this.ctlEl),
@@ -980,8 +1046,11 @@ export class Card {
   setTitle(text) {
     this.titleText = text;
     const short = this.entry.titleShort;
+    this.titleEl.removeAttribute('data-short');
     if (!short || text !== this.entry.title) { this.titleEl.textContent = text; this.titleEl.removeAttribute('aria-label'); return; }
-    this.titleEl.replaceChildren(h('span', { class: 't-long', text }), h('span', { class: 't-short', 'aria-hidden': 'true', text: short }));
+    // the short title is drawn by the stylesheet (`data-short`), so the element's text stays the full title wherever it is read
+    this.titleEl.replaceChildren(h('span', { class: 't-long', text }));
+    this.titleEl.setAttribute('data-short', short);
     this.titleEl.setAttribute('aria-label', text);
   }
   source() {
@@ -1056,7 +1125,8 @@ export class Card {
     // the market map's code loads with the first map drawn (treemap.js)
     if (cfg.form === 'treemap' && !BUILD.treemap) BUILD.treemap = (await import('./treemap.js')).buildTreemap;
     if (this.dead || seq !== this.seq) return;
-    const view = (BUILD[cfg.form || 'time'] || buildTime)(cfg, file, this.cumOff ? { ...st, cum: false } : st, app);
+    const view = cfg.needs && pick(file, cfg.needs) == null ? null
+      : (BUILD[cfg.form || 'time'] || buildTime)(cfg, file, this.cumOff ? { ...st, cum: false } : st, app);
     this.view = view;
     // a click on the chart opens the drill-down panel only where the card says what it shows (`drill`, inspect-core.js),
     // and never on half-hourly readings (7D), which hold nothing we publish beneath them
@@ -1151,6 +1221,7 @@ export class Card {
     tog('share', !this.cumLock && (cfg.stack || cfg.mirror || (cfg.bands && !(view && view.single))));
     tog('cum', !this.cumOff && !(view && view.scattered));
     tog('venues', true);
+    tog('candles', !!(view && view.pane));
     if (view) {
       // the camera: what Download PNG in the menu does, one press away, on every card drawn as a plot
       if (PLOTTED.includes(view.type) && !st.table) out.push(h('button', { class: 'icon-btn cam', type: 'button', 'aria-label': `Download PNG: ${this.title()}`, title: 'Download PNG', onclick: () => exportPng(this) }, icon('camera')));
@@ -1180,6 +1251,9 @@ export class Card {
   renderHeadline(view) {
     const hd = this.headline, was = this.shown;
     this.shown = hd && !hd.text && Number.isFinite(hd.value) ? { value: hd.value, unit: hd.unit } : null;
+    const rateEls = this.rates();
+    // a card with figures beside its plot and no headline of its own (the price card: High, Low, Since launch) prints them alone
+    if (!hd && rateEls) { this.hlEl.hidden = false; this.hlEl.replaceChildren(' ', rateEls); rateEls.classList.add('is-alone'); return; }
     if (!hd) { this.hlEl.replaceChildren(); this.hlEl.hidden = true; return; }
     this.hlEl.hidden = false;
     const value = h('span', { class: 'hl-v' }, figure(hd.text || fmt(hd.value, hd.unit)));
@@ -1192,9 +1266,8 @@ export class Card {
         dir === 'flat' ? null : icon(dir), h('span', { text: txt })));
     }
     kids.push(h('span', { class: 'hl-l', text: hd.label }));
-    // `rates`: small figures beside the headline (a rate per day and per hour), each from the file
-    const e = this.entry, rates = (e.rates || []).map(r => ({ r, v: this.file ? pick(this.file, r.path) : null })).filter(x => Number.isFinite(x.v));
-    if (rates.length) kids.push(h('span', { class: 'hl-rates' }, rates.map(({ r, v }) => h('span', { class: 'hl-rate' }, h('b', { text: fmt(v, r.unit) }), ' ', h('span', { text: r.label })))));
+    if (rateEls) kids.push(rateEls);
+    const e = this.entry;
     // `progress`: a thin bar under the headline, the share the file names (supply burned)
     const prog = e.progress && this.file ? pick(this.file, e.progress) : null;
     if (Number.isFinite(prog)) {
@@ -1207,6 +1280,20 @@ export class Card {
     else this.hlEl.replaceChildren(' ', ...kids);
     // a figure that changes in view (a new build, another range) ticks to its new value
     if (was && this.shown && was.unit === this.shown.unit && was.value !== this.shown.value) tick(value, was.value, this.shown.value, hd.unit);
+  }
+
+  /** `rates`: small figures beside the headline, each from the file: a figure and what it is (`per day`), or the label
+   *  first (`pre`: High $1.19); a change in the up or down colour (`delta`); shown only while another path has a value
+   *  (`when`: Since launch once the price tile has its 24-hour change). Null when there is none. */
+  rates() {
+    const f = this.file, list = (this.entry.rates || []).filter(r => !r.when || (f && pick(f, r.when) != null))
+      .map(r => ({ r, v: f ? pick(f, r.path) : null })).filter(x => Number.isFinite(x.v));
+    if (!list.length) return null;
+    return h('span', { class: 'hl-rates' }, list.map(({ r, v }) => {
+      const txt = fmt(v, r.unit, r.delta ? { sign: true } : {}), dir = r.delta && /[1-9]/.test(txt) ? (v > 0 ? ' up' : ' down') : '';
+      const fig = h('b', { class: dir ? `hl-d${dir}` : null, text: txt }), lab = h('span', { text: r.label });
+      return h('span', { class: 'hl-rate' + (r.pre ? ' is-pre' : '') }, ...(r.pre ? [lab, ' ', fig] : [fig, ' ', lab]));
+    }));
   }
 
   /** The tile's sparkline: its own series (the counter, or the running sum of what it adds up), drawn once per file. */
@@ -1268,9 +1355,9 @@ export class Card {
         view.segs.filter(s => s.pct > 0).map(s => {
           const c = colorOf(s.color);
           return h('div', { class: 'seg-b', tabindex: '0', title: `${s.label}, ${fmt(s.pct, 'pct')}`, style: { flex: `${s.pct} 1 0`, background: c, color: ink(c) } },
-            s.pct >= 0.06 ? h('span', { text: fmt(s.pct, 'pct', { axis: true }) }) : null);
+            s.pct >= 0.06 && !view.shares ? h('span', { text: fmt(s.pct, 'pct', { axis: true }) }) : null);
         }));
-      this.bodyEl.replaceChildren(h('div', { class: 'segwrap' }, bar));
+      this.bodyEl.replaceChildren(h('div', { class: 'segwrap' }, view.asOf ? h('div', { class: 'seg-asof', text: view.asOf }) : null, bar));
     } else if (view.type === 'calc') {
       this.renderCalc(view);
     } else if (view.type === 'unlock') {
@@ -1323,15 +1410,25 @@ export class Card {
   }
 
   renderRows(cfg, view) {
-    const st = this.st, n = view.list.length, size = cfg.showFirst ? (st.all ? n : cfg.showFirst) : cfg.pageSize || 10;
+    const st = this.st;
+    // `rowsWhere`: the rows a control keeps (Holding, Exited); `sortable`: a column marked `sort` orders the rows
+    let list = cfg.rowsWhere ? view.list.filter(r => r[cfg.rowsWhere.field] === cfg.rowsWhere.is) : view.list;
+    if (cfg.sortable && st.sort) {
+      const k = st.sort.key, d = st.sort.dir;
+      list = [...list].sort((a, b) => ((a[k] ?? -Infinity) - (b[k] ?? -Infinity)) * d);
+    }
+    view = { ...view, list };
+    const n = view.list.length, size = cfg.showFirst ? (st.all ? n : cfg.showFirst) : cfg.pageSize || 10;
     const pages = Math.max(1, Math.ceil(n / size));
     st.page = Math.min(st.page || 0, pages - 1);
     const from = st.page * size;
     const cols = cfg.columns.map(c => ({
-      label: c.label, num: c.num, cls: c.kind === 'address' ? 'c-addr' : c.kind === 'rank' ? 'c-rank' : '',
+      key: c.field, sortable: !!(cfg.sortable && c.sort),
+      label: c.label, num: c.num, cls: (c.kind === 'address' ? 'c-addr' : c.kind === 'rank' ? 'c-rank' : c.kind === 'split' ? 'c-split' : '') + (c.wide ? ' c-wide' : ''),
       cell: r => {
         const v = r.row[c.field];
         if (c.kind === 'rank') return String(r.i + 1);
+        if (c.kind === 'split') return split(v, c.colorsBy || {}, c.labels || {});
         if (c.kind === 'address') return address(v, c.explorer ? pick(this.file, c.explorer) : null);
         if (c.kind === 'date') return v ? fmtDate(String(v).slice(0, 10)) : '—';
         if (c.kind === 'bare') return bare(v);
@@ -1349,7 +1446,9 @@ export class Card {
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Previous page', disabled: st.page === 0, onclick: () => { st.page--; this.renderRows(cfg, view); } }, icon('prev')),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Next page', disabled: st.page >= pages - 1, onclick: () => { st.page++; this.renderRows(cfg, view); } }, icon('next'))) : null;
     // a list that fits one page has no pager (replaceChildren would print a null as text)
-    this.bodyEl.replaceChildren(...[h('div', { class: 'tscroll' }, renderTable({ cols, rows, caption: this.title(), rowClass })), pager].filter(Boolean));
+    const onSort = cfg.sortable ? key => { st.sort = st.sort && st.sort.key === key ? { key, dir: -st.sort.dir } : { key, dir: -1 }; st.page = 0; this.renderRows(cfg, this.view); } : null;
+    const sort = cfg.sortable ? st.sort || { key: (cfg.columns.find(c => c.sort) || {}).field, dir: -1 } : null;
+    this.bodyEl.replaceChildren(...[h('div', { class: 'tscroll' }, renderTable({ cols, rows, caption: this.title(), rowClass, sort, onSort })), pager].filter(Boolean));
   }
 
   renderLegend(view) {
@@ -1361,7 +1460,7 @@ export class Card {
       const c = colorOf(l.color);
       if (l.key === 'ring') key.style.borderColor = c; else key.style.background = c;
       if (l.opacity) key.style.opacity = String(l.opacity);
-      if (l.fixed) return h('span', { class: 'lg' }, key, h('span', { text: l.label }));
+      if (l.fixed) return h('span', { class: 'lg' }, key, h('span', { text: l.label }), l.value ? h('span', { class: 'lg-v', text: l.value }) : null);
       const off = view.iso && view.iso !== l.id;
       return h('button', {
         class: 'lg' + (off ? ' is-off' : ''), type: 'button', 'aria-pressed': String(view.iso === l.id),
@@ -1456,6 +1555,16 @@ function sparkline(vals, id) {
 }
 
 // A wallet or pool address: shortened, linking to Arbiscan when it is a well-formed address.
+// One row's own segmented bar (where a wallet's claim is): the shares of `v` by key, in the colours the entry names, in
+// their order; the title reads each part.
+function split(v, colors, labels) {
+  const parts = Object.keys(colors).map(k => [k, v && Number.isFinite(v[k]) ? v[k] : 0]).filter(([, x]) => x > 0);
+  const said = parts.map(([k, x]) => `${labels[k] || k} ${fmt(x, 'pct')}`).join(', ');
+  const bar = h('span', { class: 'split', role: 'img', 'aria-label': said || 'None', title: said });
+  parts.forEach(([k, x]) => { const c = h('span', { class: 'split-p' }); c.style.flex = `${x} 1 0`; c.style.background = colorOf(colors[k]); bar.append(c); });
+  return bar;
+}
+
 // an address, shortened, linking to the explorer the file names (`explorer` on the column: the token's chain), Arbiscan
 // otherwise; a transaction the same way (`kind`)
 const EXPLORER = /^https:\/\/[a-z0-9.-]+$/;
@@ -1599,6 +1708,18 @@ function heatTable(view, caption) {
 }
 
 // ---------- PNG export: title, headline, plot, legend, source ----------
+/** On a phone the image goes to the system share sheet (X, Messages, Photos) where the browser can share files; elsewhere, or
+ *  when the sheet is not available, it downloads as before. A sheet the reader closes is not an error. */
+async function share(name, blob, title) {
+  try {
+    if (window.matchMedia('(max-width: 760px)').matches && typeof File === 'function' && navigator.canShare) {
+      const file = new File([blob], name, { type: 'image/png' });
+      if (navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title }); return; }
+    }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  download(name, blob);
+}
+
 export async function exportPng(card) {
   await drawCharts(); // a menu opened in the first moments may come before the chart library
   const t = theme(), s = 2, pad = 24, v = card.view;
@@ -1689,5 +1810,5 @@ export async function exportPng(card) {
   const src = card.source() || '', when = card.asOf() ? `As of ${card.asOf()}` : '';
   c.fillText(src, pad, y);
   if (when) c.fillText(when, pad + (src ? c.measureText(src).width + 16 : 0), y);
-  cv.toBlob(b => { if (b) download(`variational-monitor_${card.entry.id}_${card.app.G.range}.png`, b); }, 'image/png');
+  cv.toBlob(b => { if (b) share(`variational-monitor_${card.entry.id}_${card.app.G.range}.png`, b, card.title()); }, 'image/png');
 }

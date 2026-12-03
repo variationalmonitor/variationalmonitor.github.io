@@ -23,5 +23,7 @@
   },
   "bare_note": "Pages whose preview image carries the page's name and no headline figure: the $VAR page's first figures are valuation multiples, which no preview prints.",
   "bare": ["token/var"],
+  "live_note": "A page with a live state (pages of site/js/catalog.js with `state`): once its state file holds a value at its `live` path, its preview image prints the figures of these cards, in this order, and `bare` no longer applies to it. The $VAR page once the token trades: its price and the share of the Genesis Distribution claimed.",
+  "live": {"token/var": {"file": "var_live", "path": "token", "figures": ["var.t_price", "var.t_claimed"]}},
   "fallback": "Independent analytics for Variational, updated hourly. Not affiliated with Variational."
 }

@@ -88,11 +88,13 @@ async function main() {
       const de = document.documentElement;
       return document.title === t && de.classList.contains('is-done') && !document.querySelector('.is-held, .card.is-loading');
     }, title, { timeout: Math.max(1000, Math.min(8000, left())) });
-    const figures = () => site.evaluate(() => {
+    // the first two cards that print a figure, or the cards the manifest names (a live page: pages.json `live`)
+    const figures = ids => site.evaluate(ids => {
       const seen = e => !!e && !e.hidden && e.getClientRects().length > 0;
       const text = e => (e ? e.textContent.replace(/\s+/g, ' ').trim() : '');
       const out = [];
-      for (const c of document.querySelectorAll('#page section.card')) {
+      const named = Array.isArray(ids) ? ids.map(id => document.querySelector(`#page section.card[data-card="${CSS.escape(id)}"]`)).filter(Boolean) : null;
+      for (const c of named || document.querySelectorAll('#page section.card')) {
         // the run-rate and live strips are lines of their own, not a card's headline
         if (!seen(c)) continue;
         const v = c.querySelector('.hl-v');
@@ -100,11 +102,13 @@ async function main() {
         const word = v.querySelector('.is-word');
         const value = [...v.childNodes].filter(n => n !== word).map(n => n.textContent).join('').trim();
         if (!/\d/.test(value)) continue;
-        out.push({ title: text(c.querySelector('.card-title')), value, word: text(word), label: text(c.querySelector('.hl-l')) });
+        // a named card prints its change before its label (`+1.0% 24 hours`): the label alone would say nothing
+        const change = named ? text(c.querySelector('.hl-d')) : '';
+        out.push({ title: text(c.querySelector('.card-title')), value, word: text(word), label: [change, text(c.querySelector('.hl-l'))].filter(Boolean).join(' ') });
         if (out.length === 2) break;
       }
       return out;
-    });
+    }, ids || null);
 
     let first = true;
     for (const it of items) {
@@ -113,7 +117,7 @@ async function main() {
         if (first) { await site.goto(base + it.path, { waitUntil: 'load' }); first = false; }
         else await site.evaluate(h => { history.pushState(null, '', h); dispatchEvent(new PopStateEvent('popstate', { state: null })); }, it.path);
         await settled(it.title);
-        const figs = it.figures === false ? [] : await figures();     // a bare page (pages.json `bare`): its name only
+        const figs = it.figures === false ? [] : await figures(Array.isArray(it.figures) ? it.figures : null);     // a bare page (pages.json `bare`): its name only
         const ok = await draw.evaluate(x => window.draw(x), { ...it, address: host + it.path, asOf: meta.data_as_of, figures: figs });
         if (!ok) { log(`${it.path}: a face did not load; not saved`); continue; }
         const png = await draw.screenshot({ type: 'png', clip: { x: 0, y: 0, width: 1200, height: 630 } });

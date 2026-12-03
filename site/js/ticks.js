@@ -66,6 +66,15 @@ export function xTicks(x, grain, maxTicks, range, geo) {
     // half-hourly snapshots tick on days; a stretch shorter than two days names round hours as well
     const days = all.filter(i => (i > 0 ? d(i).slice(0, 10) !== d(i - 1).slice(0, 10) : d(i).slice(11, 16) === '00:00'));
     if (days.length >= 2) { const got = best(everyK(days, i => day(d(i)))); if (got) return put(got); }
+    // points closer than half an hour apart (five-minute candles): ticks on whole hours, every 1, 2, 3, 4, 6 or 12 hours
+    const gap = n > 1 ? (Date.parse(d(1)) - Date.parse(d(0))) / 6e4 : 30;
+    if (gap > 0 && gap < 30) {
+      const hours = (Date.parse(d(n - 1)) - Date.parse(d(0))) / 36e5;
+      const every = [1, 2, 3, 4, 6, 12].find(k => hours / k <= maxTicks) || 12;
+      all.filter(i => d(i).slice(14, 16) === '00' && +d(i).slice(11, 13) % every === 0).forEach(i => ticks.set(i, d(i).slice(11, 16) === '00:00' ? day(d(i)) : d(i).slice(11, 16)));
+      if (ticks.size >= 2) return ticks;
+      ticks.clear();
+    }
     const per = Math.max(1, Math.ceil(n / maxTicks / 6) * 6); // three-hour steps or coarser
     all.filter(i => d(i).slice(14, 16) === '00' && (+d(i).slice(11, 13) * 2) % per === 0).forEach(i => ticks.set(i, d(i).slice(11, 16) === '00:00' ? day(d(i)) : d(i).slice(11, 16)));
     if (ticks.size < 2) { ticks.clear(); ticks.set(0, n > 1 ? d(0).slice(11, 16) : day(d(0))); if (n > 1) ticks.set(n - 1, d(n - 1).slice(11, 16)); }

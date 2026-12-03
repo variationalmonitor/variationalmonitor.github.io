@@ -157,25 +157,38 @@ class Build(unittest.TestCase):
 
 
 def live_doc():
-    """A small launch state in var_live.json's shape: three days, two burns, two recipients."""
+    """A small launch state in var_live.json's shape: two days, two burns, two recipients, a few candles."""
     ts = ["2026-04-01T%02d:00Z" % h for h in range(24)] + ["2026-04-02T%02d:00Z" % h for h in range(24)]
-    price = [1.0] * 23 + [1.0] + [1.1] * 23 + [1.2]
+    m5 = {"step": 5, "ts": ["2026-04-01T00:00Z", "2026-04-01T00:05Z", "2026-04-01T00:10Z"],
+          "o": [0.9, 1.0, 1.0], "h": [1.05, 1.1, 1.3], "l": [0.85, 0.95, 0.9], "c": [1.0, 1.0, 1.2], "v": [10.0, 20.0, 30.0]}
+    h1 = {"step": 60, "ts": ["2026-04-01T00:00Z"], "o": [0.9], "h": [1.3], "l": [0.85], "c": [1.2], "v": [60.0]}
+    where = lambda held, locked, exchange, pool, elsewhere: {"held": held, "locked": locked, "exchange": exchange, "pool": pool, "elsewhere": elsewhere}
     return {
         "as_of": "2026-04-03T00:00:00Z",
         "token": {"name": "T", "symbol": "T", "chain": "Ethereum", "contract": "0x" + "1" * 40, "distributor": "0x" + "2" * 40,
                   "explorer": "https://etherscan.io", "coingecko_id": "t", "launch_at": "2026-04-01T00:00:00Z", "supply": 1000},
-        "market": {"price": 1.2, "change_24h": 0.2, "volume_24h": 50.0, "at": "2026-04-02T23:00Z"},
-        "genesis": {"tokens": 100.0, "claimed": 80.0, "share": 0.8, "recipients": 2},
+        "market": {"price": 1.2, "change_24h": 0.2, "since_launch": 0.2, "launch_price": 1.0, "first_trade": "2026-04-01T00:00Z",
+                   "high": 1.3, "low": 0.9, "volume_24h": 50.0, "at": "2026-04-01T00:15Z", "exchange": "Bybit"},
+        "candles": {"m5": m5, "h1": h1},
+        "events": [{"ts": "2026-04-01T00:00Z", "label": "Claiming opened"}],
+        "genesis": {"tokens": 100.0, "claimed": 80.0, "share": 0.8, "recipients": 2, "held": 50.0, "held_share": 0.625, "median": 40.0},
         "burn": {"tokens": 30.0, "usd": 33.0, "share": 0.03, "last_24h": 20.0, "per_hour": 20 / 24, "per_day": 30 / 7,
                  "transfers": 2, "from": ["0x" + "3" * 40],
                  "list": [{"ts": "2026-04-02T12:00:00Z", "tokens": 20.0, "tx": "0x" + "a" * 64},
                           {"ts": "2026-04-01T12:00:00Z", "tokens": 10.0, "tx": "0x" + "b" * 64}]},
-        "did": {"at": "2026-04-03T00:00:00Z", "rows": [{"label": "Held by recipient", "tokens": 50.0, "share": 0.625},
-                                                        {"label": "Moved elsewhere", "tokens": 30.0, "share": 0.375}]},
-        "top": [{"address": "0x" + "4" * 40, "tokens": 60.0, "held": 40.0, "share": 0.6},
-                {"address": "0x" + "5" * 40, "tokens": 20.0, "held": 10.0, "share": 0.2}],
-        "hourly": {"ts": ts, "price": price, "claimed_share": [0.5] * 24 + [0.8] * 24},
+        "did": {"at": "2026-04-03T00:00:00Z", "rows": [
+            {"key": "held", "label": "Held by recipient", "tokens": 40.0, "share": 0.5},
+            {"key": "locked", "label": "Locked in vesting", "tokens": 10.0, "share": 0.125},
+            {"key": "exchange", "label": "Sent to an exchange", "tokens": 10.0, "share": 0.125},
+            {"key": "pool", "label": "Into DEX pools", "tokens": 0.0, "share": 0.0},
+            {"key": "elsewhere", "label": "Moved elsewhere", "tokens": 20.0, "share": 0.25}]},
+        "bands": {"median": 40.0, "rows": [{"label": "Under 100", "recipients": 2, "tokens": 80.0, "share": 0.8}]},
+        "top": [{"address": "0x" + "4" * 40, "tokens": 60.0, "held": 40.0, "share": 0.6, "exited": False, "where": where(0.5, 1 / 6, 1 / 6, 0, 1 / 6)},
+                {"address": "0x" + "5" * 40, "tokens": 20.0, "held": 10.0, "share": 0.2, "exited": False, "where": where(0.5, 0, 0, 0, 0.5)}],
+        "hourly": {"ts": ts, "claimed_share": [0.5] * 24 + [0.8] * 24, "held_share": [0.45] * 24 + [0.5] * 24},
         "daily": {"dates": ["2026-04-01", "2026-04-02"], "burned": [10.0, 20.0], "burned_usd": [10.0, 23.0]},
+        "peers": {"days": 2, "lines": [{"symbol": "T", "self": True, "first": "2026-04-01", "index": [100.0, 120.0]},
+                                       {"symbol": "HYPE", "self": False, "first": "2024-11-29", "index": [100.0, 135.9]}]},
     }
 
 
@@ -201,7 +214,8 @@ class LaunchState(unittest.TestCase):
         cases = [
             ("burn", "tokens", 31.0), ("burn", "usd", 1.0), ("burn", "share", 0.5), ("burn", "last_24h", 5.0),
             ("burn", "per_hour", 1.0), ("burn", "per_day", 1.0), ("genesis", "share", 0.5), ("market", "price", 9.0),
-            ("market", "change_24h", 0.5),
+            ("market", "since_launch", 0.5), ("market", "launch_price", 0.5), ("genesis", "held_share", 0.9), ("genesis", "held", 70.0),
+            ("bands", "median", 1.0),
         ]
         for block, key, value in cases:
             doc = live_doc()
@@ -218,6 +232,21 @@ class LaunchState(unittest.TestCase):
         self.assertTrue(var.check_live(doc))
         doc = live_doc()
         doc["daily"]["burned"].pop()
+        self.assertTrue(var.check_live(doc))
+        doc = live_doc()
+        doc["hourly"]["held_share"][40] = 0.9          # more still held than claimed
+        self.assertTrue(var.check_live(doc))
+        doc = live_doc()
+        doc["candles"]["m5"]["h"][1] = 0.99            # a high below the close
+        self.assertTrue(var.check_live(doc))
+        doc = live_doc()
+        doc["peers"]["lines"][1]["index"][0] = 90.0
+        self.assertTrue(var.check_live(doc))
+        doc = live_doc()
+        doc["top"][0]["where"]["held"] = 0.9           # a wallet's split that does not add up to its claim
+        self.assertTrue(var.check_live(doc))
+        doc = live_doc()
+        doc["bands"]["rows"][0]["recipients"] = 3
         self.assertTrue(var.check_live(doc))
 
 

@@ -58,7 +58,7 @@ export const NAV = [
   { section: 'Financials', pages: [{ id: 'financials/results', label: 'Operating Results', minRange: '30d' }, { id: 'financials/treasury', label: 'Protocol Treasury' }] },
   // $VAR: before the token trades, and live once var_live.json carries the token (`state`; until a launch indexer is
   // built, only a preview build's rehearsal of a past launch does)
-  { section: 'Token', pages: [{ id: 'token/var', label: '$VAR', tag: 'Not Live', state: { file: 'var_live', live: 'token', ranges: ['7d', '30d', '90d', 'all'], range: 'all', span: 'hourly.ts' } }, { id: 'token/rewards', label: 'Rewards and Points' }] },
+  { section: 'Token', pages: [{ id: 'token/var', label: '$VAR', tag: 'Not Live', state: { file: 'var_live', live: 'token', ranges: ['24h', '7d', '30d', 'all'], range: 'all', span: 'hourly.ts' } }, { id: 'token/rewards', label: 'Rewards and Points' }] },
   // one list of pieces; an old link to a piece (`/research/<slug>`, or `#/research/<slug>`) lands on the list
   { section: 'Research', pages: [{ id: 'research', label: 'Research Library', kind: 'research', range: false }] },
 ];
@@ -112,6 +112,9 @@ export const TYPES = { perp: 'Perpetual', swap: 'Swap' };
 export const VENUE_COLOR = { hl: 'teal', lighter: 'sky' };
 
 const S = (col, label, color, extra) => ({ col, label, color, ...extra });
+// where claimed $VAR tokens are (var_live.json did.rows keys): one colour each, the bar and the table's per-wallet bars alike
+const WHERE_COLORS = { held: 'blue', locked: 'teal', exchange: 'amber', pool: 'coral', elsewhere: 'grey' };
+const WHERE_LABELS = { held: 'Held by recipient', locked: 'Locked in vesting', exchange: 'Sent to an exchange', pool: 'Into DEX pools', elsewhere: 'Moved elsewhere' };
 const byGroup = prefix => GROUPS.map(([k, l, c]) => S(`${prefix}.${k}`, l, c));
 // the three groups of the whole universe: TradFi is every perpetual or swap on a non-crypto underlying
 const TOP = prefix => [S(`${prefix}.crypto_majors`, 'Crypto majors', 'blue'), S(`${prefix}.other_crypto`, 'Other crypto', 'sky'), S(`${prefix}.tradfi`, 'TradFi', 'amber')];
@@ -955,13 +958,15 @@ export const CATALOG = [
       { key: 'pts', label: 'Points', choices: 'points', options: [{ v: 'custom', label: 'Custom' }] },
     ],
   },
-  // ---- live: the four tiles, the burn; then the Genesis Distribution claimed beside its largest recipients (the chart
-  // takes the table's height), and where claimed tokens are beside the unlocks (two short cards)
+  // ---- live, top to bottom: four tiles; the price since launch with its volume beneath; the Genesis Distribution
+  // (claimed and still held two rows tall, beside where claimed tokens are over recipients by allocation size; then the
+  // largest recipients across the row, their per-wallet bars wide); the burn; the unlocks beside the perp DEX tokens since
+  // their launches (the unlocks take the row while that card is not drawn, `widen`)
   {
     id: 'var.t_price', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Price',
-    info: "Latest price in USD and its change over the preceding 24 hours: CoinGecko's hourly price, aggregated across the exchanges it tracks.",
-    source: 'CoinGecko', file: 'var_live',
-    figure: { path: 'market.price', unit: 'price', label: '24 hours', change: 'market.change_24h' },
+    info: "Last trade price in USD on the exchange with the most spot volume in the token, with its change over the preceding 24 hours; in the first day of trading, the change since the close of the first five minutes.",
+    source: 'Bybit', sourceFrom: 'market.exchange', file: 'var_live',
+    figure: { path: 'market.price', unit: 'price', label: '24 hours', change: 'market.change_24h', or: { change: 'market.since_launch', label: 'Since launch' } },
   },
   {
     id: 'var.t_volume', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Volume, 24h',
@@ -970,23 +975,80 @@ export const CATALOG = [
     figure: { path: 'market.volume_24h', unit: 'usd', label: 'Across venues' },
   },
   {
-    id: 'var.t_burn24', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Burned, 24h',
-    info: 'Tokens sent to the burn address in the 24 hours to the time stated, read from the token contract\'s transfers.',
-    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
-    figure: { path: 'burn.last_24h', unit: 'tokens', label: 'Tokens' },
-  },
-  {
     id: 'var.t_claimed', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Genesis Distribution claimed', titleShort: 'Claimed',
     info: 'Tokens that have left the Genesis Distribution contract for recipients, as a share of the tokens the contract received, and the number of distinct recipient addresses.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
     figure: { path: 'genesis.share', unit: 'pct', label: '{n} recipients', n: 'genesis.recipients', nUnit: 'count' },
   },
   {
-    // the lead: burned to date over a thin bar of supply burned, the two rates beside it, the daily bars, and the five
-    // latest burns as a tape beside the plot (beneath it on a phone)
-    id: 'var.burn', tab: 'token/var', span: 12, state: 'live', title: 'Bought and burned',
-    info: 'Tokens the Protocol Treasury bought and sent to the burn address, per UTC day, in tokens or in USD at the hourly price of each burn. Burned to date is shown against total supply; per day averages the last 7 days, per hour the last 24 hours.',
-    source: 'On-chain, CoinGecko', file: 'var_live', shape: 'sub:daily',
+    id: 'var.t_held', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Claimed tokens still held', titleShort: 'Still held',
+    info: "Share of the claimed tokens their recipients still hold: in the recipient's own address, or locked in a vesting contract the recipient owns. Tokens a recipient received from elsewhere count as moved first.",
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
+    figure: { path: 'genesis.held_share', unit: 'pct', label: '{n} tokens', n: 'genesis.held', nUnit: 'tokens' },
+  },
+  {
+    // the price as a line with the volume of each interval as bars beneath it, on one time axis; five-minute candles
+    // while the window is young, hourly beyond (`buildPrice`)
+    id: 'var.price', tab: 'token/var', span: 12, form: 'price', state: 'live', title: 'Price since launch',
+    info: 'Closing price of each interval in USD, with its trading volume beneath, on the exchange with the most spot volume in the token: five-minute candles while they fit the range, hourly otherwise. High and low leave out the opening five minutes.',
+    source: 'Bybit', sourceFrom: 'market.exchange', file: 'var_live', keys: ['candles'],
+    toggles: ['candles'],
+    rates: [{ path: 'market.high', unit: 'price', label: 'High', pre: true }, { path: 'market.low', unit: 'price', label: 'Low', pre: true },
+      { path: 'market.since_launch', unit: 'pct', label: 'Since launch', pre: true, delta: true, when: 'market.change_24h' }],
+  },
+  {
+    id: 'var.claimed', tab: 'token/var', span: 6, rows: 2, state: 'live', title: 'Genesis Distribution, claimed and still held',
+    info: "Tokens claimed from the Genesis Distribution and the part of them still held by their recipients (in their own address or a vesting contract they own), cumulative at the end of each hour, as shares of the distribution. The gap is what recipients moved on.",
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', shape: 'sub:hourly',
+    unit: 'pct', agg: 'last', mark: 'line',
+    series: [S('claimed_share', 'Claimed', 'blue'), S('held_share', 'Still held', 'teal')],
+  },
+  {
+    id: 'var.where', tab: 'token/var', span: 6, form: 'segmented', state: 'live', title: 'Claimed tokens, by where they are',
+    info: "Claimed tokens by where they were at the time stated; tokens a recipient received from elsewhere count as moved first. Locked: a VestingWallet contract the recipient owns. Exchange: a deposit contract the exchange documents. DEX pools: sales and liquidity. Elsewhere: any other address, undocumented exchange wallets included.",
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['did.rows'],
+    list: 'did.rows', asOf: 'did.at', colorsBy: WHERE_COLORS,
+  },
+  {
+    id: 'var.bands', tab: 'token/var', span: 6, form: 'hbar', state: 'live', title: 'Recipients, by allocation size',
+    info: 'Recipient addresses by tokens claimed from the Genesis Distribution, in bands of size: how many sit in each band, or the band\'s share of the distribution. The median allocation is the middle recipient\'s claim.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['bands.rows'],
+    list: 'bands.rows', category: 'Tokens received', oneHue: true, rowH: 32,
+    controls: [{
+      key: 'measure', label: 'Measure', default: 'recipients', options: [
+        { v: 'recipients', label: 'Recipients', set: { field: 'recipients', unit: 'count', name: 'Recipients', other: { name: 'Share of the distribution', unit: 'pct', field: 'share' } } },
+        { v: 'share', label: 'Share', set: { field: 'share', unit: 'pct', name: 'Share of the distribution', other: { name: 'Recipients', unit: 'count', field: 'recipients' } } },
+      ],
+    }],
+    headline: { rule: 'value', path: 'bands.median', unit: 'tokens', label: 'Median allocation' },
+  },
+  {
+    // each wallet's own bar of where its claim is, in the colours of the card above; Holding and Exited filter by what
+    // is still held; Received, Held and Share sort
+    id: 'var.top', tab: 'token/var', span: 12, form: 'rows', state: 'live', title: 'Largest Genesis Distribution recipients',
+    info: 'Recipient addresses ranked by tokens claimed from the Genesis Distribution, each with where its claim is at the time stated, what of it the recipient still holds and the claim as a share of the distribution. Exited: under 0.1% of the claim still held.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['top'], list: 'top', pageSize: 10, sortable: true,
+    controls: [{
+      key: 'show', label: 'Show', default: 'all', options: [
+        { v: 'all', label: 'All', set: { rowsWhere: null } },
+        { v: 'holding', label: 'Holding', set: { rowsWhere: { field: 'exited', is: false } } },
+        { v: 'exited', label: 'Exited', set: { rowsWhere: { field: 'exited', is: true } } },
+      ],
+    }],
+    columns: [
+      { label: 'Wallet', field: 'address', kind: 'address', explorer: 'token.explorer' },
+      { label: 'Where', field: 'where', kind: 'split', colorsBy: WHERE_COLORS, labels: WHERE_LABELS },
+      { label: 'Received', field: 'tokens', unit: 'tokens', num: true, sort: true },
+      { label: 'Held', field: 'held', unit: 'tokens', num: true, sort: true },
+      // a phone keeps the bar and the two amounts; the share follows from what was received
+      { label: 'Share', field: 'share', unit: 'pct', num: true, sort: true, wide: true },
+    ],
+  },
+  {
+    // the burn, as phase 1 had it; not drawn before the first burn (`needs`)
+    id: 'var.burn', tab: 'token/var', span: 12, state: 'live', title: 'Bought and burned', hideEmpty: true, needs: 'burn.list.0',
+    info: 'Tokens the Protocol Treasury bought and sent to the burn address, per UTC day, in tokens or in USD at the closing price of the hour of each burn. Burned to date is shown against total supply; per day averages the last 7 days, per hour the last 24 hours.',
+    source: 'On-chain, Bybit', file: 'var_live', shape: 'sub:daily',
     mark: 'bar', agg: 'sum', dailyUpTo: 90, toggles: ['cum'],
     controls: [{
       // not keyed `unit`: a control's key takes the chosen value, which would stand in for the unit
@@ -1001,32 +1063,7 @@ export const CATALOG = [
     tape: { list: 'burn.list', n: 5, title: 'Latest burns' },
   },
   {
-    id: 'var.claimed', tab: 'token/var', span: 6, state: 'live', title: 'Genesis Distribution claimed, by hour',
-    info: 'Tokens that have left the Genesis Distribution contract for recipients, cumulative at the end of each hour, as a share of the tokens the contract received.',
-    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', shape: 'sub:hourly',
-    unit: 'pct', agg: 'last', mark: 'line',
-    series: [S('claimed_share', 'Share claimed', 'blue')],
-  },
-  {
-    id: 'var.top', tab: 'token/var', span: 6, form: 'rows', state: 'live', title: 'Largest Genesis Distribution recipients',
-    info: 'Recipient addresses ranked by tokens claimed from the Genesis Distribution, the part of each claim still at the address at the time stated, and each claim as a share of the distribution.',
-    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['top'], list: 'top', pageSize: 10,
-    columns: [
-      { label: 'Wallet', field: 'address', kind: 'address', explorer: 'token.explorer' },
-      { label: 'Received', field: 'tokens', unit: 'tokens', num: true },
-      { label: 'Still held', field: 'held', unit: 'tokens', num: true },
-      { label: 'Share', field: 'share', unit: 'pct', num: true },
-    ],
-  },
-  {
-    id: 'var.where', tab: 'token/var', span: 6, form: 'hbar', state: 'live', title: 'Claimed tokens, by where they are',
-    info: "Claimed tokens by where they were at the time stated; tokens a recipient received from elsewhere count as moved first. Exchange: a deposit contract the exchange documents. Vesting: contracts with OpenZeppelin's VestingWallet schedule. DEX pools: sales and liquidity. Elsewhere: any other address, undocumented exchange wallets included.",
-    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['did.rows'],
-    list: 'did.rows', category: 'Where', field: 'share', unit: 'pct', name: 'Share of claimed tokens', oneHue: true,
-    other: { name: 'Tokens', unit: 'tokens', field: 'tokens' }, asOf: 'did.at', rowH: 32,
-  },
-  {
-    id: 'var.unlock', tab: 'token/var', span: 6, form: 'unlock', title: '$VAR supply unlocks',
+    id: 'var.unlock', tab: 'token/var', span: 6, form: 'unlock', widen: true, title: '$VAR supply unlocks',
     info: "Unlock terms per Variational's $VAR documentation. The Genesis Distribution is fully unlocked at launch. Team and investor tokens are locked for 12 months and then unlock over at least three years; no further dates are specified. The Ecosystem Reserve is allocated at the Foundation's discretion, with no published schedule.",
     source: 'Variational docs', file: 'var', keys: ['unlock'],
     // once the token trades the line is dated from its launch (var_live.json token.launch_at)
@@ -1034,11 +1071,11 @@ export const CATALOG = [
   },
   // ---- live: the price
   {
-    id: 'var.price', tab: 'token/var', span: 12, state: 'live', title: 'Price since launch',
-    info: "Hourly price in USD from CoinGecko, aggregated across the exchanges it tracks, from the first hour it was quoted.",
-    source: 'CoinGecko', file: 'var_live', shape: 'sub:hourly',
-    unit: 'price', agg: 'last', mark: 'line',
-    series: [S('price', 'Price', 'blue')],
+    // each token indexed to 100 at its own first daily close, against days since its own launch, for as many days as
+    // this token has closed; this token strong, the others quiet, names at the line ends; not drawn before its second close
+    id: 'var.peers', tab: 'token/var', span: 6, form: 'index', height: 'sm', state: 'live', title: 'Perp DEX tokens since launch', hideEmpty: true, needs: 'peers.lines.0.index.1',
+    info: "Daily closing price of each token, indexed to 100 at its own first daily close, by days since its own launch: HYPE on Hyperliquid, ASTER on Aster, LIT from CoinGecko and this token on the exchange of its price chart.",
+    source: 'Bybit, Hyperliquid, Aster, CoinGecko', file: 'var_live', keys: ['peers.lines'],
   },
   {
     id: 'var.multiples', tab: 'token/var', span: 12, form: 'multiples', state: 'before', title: 'FDV against revenue, Polymarket-implied',

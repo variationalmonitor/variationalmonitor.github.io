@@ -15,6 +15,8 @@ import { h, closePop } from './ui.js';
 import { parse, prefetch, pageOf, faces, FACES, firstScreen, hasTable, filesOf, pathTo, current, adopt, isRoute, routeOf, onNavigate } from './route.js';
 
 const RANGES = [['7d', '7D'], ['30d', '30D'], ['90d', '90D'], ['180d', '180D'], ['ytd', 'YTD'], ['1y', '1Y'], ['all', 'All']];
+// a page in its live state may also offer the last 24 hours ($VAR in its first days); no other page shows it
+const RANGES_LIVE = [['24h', '24H']].concat(RANGES);
 // page kinds that are not card grids, and the sub-pages a page can open
 const KINDS = { research: (page) => new LibraryPage(app, page), data: () => new DataPage() };
 const SUBS = {
@@ -124,7 +126,11 @@ onNavigate(go);
 function link(entry) {
   // a card on a sub-page (a market's five cards) links to that sub-page
   if (entry.sub) return `${location.origin}${pathTo(`${entry.tab}/${encodeURIComponent(entry.sub)}`)}${G.range !== rangeDefault(pageOf(entry.tab), entry.sub) ? `?range=${G.range}` : ''}`;
-  return `${location.origin}${pathTo(entry.tab + query(entry))}`;
+  const url = `${location.origin}${pathTo(entry.tab + query(entry))}`;
+  // a copied card link on a page with a live state carries the build's stamp, so a post on X draws a fresh preview of a
+  // page whose figures change by the hour, never a cached one
+  const stamp = pageOf(entry.tab).state && app.meta && app.meta.code;
+  return stamp ? `${url}${url.includes('?') ? '&' : '?'}v=${encodeURIComponent(stamp)}` : url;
 }
 
 function onState(entry) { focus = entry.id; syncUrl(); }
@@ -162,7 +168,7 @@ function open(pageId, key) { go(pathTo(`${pageId}/${encodeURIComponent(key)}`), 
 // a page may set a shortest range; shorter options are shown disabled there
 const tooShort = (page, v) => !!page.minRange && RANGES.findIndex(x => x[0] === v) < RANGES.findIndex(x => x[0] === page.minRange);
 // a page in its live state offers its own ranges; one longer than its series (a token younger than 30 days) is disabled
-const rangesOf = page => (!sub && liveOf(page) ? RANGES.filter(([v]) => page.state.ranges.includes(v)) : RANGES);
+const rangesOf = page => (!sub && liveOf(page) ? RANGES_LIVE.filter(([v]) => page.state.ranges.includes(v)) : RANGES);
 function beyond(page, v) {
   if (sub || !liveOf(page) || !page.state.span) return false;
   const ts = pick(peek(page.state.file), page.state.span), days = RANGE_DAYS[v];
@@ -481,7 +487,7 @@ async function route(first) {
   if (first) { await Promise.all(PAGES.filter(p => p.state && previewed(p.state.file)).map(stateFile)); if (seq !== routing) return; }
   // the range from the link; without one, the range last chosen in this context, or the context's default
   const r = params.get('range'), ctx = rangeCtx(page, key);
-  if (r && RANGES.some(x => x[0] === r)) chosen[ctx] = r;
+  if (r && RANGES_LIVE.some(x => x[0] === r)) chosen[ctx] = r;
   G.range = chosen[ctx] || rangeDefault(page, key);
   if (target) { applyParams(target, params); focus = target.id; } else if (changed) focus = null;
   tab = next; sub = key;

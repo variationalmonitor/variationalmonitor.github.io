@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "site"
 PREVIEW = ROOT / "preview"
 REHEARSAL = PREVIEW / "var-rehearsal.json"
+REHEARSALS = sorted(PREVIEW.glob("var-rehearsal*.json"))      # 14 April, and day one (six hours after the first trade)
 
 
 def _var():
@@ -38,8 +39,8 @@ def rehearsal_markers():
     marks = set()
     src = (PREVIEW / "rehearsal.py").read_text(encoding="utf-8")
     marks |= {m.lower() for m in re.findall(r'^(?:TOKEN|DISTRIBUTOR) = "(0x[0-9a-fA-F]{40})"', src, re.M)}
-    if REHEARSAL.exists():
-        doc = json.loads(REHEARSAL.read_text(encoding="utf-8"))
+    for f in REHEARSALS:
+        doc = json.loads(f.read_text(encoding="utf-8"))
         marks |= {doc["token"]["contract"].lower(), doc["token"]["distributor"].lower()}
     return marks
 
@@ -89,20 +90,31 @@ class NotShipped(unittest.TestCase):
         wf = (ROOT / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8")
         paths = re.findall(r"upload-pages-artifact@\S+[^\n]*\n\s+with:\n\s+path: (\S+)", wf)
         self.assertEqual(paths, ["site"])
-        self.assertNotIn("preview", wf)
+        # the workflow draws link-preview images; it never names the rehearsal's folder, file or placer
+        self.assertNotRegex(wf, r"preview/|var-rehearsal|build_sites")
         self.assertFalse((SITE / "preview").exists())
 
 
 class RehearsalFile(unittest.TestCase):
     def test_shape_is_the_launch_contract_with_no_valuation(self):
         var = _var()
-        doc = json.loads(REHEARSAL.read_text(encoding="utf-8"))
-        self.assertTrue(doc.get("rehearsal"))
-        self.assertIsNotNone(doc.get("token"))
-        self.assertEqual(var.check_live(doc), [])
-        text = json.dumps(doc).lower()
-        for word in ("market_cap", "fdv", "polymarket"):
-            self.assertNotIn(word, text)
+        self.assertEqual([f.name for f in REHEARSALS], ["var-rehearsal-day1.json", "var-rehearsal.json"])
+        for f in REHEARSALS:
+            doc = json.loads(f.read_text(encoding="utf-8"))
+            self.assertTrue(doc.get("rehearsal"), f)
+            self.assertIsNotNone(doc.get("token"), f)
+            self.assertEqual(var.check_live(doc), [], f)
+            text = json.dumps(doc).lower()
+            for word in ("market_cap", "fdv", "polymarket"):
+                self.assertNotIn(word, text, f)
+
+    def test_day_one_is_six_hours_after_the_first_trade(self):
+        day1 = json.loads((PREVIEW / "var-rehearsal-day1.json").read_text(encoding="utf-8"))
+        self.assertEqual(day1["market"]["first_trade"], "2026-03-31T12:30Z")
+        self.assertEqual(day1["as_of"], "2026-03-31T18:30:00Z")
+        self.assertIsNone(day1["market"]["change_24h"])           # the tile reads Since launch in the first day
+        self.assertEqual(day1["burn"]["list"], [])                 # the first burn was on 3 Apr: the burn card is not drawn
+        self.assertLess(len(day1["peers"]["lines"][0]["index"]), 2) # no daily close yet: the perp DEX card is not drawn
 
     def test_build_sites_refuses_the_repository(self):
         proc = subprocess.run([sys.executable, str(PREVIEW / "build_sites.py"), "--into", str(SITE)],
@@ -111,18 +123,25 @@ class RehearsalFile(unittest.TestCase):
         self.assertIn("refusing", proc.stdout)
         self.assertNotIn('name="vm-preview"', (SITE / "index.html").read_text(encoding="utf-8"))
 
-    def test_build_sites_places_the_file_and_the_switch(self):
+    def test_build_sites_places_the_file_and_the_switch_in_every_page_file(self):
         with tempfile.TemporaryDirectory() as out:
             out = Path(out)
             (out / "data").mkdir()
             (out / "data" / "var_live.json").write_text('{"as_of":"2026-12-03T00:00:00Z","token":null}')
-            (out / "index.html").write_text((SITE / "index.html").read_text(encoding="utf-8"), encoding="utf-8")
+            html = (SITE / "index.html").read_text(encoding="utf-8")
+            (out / "index.html").write_text(html, encoding="utf-8")
+            (out / "token" / "var").mkdir(parents=True)
+            (out / "token" / "var" / "index.html").write_text(html, encoding="utf-8")
+            day1 = PREVIEW / "var-rehearsal-day1.json"
             for _ in range(2):      # placing twice leaves one switch
-                subprocess.run([sys.executable, str(PREVIEW / "build_sites.py"), "--into", str(out)], check=True,
+                subprocess.run([sys.executable, str(PREVIEW / "build_sites.py"), "--into", str(out), "--file", str(day1)], check=True,
                                stdout=subprocess.PIPE)
-            html = (out / "index.html").read_text()
-            self.assertEqual(html.count('<meta name="vm-preview" content="var_live=preview/var-rehearsal.json">'), 1)
-            self.assertTrue((out / "preview" / "var-rehearsal.json").exists())
+            for page in (out / "index.html", out / "token" / "var" / "index.html"):
+                self.assertEqual(page.read_text().count('<meta name="vm-preview" content="var_live=preview/var-rehearsal.json">'), 1, page)
+            self.assertEqual((out / "preview" / "var-rehearsal.json").read_bytes(), day1.read_bytes())
+            proc = subprocess.run([sys.executable, str(PREVIEW / "build_sites.py"), "--into", str(out), "--file", str(SITE / "index.html")],
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+            self.assertNotEqual(proc.returncode, 0)
 
 
 if __name__ == "__main__":

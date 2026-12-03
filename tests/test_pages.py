@@ -124,6 +124,14 @@ class Pages(Fixture):
         self.assertTrue(all(v for k, v in bare.items() if k != "/token/var"))
         self.assertNotIn("FDV", self.tag("token/var/index.html", r'<meta name="description" content="([^"]+)"'))
 
+    def test_a_live_page_prints_the_figures_its_config_names(self):
+        cfg = B.read_json(B.CONFIG)
+        self.assertIs(B.figures_of(cfg, "token/var", self.data), False)         # before launch: its name only
+        with open(os.path.join(self.data, "var_live.json"), "w") as fh:
+            json.dump({"as_of": "2026-12-03T00:00:00Z", "token": {"symbol": "VAR"}}, fh)
+        self.assertEqual(B.figures_of(cfg, "token/var", self.data), ["var.t_price", "var.t_claimed"])
+        self.assertIs(B.figures_of(cfg, "overview", self.data), True)
+
     def test_fallback_sitemap_and_robots(self):
         self.assertIn('content="noindex"', self.head("404.html"))
         self.assertNotIn("canonical", self.head("404.html"))

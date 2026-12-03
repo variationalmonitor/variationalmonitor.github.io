@@ -702,21 +702,36 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   `listed_markets` and `removed_markets` (`check_markets_extra`); `tradfi.json` `volume_7d` (`check_tradfi_basis`);
   `share_levels.json` (`check_share_levels`).
 
-## The $VAR page after launch (preview, branch `tge1`, 3 Dec 2026; not on `main`)
+## The $VAR page after launch (preview, branch `tge2` from `panel2`, 3 Dec 2026; not on `main`)
 
 - One page, two states: `token/var` names `state` in the navigation (`file: 'var_live'`, live once its `token` is not
   null). A card with `state: 'before'` or `'live'` is drawn only in that state; `var.unlock` is in both and, live, is
-  dated from `token.launch_at` (`also: 'var_live'`). Live, the page keeps its own range (7D, 30D, 90D, All, opening at
-  All; one longer than the token's life is disabled) and the rail drops `Not Live`.
+  dated from `token.launch_at` (`also: 'var_live'`). Live, the page keeps its own range (24H, 7D, 30D, All, opening at
+  All; one longer than the token's life is disabled; 24H exists only there, `RANGES_LIVE`) and the rail drops `Not Live`.
+- Live, top to bottom: Price (24-hour change, `Since launch` in the first day), Volume 24h, Genesis Distribution claimed,
+  Claimed tokens still held; `Price since launch` (form `price`: the close as a line, volume per interval as bars in a
+  pane beneath on one time axis, chart.js `pane`; five-minute candles while they fit, hourly otherwise; `Candles`;
+  High, Low and Since launch as `rates`, never the price); claimed and still held by hour (two rows tall) beside where
+  claimed tokens are (segmented, shares in the legend) over recipients by allocation size (median as headline); the
+  largest recipients across the row (a bar per wallet, `split`; All, Holding, Exited; sortable); Bought and burned
+  (not drawn before the first burn, `needs`); the unlocks beside Perp DEX tokens since launch (form `index`; the
+  unlocks take the row while it is not drawn, `widen`).
 - `var_live.json` is written every build as `{as_of, token: null}` (`var.build_live`); `var.check_live` holds the launch
-  shape (`LIVE_KEYS`: market, genesis, burn, did, top, hourly, daily) with its ties, and refuses any valuation key
-  (market cap, FDV, multiple, Polymarket: the owner, 3 Dec 2026). The builder's check and the gate fail a launch state
-  until a launch indexer exists, and the gate fails any file carrying `rehearsal` or an index.html carrying the switch.
-- The rehearsal: `preview/rehearsal.py` reads edgeX's EDGE launch (31 Mar to 14 Apr 2026) from Ethereum and CoinGecko
-  into `preview/var-rehearsal.json`; `preview/build_sites.py --into <preview copy>` serves it in place of
-  `data/var_live.json` through `<meta name="vm-preview">` (site/js/data.js honours it for var_live only). The header's
-  as-of line then reads `Rehearsal on EDGE, not $VAR`. `tests/test_rehearsal_not_shipped.py` keeps all of it out of
-  `site/`.
+  shape (`LIVE_KEYS`) with its ties, and refuses any valuation key (market cap, FDV, multiple, Polymarket: the owner,
+  3 Dec 2026). The builder's check and the gate fail a launch state until a launch indexer exists, and the gate fails
+  any file carrying `rehearsal` or an index.html carrying the switch.
+- Still held: in the recipient's own address or in a VestingWallet contract whose `owner()` is the recipient; tokens a
+  recipient received from elsewhere count as moved first.
+- Travel: once live, the page's preview image prints the price and the share claimed (`pages.json` `live`,
+  `build_pages.figures_of`, `qa/og/pages.mjs` named cards); a copied card link on the page carries `v=<meta.code>`; on a
+  phone the camera button opens the share sheet with the image where the browser shares files (`share` in card.js),
+  else downloads.
+- The rehearsal: `preview/rehearsal.py [--as-of <UTC>]` reads edgeX's EDGE launch from Ethereum, Bybit's spot candles
+  (the most spot volume on day one), CoinGecko, Hyperliquid's and Aster's APIs into `preview/var-rehearsal.json`
+  (14 Apr 2026) and `preview/var-rehearsal-day1.json` (31 Mar 2026 18:30 UTC, six hours after Bybit's first trade);
+  `preview/build_sites.py --into <copy> --file <rehearsal>` serves one in place of `data/var_live.json` through
+  `<meta name="vm-preview">` in every page file. The header's as-of line then reads `Rehearsal on EDGE, not $VAR`.
+  `tests/test_rehearsal_not_shipped.py` keeps all of it out of `site/`.
 
 ## Checks before a push
 

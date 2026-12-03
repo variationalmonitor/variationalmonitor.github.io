@@ -1,15 +1,17 @@
-// The $VAR page's launch state (spec 21, phase 1): clean data only, one page with two states, the rehearsal file read
-// as the cards read it.
+// The $VAR page's launch state (specs 21 and 26): clean data only, one page with two states, the rehearsal files read as
+// the cards read them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { fmt } from '../site/js/format.js';
-import { frame } from '../site/js/data.js';
+import { fmt, RANGE_DAYS } from '../site/js/format.js';
+import { frame, windowOf } from '../site/js/data.js';
+import { xTicks } from '../site/js/ticks.js';
 import { CATALOG, PAGES } from '../site/js/catalog.js';
 
 const page = PAGES.find(p => p.id === 'token/var');
 const cards = state => CATALOG.filter(c => c.tab === 'token/var' && (!c.state || c.state === state)).map(c => c.id);
 const words = s => String(s || '').split(/\s+/).filter(Boolean).length;
+const read = async name => JSON.parse(await readFile(new URL(`../preview/${name}`, import.meta.url), 'utf8'));
 
 test('token amounts are compact from 10,000, without a currency sign', () => {
   assert.equal(fmt(11130761.44, 'tokens'), '11.1M');
@@ -19,17 +21,21 @@ test('token amounts are compact from 10,000, without a currency sign', () => {
 });
 
 test('the page has two states, and the before-launch page is what it was', () => {
-  assert.deepEqual(page.state, { file: 'var_live', live: 'token', ranges: ['7d', '30d', '90d', 'all'], range: 'all', span: 'hourly.ts' });
+  assert.deepEqual(page.state, { file: 'var_live', live: 'token', ranges: ['24h', '7d', '30d', 'all'], range: 'all', span: 'hourly.ts' });
   assert.equal(page.tag, 'Not Live');
+  assert.equal(RANGE_DAYS['24h'], 1);
   assert.deepEqual(cards('before'), ['var.t_points', 'var.t_fdvrev', 'var.t_inflow', 'var.fdv', 'var.launch', 'var.alloc', 'var.calc', 'var.unlock', 'var.multiples']);
-  assert.deepEqual(cards('live'), ['var.t_price', 'var.t_volume', 'var.t_burn24', 'var.t_claimed', 'var.burn', 'var.claimed', 'var.top', 'var.where', 'var.unlock', 'var.price']);
+  // the price first under the tiles, then the Genesis Distribution, the burn, the unlocks and the other perp DEX tokens
+  assert.deepEqual(cards('live'), ['var.t_price', 'var.t_volume', 'var.t_claimed', 'var.t_held', 'var.price', 'var.claimed', 'var.where',
+    'var.bands', 'var.top', 'var.burn', 'var.unlock', 'var.peers']);
 });
 
 test('the live cards are clean data: no valuation, no sentence on the face, figures from var_live', () => {
   const live = CATALOG.filter(c => c.state === 'live');
   for (const c of live) {
     assert.equal(c.file, 'var_live', c.id);
-    const face = [c.title, c.titleShort, c.figure && c.figure.label, c.headline && c.headline.label, ...(c.rates || []).map(r => r.label), c.tape && c.tape.title]
+    const face = [c.title, c.titleShort, c.figure && c.figure.label, c.figure && c.figure.or && c.figure.or.label, c.headline && c.headline.label,
+      ...(c.rates || []).map(r => r.label), c.tape && c.tape.title, ...(c.controls || []).flatMap(k => k.options.map(o => o.label))]
       .concat((c.columns || []).map(x => x.label)).filter(Boolean).join(' | ');
     assert.doesNotMatch(face + ' ' + c.info, /\b(FDV|market cap|Polymarket|valuation|multiple|implied)\b/i, c.id);
     assert.doesNotMatch(c.title, /[:?]/, c.id);
@@ -37,16 +43,36 @@ test('the live cards are clean data: no valuation, no sentence on the face, figu
     assert.ok(words(c.info) <= 50, `${c.id}: ${words(c.info)} words`);
     for (const part of face.split(' | ')) assert.doesNotMatch(part, /\.\s|\.$/, `${c.id}: "${part}" reads as a sentence`);
   }
+  // the price card never prints the price (the tile does): its header is High, Low and Since launch
+  const price = CATALOG.find(c => c.id === 'var.price');
+  assert.equal(price.headline, undefined);
+  assert.deepEqual(price.rates.map(r => r.path), ['market.high', 'market.low', 'market.since_launch']);
 });
 
-test('the rehearsal file reads as the cards read it: daily burns by day, the hourly series on the half-hour grid', async () => {
-  const doc = JSON.parse(await readFile(new URL('../preview/var-rehearsal.json', import.meta.url), 'utf8'));
-  const daily = frame(doc, 'sub:daily'), hourly = frame(doc, 'sub:hourly');
-  assert.equal(daily.grain, 'd');
-  assert.equal(daily.dates.length, doc.daily.dates.length);
-  assert.equal(hourly.grain, 'i');
-  assert.equal(hourly.col('price').filter(v => v != null).length, doc.hourly.price.filter(v => v != null).length);
-  // the lead card's headline and its tile are different figures (the gate blocks two that print the same)
-  assert.notEqual(doc.burn.tokens, doc.burn.last_24h);
-  assert.equal(doc.burn.list.length, doc.burn.transfers);
+test('the rehearsal files read as the cards read them', async () => {
+  for (const name of ['var-rehearsal.json', 'var-rehearsal-day1.json']) {
+    const doc = await read(name);
+    const daily = frame(doc, 'sub:daily'), hourly = frame(doc, 'sub:hourly');
+    assert.equal(daily.grain, 'd', name);
+    assert.equal(hourly.grain, 'i', name);
+    assert.equal(hourly.col('held_share').filter(v => v != null).length, doc.hourly.held_share.length, name);
+    // the last 24 hours of an hourly series are a time window, not the calendar day of its last point
+    const w = windowOf(hourly, '24h');
+    assert.ok(Date.parse(hourly.dates[w.i1]) - Date.parse(hourly.dates[w.i0]) <= 864e5, name);
+    // the candles the price card reads: five-minute while young, hourly throughout
+    assert.equal(doc.candles.m5.step, 5);
+    assert.equal(doc.candles.h1.step, 60);
+  }
+  const day1 = await read('var-rehearsal-day1.json');
+  assert.equal(day1.candles.m5.ts.length, 72);                  // six hours of five-minute candles
+  assert.equal(day1.market.change_24h, null);
+});
+
+test('five-minute candles tick on whole hours', () => {
+  const keys = Array.from({ length: 72 }, (_, i) => new Date(Date.UTC(2026, 2, 31, 12, 30 + 5 * i)).toISOString().slice(0, 16) + 'Z');
+  const x = keys.map(k => ({ key: k }));
+  const geo = { plotW: 1000, room: { left: 40, right: 12 }, place: i => (i + 0.5) * (1000 / 72), measure: t => t.length * 7 };
+  const ticks = [...xTicks(x, 'i', 8, 'all', geo).values()];
+  assert.ok(ticks.length >= 2, ticks.join(','));
+  assert.ok(ticks.every(t => /^\d{2}:00$/.test(t)), ticks.join(','));
 });

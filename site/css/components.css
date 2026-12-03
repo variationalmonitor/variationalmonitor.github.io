@@ -656,8 +656,24 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
 @media (max-width: 760px) {
   .hl-rates { flex: 0 0 100%; margin-left: 0; gap: var(--sp-4); }
 }
-.card-title .t-short { display: none; }
 @media (max-width: 760px) {
-  .card-title:has(> .t-short) > .t-long { display: none; }
-  .card-title > .t-short { display: inline; }
+  .card-title[data-short] > .t-long { display: none; }
+  .card-title[data-short]::after { content: attr(data-short); }
 }
+
+/* ---------- $VAR after launch: figures beside a plot with no headline, a split with its time, a wallet's own bar ---------- */
+.hl-rates.is-alone { margin-left: 0; gap: var(--sp-6); }
+.hl-rate.is-pre > b { margin-left: 2px; }
+.seg-asof { margin-bottom: var(--sp-2); font: var(--fw-text) var(--fs-11)/var(--lh-11) var(--sans); letter-spacing: var(--tr-11); color: var(--text-3); }
+.lg-v { margin-left: var(--sp-1); font-variant-numeric: var(--nums); color: var(--text); }
+.split { display: flex; width: 100%; min-width: 72px; height: 8px; border-radius: 2px; overflow: hidden; background: var(--fill-press); vertical-align: middle; }
+.split-p + .split-p { margin-left: 1px; }
+.tbl .c-split { width: 30%; min-width: 80px; }
+@media (max-width: 760px) {
+  .hl-rates.is-alone { gap: var(--sp-4); }
+  .tbl .c-split { width: 22%; min-width: 56px; }
+  .split { min-width: 48px; }
+}
+/* a half card whose partner is not drawn (the perp DEX tokens before the token's second daily close) takes the row */
+@media (min-width: 1001px) { .page > .card.span-6.widen:has(+ .card[hidden]) { grid-column: span 12; } }
+@media (max-width: 760px) { .tbl .c-wide { display: none; } }

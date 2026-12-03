@@ -136,6 +136,23 @@ def head_block(title, desc, url, image, alt, noindex=False):
     return "\n".join(lines)
 
 
+def figures_of(cfg, page, data):
+    """What a page's preview image prints: the figures of the cards pages.json names once the page is live (`live`: its
+    state file holds a value at its path), else none for a `bare` page, else the first two headline figures (True)."""
+    live = (cfg.get("live") or {}).get(page)
+    if live:
+        try:
+            doc = read_json(os.path.join(data, live["file"] + ".json"))
+        except (OSError, ValueError):
+            doc = None
+        node = doc
+        for k in live["path"].split("."):
+            node = node.get(k) if isinstance(node, dict) else None
+        if node is not None:
+            return list(live["figures"])
+    return page not in cfg.get("bare", [])
+
+
 def build(data=SITE_DATA):
     """{relative path: text} of every file this builder writes, and the manifest of images."""
     with open(TEMPLATE, encoding="utf-8") as fh:
@@ -166,7 +183,7 @@ def build(data=SITE_DATA):
         desc = cfg["pages"][p["id"]].format(listed=len(latest))
         files[p["id"] + "/index.html"] = shell(head_block(title, desc, "%s/%s" % (origin, p["id"]), image_of(p["id"]), title))
         images.append({"file": "og/%s.png" % p["id"], "path": "/" + p["id"], "title": title, "name": p["label"],
-                       "section": p["section"], "figures": p["id"] not in cfg.get("bare", [])})
+                       "section": p["section"], "figures": figures_of(cfg, p["id"], data)})
 
     if markets_page:
         rows = {r["ticker"]: r for r in latest}
