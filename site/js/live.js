@@ -54,24 +54,29 @@ const CSS = `
 .live-a { color: var(--text-3); white-space: nowrap; }
 .live-r .addr { font: inherit; display: block; height: 24px; line-height: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live-x { color: var(--text); text-align: right; white-space: nowrap; }
-@media (max-width: 1000px) {
-  .card.live { height: 248px; }
+/* The page's column is the window less the rail, so the tape takes a row of its own below 1300px (a 1024px window
+   leaves 736px, where four columns ran into each other) and the figures go to two columns below 1000px (a 768px
+   window leaves 480px, where a third column cut the treasury's figure). Labels wrap only on a phone. */
+@media (max-width: 1300px) {
+  .card.live { height: 230px; }
   .live-in { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto auto; row-gap: var(--sp-4); }
-  .live-t { align-items: flex-start; min-height: 36px; white-space: normal; }
-  .live-dot { margin-top: 6px; }
   .live-tape { grid-column: 1 / -1; }
-  .live-tape .live-t { min-height: 18px; }
   .live-r:nth-child(n+4) { display: none; }
   .live-in > .live-k:nth-child(3) { padding-right: var(--sp-6); }
 }
-@media (max-width: 760px) {
-  .card.live { height: 330px; padding: 14px var(--sp-4); }
+@media (max-width: 1000px) {
+  .card.live { height: 314px; }
   .live-in { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto auto auto; gap: 14px var(--sp-3); }
   .live-in > .live-k:first-child { grid-column: 1 / -1; padding-right: var(--sp-8); }
-  .live-in > .live-k:first-child .live-t { min-height: 18px; }
   .live-in > .live-k:nth-child(3) { padding-right: 0; }
-  .live-v { font-size: 24px; letter-spacing: var(--tr-28); }
   .live-l { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-width: 760px) {
+  .card.live { height: 330px; padding: 14px var(--sp-4); }
+  .live-t { align-items: flex-start; min-height: 36px; white-space: normal; }
+  .live-dot { margin-top: 6px; }
+  .live-tape .live-t, .live-in > .live-k:first-child .live-t { min-height: 18px; }
+  .live-v { font-size: 24px; letter-spacing: var(--tr-28); }
   .card.live > .icon-btn.info { top: 9px; right: 9px; }
 }
 @media (prefers-reduced-motion: reduce) { .live-dot.is-live::after { display: none; } }
