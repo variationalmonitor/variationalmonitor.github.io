@@ -379,8 +379,8 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 
 ## Active accounts and accounts that traded (30 Nov 2026)
 
-- `ac.active`, `ac.volper` and `ac.cohorts` (and `ov.active`) count settlement pools with any USDC movement, as their
-  info texts say, from 30 Jan 2025. Beside them, `ac.traded` and `ac.cohorts_traded` count accounts that traded: the
+- `ac.volper` and `ac.cohorts` count settlement pools with any USDC movement, as their info texts say, from 30 Jan
+  2025 (`ac.active` and Overview's `ov.active`, the daily counts, were removed on 3 Dec 2026). Beside them, `ac.traded` and `ac.cohorts_traded` count accounts that traded: the
   Protocol Treasury took its share of a spread from the account's pool, not counting the $0.10 deposit and
   withdrawal fees it sweeps about 12 hours later (`pipeline/onchain/findings.md`).
 - The treasury began pulling at about 02:00 UTC on 23 Jan 2026. `traded_*` start on 24 Jan 2026 (7 and 30 days once
@@ -395,23 +395,13 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 
 ## Additions (30 Nov 2026, amended 1 Dec 2026)
 
-- Live strip on Overview (`site/js/live.js`, `live-core.js`). The browser reads Arbitrum itself from two public
-  endpoints named in `RPCS` and in the page's CSP (Tenderly's gateway, then arb1.arbitrum.io; both answer CORS). It
-  starts from `live.json` and `live_state.json`, which `pipeline/build_live.py` (after reports; never fails the build;
-  without an on-chain state complete through yesterday, or when Arbitrum cannot be read, `live.json` is still written
-  and says there is no base, `{as_of, day: null}`, and the page leaves the strip out) builds from the day's first block with
-  `pipeline/onchain/livebase.py`: step 5b of `aggregate.py` over the day's transfers to the fee receivers and pool
-  events. A source counts in the browser only once an `eth_call` of the verifier in `live-core.js` says the factory
-  maps it back from its poolUuid. `window.__vm.live()` returns what the strip shows; `livebase.base(..., top=N)` gives
-  the pipeline's figures at the same block. `tests/live-replay.test.mjs` and `tests/test_live.py` replay 26 Nov 2026
-  (`tests/fixtures/live_2026-11-26.json.gz`, recorded by `tests/fixtures/record_live_day.py` from the committed seed).
-- `qa/render.mjs` answers the strip's endpoints itself (a node at the base block); the checks never reach the network.
+- A live strip stood above Overview's tiles from 30 Nov to 3 Dec 2026: the browser read the day's Protocol Treasury
+  pulls from Arbitrum, starting from a base the publish job built (`live.json`, `live_state.json`). The owner removed
+  it on 3 Dec 2026 (see that day's changes); its code, tests and replay fixture are in git history at `b7eb683`.
 - Omni against Hyperliquid (`pipeline/build_venues.py` -> `venues.json`): 24-hour volume and one-sided open interest of
   each pair in `pipeline/config/hl_pairs.json` at every panel reading, from the store only. Hyperliquid's
   `openInterest x markPx` counts both sides and is halved (evidence in the config's `oi_basis`). Two reviewed pairs
   are not the same instrument (US100 against XYZ100, oil on different rolls); `match` and `differs` say so.
-- The strip's figures are whole dollars (a live counter); its tape lists pulls of $10 of gross revenue or more
-  (`TAPE_MIN` in `live.js`, `TAPE_MIN_USD` in `livebase.py`).
 - Markets gains a market map (also on Overview as a pointer), after the table, lazy (`lazy` in the catalog). Every
   plotted card has a camera button; Cmd K / Ctrl K opens quick search (`site/js/search.js`).
 - No page shows `venues.json` since 1 Dec 2026: the owner removed the Hyperliquid by-market cards from Market Share.
@@ -420,11 +410,10 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 ## Changes on 1 Dec 2026
 
 - Two hourly publishes were held (23:00 UTC on 30 Nov, 00:00 UTC on 1 Dec). Causes and fixes:
-  `live.json` used to be removed when there was no base, which is every day at the 00:00 UTC publish, and the page's
-  request for it then failed (`17c809c`: the file is always written); and two tiles on Market Share printed the same
+  `live.json` (the live strip's base, gone since 3 Dec 2026) was removed when there was no base, which was every day at
+  the 00:00 UTC publish, and the page's request for it then failed (`17c809c`); and two tiles on Market Share printed the same
   figure (`9f344a3`: the shared-markets tile is gone). After shipping anything that adds a step to the publish job
   or a tile to a page, watch the next two hourly runs and the 00:00 UTC run.
-- Known gap: the live strip is absent from 00:00 UTC until the on-chain day is sealed at about 01:05 UTC.
 - `9f344a3` Every info popover rewritten to the standard in "Rules for anything a reader sees". The Protocol Treasury
   and the Core OLP Vault are called addresses: neither has contract code on Arbitrum.
 - `df42b43` Protocol Treasury: the card setting reported inflow beside on-chain inflow is removed (the owner's call).
@@ -435,8 +424,8 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 - Not on `main`, by the owner's decision: the `$VAR` launch-day state (branch `var-launch`) and a weekly active
   users chart (branch `users`). Do not merge either.
 - The logo, the owner's pick: the mark in the text colour, then "Variational Monitor" as one run in Geist 600
-  (`.lk` in `site/css/base.css`; `lockup()` and `drawLockup()` in `site/js/chart.js` for the plots' watermark and an
-  exported image's footer; `qa/og/card.html` for `site/og.png`). The name shows with the page, no longer after a
+  (`.lk` in `site/css/base.css`; `qa/og/card.html` for `site/og.png`). Since 3 Dec 2026 the charts' watermark is not
+  the lockup: see "Changes on 3 Dec 2026". The name shows with the page, no longer after a
   face of its own: Zalando Sans Expanded and `html.has-mark` are gone. `site/favicon.svg` stays blue.
 - The standby (see "The standby"): `ci/standby.py`, `ci/standby/` (the agent's template and `install.sh`),
   `tests/test_standby.py`; `ci/cf_deploy.py --login` deploys with wrangler's own login. Installed on the owner's Mac on 1 Dec 2026 and
@@ -515,11 +504,14 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   Markets TradFi volume by asset class (`tradfi.json`'s classes, perpetuals and swaps together) and Markets listed
   and removed (`flow.json`). The gate recomputes both (`check_markets_extra`). Removed by the owner: markets over $1M
   a day, volume from new listings, weekend volume and revenue by market segment, with their outputs and checks.
-- Markets layout, complete rows: All Markets long/short, listed, ten largest (4 each), TradFi share and TradFi volume
-  by asset class (6 each), turnover and flow (6 each); Crypto Perpetuals and TradFi Perpetuals long/short and listed,
-  then ten largest and turnover (6 each, `spanIn` keeps 4 in All Markets). Swaps lists fewer than 30 markets, so ten
-  largest is left out (`few`): long/short and listed (6 each), then pairs 8 and turnover 4. Ten largest is titled "Ten
-  largest markets", with "Share of volume" as its unit label. Operating Results is main's layout.
+- Markets layout, complete rows (since 3 Dec 2026, when Markets listed went): volume and open interest (6 each) open
+  every tab. All Markets: long/short and ten largest, TradFi share and TradFi volume by asset class, turnover and flow
+  (6 each). Crypto Perpetuals and TradFi Perpetuals: long/short and ten largest (6 each), then turnover across the row
+  (`spanIn`). Swaps lists fewer than 30 markets, so ten largest is left out (`few`): long/short and turnover (6 each),
+  then pairs across the row (it follows turnover in the catalog). Only halves and full rows, so the rows hold at 1024
+  px too; a scope that crosses 30 markets either way still fills its rows. While TradFi share is off the page, TradFi
+  volume by asset class takes its row (components.css). Ten largest is titled "Ten largest markets", with "Share of
+  volume" as its unit label. Operating Results is main's layout.
 - Funding and slippage line charts (`mk.funding`, `mk.slippage`) are off Markets (the owner: five lines read as a mess
   and show five assets only), with their series in markets_scope (`funding`, `slippage`, `slippage_1k`, `slippage_1m`,
   in each scope and its intraday block) and their checks. The Markets table keeps its funding and slippage columns and
@@ -569,7 +561,40 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   concentration, share) and the days DefiLlama filled (open interest that became null, Market Share's early dates).
   The gate's history check blocks it until the owner decides.
 
-## A market's own page, one level deeper (preview, branch `next-market`, 3 Dec 2026; not on `main`)
+## Changes on 3 Dec 2026 (the owner's calls)
+
+- The owner: erase "Markets listed", "Active accounts" and "Treasury share of gross revenue" (a tile in its place),
+  "nothing else goes". `mk.listed`, `ac.active` with Overview's `ov.active`, and `tr.share` are gone. Their old links
+  open `mk.flow`, `ac.traded`, `ov.traded` and `tr.t_share` (`CARD_ALIAS`; `tests/catalog-links.test.mjs` holds every
+  alias to a card).
+- Overview's accounts card is `ov.traded`, "Accounts that traded", pointing to `ac.traded`, with its control, headline
+  and info text, in the old slot and size. On Accounts `ac.traded` takes the first row across; the pairs beneath are
+  as they were.
+- Protocol Treasury's fifth tile, `tr.t_share`, "Treasury share" with the label "Of gross revenue": the latest day's
+  share in `spreads_daily.json` (the date the 20% began, 25 Mar 2026, is in its info text; a longer title wrapped
+  and made the row taller). The gate already ties every day's share to the reports' `treasury_share`. Five quarter tiles
+  share one row from 1280 px wide, where the page runs on ten columns (base.css: tiles a fifth, halves and full rows
+  unchanged); narrower, two tiles to a row and the last of an odd number across the row.
+- Left in place, with their checks: `markets_listed.json` (no card read it before either: `mk.listed` drew
+  markets_scope's `listed`, which the page still reads for `few`), `accounts.json`'s daily `active_1d`, `active_7d`
+  and `active_30d` (no card draws them now; `ac.volper` divides by the 30-day count at month end), and financials'
+  `treasury_share` (implied daily revenue, revenue by account).
+- The live strip is gone (the owner: "this live dashboard doesn't really do anything. pretty insignificant imo",
+  then "yeah remove live strip"). Overview opens with its four tiles. The page loads no strip code or file and opens
+  no connection to another host: the CSP's `connect-src` is `'self'` alone. The publish job no longer builds `live.json` or
+  `live_state.json` (`pipeline/build_live.py`, `pipeline/onchain/livebase.py` and the strip's tests and fixture are
+  removed; `qa/render.mjs` no longer stands in for Arbitrum). An old `card=ov.live` link opens Overview's first tile.
+  The gate's history check compares only the files `ci/live.py fetch` downloads (`FILES`), which never included the
+  two, so their absence holds no deploy. The code is in git history at `b7eb683` for the token launch.
+- The charts' watermark is the site's address, `varmonitor.xyz`, with no mark: the page face at 600 with the rail
+  name's tracking, white at 26%, centred in the plot of every chart wide enough to carry it (220 px) and drawn over the
+  series, so a screenshot shows where the chart is from (`stamp()` and `watermark()` in `site/js/chart.js`; the type
+  runs from 14 to 30 px with the plot's width). A downloaded image carries the same watermark in its plot and no mark
+  in its footer. The owner's words: in the middle of each chart, transparent like the reference he showed, no logo,
+  the rail name's font. White at 16% vanished on the bars and a grey vanished on the blue ones: do not lower it
+  without looking at a bar chart.
+
+### A market's own page, one level deeper (preview, branch `next-market`; not on `main`)
 
 - Every `market/<TICKER>.json` carries `facts` (`pipeline/market/facts.py`, market builder): `rank` and `of` by the
   latest table's 24-hour volume (ties by ticker, as the Markets table sorts), `share` of that table's volume (six
@@ -586,7 +611,7 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   link; `site/js/facts.js`), previous and next by rank beside the title (`[` and `]`), the cost card as a sixth card
   (`cost` in the `mk.market` entry), and Execution's dot rows open a market's page (`opens` on `ex.venue`).
 
-## Real addresses and link previews (preview, branch `proto-paths`, 3 Dec 2026; not on `main`)
+### Real addresses and link previews (preview, branch `proto-paths`; not on `main`)
 
 - Every page is a path with the segments it had after `#/` (`/omni/markets/BTC-PERP?range=30d`), followed in place
   with the History API (`site/js/route.js`: `routeOf`, `pathTo`, `adopt`, `isRoute`, `navigate`; `app.js` `go`, the
@@ -613,21 +638,18 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   injected into the preview (3 Dec 2026, Chrome 158): an old `#/` link counted one view at its path, each click in the
   rail and a Back one view at the new path (the query is not recorded). Hash routes were all counted as `/`.
 
-## Overview, the clean build (preview, branch `clean1`, 3 Dec 2026; not on `main`)
+### A phone's taps (preview, branch `clean1`; not on `main`)
 
-- Overview is `main`'s (the owner, 3 Dec 2026: the run-rate strip and the current period's card "need to go. just use
-  original overview as of now"): the live strip, the four tiles and the rest, with no run-rate strip (`runrate.js`,
-  `runrate.json`) and no current period's card (`period.json`). No valuation anywhere on Overview.
 - A phone, X's in-app browser included (390 x 670, 59% of visits come from X): the range buttons, the Markets tabs,
   every ⓘ, camera and ⋯, the menu and search buttons, the logo, the card controls, table pagers, a market's
   neighbours, the Markets search and the drill-down sheet's buttons and rows answer a tap 44 px square (the end of
-  `components.css`, the phone block of `inspect.css`, `live.js`). A control keeps its look: a transparent
+  `components.css`, the phone block of `inspect.css`). A control keeps its look: a transparent
   `::before` or a 44 px box whose background stays the old size takes the tap, and neighbours sit 44 px apart centre to
   centre. Left under 44 px: legend keys, sort headers, wallet links in rows, the Markets class chips (a sideways
   scrolling row), the funding heatmap's cells and the $VAR page. On a phone the Markets table reads Market (pinned),
   Volume, Open interest, then Type and Class.
 
-## The drill-down panel, from the dashboard's own parts (preview, branch `panel2`, 3 Dec 2026; not on `main`)
+### The drill-down panel, from the dashboard's own parts (preview, branch `panel2`; not on `main`)
 
 - The owner kept the panel (spec 22) and asked for two fixes: it must look like the dashboard, and each card must open
   its own content. It is made of the site's parts, drawn by their code and classes (`site/js/inspect.js`): on the
@@ -648,7 +670,6 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   and `accounts.funded_to_date` (`check_days`); `flow.json` `listed_markets` and `removed_markets`
   (`check_markets_extra`); `tradfi.json` `volume_7d` (`check_tradfi_basis`); `share_levels.json`, the figures behind
   Market Share's ratios and Omni's share of each on-chain venue, read only on a click (`check_share_levels`).
-- The run-rate strip's stage view and the `vm:inspect` event are gone with the strip.
 
 ## Checks before a push
 

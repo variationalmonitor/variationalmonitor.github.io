@@ -3,7 +3,7 @@
 
 import { load, loadScope, frame, windowOf, buckets, aggregate, barGran, sumRange, lastAt, firstIndex, snapshotBlock, sumCols } from './data.js';
 import { fmt, fmtDate, fmtDay, fmtPoint, fmtSpan, fmtMonth, fmtStamp, RANGE_LABEL, rangeDays, dayNum, isoDay } from './format.js';
-import { Chart, drawCharts, colorOf, ramp, rampAt, theme, lockup, drawLockup } from './chart.js';
+import { Chart, drawCharts, colorOf, ramp, rampAt, theme } from './chart.js';
 import { VENUE_COLOR, CLASSES } from './catalog.js';
 import { h, icon, infoPop, menu, toast, download, copyText } from './ui.js';
 import { renderTable } from './table.js';
@@ -871,6 +871,14 @@ function headlineOf(entry, cfg, file, app, opts = {}) {
     return w.idx.length ? out(add(w.idx), w.prev.length ? add(w.prev) : null) : null;
   }
   if (hd.rule === 'sumAll') { const c = fr.col(hd.col); return c ? out(sumRange(c, 0, c.length - 1)) : null; }
+  if (hd.rule === 'since') {
+    // the latest value, dated by the first day of the unbroken run that ends with it (a share since it last changed)
+    const c = fr.col(hd.col), z = c ? lastIndex(c) : -1;
+    if (z < 0) return null;
+    let a = z;
+    while (a > 0 && c[a - 1] === c[z]) a--;
+    return out(c[z], null, label.replace('{date}', fmtPoint(String(fr.dates[a]))));
+  }
   if (hd.rule === 'annual30') {
     // the last 30 days, scaled to a year
     const c = fr.col(hd.col), z = c ? lastIndex(c) : -1;
@@ -1176,9 +1184,6 @@ export class Card {
         this.bodyEl.replaceChildren(plot);
         this.chart = new Chart(plot, { label: `${this.title()}. Use the arrow keys to read values.`, onHover: this.onHover || null });
       }
-      // the watermark is for large plots: 16px on a full-width card, 13px on a half-width one, none below that
-      const cl = this.el.classList;
-      this.chart.wm = cl.contains('span-12') ? 16 : cl.contains('span-6') || cl.contains('span-8') ? 13 : 0;
       // category plots have a natural height; a short one keeps it, a long one may grow with its row
       const s = this.chart.host.style;
       s.minHeight = view.plotH ? `${view.plotH}px` : '';
@@ -1622,8 +1627,5 @@ export async function exportPng(card) {
   const src = card.source() || '', when = card.asOf() ? `As of ${card.asOf()}` : '';
   c.fillText(src, pad, y);
   if (when) c.fillText(when, pad + (src ? c.measureText(src).width + 16 : 0), y);
-  // the lockup, right-aligned, in the text colour: the name on the source line's baseline, the mark centred on its caps
-  const k = lockup(11);
-  drawLockup(c, k, W - pad - k.width, y, t.text);
   cv.toBlob(b => { if (b) download(`variational-monitor_${card.entry.id}_${card.app.G.range}.png`, b); }, 'image/png');
 }

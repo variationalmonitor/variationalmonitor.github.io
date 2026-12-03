@@ -45,10 +45,10 @@ test('a day and a reading are named as the panel prints them', () => {
 
 test('each card is matched to the measure of the day it draws, by its file and series', () => {
   const cfg = (id, option) => { const e = byId(id), o = option && e.controls[0].options.find(x => x.v === option); return { ...e, ...(o && o.set) }; };
-  const want = { 'ov.volume': 'volume', 'mk.volume': 'volume', 'ov.oi': 'oi', 'mk.oi': 'oi', 'fin.daily': 'revenue', 'ov.tvl': 'tvl', 'dp.flows': 'flows', 'tr.inflow': 'inflow', 'tr.holdings': null, 'ov.active': null };
+  const want = { 'ov.volume': 'volume', 'mk.volume': 'volume', 'ov.oi': 'oi', 'mk.oi': 'oi', 'fin.daily': 'revenue', 'ov.tvl': 'tvl', 'dp.flows': 'flows', 'tr.inflow': 'inflow', 'tr.holdings': null, 'ov.traded': 'traded' };
   for (const [id, m] of Object.entries(want)) assert.equal(I.measureOf(byId(id), cfg(id, byId(id).controls ? byId(id).controls[0].default || byId(id).controls[0].options[0].v : null)), m, id);
   assert.equal(I.measureOf(byId('ac.traded'), cfg('ac.traded', '7d')), 'traded');
-  assert.equal(I.measureOf(byId('ac.active'), cfg('ac.active', '7d')), null);
+  assert.equal(I.measureOf(byId('ac.volper'), byId('ac.volper')), null);
 });
 
 test('each card opens its own content: every drill the catalog names exists, and no generic list is left', () => {
@@ -56,11 +56,13 @@ test('each card opens its own content: every drill the catalog names exists, and
   for (const k of named) assert.ok(I.DRILLS[k], `drill ${k}`);
   // spec 22's table: these cards open something of their own; the rest are not clickable
   const open = ['ov.volume', 'mk.volume', 'ov.oi', 'mk.oi', 'tf.share', 'tf.classes', 'mk.concentration', 'mk.ls', 'mk.turnover', 'mk.flow', 'fin.daily',
-    'ov.revenue', 'ov.profit', 'ov.olp', 'olp.period', 'olp.cum', 'fin.waterfall', 'fin.cumulative', 'fin.statement', 'fin.margins', 'fin.perdollar', 'tr.share',
-    'ov.tvl', 'dp.balances', 'dp.flows', 'ac.traded', 'ac.new', 'ac.states', 'tr.holdings', 'tr.inflow', 'ov.treasury', 'ov.vault', 'olp.vault',
+    'ov.revenue', 'ov.profit', 'ov.olp', 'olp.period', 'olp.cum', 'fin.waterfall', 'fin.cumulative', 'fin.statement', 'fin.margins', 'fin.perdollar',
+    'ov.tvl', 'dp.balances', 'dp.flows', 'ov.traded', 'ac.traded', 'ac.new', 'ac.states', 'tr.holdings', 'tr.inflow', 'ov.treasury', 'ov.vault', 'olp.vault',
     'sh.vol_ex', 'sh.vol_dex', 'sh.oi_ex', 'sh.oi_dex', 'mk.peers', 'rw.paid', 'ac.volper', 'ac.rev_per', 'ac.rev_top', 'ac.rev_age'];
   for (const id of open) assert.ok(I.drillsOf(byId(id)).length, `${id} has a drill`);
-  for (const id of ['ov.active', 'ac.active', 'mk.listed', 'var.fdv', 'var.launch', 'var.multiples', 'rw.points']) assert.equal(I.drillsOf(byId(id)).length, 0, `${id} is not clickable`);
+  for (const id of ['var.fdv', 'var.launch', 'var.multiples', 'rw.points', 'olp.offset', 'ac.cohorts']) assert.equal(I.drillsOf(byId(id)).length, 0, `${id} is not clickable`);
+  // Overview's Accounts that traded opens what its home card opens
+  assert.deepEqual(byId('ov.traded').drill, byId('ac.traded').drill);
   assert.ok(byId('mk.market').panels.every(p => p.drill && p.drill[0] === 'market'));
   // Trading volume and TradFi share no longer open the same thing
   assert.notDeepEqual(byId('ov.volume').drill, byId('tf.share').drill);

@@ -13,7 +13,7 @@ by Ponyo. Independent analytics, not affiliated with Variational.
 | Overview | Volume, open interest, on-chain TVL, gross revenue, net profit, accounts, and Omni's share of on-chain open interest |
 | Omni, Markets | Volume, open interest, long/short, funding and quoted slippage for all markets or one asset class, the full market table, and a page per market |
 | Omni, Execution | Round-trip cost on Omni against Hyperliquid and Lighter at $100K and $1M, and how many markets Omni quotes at $1M |
-| Omni, Accounts | Active accounts, first-time funding, volume per account, and retention by the month an account was first funded |
+| Omni, Accounts | Accounts that traded, first-time funding, volume per account, and retention by the month an account was first funded |
 | Omni, Deposits | Deposits and withdrawals, settlement pool balances by size, and the largest pools |
 | Omni, OLP | OLP's profit and loss per two-week period, how much of traders' positions offset each other, and the Core OLP Vault balance |
 | Financials, Operating Results | Gross revenue through to net profit for every two-week report, margins, and revenue per dollar of volume |

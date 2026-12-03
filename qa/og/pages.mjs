@@ -94,7 +94,7 @@ async function main() {
       const out = [];
       for (const c of document.querySelectorAll('#page section.card')) {
         // the run-rate and live strips are lines of their own, not a card's headline
-        if (!seen(c) || c.classList.contains('rr') || c.classList.contains('live')) continue;
+        if (!seen(c)) continue;
         const v = c.querySelector('.hl-v');
         if (!seen(v)) continue;
         const word = v.querySelector('.is-word');

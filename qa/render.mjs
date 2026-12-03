@@ -142,37 +142,6 @@ function serve() {
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-// ---------------------------------------------------------------- Arbitrum, stubbed
-
-// The live strip (site/js/live.js) reads public Arbitrum endpoints from the browser. The checks never touch the
-// network: each endpoint the strip names is answered here as a node whose newest block is the base block of
-// data/live.json, so the strip shows its base and finds nothing newer to read. Any other method gets an error, which
-// the strip absorbs without a word.
-const RPCS = (() => {
-  try { const m = /export const RPCS = \[([^\]]*)\]/.exec(readFileSync(path.join(SITE, 'js', 'live.js'), 'utf8')); return m ? [...m[1].matchAll(/'(https:[^']+)'/g)].map(x => x[1]) : []; }
-  catch { return []; }
-})();
-function rpcAnswer(body) {
-  let head = { number: '0x1', timestamp: '0x0' };
-  try { const b = JSON.parse(readFileSync(path.join(DATA, 'live.json'), 'utf8')); head = { number: '0x' + b.block.toString(16), timestamp: '0x' + b.block_ts.toString(16) }; } catch { /* no base: the strip is not shown */ }
-  const one = q => (q.method === 'eth_getBlockByNumber' && q.params && q.params[0] === 'latest' ? { jsonrpc: '2.0', id: q.id, result: { ...head, hash: '0x' + '0'.repeat(64) } }
-    : q.method === 'eth_blockNumber' ? { jsonrpc: '2.0', id: q.id, result: head.number }
-      : { jsonrpc: '2.0', id: q.id, error: { code: -32601, message: 'not answered in the page checks' } });
-  let req;
-  try { req = JSON.parse(body || 'null'); } catch { req = null; }
-  return JSON.stringify(Array.isArray(req) ? req.map(one) : req ? one(req) : { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } });
-}
-async function stubRpc(target) {
-  for (const url of RPCS) {
-    const origin = new URL(url).origin;
-    await target.route(u => u.origin === origin, r => r.fulfill({
-      status: 200, contentType: 'application/json',
-      headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST, OPTIONS' },
-      body: r.request().method() === 'OPTIONS' ? '' : rpcAnswer(r.request().postData()),
-    }));
-  }
-}
-
 // ---------------------------------------------------------------- catalog (static)
 
 function seriesKeys(c) {
@@ -457,7 +426,6 @@ async function shiftsOf(browser, base, route, width, held) {
   page.on('requestfinished', done);
   page.on('requestfailed', done);
   if (held) await page.route('**/*', async r => { const ms = HOLD(r.request().url()); if (ms) await new Promise(z => setTimeout(z, ms)); await r.continue(); });
-  await stubRpc(page);   // routed after the hold, so it answers first
   await page.addInitScript(() => {
     window.__shifts = [];
     const name = n => (n && n.nodeType === 1 ? n.tagName.toLowerCase() + (n.id ? '#' + n.id : '') + (typeof n.className === 'string' && n.className.trim() ? '.' + n.className.trim().split(/\s+/).slice(0, 2).join('.') : '') : n ? 'text' : '?');
@@ -526,7 +494,6 @@ async function main() {
   let unsettled = 0;
   visit: for (const width of WIDTHS) {
     const context = await browser.newContext({ viewport: { width, height: HEIGHT[width] || 900 }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
-    await stubRpc(context);
     const page = await context.newPage();
     const traffic = { open: 0 };
     let where = 'start';

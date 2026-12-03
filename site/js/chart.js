@@ -112,45 +112,35 @@ function catTicks(x, plotW, bars, ends) {
   return ticks;
 }
 
-// the Variational mark (index.html's), for the lockup drawn on a canvas: the plots' watermark, an exported image's footer
-export const MARK_PATH = 'M251.938 133.933C258.799 133.933 265.014 138.331 267.581 144.844L280.926 180.771C281.637 182.473 283.234 183.566 284.944 183.566H292V190.067H284.944C280.534 190.067 276.493 187.2 274.933 182.937L271.167 172.809C270.493 171.014 268.849 169.851 267.085 169.851C265.309 169.851 263.676 170.984 263.005 172.804L263.003 172.809L259.237 182.937C257.676 187.2 253.636 190.067 249.226 190.067H212V183.566H218.976C220.704 183.566 222.383 182.398 223.056 180.608L236.218 145.156C238.705 138.476 244.964 133.934 251.938 133.933ZM251.938 140.434C247.647 140.434 243.668 143.234 242.108 147.481V147.485L228.684 183.566H234.081C235.811 183.565 237.492 182.395 238.163 180.604L246.626 157.839V157.834C248.709 152.292 253.753 148.642 259.513 148.642C260.464 148.642 261.403 148.751 262.314 148.956L261.695 147.29C260.046 143.141 256.156 140.434 251.938 140.434ZM259.471 155.184C256.397 155.184 253.669 157.089 252.514 160.17L243.79 183.566H249.184C250.915 183.566 252.597 182.396 253.269 180.604L257.032 170.478C258.603 166.258 262.419 163.432 266.807 163.389H267.016C267.222 163.39 267.424 163.397 267.622 163.41L266.426 160.163C265.309 157.164 262.539 155.184 259.471 155.184Z';
-const NAME = 'Variational Monitor';
-/** The lockup at a type size, as on the page (base.css .lk): the mark 1.7467em wide and 1.2667em tall, a 0.6em gap,
- *  then the name in the page face at 600, tracked -0.015em. `cap` is the name's cap height, the mark's centre line. */
-export function lockup(size) {
+// The watermark: the site's address in the page face at the weight and tracking of the name in the rail (base.css .lk),
+// white on a clear canvas at the screen's density, one per type size, kept once its face is in. No mark. Laid on at
+// about a quarter: it has to read over the dark plot and over a bright bar alike. At 16% it vanished on the bars, and
+// a grey vanished on the blue ones, so the bars seemed to cut the word.
+const SITE = 'varmonitor.xyz';
+const WM_FILL = '#fff', WM_OPACITY = 0.26;
+const stamps = new Map();
+function stamp(size) {
+  const dpr = window.devicePixelRatio || 1, key = `${size}@${dpr}`;
+  if (stamps.has(key)) return stamps.get(key);
   const font = `600 ${size}px ${theme().sans}`, track = `${+(-0.015 * size).toFixed(3)}px`;
   mctx.font = font; mctx.letterSpacing = track;
-  const w = mctx.measureText(NAME).width, cap = mctx.measureText('H').actualBoundingBoxAscent;
+  const tw = mctx.measureText(SITE).width;
   mctx.letterSpacing = '0px';
-  const mw = size * 1.7467, mh = size * 1.2667, gap = size * 0.6;
-  return { size, font, track, mw, mh, gap, w, cap, width: mw + gap + w };
-}
-/** Draw lockup `k` in one colour from x, the name's baseline at y, the mark centred on the middle of its cap height. */
-export function drawLockup(c, k, x, y, color) {
-  c.save();
-  c.fillStyle = color;
-  c.save();
-  c.translate(x, y - k.cap / 2 - k.mh / 2); c.scale(k.mw / 80, k.mh / 58); c.translate(-212, -133);
-  c.fill(new Path2D(MARK_PATH), 'evenodd');
-  c.restore();
-  c.font = k.font; c.letterSpacing = k.track; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
-  c.fillText(NAME, x + k.mw + k.gap, y);
-  c.restore();
-}
-// The watermark's lockup in white on a clear canvas at the screen's density, one per size, kept once its face is in.
-const stamps = new Map();
-function stamp(k) {
-  const dpr = window.devicePixelRatio || 1, key = `${k.size}@${dpr}`;
-  if (stamps.has(key)) return stamps.get(key);
-  const pad = 2, w = Math.ceil(k.width) + 2 * pad, h = Math.ceil(k.mh) + 2 * pad;
+  const pad = 2, w = Math.ceil(tw) + 2 * pad, h = Math.ceil(size * 1.3) + 2 * pad;
   const cv = document.createElement('canvas');
   cv.width = Math.ceil(w * dpr); cv.height = Math.ceil(h * dpr);
   const c = cv.getContext('2d');
   c.scale(dpr, dpr);
-  drawLockup(c, k, pad, pad + k.mh / 2 + k.cap / 2, '#fff');   // the mark's box is the lockup's full height
-  const s = { cv, w, h, pad };
-  if (document.fonts.check(k.font, NAME)) stamps.set(key, s);
-  return s;
+  c.fillStyle = WM_FILL; c.font = font; c.letterSpacing = track; c.textAlign = 'left'; c.textBaseline = 'middle';
+  c.fillText(SITE, pad, h / 2);
+  const st = { cv, w, h };
+  if (document.fonts.check(font, SITE)) stamps.set(key, st);
+  return st;
+}
+/** The watermark as an ECharts graphic, centred in a box: the type grows with the box (14 to 30 px). */
+function watermark(x, y, width, height) {
+  const st = stamp(Math.max(14, Math.min(30, Math.round(width / 26))));
+  return { type: 'image', silent: true, z: 9, style: { image: st.cv, x: Math.round(x + (width - st.w) / 2), y: Math.round(y + (height - st.h) / 2), width: st.w, height: st.h, opacity: WM_OPACITY } };
 }
 
 // ---------- option builders ----------
@@ -680,7 +670,10 @@ export class Chart {
   // Zero line, event rules and line-end labels are drawn after layout, from real pixel positions.
   overlays(entering) {
     const m = this.model, t = theme(), r = this.rect();
-    if (m && m.type === 'treemap') { this.ec.setOption({ graphic: [] }, { replaceMerge: ['graphic'] }); return; }
+    if (m && m.type === 'treemap') {
+      const W = this.ec.getWidth(), H = this.ec.getHeight();
+      this.ec.setOption({ graphic: W >= 220 && H >= 110 ? [watermark(0, 0, W, H)] : [] }, { replaceMerge: ['graphic'] }); return;
+    }
     const g = [];
     // what is drawn at a series' end fades in as the marks arrive there
     const late = entering ? { enterFrom: { style: { opacity: 0 } }, enterAnimation: { duration: t.mid, delay: t.slow * 0.8, easing: 'cubicOut' } } : {};
@@ -723,13 +716,10 @@ export class Chart {
     }
     // a cross-section says which date it shows, where a bar chart says what one bar is
     if (m && (m.type === 'hbar' || m.type === 'waterfall' || m.type === 'dots') && m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: `400 11px ${t.sans}` } });
-    // The watermark: the lockup in white at 4%, centred in the plot, so it never sits on the latest values; over the
-    // series, so the bars do not cut it into pieces. Large plots over time only, and never in an exported image, whose footer carries the lockup.
-    if (m && r && this.wm && !this.bare && m.type === 'time' && r.width >= 300) {
-      const k = lockup(this.wm === 16 && r.width >= 480 ? 16 : 13), s = stamp(k);
-      const x0 = Math.round(r.x + (r.width - k.width) / 2) - s.pad, y0 = Math.round(r.y + (r.height - k.mh) / 2) - s.pad;
-      g.push({ type: 'image', silent: true, z: 9, style: { image: s.cv, x: x0, y: y0, width: s.w, height: s.h, opacity: 0.04 } });
-    }
+    // The watermark: the site's address, centred in the plot and over the series, so the marks do not cut it into
+    // pieces. On every plot wide enough to carry it, on the page and in an exported image, so a screenshot or a
+    // download says where the chart is from.
+    if (m && r && r.width >= 220 && r.height >= 110) g.push(watermark(r.x, r.y, r.width, r.height));
     if (!m || m.type !== 'time' || !r) { this.ec.setOption({ graphic: g }, { replaceMerge: ['graphic'] }); return; }
     // bars say what one bar is: a small unit label at the top-left of the plot
     if (m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: `400 11px ${t.sans}` } });
@@ -967,7 +957,7 @@ export class Chart {
     if (emit && changed && this.onHover) this.onHover(i, this);
   }
 
-  /** The rendered plot as a canvas, for PNG export: without the watermark, since the image's footer carries the lockup. */
+  /** The rendered plot as a canvas, for PNG export: with its watermark, without the inspector's marker. */
   snapshot(pixelRatio = 2) {
     this.bare = true; this.overlays();
     const cv = this.ec.getRenderedCanvas({ pixelRatio, backgroundColor: theme().card });

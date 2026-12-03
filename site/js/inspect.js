@@ -463,7 +463,7 @@ function make(s) {
     const plot = h('div', { class: 'plot' });
     el.lastChild.append(plot);
     el.__chart = new Chart(plot, { label: `${s.title}. Use the arrow keys to read values.` });
-    el.__chart.bare = true;   // no watermark and no marker inside the panel
+    el.__chart.bare = true;   // no date marker inside the panel; the watermark follows chart.js's rule (220 px of plot)
   }
   return el;
 }

@@ -144,7 +144,6 @@ export function prefetch({ tab, sub, params }) {
   const page = pageOf(tab);
   let set = FACES.sans;
   if (page && sub && page.sub === 'market') { load(`market/${sub}`); load('market_cost/index'); }
-  else if (tab === HOME) { load('live'); import('./live.js'); }   // the live strip's base and code, on Overview only
   if (page && !sub && !page.kind) {
     const lead = firstScreen(shownOf(page, params)), { scope } = filtersIn(page, params);
     if (page.few) load(scopeFile(page.few.file, scope));
