@@ -459,6 +459,17 @@ export function buildTime(cfg, file, st, app) {
     }).filter(Boolean);
   }
 
+  // the file's own dated events that name this chart (`fileEvents`: claiming opened on the claimed chart), on the bucket
+  // that holds each; one outside the buckets in view is not drawn
+  if (cfg.fileEvents && Array.isArray(file.events) && bks.length > 1) {
+    const at = bks.map(b => Date.parse(b.key)), step = at[1] - at[0];
+    events = events.concat(file.events.filter(e => e && e.on === cfg.fileEvents && typeof e.label === 'string').map(e => {
+      const t = Date.parse(e.ts);
+      let idx = -1;
+      at.forEach((x, k) => { if (x <= t) idx = k; });
+      return idx < 0 || t >= at[at.length - 1] + step ? null : { index: idx, label: e.label };
+    }).filter(Boolean));
+  }
   const hasBars = series.some(s => s.mark === 'bar');
   let unitLabel = cfg.unitLabel === false ? null : hasBars ? unitLabelOf(cfg.unit, gran, { share: shareAxis, flow: agg === 'sum' || fr.grain !== 'd', cum: cumBars, unitWord: cfg.unitWord }) : cfg.unitLabel || null;
   // a category axis of sampled dates says how many it holds: `USD per day, 13 sampled days`
@@ -524,7 +535,7 @@ function buildPrice(cfg, file, st, app) {
   const at = k => idx.map(i => b[k][i]), close = at('c'), vol = at('v'), step = b.step;
   const per = step === 1 ? 'minute' : step === 5 ? '5 minutes' : step === 60 ? 'hour' : `${step} minutes`;
   const x = idx.map(i => ({ key: b.ts[i], from: b.ts[i], to: b.ts[i], label: fmtPoint(b.ts[i]) }));
-  const events = (file.events || []).map(e => {
+  const events = (file.events || []).filter(e => e && (!e.on || e.on === 'price')).map(e => {
     const t = Date.parse(e.ts), k = idx.findIndex(i => t >= Date.parse(b.ts[i]) && t < Date.parse(b.ts[i]) + step * 6e4);
     return k < 0 ? null : { index: k, label: String(e.label) };
   }).filter(Boolean);
@@ -538,30 +549,6 @@ function buildPrice(cfg, file, st, app) {
     table: () => ({
       cols: [{ label: 'Time, UTC' }].concat(['Open', 'High', 'Low', 'Close', 'Volume, USD'].map(label => ({ label, num: true }))),
       rows: [...idx].reverse().map(i => [fmtPoint(b.ts[i]).replace(' UTC', '')].concat(['o', 'h', 'l', 'c'].map(k => fmt(b[k][i], 'price')), [fmt(b.v[i], 'usd')])),
-    }),
-  };
-}
-
-// ---------- tokens since their launches: each indexed to 100 at its own first daily close, by days since launch ----------
-// As many days as this token has closed (var_live.json `peers`); this token's line strong, the others quiet, each named at
-// its end. Not drawn before this token's second close.
-function buildIndex(cfg, file) {
-  const P = file.peers || {}, lines = (P.lines || []).filter(l => Array.isArray(l.index) && l.index.length);
-  const self = lines.find(l => l.self), n = P.days || 0;
-  if (!self || self.index.length < 2 || n < 2) return null;
-  const x = Array.from({ length: n }, (_, i) => ({ key: `day${i + 1}`, from: '', to: '', label: `Day ${i + 1}`, tick: `Day ${i + 1}` }));
-  const ordered = [self].concat(lines.filter(l => !l.self));
-  const series = ordered.map(l => {
-    const v = Array.from({ length: n }, (_, i) => (l.index[i] ?? null));
-    return { id: l.symbol, label: String(l.symbol), color: l.self ? 'blue' : 'grey', mark: 'line', lg: l.symbol, lgLabel: String(l.symbol),
-      values: v, draw: v, strong: !!l.self, dim: !l.self, endLabel: true };
-  });
-  return {
-    type: 'time', grain: 'd', cat: true, unit: 'count', x, series, legend: [], stacked: false, total: null, events: [],
-    unitLabel: 'Index, first daily close = 100',
-    table: () => ({
-      cols: [{ label: 'Day' }].concat(series.map(s => ({ label: s.label, num: true }))),
-      rows: x.map((p, i) => [p.label].concat(series.map(s => fmt(s.values[i], 'count')))),
     }),
   };
 }
@@ -685,7 +672,9 @@ function buildStat(cfg, file) {
   if (f.of && n == null) return null;
   const when = f.date ? pick(file, f.date) : null;
   const count = f.n ? pick(file, f.n) : null; // a number the label names (`To week {n}`), in its own unit (`nUnit`)
-  const label = (f.label || '').replace('{date}', when ? fmtDate(String(when).slice(0, 10)) : '').replace('{n}', count == null ? '' : f.nUnit ? fmt(count, f.nUnit) : String(count));
+  // `orLabel`: the label while the number it names is not known (the buyback's cost where the purchases are not on chain)
+  const label = f.n && count == null && f.orLabel ? f.orLabel
+    : (f.label || '').replace('{date}', when ? fmtDate(String(when).slice(0, 10)) : '').replace('{n}', count == null ? '' : f.nUnit ? fmt(count, f.nUnit) : String(count));
   // `change`: the file's own change of the figure, a share (a price against 24 hours earlier)
   let ch = f.change ? pick(file, f.change) : null, lab = label;
   if (!Number.isFinite(ch) && f.or) { ch = pick(file, f.or.change); lab = f.or.label; }
@@ -862,23 +851,19 @@ export function calcFigures(view, st) {
 // launch spans it; a lock runs to its last month and what follows fades, with no end the docs do not give; what is
 // at someone's discretion is a label and is never placed on a date. The line counts years from launch.
 const UNLOCK_MONTHS = 48;
-// a month `m` months after an ISO day, as the axis names it (`Mar 2027`)
-const monthAfter = (day, m) => { const y = +day.slice(0, 4), mo = +day.slice(5, 7) - 1 + m; return `${y + Math.floor(mo / 12)}-${String(mo % 12 + 1).padStart(2, '0')}-01`; };
 function buildUnlock(cfg, file) {
   const u = file && file.unlock;
   if (!u || !Array.isArray(u.rows) || !u.rows.length) return null;
   const colors = ['blue', 'teal', 'grey'], lock = u.team_lock_months, years = u.team_min_years;
-  // once the token trades (`also`: its launch state), the line is dated from the launch day
-  const live = cfg.also && file[`@${cfg.also}`], at = live && live.token && typeof live.token.launch_at === 'string' ? live.token.launch_at.slice(0, 10) : null;
   const rows = u.rows.map((r, i) => {
     const k = String(r.label).toLowerCase(), color = colors[i] || 'grey';
     if (k.startsWith('genesis')) return { label: String(r.label), pct: r.pct, color, segs: u.genesis_unlocked === 1 ? [{ a: 0, b: UNLOCK_MONTHS, text: 'Unlocked at launch' }] : [], note: u.genesis_unlocked === 1 ? 'Unlocked at launch' : null };
     if (k.startsWith('ecosystem')) return { label: String(r.label), pct: r.pct, color, segs: [], free: "At the Foundation's discretion", note: "At the Foundation's discretion" };
     if (k.startsWith('team') && lock > 0) return { label: String(r.label), pct: r.pct, color, segs: [{ a: 0, b: lock, text: 'Locked' }, { a: lock, b: UNLOCK_MONTHS, text: `Unlocking over at least ${years} years`, fade: true }],
-      note: at ? `Locked to ${fmtMonth(monthAfter(at, lock))}, then unlocking over at least ${years} years` : `Locked ${lock} months, then unlocking over at least ${years} years` };
+      note: `Locked ${lock} months, then unlocking over at least ${years} years` };
     return { label: String(r.label), pct: r.pct, color, segs: [], free: 'No schedule published', note: 'No schedule published' };
   });
-  const ticks = [0, 12, 24, 36, 48].map(m => ({ m, label: at ? fmtMonth(monthAfter(at, m)) : m ? `${m / 12} year${m > 12 ? 's' : ''}` : 'Launch' }));
+  const ticks = [0, 12, 24, 36, 48].map(m => ({ m, label: m ? `${m / 12} year${m > 12 ? 's' : ''}` : 'Launch' }));
   return {
     type: 'unlock', fit: true, legend: [], rows, ticks,
     table: () => ({
@@ -888,7 +873,7 @@ function buildUnlock(cfg, file) {
   };
 }
 
-const BUILD = { time: buildTime, price: buildPrice, index: buildIndex, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
+const BUILD = { time: buildTime, price: buildPrice, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
 
 // ---------- headline figures ----------
 export function change(v, p, kind) {
@@ -921,7 +906,13 @@ function headlineOf(entry, cfg, file, app, opts = {}) {
     // `n`: a number the label names (`{n} of supply`), in its own unit (`nUnit`); `suffix`: a word after the figure the
     // file names (the token's symbol: 2.9 EDGE)
     const n = hd.n ? pick(file, hd.n) : null, v = pick(file, hd.path.replace('{range}', RANGE_KEY[range]));
-    const o = out(v, null, hd.n ? label.replace('{n}', n == null ? '' : fmt(n, hd.nUnit || 'count')) : label), sfx = hd.suffix && pick(file, hd.suffix);
+    let o = out(v, null, hd.n ? label.replace('{n}', n == null ? '' : fmt(n, hd.nUnit || 'count')) : label), sfx = hd.suffix && pick(file, hd.suffix);
+    // `deltaPath`: the change the file gives with the figure (holders against 24 hours earlier), or `or` while it has none
+    if (o && hd.deltaPath) {
+      let d = pick(file, hd.deltaPath), lab = label;
+      if (!Number.isFinite(d) && hd.or) { d = pick(file, hd.or.deltaPath); lab = hd.or.label; }
+      o = { ...o, label: lab, delta: Number.isFinite(d) ? { v: d, unit } : null };
+    }
     return o && typeof sfx === 'string' && /^[A-Za-z0-9$]{1,12}$/.test(sfx) ? { ...o, text: `${fmt(v, unit)}\u00a0${sfx}` } : o;
   }
   if (hd.rule === 'listLast') {
@@ -1036,7 +1027,7 @@ export class Card {
     this.hlEl = h('div', { class: 'hl', id: `h-${entry.id}` });
     this.bodyEl = h('div', { class: 'card-body' });
     this.legendEl = h('div', { class: 'legend' });
-    const size = (entry.height ? ` is-${entry.height}` : '') + (entry.rows === 2 ? ' rows-2' : '') + (entry.spark ? ' has-spark' : '') + (entry.widen ? ' widen' : '');
+    const size = (entry.height ? ` is-${entry.height}` : '') + (entry.rows === 2 ? ' rows-2' : '') + (entry.spark ? ' has-spark' : '');
     // `compactCtl`: on a narrow card a dropdown shows its value alone (its name stays in its accessible label)
     this.el = h('section', { class: `card span-${entry.span}${size}${entry.compactCtl ? ' ctl-compact' : ''}`, id: `card-${entry.id}`, 'data-card': entry.id, 'aria-labelledby': `t-${entry.id}` },
       h('header', { class: 'card-head' }, h('div', { class: 'card-t' }, this.titleEl, this.infoBtn), this.ctlEl),
@@ -1440,7 +1431,11 @@ export class Card {
         const v = r.row[c.field];
         if (c.kind === 'rank') return String(r.i + 1);
         if (c.kind === 'split') return split(v, c.colorsBy || {}, c.labels || {});
-        if (c.kind === 'address') return address(v, c.explorer ? pick(this.file, c.explorer) : null);
+        if (c.kind === 'address') {
+          const a = address(v, c.explorer ? pick(this.file, c.explorer) : null), what = c.note && r.row[c.note];
+          return what ? h('span', { class: 'addr-n' }, a, h('span', { class: 'addr-w', text: String(what) })) : a;
+        }
+        if (c.signed) return fmt(v, c.unit, { sign: true });
         if (c.kind === 'date') return v ? fmtDate(String(v).slice(0, 10)) : '—';
         if (c.kind === 'bare') return bare(v);
         if (c.kind === 'text') return Array.isArray(v) ? v.join(', ') : v == null ? '—' : String(v);

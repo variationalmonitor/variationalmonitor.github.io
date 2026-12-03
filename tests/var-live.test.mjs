@@ -25,9 +25,15 @@ test('the page has two states, and the before-launch page is what it was', () =>
   assert.equal(page.tag, 'Not Live');
   assert.equal(RANGE_DAYS['24h'], 1);
   assert.deepEqual(cards('before'), ['var.t_points', 'var.t_fdvrev', 'var.t_inflow', 'var.fdv', 'var.launch', 'var.alloc', 'var.calc', 'var.unlock', 'var.multiples']);
-  // the price first under the tiles, then the Genesis Distribution, the burn, the unlocks and the other perp DEX tokens
-  assert.deepEqual(cards('live'), ['var.t_price', 'var.t_volume', 'var.t_claimed', 'var.t_held', 'var.price', 'var.claimed', 'var.where',
-    'var.bands', 'var.top', 'var.burn', 'var.unlock', 'var.peers']);
+  // five tiles, the buyback third; $VAR price, then the buyback and burn, the Genesis Distribution and the holders; the
+  // unlocks and the perp DEX tokens are not in the live state (the owner, 4 Dec 2026: "useless after tge")
+  assert.deepEqual(cards('live'), ['var.t_price', 'var.t_volume', 'var.t_burn24', 'var.t_claimed', 'var.t_held', 'var.price', 'var.burn',
+    'var.claimed', 'var.where', 'var.bands', 'var.top', 'var.holders', 'var.holder_bands', 'var.holders_top']);
+  assert.equal(CATALOG.find(c => c.id === 'var.price').title, '$VAR price');
+  assert.equal(CATALOG.find(c => c.id === 'var.burn').title, 'Buyback and burn');
+  assert.equal(CATALOG.find(c => c.id === 'var.t_burn24').title, 'Buyback and burn, 24h');
+  assert.equal(CATALOG.find(c => c.id === 'var.unlock').state, 'before');
+  assert.ok(!CATALOG.some(c => c.form === 'index' || c.id === 'var.peers'));
 });
 
 test('the live cards are clean data: no valuation, no sentence on the face, figures from var_live', () => {
@@ -56,6 +62,10 @@ test('the rehearsal files read as the cards read them', async () => {
     assert.equal(daily.grain, 'd', name);
     assert.equal(hourly.grain, 'i', name);
     assert.equal(hourly.col('held_share').filter(v => v != null).length, doc.hourly.held_share.length, name);
+    assert.equal(hourly.col('holders').filter(v => v != null).length, doc.hourly.holders.length, name);
+    assert.equal(doc.holders.count, doc.hourly.holders[doc.hourly.holders.length - 1], name);
+    // the first trade is marked on the price chart, claiming opened on the claimed chart (it came before any trade)
+    assert.deepEqual(doc.events.map(e => [e.label, e.on]).slice(0, 2), [['Claiming opened', 'claimed'], ['First trade', 'price']], name);
     // the last 24 hours of an hourly series are a time window, not the calendar day of its last point
     const w = windowOf(hourly, '24h');
     assert.ok(Date.parse(hourly.dates[w.i1]) - Date.parse(hourly.dates[w.i0]) <= 864e5, name);
@@ -66,6 +76,9 @@ test('the rehearsal files read as the cards read them', async () => {
   const day1 = await read('var-rehearsal-day1.json');
   assert.equal(day1.candles.m5.ts.length, 72);                  // six hours of five-minute candles
   assert.equal(day1.market.change_24h, null);
+  const apr14 = await read('var-rehearsal.json');
+  assert.ok(apr14.events.some(e => e.label === 'First burn' && e.on === 'price' && e.ts.startsWith('2026-04-03')));
+  assert.equal(apr14.burn.spent_24h, null, 'what the buyback cost is not on chain for EDGE: the tile reads Tokens');
 });
 
 test('five-minute candles tick on whole hours', () => {

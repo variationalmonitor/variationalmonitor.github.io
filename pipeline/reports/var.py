@@ -180,7 +180,7 @@ def check(var: dict, token: dict) -> list[str]:
 # ------------------------------------------------------------------ launch state (var_live.json)
 
 LIVE_KEYS = ["as_of", "token", "market", "candles", "events", "claims_latest", "chain", "genesis", "burn", "did", "bands", "top",
-             "hourly", "daily", "peers"]
+             "hourly", "daily", "holders"]
 VALUATION_KEYS = {"market_cap", "fdv", "polymarket", "valuation", "multiple", "mcap", "implied"}
 WHERE = ["held", "locked", "exchange", "pool", "elsewhere"]
 _STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z")
@@ -225,7 +225,7 @@ def check_live(live: dict) -> list[str]:
     ts = hr.get("ts") or []
     if not ts or ts != sorted(set(ts)) or not all(_STAMP.fullmatch(t or "") for t in ts):
         errors.append("var_live: hourly.ts is not ascending UTC hours")
-    for k in ("claimed_share", "held_share"):
+    for k in ("claimed_share", "held_share", "holders"):
         if len(hr.get(k) or []) != len(ts):
             errors.append("var_live: hourly.%s has %d values for %d hours" % (k, len(hr.get(k) or []), len(ts)))
     dates = dy.get("dates") or []
@@ -313,7 +313,13 @@ def check_live(live: dict) -> list[str]:
         errors.append("var_live: claims_latest is not the latest claims, newest first")
     if not isinstance(live["chain"].get("block"), int):
         errors.append("var_live: chain.block, the block live events are counted from, is not a block number")
-    for line in live["peers"]["lines"]:
-        if line["index"] and abs(line["index"][0] - 100) > 1e-9:
-            errors.append("var_live: %s is not indexed to 100 at its first daily close" % line["symbol"])
+    hd = live["holders"]
+    if hd["count"] != hr["holders"][-1] or sum(x["holders"] for x in hd["bands"]) != hd["count"]:
+        errors.append("var_live: holders.count is not the last hourly count, or the balance bands do not add up to it")
+    if [x["balance"] for x in hd["top"]] != sorted((x["balance"] for x in hd["top"]), reverse=True):
+        errors.append("var_live: holders.top is not ranked by balance")
+    if supply and any(not _close(x["balance"] / supply, x["share"], 1e-3) for x in hd["top"]):
+        errors.append("var_live: a largest holder's share is not its balance / token.supply")
+    if any(not {"ts", "label", "on"} <= set(e) or e["on"] not in ("price", "claimed") for e in live["events"]):
+        errors.append("var_live: an event lacks its time, label or chart")
     return errors

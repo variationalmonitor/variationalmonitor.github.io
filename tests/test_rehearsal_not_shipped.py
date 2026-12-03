@@ -121,7 +121,9 @@ class RehearsalFile(unittest.TestCase):
         self.assertEqual(day1["as_of"], "2026-03-31T18:30:00Z")
         self.assertIsNone(day1["market"]["change_24h"])           # the tile reads Since launch in the first day
         self.assertEqual(day1["burn"]["list"], [])                 # the first burn was on 3 Apr: the burn card is not drawn
-        self.assertLess(len(day1["peers"]["lines"][0]["index"]), 2) # no daily close yet: the perp DEX card is not drawn
+        self.assertEqual(day1["burn"]["last_24h"], 0)              # and the buyback tile reads 0
+        self.assertNotIn("peers", day1)                            # the perp DEX card left the live state (4 Dec 2026)
+        self.assertGreater(day1["holders"]["count"], 0)
 
     def test_build_sites_refuses_the_repository(self):
         proc = subprocess.run([sys.executable, str(PREVIEW / "build_sites.py"), "--into", str(SITE)],

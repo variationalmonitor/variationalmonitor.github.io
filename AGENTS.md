@@ -708,14 +708,17 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   null). A card with `state: 'before'` or `'live'` is drawn only in that state; `var.unlock` is in both and, live, is
   dated from `token.launch_at` (`also: 'var_live'`). Live, the page keeps its own range (24H, 7D, 30D, All, opening at
   All; one longer than the token's life is disabled; 24H exists only there, `RANGES_LIVE`) and the rail drops `Not Live`.
-- Live, top to bottom: Price (24-hour change, `Since launch` in the first day), Volume 24h, Genesis Distribution claimed,
-  Claimed tokens still held; `Price since launch` (form `price`: the close as a line, volume per interval as bars in a
-  pane beneath on one time axis, chart.js `pane`; five-minute candles while they fit, hourly otherwise; `Candles`;
-  High, Low and Since launch as `rates`, never the price); claimed and still held by hour (two rows tall) beside where
-  claimed tokens are (segmented, shares in the legend) over recipients by allocation size (median as headline); the
-  largest recipients across the row (a bar per wallet, `split`; All, Holding, Exited; sortable); Bought and burned
-  (not drawn before the first burn, `needs`); the unlocks beside Perp DEX tokens since launch (form `index`; the
-  unlocks take the row while it is not drawn, `widen`).
+- Live, top to bottom (spec 30, the owner's 4 Dec 2026 calls): five tiles, Price, Volume 24h, `Buyback and burn, 24h`
+  (from the first minute; 0 until the first burn; its label the USD spent where the purchases are on chain, `Tokens`
+  otherwise), Genesis Distribution claimed, Claimed tokens still held; `$VAR price` (form `price`: the close as a line,
+  volume per interval as bars in a pane beneath, chart.js `pane`; one-minute candles on day one, five-minute while they
+  fit, hourly otherwise; `Candles`; High, Low and Since launch as `rates`, never the price; the file's `events` whose `on`
+  is price as markers: the first trade, the first burn as it arrives); `Buyback and burn` (second, from the first burn,
+  `needs`; its headline the total to date); claimed and still held by hour (two rows tall, claiming opened marked,
+  `fileEvents`) beside where claimed tokens are over recipients by allocation size; the largest recipients; `Holders`
+  (hourly, from every transfer since deployment), `Holders, by balance`, `Largest holders` (a contract named only where
+  the chain shows what it is or the project documents it). `$VAR supply unlocks` is on the before-launch page only; the
+  perp DEX card is gone (the owner: "useless after tge").
 - `var_live.json` is written every build as `{as_of, token: null}` (`var.build_live`); `var.check_live` holds the launch
   shape (`LIVE_KEYS`) with its ties, and refuses any valuation key (market cap, FDV, multiple, Polymarket: the owner,
   3 Dec 2026). The builder's check and the gate fail a launch state until a launch indexer exists, and the gate fails

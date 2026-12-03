@@ -114,16 +114,23 @@ function figures() {
 function paint() {
   const { address, f, row } = cur, ex = explorerOf();
   head.title.replaceChildren(h('a', { class: 'addr', href: `${ex}/address/${address}`, target: '_blank', rel: 'noopener noreferrer', title: address, text: short(address) }));
-  head.cam.hidden = !row;
+  const recipient = !!row && row[0] != null;
+  head.cam.hidden = !recipient;
   if (!f) { head.when.textContent = ''; body.replaceChildren(); return; }
-  if (!row) { head.when.textContent = 'No Genesis Distribution'; body.replaceChildren(); return; }
-  const x = figures(), price = priceOf(), sym = symbolOf();
-  head.when.replaceChildren(h('span', { text: `${fmt(x.rank, 'count')} of ${fmt(f.recipients, 'count')}` }), h('span', { class: 'ins-sep', 'aria-hidden': 'true' }),
-    h('span', { text: `As of ${fmtPoint(String(f.as_of).slice(0, 16) + 'Z')}` }));
+  const price = priceOf(), sym = symbolOf();
   const tile = (k, title, v) => h('section', { class: 'card is-stat', 'data-k': k },
     h('header', { class: 'card-head' }, h('div', { class: 'card-t' }, h('h3', { class: 'card-title', text: title }))),
     h('div', { class: 'hl' }, ' ', h('span', { class: 'hl-v' }, fmt(v, 'tokens'), h('span', { class: 'hl-u is-word', text: sym ? ` ${sym}` : '' })),
       h('span', { class: 'hl-sub' }, h('span', { class: 'hl-l', text: price != null ? `${fmt(v * price, 'usd')} at ${fmt(price, 'price')}` : '' }))));
+  // no allocation: said in the label style, and the balance it holds now, if any
+  if (!recipient) {
+    head.when.replaceChildren(h('span', { text: 'No Genesis Distribution' }));
+    body.replaceChildren(...(row && row[6] > 0 ? [h('div', { class: 'ins-tiles' }, tile('balance', 'Balance', row[6]))] : []));
+    return;
+  }
+  const x = figures();
+  head.when.replaceChildren(h('span', { text: `${fmt(x.rank, 'count')} of ${fmt(f.recipients, 'count')}` }), h('span', { class: 'ins-sep', 'aria-hidden': 'true' }),
+    h('span', { text: `As of ${fmtPoint(String(f.as_of).slice(0, 16) + 'Z')}` }));
   const tiles = h('div', { class: 'ins-tiles' }, tile('received', 'Received', x.received), tile('held', 'Held', x.held));
   // the wallet's own bar of where its tokens are, with its legend
   const parts = WHERE.filter(([k]) => x.where[k] > 0);

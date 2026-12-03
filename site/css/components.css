@@ -674,8 +674,6 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
   .tbl .c-split { width: 22%; min-width: 56px; }
   .split { min-width: 48px; }
 }
-/* a half card whose partner is not drawn (the perp DEX tokens before the token's second daily close) takes the row */
-@media (min-width: 1001px) { .page > .card.span-6.widen:has(+ .card[hidden]) { grid-column: span 12; } }
 @media (max-width: 760px) { .tbl .c-wide { display: none; } }
 
 /* ---------- $VAR alive: the Live time, the claims list in a half card, the wallet field ---------- */
@@ -706,3 +704,5 @@ a.tape-a:hover { color: var(--text-2); }
 .ins-wallet .tr-to .addr { color: var(--text-3); }
 .ins-wallet .segwrap { padding-top: 0; }
 .ins-wallet .legend { margin-top: var(--sp-3); }
+.addr-n { display: inline-flex; align-items: baseline; gap: var(--sp-2); }
+.addr-w { font: var(--fw-text) var(--fs-11)/var(--lh-11) var(--sans); letter-spacing: var(--tr-11); color: var(--text-3); white-space: nowrap; }

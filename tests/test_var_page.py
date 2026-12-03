@@ -170,7 +170,7 @@ def live_doc():
         "market": {"price": 1.2, "change_24h": 0.2, "since_launch": 0.2, "launch_price": 1.0, "first_trade": "2026-04-01T00:00Z",
                    "high": 1.3, "low": 0.9, "volume_24h": 50.0, "at": "2026-04-01T00:15Z", "exchange": "Bybit"},
         "candles": {"m5": m5, "h1": h1},
-        "events": [{"ts": "2026-04-01T00:00Z", "label": "Claiming opened"}],
+        "events": [{"ts": "2026-04-01T00:00Z", "label": "Claiming opened", "on": "claimed"}, {"ts": "2026-04-01T00:00Z", "label": "First trade", "on": "price"}],
         "claims_latest": [{"ts": "2026-04-02T23:00:00Z", "tokens": 5.0, "wallet": "0x" + "5" * 40, "tx": "0x" + "c" * 64}],
         "chain": {"block": 100, "decimals": 18, "burn": "0x" + "d" * 40, "exclude": []},
         "genesis": {"tokens": 100.0, "claimed": 80.0, "share": 0.8, "recipients": 2, "held": 50.0, "held_share": 0.625, "median": 40.0},
@@ -187,10 +187,12 @@ def live_doc():
         "bands": {"median": 40.0, "rows": [{"label": "Under 100", "recipients": 2, "tokens": 80.0, "share": 0.8}]},
         "top": [{"address": "0x" + "4" * 40, "tokens": 60.0, "held": 40.0, "share": 0.6, "exited": False, "where": where(0.5, 1 / 6, 1 / 6, 0, 1 / 6)},
                 {"address": "0x" + "5" * 40, "tokens": 20.0, "held": 10.0, "share": 0.2, "exited": False, "where": where(0.5, 0, 0, 0, 0.5)}],
-        "hourly": {"ts": ts, "claimed_share": [0.5] * 24 + [0.8] * 24, "held_share": [0.45] * 24 + [0.5] * 24},
+        "hourly": {"ts": ts, "claimed_share": [0.5] * 24 + [0.8] * 24, "held_share": [0.45] * 24 + [0.5] * 24, "holders": [5] * 24 + [7] * 24},
         "daily": {"dates": ["2026-04-01", "2026-04-02"], "burned": [10.0, 20.0], "burned_usd": [10.0, 23.0]},
-        "peers": {"days": 2, "lines": [{"symbol": "T", "self": True, "first": "2026-04-01", "index": [100.0, 120.0]},
-                                       {"symbol": "HYPE", "self": False, "first": "2024-11-29", "index": [100.0, 135.9]}]},
+        "holders": {"count": 7, "change_24h": 2, "since_launch": 7, "at_launch": 0,
+                    "bands": [{"label": "Up to 1", "holders": 2, "tokens": 1.0, "share": 0.001}, {"label": "Over 1", "holders": 5, "tokens": 90.0, "share": 0.09}],
+                    "top": [{"address": "0x" + "4" * 40, "balance": 60.0, "share": 0.06, "change_7d": 60.0, "what": None},
+                            {"address": "0x" + "2" * 40, "balance": 20.0, "share": 0.02, "change_7d": -5.0, "what": "Airdrop Contract"}]},
     }
 
 
@@ -242,7 +244,13 @@ class LaunchState(unittest.TestCase):
         doc["candles"]["m5"]["h"][1] = 0.99            # a high below the close
         self.assertTrue(var.check_live(doc))
         doc = live_doc()
-        doc["peers"]["lines"][1]["index"][0] = 90.0
+        doc["holders"]["count"] = 8                    # not the last hourly count
+        self.assertTrue(var.check_live(doc))
+        doc = live_doc()
+        doc["holders"]["top"].reverse()
+        self.assertTrue(var.check_live(doc))
+        doc = live_doc()
+        doc["events"][0]["on"] = "somewhere"
         self.assertTrue(var.check_live(doc))
         doc = live_doc()
         doc["top"][0]["where"]["held"] = 0.9           # a wallet's split that does not add up to its claim

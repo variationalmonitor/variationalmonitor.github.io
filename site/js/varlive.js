@@ -145,8 +145,11 @@ export class Ledger {
     const end = Date.parse((batch.rows && batch.rows[0] && batch.rows[0].ts) || f.as_of);
     const since = days => b.list.filter(r => end - Date.parse(r.ts) <= days * 864e5).reduce((a, r) => a + r.tokens, 0);
     b.last_24h = since(1); b.per_hour = since(1) / 24; b.per_day = since(7) / 7;
+    // the first burn is one of the launch's dated events, marked on the price chart
+    const ev = f.events || (f.events = []), first = b.list[b.list.length - 1];
+    if (first && !ev.some(e => e.label === 'First burn')) ev.push({ ts: first.ts.slice(0, 16) + 'Z', label: 'First burn', on: 'price' });
     this.stamp(end);
-    return ['var.burn'];
+    return ['var.burn', 'var.t_burn24', 'var.price'];
   }
 
   stamp(ms) { if (Number.isFinite(ms) && (!this.at || ms > Date.parse(this.at))) { this.at = new Date(ms).toISOString().slice(0, 19) + 'Z'; this.f.live_at = this.at; } }

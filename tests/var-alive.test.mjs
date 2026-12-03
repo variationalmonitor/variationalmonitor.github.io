@@ -61,7 +61,8 @@ test('claims add to the tile, the claimed line and Latest claims; burns to the b
   assert.equal(f.claims_latest[0].tokens, 3);
   assert.equal(f.claims_latest.length, 3);
   f.market.price = 2;
-  assert.deepEqual(L.burns({ tokens: 10, rows: [{ ts: '2026-04-01T12:00:00Z', tokens: 10, tx: '0x' + 'd'.repeat(64) }] }), ['var.burn']);
+  assert.deepEqual(L.burns({ tokens: 10, rows: [{ ts: '2026-04-01T12:00:00Z', tokens: 10, tx: '0x' + 'd'.repeat(64) }] }), ['var.burn', 'var.t_burn24', 'var.price']);
+  assert.deepEqual(f.events, [{ ts: '2026-04-01T12:00Z', label: 'First burn', on: 'price' }], 'the first burn is marked as it arrives');
   assert.equal(f.burn.tokens, 10);
   assert.equal(f.burn.usd, 20);
   assert.equal(f.burn.share, 0.01);

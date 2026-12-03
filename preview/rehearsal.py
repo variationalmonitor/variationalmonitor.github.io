@@ -25,9 +25,8 @@ most spot volume in EDGE on its first day (146.8M USDT on 31 Mar 2026; Bitget 4.
 only a perpetual). Five-minute candles for the first seven days of trading, hourly candles throughout; volume is each
 candle's turnover in USDT. A candle counts once it has closed by the as-of time. Bybit's first trade was at 12:30 UTC on
 31 Mar 2026, eleven and a half hours after claiming opened. The tile's 24-hour volume across venues is CoinGecko's.
-Other perp DEX tokens, indexed at their own first daily close: HYPE from Hyperliquid's API (its spot market, @107, from
-its launch on 29 Nov 2024), ASTER from Aster's spot API (from 17 Sep 2025), LIT from CoinGecko's public API (HYPE's and
-ASTER's launches are beyond the public API's 365 days), EDGE from Bybit's daily candles, as its price chart.
+Holders: every EDGE transfer from the token's deployment, balances replayed in block order; a holder is an address other
+than the zero and burn addresses holding more than a millionth of a token.
 
 Addresses, each checked when this runs (it stops if any check fails):
   TOKEN        0xb0076de78dc50581770bba1d211ddc0ad4f2a241  the EDGE token: linked as the token on edgeX's tokenomics
@@ -65,8 +64,6 @@ STATE_RPC = "https://ethereum-rpc.publicnode.com"     # code and calls at the la
 COINGECKO = "https://api.coingecko.com/api/v3"
 BYBIT = "https://api.bybit.com/v5/market/kline?category=spot&symbol=EDGEUSDT"
 EXCHANGE = "Bybit"
-PEERS = [   # (symbol, how its daily closes are read)
-    ("HYPE", "hyperliquid"), ("ASTER", "aster"), ("LIT", "coingecko:lighter")]
 UA = "Mozilla/5.0 (compatible; stats-builder/1.0)"
 NAME, SYMBOL, COINGECKO_ID = "edgeX", "EDGE", "edgex"
 TOKEN = "0xb0076de78dc50581770bba1d211ddc0ad4f2a241"
@@ -314,30 +311,6 @@ def bybit(interval, t0, t1, cache: Path):
     return rows
 
 
-def peer_closes(how, cache: Path):
-    """A token's daily closes from its first day: [(UTC day, close)], cached."""
-    f = cache / ("peer_%s.json" % how.replace(":", "_"))
-    if f.exists():
-        return [tuple(x) for x in json.loads(f.read_text())]
-    if how == "hyperliquid":
-        body = json.dumps({"type": "candleSnapshot", "req": {"coin": "@107", "interval": "1d", "startTime": 1732752000000,
-                                                               "endTime": 1732752000000 + 400 * 86400000}}).encode()
-        rows = [(datetime.fromtimestamp(c["t"] / 1000, timezone.utc).strftime("%Y-%m-%d"), float(c["c"]))
-                for c in json.loads(http("https://api.hyperliquid.xyz/info", body))]
-    elif how == "aster":
-        d = json.loads(http("https://sapi.asterdex.com/api/v1/klines?symbol=ASTERUSDT&interval=1d&startTime=1757980800000&limit=400"))
-        rows = [(datetime.fromtimestamp(r[0] / 1000, timezone.utc).strftime("%Y-%m-%d"), float(r[4])) for r in d]
-    else:
-        cid = how.split(":", 1)[1]
-        d = json.loads(http("%s/coins/%s/market_chart?vs_currency=usd&days=365&interval=daily" % (COINGECKO, cid)))
-        # a daily reading at 00:00 UTC is the close of the day before
-        # a daily reading at 00:00 UTC is the close of the day before; the first reading opens the series and closes no day
-        rows = [((datetime.fromtimestamp(ms / 1000, timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d"), p) for ms, p in d["prices"][1:]
-                if datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%H:%M") == "00:00"]
-    f.write_text(json.dumps(rows))
-    return rows
-
-
 def vesting_owners(contracts, cache: Path):
     """owner() of each vesting contract (OpenZeppelin's VestingWallet: the beneficiary), cached."""
     f = cache / "vesting_owner.json"
@@ -532,16 +505,9 @@ def build(cache: Path, as_of: datetime | None = None) -> dict:
     burned = sum(r["tokens"] for r in burn_rows)
     since = lambda d: sum(r["tokens"] for r in burn_rows if (end - datetime.strptime(r["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)).total_seconds() <= d * 86400)
 
-    # ---- the peers: each indexed to 100 at its own first daily close, by days since its launch
-    own = bybit("D", first_trade // 86400 * 86400, t_end // 86400 * 86400, cache)
-    own_closes = [(datetime.fromtimestamp(c[0], timezone.utc).strftime("%Y-%m-%d"), c[4]) for c in own if c[0] + 86400 <= t_end]
-    span = len(own_closes)
-    lines = [{"symbol": SYMBOL, "self": True, "first": own_closes[0][0] if own_closes else None,
-              "index": [round(c / own_closes[0][1] * 100, 2) for _, c in own_closes]}]
-    for sym, how in PEERS:
-        rows = peer_closes(how, cache)[:max(span, 1)]
-        lines.append({"symbol": sym, "self": False, "first": rows[0][0], "index": [round(c / rows[0][1] * 100, 2) for _, c in rows]})
-
+    t_hold = time.time()
+    hold = holders(cache, first, hours, edges, end_block, end, t_end, kind, locks)
+    say("holders: %d now, replayed from block %d in %.1f s" % (hold["summary"]["count"], hold["from_block"], time.time() - t_hold))
     as_of_s = end.strftime("%Y-%m-%dT%H:%M:%SZ")
     # the latest claims, newest first, with their blocks' own times (the page's Latest claims list, which live events extend)
     latest = sorted(claims, key=lambda l: (l[0], l[1]))[-5:][::-1]
@@ -560,7 +526,9 @@ def build(cache: Path, as_of: datetime | None = None) -> dict:
                    "launch_price": launch_price, "first_trade": utc(first_trade), "high": high, "low": low,
                    "volume_24h": round(volumes[vol_hour], 2), "at": utc(at_price), "exchange": EXCHANGE},
         "candles": dict(({"m1": candles(m1, 1)} if m1 else {}), m5=candles(m5, 5), h1=candles(h1, 60)),
-        "events": [{"ts": start.strftime("%Y-%m-%dT%H:%MZ"), "label": "Claiming opened"}],
+        "events": [{"ts": start.strftime("%Y-%m-%dT%H:%MZ"), "label": "Claiming opened", "on": "claimed"},
+                   {"ts": utc(first_trade), "label": "First trade", "on": "price"}]
+                  + ([{"ts": min(r["ts"] for r in burn_rows)[:16] + "Z", "label": "First burn", "on": "price"}] if burn_rows else []),
         "claims_latest": claims_latest,
         "chain": {"block": end_block, "decimals": DECIMALS, "burn": BURN, "exclude": [SPOT]},
         "genesis": {"tokens": round(funded, 2), "claimed": round(claimed_total, 2), "share": round(claimed_total / funded, 6),
@@ -568,6 +536,7 @@ def build(cache: Path, as_of: datetime | None = None) -> dict:
                     "median": round(median, 2) if median is not None else None},
         "burn": {"tokens": round(burned, 2), "usd": round(sum(r["usd"] for r in burn_rows), 2),
                  "share": round(burned / SUPPLY, 6), "last_24h": round(since(1), 2), "per_hour": round(since(1) / 24, 2),
+                 "spent_24h": None,
                  "per_day": round(since(7) / 7, 2), "transfers": len(burn_rows), "from": burners,
                  "list": [{"ts": r["ts"], "tokens": round(r["tokens"], 2), "tx": r["tx"]}
                           for r in sorted(burn_rows, key=lambda r: r["ts"], reverse=True)]},
@@ -576,15 +545,118 @@ def build(cache: Path, as_of: datetime | None = None) -> dict:
         "bands": {"rows": bands, "median": round(median, 2) if median is not None else None},
         "top": top_rows,
         "hourly": {"ts": hours, "claimed_share": [round(claimed_h[hh] / funded, 6) for hh in hours],
-                   "held_share": [round(kept_h[hh] / funded, 6) for hh in hours]},
+                   "held_share": [round(kept_h[hh] / funded, 6) for hh in hours], "holders": hold["hourly"]},
         "daily": daily,
-        "peers": {"days": span, "lines": lines},
+        "holders": hold["summary"],
     }
     errors = var.check_live(live)
     if errors:
         raise SystemExit("; ".join(errors))
     when = lambda b: block_time(b, edges, start, end_block, end)
-    return live, {"per": per, "moves": moves, "when": when, "funded": funded, "as_of": as_of_s}
+    return live, {"per": per, "moves": moves, "when": when, "funded": funded, "as_of": as_of_s, "balances": hold["balances"]}
+
+
+HOLDER_MIN = 1e-6                  # a balance above a millionth of a token makes a holder
+HOLDER_BANDS = [0, 1, 100, 1_000, 10_000, 100_000, 1_000_000]
+
+
+def deploy_block(cache: Path):
+    """The block the token contract was created in (the first block with its code), cached."""
+    f = cache / "deploy_block.json"
+    if f.exists():
+        return json.loads(f.read_text())
+    lo, hi = 1, FIRST_BLOCK
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if len(rpc("eth_getCode", [TOKEN, hex(mid)])) > 2:
+            hi = mid
+        else:
+            lo = mid + 1
+    f.write_text(json.dumps(lo))
+    return lo
+
+
+def prelaunch(cache: Path):
+    """Every transfer from the token's deployment to the window's first block: the balances the launch began with."""
+    f = cache / "prelaunch_logs.json.gz"
+    if f.exists():
+        return json.loads(gzip.decompress(f.read_bytes()))
+    a, out, step = deploy_block(cache), [], 20000
+    while a < FIRST_BLOCK:
+        b = min(FIRST_BLOCK - 1, a + step - 1)
+        try:
+            raw = rpc("eth_getLogs", [{"address": TOKEN, "topics": [TRANSFER], "fromBlock": hex(a), "toBlock": hex(b)}])
+        except RuntimeError:
+            if step > 500:
+                step //= 4
+                continue
+            raise
+        out += [[int(l["blockNumber"], 16), int(l["logIndex"], 16), addr_of(l["topics"][1]), addr_of(l["topics"][2]), units(l["data"]), l["transactionHash"]] for l in raw]
+        a = b + 1
+    f.write_bytes(gzip.compress(json.dumps(out).encode()))
+    return out
+
+
+def holders(cache: Path, first, hours, edges, end_block, end, t_end, kind, locks):
+    """Holders from the chain: balances replayed from the token's deployment in block order, the count at the end of each
+    hour of the window, the count 24 hours before the end, bands of balance, and the largest holders with their change over
+    seven days. Contracts say what they are only where the chain shows it (a pool answers token0/token1, a vesting
+    contract OpenZeppelin's schedule) or edgeX's tokenomics page names it (the airdrop and spot contracts)."""
+    pre = prelaunch(cache)
+    logs = sorted(pre + transfers(FIRST_BLOCK, end_block, cache), key=lambda l: (l[0], l[1]))
+    week = block_at(int(t_end - 7 * 86400), deploy_block(cache)) if t_end - 7 * 86400 > 0 else 0
+    bal, n = defaultdict(float), 0
+    skip = {"0x0000000000000000000000000000000000000000", BURN}
+    counts, seven, li = [], None, 0
+
+    def move(a, d):
+        nonlocal n
+        if a in skip:
+            return
+        was = bal[a] > HOLDER_MIN
+        bal[a] += d
+        now = bal[a] > HOLDER_MIN
+        n += (now and not was) - (was and not now)
+    for hh_i in range(len(hours)):
+        nxt = edges[hh_i + 1] if hh_i + 1 < len(edges) else end_block + 1
+        while li < len(logs) and logs[li][0] < nxt:
+            if seven is None and logs[li][0] >= week:
+                seven = dict(bal)
+            b, _, frm, to, amt, _ = logs[li]
+            move(frm, -amt)
+            move(to, amt)
+            li += 1
+        counts.append(n)
+    if seven is None:
+        seven = dict(bal)
+    live = {a: v for a, v in bal.items() if v > HOLDER_MIN}
+    hours_back = 24
+    change = counts[-1] - counts[-1 - hours_back] if len(counts) > hours_back else None
+    bands = []
+    for i, lo in enumerate(HOLDER_BANDS):
+        hi = HOLDER_BANDS[i + 1] if i + 1 < len(HOLDER_BANDS) else None
+        inside = [v for v in live.values() if (v > lo if lo else v > HOLDER_MIN) and (hi is None or v <= hi)]
+        label = ("Up to %s" % fmt_tokens(hi)) if lo == 0 else ("Over %s" % fmt_tokens(lo)) if hi is None else "%s to %s" % (fmt_tokens(lo), fmt_tokens(hi))
+        bands.append({"label": label, "holders": len(inside), "tokens": round(sum(inside), 2), "share": round(sum(inside) / SUPPLY, 6)})
+    top = sorted(live.items(), key=lambda kv: -kv[1])[:TOP]
+    kinds_top = kinds([a for a, _ in top], cache)
+    locks_top = vesting([a for a, _ in top if kinds_top.get(a) == "contract"], t_end, cache)
+    named = {DISTRIBUTOR: "Airdrop Contract", SPOT: "edgeX Spot Contract"}
+
+    def what(a):
+        if a in named:
+            return named[a]
+        k = kinds_top.get(a)
+        if k == "pool" or a == POOL_MANAGER:
+            return "DEX pool"
+        if locks_top.get(a):
+            return "Vesting contract"
+        return "Contract" if k == "contract" else None
+    summary = {"count": counts[-1], "change_24h": change, "since_launch": counts[-1] - counts[0], "at_launch": counts[0],
+               "bands": bands,
+               "top": [{"address": a, "balance": round(v, 2), "share": round(v / SUPPLY, 6), "change_7d": round(v - seven.get(a, 0.0), 2),
+                        "what": what(a)} for a, v in top]}
+    return {"summary": summary, "hourly": counts, "balances": live, "from_block": logs[0][0] if logs else 0}
 
 
 def dest_kind(r, d, kind, locks, owners):
@@ -616,7 +688,8 @@ def write_wallets(extra, live, folder: Path):
     """Every recipient, in files by the first two hex characters of its address (folder/<xx>.json): address -> [rank,
     received, held (in its address or a vesting contract it owns), where its claim is in thousandths (held, locked,
     exchange, pool, elsewhere), its movements in all, its latest WALLET_TRANSFERS movements [unix time, tokens, kind code,
-    to]]. Chain data only; no label on any wallet."""
+    to], its balance now]; and every other holder as [null, 0, 0, null, 0, [], its balance]. Chain data only; no label on
+    any wallet."""
     per, moves, when = extra["per"], extra["moves"], extra["when"]
     ranked = sorted(per.items(), key=lambda kv: (-kv[1][0], kv[0]))
     files = defaultdict(dict)
@@ -624,7 +697,12 @@ def write_wallets(extra, live, folder: Path):
         mv = sorted(moves.get(a, []), key=lambda m: m[0], reverse=True)
         split = [round(1000 * row[k] / got) if got else 0 for k in CATS]
         files[a[2:4]][a[2:]] = [rank, round(got, 2), round(row["held"] + row["locked"], 2), split, len(mv),
-                                [[when(m[0]), round(m[1], 2), KIND_CODE[m[2]], m[3][2:]] for m in mv[:WALLET_TRANSFERS]]]
+                                [[when(m[0]), round(m[1], 2), KIND_CODE[m[2]], m[3][2:]] for m in mv[:WALLET_TRANSFERS]],
+                                round(extra["balances"].get(a, 0.0), 2)]
+    # an address with no allocation that holds the token: its balance only
+    for a, v in extra["balances"].items():
+        if a not in per:
+            files[a[2:4]][a[2:]] = [None, 0, 0, None, 0, [], round(v, 2)]
     folder.mkdir(parents=True, exist_ok=True)
     for old in folder.glob("*.json"):
         old.unlink()
@@ -722,10 +800,10 @@ def main():
     Path(args.out).write_text(json.dumps(live, separators=(",", ":")) + "\n", encoding="utf-8")
     g, b, m = live["genesis"], live["burn"], live["market"]
     say("wrote %s as of %s: %d hours; %d 5-min and %d hourly candles; genesis %.1f%% claimed by %d recipients, %.1f%% still held; "
-        "burned %s; price %s (since launch %+.1f%%), high %s, low %s, volume 24h $%s; peers %d days" % (
+        "burned %s; price %s (since launch %+.1f%%), high %s, low %s, volume 24h $%s; holders %d" % (
             args.out, live["as_of"], len(live["hourly"]["ts"]), len(live["candles"]["m5"]["ts"]), len(live["candles"]["h1"]["ts"]),
             g["share"] * 100, g["recipients"], (g["held_share"] or 0) * 100, "{:,.0f}".format(b["tokens"]), m["price"],
-            m["since_launch"] * 100, m["high"], m["low"], "{:,.0f}".format(m["volume_24h"]), live["peers"]["days"]))
+            m["since_launch"] * 100, m["high"], m["low"], "{:,.0f}".format(m["volume_24h"]), live["holders"]["count"]))
 
 
 if __name__ == "__main__":
