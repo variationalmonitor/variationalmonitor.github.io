@@ -570,9 +570,9 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 - Overview's accounts card is `ov.traded`, "Accounts that traded", pointing to `ac.traded`, with its control, headline
   and info text, in the old slot and size. On Accounts `ac.traded` takes the first row across; the pairs beneath are
   as they were.
-- Protocol Treasury's fifth tile, `tr.t_share`, "Treasury share" with the label "Of gross revenue": the latest day's share in
-  `spreads_daily.json`, labelled with the first day of the run that ends with it ("Since 25 Mar 2026"; headline rule
-  `since` in `card.js`). The gate already ties every day's share to the reports' `treasury_share`. Five quarter tiles
+- Protocol Treasury's fifth tile, `tr.t_share`, "Treasury share" with the label "Of gross revenue": the latest day's
+  share in `spreads_daily.json` (the date the 20% began, 25 Mar 2026, is in its info text; a longer title wrapped
+  and made the row taller). The gate already ties every day's share to the reports' `treasury_share`. Five quarter tiles
   share one row from 1280 px wide, where the page runs on ten columns (base.css: tiles a fifth, halves and full rows
   unchanged); narrower, two tiles to a row and the last of an odd number across the row.
 - Left in place, with their checks: `markets_listed.json` (no card read it before either: `mk.listed` drew
@@ -586,6 +586,13 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   removed; `qa/render.mjs` no longer stands in for Arbitrum). An old `card=ov.live` link opens Overview's first tile.
   The gate's history check compares only the files `ci/live.py fetch` downloads (`FILES`), which never included the
   two, so their absence holds no deploy. The code is in git history at `b7eb683` for the token launch.
+- The charts' watermark is the site's address, `varmonitor.xyz`, with no mark: the page face at 600 with the rail
+  name's tracking, white at 26%, centred in the plot of every chart wide enough to carry it (220 px) and drawn over the
+  series, so a screenshot shows where the chart is from (`stamp()` and `watermark()` in `site/js/chart.js`; the type
+  runs from 14 to 30 px with the plot's width). A downloaded image carries the same watermark in its plot and no mark
+  in its footer. The owner's words: in the middle of each chart, transparent like the reference he showed, no logo,
+  the rail name's font. White at 16% vanished on the bars and a grey vanished on the blue ones: do not lower it
+  without looking at a bar chart.
 
 ## Checks before a push
 
