@@ -135,11 +135,12 @@ test('open interest: changes in open interest, the Markets table\'s long share; 
 
 test('TradFi share and TradFi volume by class: the share\'s two parts with their own change, the TradFi markets only', () => {
   const col = k => ({ 'volume_7d.tradfi': 1.4e10, 'volume_7d.all': 2.1e10 })[k], cmpCol = k => ({ 'volume_7d.tradfi': 1.0e10, 'volume_7d.all': 2.0e10 })[k];
-  const [basis, mk] = run('tf.share', { col, cmpCol, days: 7, cmpName: '7 days to 16 Nov', cmpShort: '7 days to 16 Nov' });
+  const [basis, mk] = run('tf.share', { col, cmpCol, days: 7, cmpName: '7 days to 16 Nov', cmpShort: '16 Nov' });
   assert.equal(I.versusLabel({ cmpName: '7 days to 16 Nov' }), 'vs 7 days to 16 Nov');
   assert.equal(I.versusLabel({ cmpName: 'Mon 16 Nov' }), 'vs Mon 16 Nov');
   assert.equal(I.versusLabel({}), null);
-  assert.equal(mk.cols.find(c => c.label === 'Change').sub, 'vs 7 days to 16 Nov');
+  // the header says the whole comparison; the column says the day its span ends, so the table fits its card
+  assert.equal(mk.cols.find(c => c.label === 'Change').sub, 'vs 16 Nov');
   assert.equal(I.drillDays(byId('tf.share')), 7);
   assert.equal(I.drillDays(byId('ov.volume')), null);
   assert.equal(mk.cols[1].sub, '7 days');

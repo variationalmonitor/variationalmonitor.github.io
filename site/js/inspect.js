@@ -267,7 +267,9 @@ const noYear = t => t.replace(/ \d{4}$/, '');
 function cmpNames(lv, cmp, c) {
   if (!cmp) return { name: null, short: null };
   const days = c ? drillDays(c.entry) : null;
-  if (lv.v === 'day' && days) { const t = `${days} days to ${fmtDay(cmp.key)}`; return { name: t, short: t }; }
+  // a seven-day figure: the header says the whole of it; the column says the day its span ends, as a day's column does
+  // (the long form widened the table past its card once the Price column joined it)
+  if (lv.v === 'day' && days) return { name: `${days} days to ${fmtDay(cmp.key)}`, short: fmtDay(cmp.key) };
   if (lv.v === 'day') return { name: dayName(cmp.key, true), short: fmtDay(cmp.key) };
   if (lv.v === 'bucket') { const t = cmp.by === 'm' ? fmtMonth(cmp.key) : noYear(fmtSpan(cmp.from, cmp.to)); return { name: t, short: t }; }
   if (lv.v === 'period') { const t = noYear(periodSpan(cmp.key)); return { name: t, short: t }; }
