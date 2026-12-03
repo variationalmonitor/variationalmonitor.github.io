@@ -220,6 +220,14 @@ WORKFLOW_STEPS = {
         {"name": "Save the on-chain state",
          "if": "always() && steps.verdict.outputs.numbers == '1' && steps.onchain.outputs.updated == '1'", "run": None,
          "env": [], "standby": "build(): the run's state is copied back to onchain/state on the same condition"},
+        {"name": "Draw the link-preview images", "if": "steps.verdict.outputs.deploy == '1'",
+         "run": "node qa/og/pages.mjs --site site --budget 30", "env": [],
+         "standby": "build(): the same command once the gate passed (preview_images), installed Chrome; best effort, the "
+                    "result is logged and never changes the build's"},
+        {"name": "Keep the deployed image where none was drawn", "if": "steps.verdict.outputs.deploy == '1'",
+         "run": "python3 ci/live.py og --site site", "env": [],
+         "standby": "build(): the same command after it (SITE_URL https://<VM_DOMAIN>); an image this Mac drew in an earlier "
+                    "build also stays, as site/og/ is kept between builds"},
         {"name": "Package the site", "if": "steps.verdict.outputs.deploy == '1'", "run": None, "env": [],
          "standby": "deploy(): site/ is copied without dot files, as the Pages package"},
     ],
@@ -1043,6 +1051,8 @@ class Standby(object):
         except (OSError, ValueError):
             pass
         shutil.rmtree(os.path.join(self.code, "qa", "out", "previous"), ignore_errors=True)
+        if gate == 0:
+            self.preview_images(env)
         if commit and result["numbers"]:
             self.datastore("prune", "--dir", self.store, timeout=300, name="prune")
             code, out = self.datastore("commit-push", "--dir", self.store, "-m",
@@ -1060,6 +1070,15 @@ class Standby(object):
         shutil.rmtree(work, ignore_errors=True)
         result["seconds"] = round(self.clock() - started_at)
         return result
+
+    def preview_images(self, env):
+        """publish.yml's two image steps after a passing gate: the pages' preview images (30 s), then the deployed copy of
+        any not drawn. Best effort: logged, never a reason not to deploy."""
+        code, out = self.sh(["node", "qa/og/pages.mjs", "--site", "site", "--budget", "30"], 120, cwd=self.code, env=env,
+                            name="og-draw")
+        self.log("preview images: %s (exit %s)" % (last_line(out), code))
+        code, out = self.sh(self.py("ci/live.py", "og", "--site", "site"), 180, cwd=self.code, env=env, name="og-fill")
+        self.log(last_line(out))
 
     def cloudflare_account(self):
         """(account id, None) from `wrangler whoami --json` when the login on this Mac sees exactly one account, else

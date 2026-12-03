@@ -206,6 +206,20 @@ jobs:
           path: ${{ runner.temp }}/vm-onchain/state
           key: onchain-state-${{ github.run_id }}
 
+      # The link-preview images: one per page and one for each of the 30 largest markets, with the figures each page
+      # prints (qa/og/pages.mjs, 30 seconds at most). Never holds the deploy: an image it did not draw is the deployed
+      # one, else the general og.png (ci/live.py og), so no page file names a missing image.
+      - name: Draw the link-preview images
+        if: steps.verdict.outputs.deploy == '1'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: node qa/og/pages.mjs --site site --budget 30
+      - name: Keep the deployed image where none was drawn
+        if: steps.verdict.outputs.deploy == '1'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: python3 ci/live.py og --site site
+
       - name: Package the site
         if: steps.verdict.outputs.deploy == '1'
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0

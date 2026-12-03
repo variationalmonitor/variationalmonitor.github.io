@@ -515,6 +515,17 @@ class States(unittest.TestCase):
         self.assertEqual([c for c in s.jobs() if c[0] == "build"], [])
         self.assertIn("no build (catch-up)", s.read_state()["decisions"][-1])
 
+    def test_the_preview_images_are_publish_yml_s_two_commands_in_the_code_clone(self):
+        s = self.fake(HALF + 8 * MIN, mode=sb.LIVE)
+        s.preview_images({"SITE_URL": "https://example.com"})
+        cmds = s.subprocesses()
+        self.assertEqual(cmds[0], ["node", "qa/og/pages.mjs", "--site", "site", "--budget", "30"])
+        self.assertEqual(cmds[1][-4:], ["ci/live.py", "og", "--site", "site"])
+        self.assertTrue(all(c[2].get("SITE_URL") == "https://example.com" for c in s.calls if isinstance(c, tuple) and c[0] == "sh"))
+        steps = {st["name"]: st for st in sb.WORKFLOW_STEPS[("publish.yml", "build")]}
+        self.assertEqual(" ".join(cmds[0]), steps["Draw the link-preview images"]["run"])
+        self.assertTrue(" ".join(cmds[1]).endswith(steps["Keep the deployed image where none was drawn"]["run"][len("python3 "):]))
+
     def test_the_lock_lets_one_run_at_a_time(self):
         s = self.fake(HALF + 8 * MIN, mode=sb.LIVE)
         with s.locked() as got:
