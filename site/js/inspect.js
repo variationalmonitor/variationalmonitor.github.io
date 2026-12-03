@@ -17,14 +17,14 @@
 
 import { load, peek, frame } from './data.js';
 import { fmt, fmtDate, fmtSpan, fmtMonth } from './format.js';
-import { byId, PAGES } from './catalog.js';
+import { byId, PAGES, CLASSES } from './catalog.js';
 import { change, figure, buildTime, tick } from './card.js';
 import { Chart, markAt, colorOf } from './chart.js';
 import { renderTable } from './table.js';
 import { h, icon, toast, copyText } from './ui.js';
 import { stylesheet, pathTo, current } from './route.js';
 import {
-  dayName, stampName, isStamp, SEGMENT_TAB, segLabel, measureOf, sameDay, blockOf, segments, markets, marketCount,
+  dayName, stampName, isStamp, segLabel, measureOf, drillSections, drillNeeds, drillHead,
   nextIndex, bucketSpan, daysOf, periodOf, rangeFor, deltaKind, addressOf, wanted, same,
 } from './inspect-core.js';
 
@@ -95,11 +95,13 @@ function frameOf(file, shape) {
 const colAt = (fr, col, key) => { const a = fr && fr.col(col), i = fr ? fr.dates.indexOf(key) : -1; return a && i >= 0 ? a[i] : null; };
 const lastDay = () => { const ix = peek('day/index'); return (ix && ix.last) || ((A.meta && A.meta.data_as_of) || new Date().toISOString()).slice(0, 10); };
 
-// The figure a card gives for one date (or reading, or period) of its file: the whole behind a split or a stack (or the
-// plus side less the minus side), the one series, the headline's own series among several, the headline's column behind
-// two mirrored sides (a market's long and short), else the first series that has a value.
-function figureAt(c, m, key) {
-  if (!c || !c.cfg || !m || typeof m.at !== 'function') return null;
+// The figure a card gives for one date (or reading, or period) of its file: none for a card drawn as shares of a whole
+// (each part is the figure there); the whole behind a split or a stack (or the plus side less the minus side); the one
+// series; the headline's own column, plotted or not (the accounts paying half of the largest accounts' card); the one
+// line the chart draws in a share view (Omni's share among the venues); a report period's first line, its statement
+// beneath carrying the rest; else none, as several lines (venues, segments) have no one figure.
+function figureAt(c, m, key, period) {
+  if (!c || !c.cfg || !m || typeof m.at !== 'function' || c.cfg.shares) return null;
   const got = m.at(key);
   if (!got) return null;
   const unit = c.cfg.unit, hd = c.entry.headline;
@@ -109,9 +111,12 @@ function figureAt(c, m, key) {
   if (hd && hd.col) {
     const own = got.parts.find(p => p.col === hd.col);
     if (own) return own.value == null ? null : { value: own.value, unit };
-    if (c.cfg.mirror) { const v = colAt(frameOf(c.file, c.cfg.shape), hd.col, key); if (v != null) return { value: v, unit: hd.unit || unit }; }
+    const v = colAt(frameOf(c.file, c.cfg.shape), hd.col, key);
+    if (v != null) return { value: v, unit: hd.unit || unit };
   }
-  return has.length ? { value: has[0].value, unit } : null;
+  const shown = (m.series || []).filter(s => !s.hidden), j = m.x ? m.x.findIndex(x => x.key === key && x.from === x.to) : -1;
+  if (shown.length === 1 && j >= 0 && shown[0].values[j] != null) return { value: shown[0].values[j], unit: m.unit || unit };
+  return period && has.length ? { value: has[0].value, unit } : null;
 }
 
 // ---------- each level: what it is about, the keys it steps through, its figure ----------
@@ -134,15 +139,17 @@ function sourceOf(lv) {
     const fig = k => {
       const p = P.find(x => x.end === k);
       if (!p) return null;
-      if (m && m.type === 'time') return figureAt(c, m, k);
+      if (m && m.type === 'time') return figureAt(c, m, k, true);
       // the waterfall's first line, or gross revenue when no card asked
       const f = c && c.cfg && c.cfg.steps ? c.cfg.steps[0].field : 'spreads_paid';
       return p[f] == null ? null : { value: p[f], unit: 'usd' };
     };
     return { title: c ? titleOf(c, lv) : 'Gross revenue', keys: P.map(p => p.end), fig };
   }
-  const fr = c && frameOf(c.file, c.cfg && c.cfg.shape);
-  return { title: titleOf(c, lv), keys: fr ? fr.dates : [], fig: k => figureAt(c, m, k) };
+  // a drill may name the header's figure (the TradFi share's seven-day volume share) or none (a table of venues)
+  const fr = c && frameOf(c.file, c.cfg && c.cfg.shape), head = c ? drillHead(c.entry) : null;
+  const fig = head === 'none' ? () => null : head && head.col ? k => { const v = colAt(fr, head.col, k); return v == null ? null : { value: v, unit: head.unit }; } : k => figureAt(c, m, k);
+  return { title: titleOf(c, lv), keys: fr ? fr.dates : [], fig };
 }
 
 // a bucket's figure is its days' figures added up (a flow) or its last day's (a level), as its bar is
@@ -195,8 +202,6 @@ function crumbName(lv, prev) {
   if (lv.v === 'reading') return stampName(lv.key, true);
   if (lv.v === 'day' && lv.seg) return segLabel(lv.seg);
   if (lv.v === 'day' && lv.t && lv.first) return lv.t;
-  // the same day on another card (a tile of Same day): the card's name
-  if (lv.v === 'day' && prev && prev.v === 'day' && prev.key === lv.key && prev.card !== lv.card && byId(lv.card)) return byId(lv.card).title;
   if (lv.v === 'day') return dayName(lv.key, true);
   return pointName(lv);
 }
@@ -211,22 +216,32 @@ const AGO = { bucket: lv => (lv.by === 'w' ? 'week' : 'month'), day: () => 'day'
 const mkt = t => h('div', { class: 'mkt' }, h('span', { class: 'mkt-t', text: t }));
 // the Markets table's long share: the figure, with its long and short split bar before it
 function longCell(v) {
-  if (v == null) return '—';
+  if (v == null) return '\u2014';
   const k = Math.max(0, Math.min(1, v));
   return h('span', { class: 'ls' }, h('span', { class: 'ls-bar', 'aria-hidden': 'true' }, h('i', { style: { width: `calc((100% - 1px) * ${k.toFixed(4)})` } }), h('i')), h('span', { text: fmt(v, 'pct') }));
 }
-const bars = (k, title, rows, unit, name) => ({ k, kind: 'bars', title, unit, name: name || title, rows: rows.filter(r => r.value != null) });
-// a day's largest markets: market, figure and share of the day's total, ten or all the file holds; each opens its page
-function marketTable(k, title, block, lv, valueName) {
-  const ms = markets(block, lv.seg, more);
-  if (!ms.length) return null;
-  const n = marketCount(block, lv.seg);
+const CLASS_LABEL = Object.fromEntries(CLASSES.map(([k, l]) => [k, l]));
+// a column of a drill's table (inspect-core) as the Markets table draws it: the market, a figure in Geist Mono, the long
+// share with its bar, a class or a label in the text face
+const CELL = {
+  market: v => mkt(String(v)), label: v => String(v), class: v => CLASS_LABEL[v] || String(v || '\u2014'), day: v => (v ? fmtDate(v) : '\u2014'),
+  long: longCell, usd: v => fmt(v, 'usd'), pct: v => fmt(v, 'pct'), times: v => fmt(v, 'times'), count: v => fmt(v, 'count'),
+};
+const TEXT = { class: 'c-txt' };
+// a drill's section as the panel draws it: a table's cells and what its rows open, a tile's link
+function drawn(s) {
+  const opener = o => (!o ? null : o.market ? () => toMarket(o.market, top() && top().v === 'day' ? top().key : null)
+    : o.period ? () => descend({ v: 'period', card: top().card, panel: top().panel, key: o.period, by: 'p' }) : null);
+  if (s.kind === 'tiles') return { ...s, tiles: s.tiles.map(t => ({ ...t, go: opener(t.open) })) };
+  if (s.kind !== 'table') return s;
+  const all = s.cap && s.rows.length > s.cap;
   return {
-    k, kind: 'table', title, rows: ms, more: n > 10 ? { n, on: more } : null,
-    cols: [{ label: 'Market', cell: r => mkt(r.label) }, { label: valueName, num: true, cell: r => fmt(r.value, 'usd') }, { label: 'Share', num: true, cell: r => fmt(r.share, 'pct') }],
-    open: r => () => toMarket(r.k, lv.key),
+    ...s, rows: all && !more ? s.rows.slice(0, s.cap) : s.rows, more: all ? { n: s.rows.length, on: more } : null,
+    cols: s.cols.map(c => ({ label: c.label, sub: c.sub, num: c.num, cls: TEXT[c.type] || '', cell: r => CELL[c.type](r[c.key]) })),
+    open: r => opener(r.open), rowClass: r => (r.self ? 'is-self' : ''),
   };
 }
+const bars = (k, title, rows, unit, name) => ({ k, kind: 'bars', title, unit, name: name || title, rows: rows.filter(r => r.value != null) });
 // the days of a bucket or a period as the time chart draws them, at the smallest card height; a bar opens its day
 function dayChart(k, title, days, unit, open) {
   const file = { dates: days.map(d => d[0]), v: days.map(d => d[1]) };
@@ -240,49 +255,48 @@ function dayChart(k, title, days, unit, open) {
 }
 
 // ---------- the views: what the header says and what sections lie beneath ----------
-function daySections(lv, c, m, day) {
-  const out = [];
-  const measure = lv.src === 'implied' ? 'revenue' : c ? measureOf(c.entry, c.cfg) : null;
-  const block = blockOf(day, measure);
-  const segs = segments(block), name = measure === 'oi' ? 'Open interest' : 'Volume';
-  if (segs.length) out.push(bars('seg', 'Segments', segs.map(s => ({ k: s.k, label: s.label, value: s.value, color: s.color })), 'usd', name));
-  const mt = marketTable('mk', 'Markets', block, lv, name);
-  if (mt) out.push(mt);
-  // the card's own parts, where the day file has no segments for it (a stack, two mirrored sides, several lines)
-  if (!segs.length && c && m && typeof m.at === 'function') {
-    const got = m.at(lv.key), parts = got ? got.parts.filter(p => p.value != null) : [];
-    if (parts.length > 1) out.push(bars('parts', titleOf(c, lv), parts.map(p => ({ k: p.col, label: p.label, value: p.value, color: p.color })), c.cfg.unit));
-  }
-  const same = sameDay(day, measure);
-  if (same.length) out.push({ k: 'same', kind: 'tiles', tiles: same.map(s => ({ k: s.k, title: s.label, value: s.value, unit: s.unit, go: () => toCard(s.home, lv.key, s.q) })) });
-  const tickers = (k, label) => {
-    const list = day && Array.isArray(day[k]) ? day[k].map(String).filter(t => /^[A-Za-z0-9._-]{1,40}$/.test(t)) : [];
-    if (list.length) out.push({ k, kind: 'table', title: label, rows: list, cols: [{ label: 'Market', cell: t => mkt(t) }], open: t => () => toMarket(t, lv.key) });
+// The figure the header prints is a card's column; the tile that would print it again is left out (inspect-core `own`).
+function ownCol(c) {
+  if (!c || !c.cfg) return null;
+  const s = (c.cfg.series || []).filter(x => x && x.col);
+  if (s.length === 1) return s[0].col;
+  if (c.entry.net) return 'net';
+  return (c.entry.headline && c.entry.headline.col) || null;
+}
+const IMPLIED = { drill: ['implied'] };   // a day of implied gross revenue (the current period's card, a period's days)
+// What a card's drills read for a date (inspect-core DRILLS): the card's own file and parts at the date, the day file
+// (a daily date only; a half-hourly reading or a month has none), the files they name.
+function contextOf(lv, c, m, t) {
+  const day = lv.v === 'day' ? lv.key : null;
+  const file = t && lv.v === 'day' ? peek(`market/${t}`) : c && c.file;
+  const fr = file ? frameOf(file, t ? null : c.cfg && c.cfg.shape) : null;
+  const got = m && typeof m.at === 'function' && !t ? m.at(lv.key) : null;
+  const i = fr ? fr.dates.indexOf(lv.key) : -1;
+  return {
+    key: lv.key, day: day ? peek(`day/${day}`) || null : null, parts: got ? got.parts : [], seg: lv.seg || null,
+    col: name => colAt(fr, name, lv.key),
+    prevCol: name => { const a = fr && fr.col(name); for (let j = i - 1; a && j >= 0; j--) if (a[j] != null) return a[j]; return null; },
+    file: name => peek(name), scope: c && c.entry.scoped ? A.scopeKey() : null, own: ownCol(c),
+    unit: c && c.cfg ? c.cfg.unit : 'usd', valueName: (c && c.cfg && c.cfg.valueName) || (c && measureOf(c.entry, c.cfg) === 'oi' ? 'Open interest' : 'Volume'),
+    measure: c ? measureOf(c.entry, c.cfg) : null,
   };
-  tickers('listed', 'Listed');
-  tickers('removed', 'Removed');
-  const ev = day && Array.isArray(day.events) ? day.events.filter(e => typeof e === 'string') : [];
-  if (ev.length) out.push({ k: 'events', kind: 'table', title: 'Events', rows: ev, cols: [{ label: 'Event', cell: e => e }] });
-  return out;
+}
+function drillView(lv, c, m, t) {
+  const entry = lv.src === 'implied' ? IMPLIED : c && c.entry;
+  if (!entry) return { sections: [], needs: [] };
+  const needs = drillNeeds(entry).flatMap(n => (n === 'day' ? (lv.v === 'day' ? [`day/${lv.key}`] : []) : [n]));
+  return { needs: t && lv.v === 'day' ? needs.concat([`market/${t}`]) : needs, sections: drillSections(entry, contextOf(lv, c, m, t)).map(drawn) };
 }
 
-// A market's figures for a day (its daily file) or a reading (its half-hourly block): volume, open interest, funding or
-// financing and the long/short ratio as tiles, the two sides of open interest and slippage at the three sizes as bars,
-// in the colours of the market page's own cards. The header's own figure is not repeated.
-function marketSections(file, key, own) {
-  const fr = frameOf(file), at = col => colAt(fr, col, key);
-  if (!fr || fr.dates.indexOf(key) < 0) return [];
-  const swap = file.type === 'swap' || (!at('funding_ann') && (at('fin_long_ann') != null || at('fin_short_ann') != null));
-  const tile = (col, title, unit) => (col === own || at(col) == null ? null : { k: col, title, value: at(col), unit });
-  const tiles = [tile('vol24h', 'Volume, trailing 24h', 'usd'), tile('oi', 'Open interest, one-sided', 'usd')]
-    .concat(swap ? [tile('fin_long_ann', 'Longs pay', 'rate'), tile('fin_short_ann', 'Shorts receive', 'rate')] : [tile('funding_ann', 'Funding, annualised', 'rate')], [tile('ls_ratio', 'Long/short ratio', 'ratio')]).filter(Boolean);
-  const sides = [{ k: 'oi_long', label: 'Long', value: at('oi_long'), color: 'long' }, { k: 'oi_short', label: 'Short', value: at('oi_short'), color: 'short' }];
-  const slip = [['slip1k_bps', '$1K', 'ramp:1'], ['slip100k_bps', '$100K', 'ramp:3'], ['slip1m_bps', '$1M', 'ramp:5']].map(([k, label, color]) => ({ k, label, value: at(k), color }));
-  return [
-    tiles.length ? { k: 'main', kind: 'tiles', tiles } : null,
-    bars('sides', 'Open interest, long and short', sides, 'usd', 'Open interest'),
-    bars('slip', 'Slippage by order size, quoted', slip, 'bps', 'Slippage'),
-  ].filter(s => s && (s.kind !== 'bars' || s.rows.length));
+// a bucket's parts, as its bar's tooltip gives them (the card's own series at the bucket), named and coloured as its legend
+function bucketParts(lv, c, m) {
+  const j = m && m.x ? m.x.findIndex(x => x.key === lv.key && x.from === lv.from) : -1;
+  if (j < 0) return null;
+  const rows = m.series.filter(s => !s.hidden && s.mark !== 'marker' && s.values[j] != null).map(s => ({ k: s.id, label: s.label, value: s.values[j], color: s.color }));
+  if (rows.length < 2) return null;
+  const classes = rows.every(r => CLASS_LABEL[String(r.k).split('.').pop()] && String(r.k).split('.').pop() !== 'crypto');
+  const measure = measureOf(c.entry, c.cfg);
+  return bars('parts', classes ? 'By asset class' : measure === 'volume' || measure === 'oi' ? 'By segment' : 'By type', rows, m.unit, c.cfg.valueName);
 }
 
 function periodSections(lv) {
@@ -322,8 +336,10 @@ function viewModel() {
     vm.when = bucketName(lv); vm.title = titleOf(c, lv); vm.mark = lv.from;
     if (f) {
       vm.fig = f; vm.delta = deltaOf(f, pf, f.unit);
+      const parts = bucketParts(lv, c, m);
+      if (parts) vm.sections.push(parts);
       // each day of the bucket as the time chart draws it, so the shape of the week or month reads; a bar opens its day
-      const ch = dayChart('days', titleOf(c, lv), f.days.map(([d, x]) => [d, x.value]), f.unit, d => descend({ v: 'day', card: lv.card, panel: lv.panel, key: d }));
+      const ch = dayChart('days', 'Days', f.days.map(([d, x]) => [d, x.value]), f.unit, d => descend({ v: 'day', card: lv.card, panel: lv.panel, key: d }));
       if (ch) vm.sections.push(ch);
     }
     return vm;
@@ -338,21 +354,12 @@ function viewModel() {
     vm.when = periodSpan(lv.key);
     vm.needs = ['financials', 'spreads_daily'];
     vm.sections = periodSections(lv);
-  } else if (lv.v === 'day') {
-    vm.when = dayName(lv.key);
-    if (t) {
-      vm.needs = [`market/${t}`];
-      vm.sections = marketSections(peek(`market/${t}`), lv.key, c && c.entry.headline && c.entry.headline.col);
-    } else {
-      vm.needs = [`day/${lv.key}`, 'day/index'].concat(lv.src === 'implied' ? ['spreads_daily', 'financials'] : []);
-      vm.sections = daySections(lv, c, m, peek(`day/${lv.key}`));
-    }
-  } else if (lv.v === 'reading') {
-    vm.when = stampName(lv.key);
-    vm.sections = t && c ? marketSections(c.file, lv.key, c.entry.headline && c.entry.headline.col) : daySections(lv, c, m, null);
   } else {
-    vm.when = pointName(lv);
-    vm.sections = daySections(lv, c, m, null);
+    // a day, a half-hourly reading or a month: what the card's drills show for it (the catalog's `drill`)
+    vm.when = lv.v === 'day' ? dayName(lv.key) : lv.v === 'reading' ? stampName(lv.key) : pointName(lv);
+    const dv = drillView(lv, c, m, t);
+    vm.needs = dv.needs.concat(lv.src === 'implied' ? ['spreads_daily'] : []);
+    vm.sections = dv.sections;
   }
   return vm;
 }
@@ -477,7 +484,8 @@ function fill(el, s, how) {
     el.__chart.render(s.model, instant);
   } else if (s.kind === 'table') {
     const cols = s.cols.map(c => ({ ...c }));
-    const t = renderTable({ cols, rows: s.rows, caption: s.title, onRow: s.open ? r => { const go = s.open(r); if (go) go(); } : null });
+    const opens = s.open && s.rows.some(r => s.open(r));
+    const t = renderTable({ cols, rows: s.rows, caption: s.title, rowClass: s.rowClass || null, onRow: opens ? r => { const go = s.open(r); if (go) go(); } : null });
     t.classList.add('tbl-mk');
     const kids = [h('div', { class: 'tscroll' }, t)];
     if (s.more) kids.push(h('div', { class: 'pager' }, h('button', { class: 'ctl', type: 'button', 'aria-expanded': String(!!s.more.on), text: s.more.on ? 'Show fewer' : 'Show all', onclick: () => { more = !more; show('fill'); } })));
@@ -706,29 +714,6 @@ function toMarket(ticker, day) {
   const page = pathTo(`${MARKETS.id}/${encodeURIComponent(ticker)}`), href = page + (q.toString() ? `?${q}` : '');
   const trail = day ? stack.map(x => ({ ...x })).concat([{ v: 'day', card: 'mk.market.volume', key: day, t: ticker, first: true, page, href }]) : null;
   A.go(href, trail ? { vmi: trail } : null);
-}
-
-// a measure of the same day: its home card, with the day kept (on this page, the panel moves to that card)
-const cardLink = (id, ctl, q) => {
-  const e = byId(id);
-  if (!e) return null;
-  const s = new URLSearchParams(q || {});
-  s.set('range', A.G.range); s.set('card', id);
-  Object.entries(ctl || {}).forEach(([k, v]) => s.set(k, v));
-  return pathTo(`${e.tab}?${s}`);
-};
-function toCard(id, day, q) {
-  const e = byId(id);
-  if (!e) return;
-  const c = cardOf(id), lv = { v: 'day', card: id, key: day };
-  if (c && Object.entries(q || {}).every(([k, v]) => A.G.f[k] === v)) {
-    c.el.scrollIntoView({ block: 'start', behavior: calm() ? 'auto' : 'smooth' });
-    c.flash();
-    descend(lv);
-    return;
-  }
-  const href = cardLink(id, null, q) + `&at=${day}`;
-  A.go(href, { vmi: stack.map(x => ({ ...x })).concat([{ ...lv, page: pathTo(e.tab), href }]) });
 }
 
 // ---------- the address ----------

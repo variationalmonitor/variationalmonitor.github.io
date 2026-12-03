@@ -107,6 +107,8 @@ const byGroup = prefix => GROUPS.map(([k, l, c]) => S(`${prefix}.${k}`, l, c));
 // the three groups of the whole universe: TradFi is every perpetual or swap on a non-crypto underlying
 const TOP = prefix => [S(`${prefix}.crypto_majors`, 'Crypto majors', 'blue'), S(`${prefix}.other_crypto`, 'Other crypto', 'sky'), S(`${prefix}.tradfi`, 'TradFi', 'amber')];
 
+// `drill`: what a click on the card's chart opens beside the page for the clicked day, week, month or report period
+// (inspect-core.js DRILLS: names, or { k, ...arguments }). A card without one is not clickable.
 export const CATALOG = [
   // ------------------------------------------------------------------ Overview: all products
   // The summary page, and the one page allowed to repeat (owner, 23 Nov 2026). Four totals, then the headline
@@ -142,6 +144,7 @@ export const CATALOG = [
     id: 'ov.volume', tab: 'overview', span: 12, title: 'Trading volume', pointer: 'mk.volume',
     info: "USD notional traded per UTC day across all products, crypto and TradFi; every market was crypto before 19 May 2026. Sources by period: the Omni API from 24 Jan 2026 and Variational's reported two-week averages before that.",
     source: 'Omni API, Variational reports', file: 'volume_daily',
+    drill: ['segments', 'classes', 'markets'],
     unit: 'usd', agg: 'sum', mark: 'bar',
     series: [S('total', 'Volume', 'blue')],
     // stacked by the file's crypto and TradFi split where it has one; other days are one grey Not split bar.
@@ -157,6 +160,7 @@ export const CATALOG = [
     id: 'ov.oi', tab: 'overview', span: 6, title: 'Open interest', pointer: 'mk.oi',
     info: "USD notional of open positions. One-sided counts traders' long and short positions; dual-sided, the basis Variational reports, also counts OLP's opposite side and is twice as large. Sources by period: the Omni API from 24 Jan 2026 and, before that, Variational's reports on their publication dates.",
     source: 'Omni API, Variational reports', file: 'oi_daily',
+    drill: ['segments', 'markets_oi'],
     unit: 'usd', agg: 'last', mark: 'line',
     controls: [{
       key: 'basis', label: 'Basis', default: 'one', options: [
@@ -170,6 +174,7 @@ export const CATALOG = [
     id: 'ov.tvl', tab: 'overview', span: 6, title: 'TVL, on-chain USDC',
     info: "USDC held on Arbitrum in settlement pools, the Core OLP Vault, the Protocol Treasury and the referral reward pool, at the end of each UTC day. Excludes capital OLP holds on external venues for hedging.",
     source: 'Arbitrum', file: 'tvl',
+    drill: ['flows'],
     unit: 'usd', agg: 'last', mark: 'line',
     series: [S('total', 'TVL', 'blue')],
     headline: { rule: 'last', col: 'total', label: 'Latest', delta: 'pct' },
@@ -178,6 +183,7 @@ export const CATALOG = [
     id: 'ov.revenue', tab: 'overview', span: 6, title: 'Gross revenue', pointer: 'fin.waterfall',
     info: "Spread paid by traders in each two-week reporting period, which Variational reports as spreads paid. Company-reported and unaudited.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
+    drill: ['period'],
     unit: 'usd', agg: 'sum', mark: 'bar',
     series: [S('spreads_paid', 'Gross revenue', 'blue')],
     headline: { rule: 'last', col: 'spreads_paid', label: 'Latest two weeks', delta: 'pct' },
@@ -186,6 +192,7 @@ export const CATALOG = [
     id: 'ov.profit', tab: 'overview', span: 6, title: 'Net profit', pointer: 'fin.waterfall',
     info: "Gross revenue less market-making costs and user rewards in each two-week reporting period. Company-reported and unaudited.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
+    drill: ['period'],
     unit: 'usd', agg: 'sum', mark: 'bar',
     series: [S('net_profit', 'Net profit', 'blue')],
     headline: { rule: 'last', col: 'net_profit', label: 'Latest two weeks', delta: 'pct' },
@@ -209,6 +216,7 @@ export const CATALOG = [
     id: 'mk.peers', tab: 'overview', span: 6, title: "Omni's share of on-chain open interest",
     info: "Omni's one-sided open interest as a share of the combined total for Omni and the six largest other on-chain derivatives venues, per DefiLlama. Hyperliquid includes its HIP-3 markets, such as trade[XYZ], which DefiLlama reports from 26 Jan 2026, the start of the chart.",
     source: 'Omni API, DefiLlama', file: 'peers_oi', shape: 'peers',
+    drill: [{ k: 'venues', of: 'peers', name: 'Open interest', sub: 'one-sided' }],
     unit: 'usd', agg: 'last', mark: 'line', dynamic: 'peers', keys: ['variational', 'venues'],
     toggles: ['venues'], // alternate view: venue levels, Omni blue, others grey
     headline: { rule: 'peersShare', label: 'Latest', unit: 'pct', delta: 'pp' },
@@ -217,6 +225,7 @@ export const CATALOG = [
     id: 'ov.treasury', tab: 'overview', span: 4, title: 'Protocol Treasury holdings', pointer: 'tr.holdings',
     info: "USDC held at the Protocol Treasury address on Arbitrum at the end of each UTC day.",
     source: 'Arbitrum', file: 'treasury',
+    drill: ['treasury'],
     unit: 'usd', agg: 'last', mark: 'line',
     series: [S('balance', 'Protocol Treasury', 'blue')],
     headline: { rule: 'last', col: 'balance', label: 'Latest', delta: 'pct' },
@@ -225,6 +234,7 @@ export const CATALOG = [
     id: 'ov.olp', tab: 'overview', span: 4, title: 'OLP PnL', pointer: 'olp.period',
     info: "Profit or loss of OLP, the counterparty to every Omni trade, in each two-week period, as reported in Variational's biweekly updates.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
+    drill: ['period'],
     unit: 'usd', agg: 'last', mark: 'bar',
     series: [S('olp_pnl', 'OLP PnL', 'blue')],
     headline: { rule: 'last', col: 'olp_pnl', label: 'Latest two weeks', delta: 'pct' },
@@ -233,6 +243,7 @@ export const CATALOG = [
     id: 'ov.vault', tab: 'overview', span: 4, title: 'Core OLP Vault balance', pointer: 'olp.vault',
     info: "USDC held at the Core OLP Vault address on Arbitrum at the end of each UTC day. This is a working balance and excludes capital OLP holds on external venues for hedging.",
     source: 'Arbitrum', file: 'olp_chain',
+    drill: ['vault'],
     unit: 'usd', agg: 'last', mark: 'line',
     series: [S('vault_balance', 'Core OLP Vault', 'blue')],
     headline: { rule: 'last', col: 'vault_balance', label: 'Latest', delta: 'pct' },
@@ -250,6 +261,7 @@ export const CATALOG = [
     id: 'mk.volume', tab: 'omni/markets', span: 6, scoped: true, title: 'Trading volume',
     info: "USD notional traded per UTC day in the selected markets; every market was crypto before 19 May 2026. Market-level splits come from Omni API snapshots from 24 Jan 2026. Earlier totals are Variational's reported two-week totals averaged per day.",
     source: 'Omni API, Variational reports', file: 'markets_scope', keys: ['volume'],
+    drill: ['segments', 'classes', 'markets'],
     // a flow: always bars, stacked by band (crypto is one band, Crypto perpetuals); a day whose total is known without
     // its split is one grey Not split bar. `legendRow`: with one band (Crypto Perpetuals) there is no legend and the
     // plot takes its row
@@ -261,6 +273,7 @@ export const CATALOG = [
     id: 'mk.oi', tab: 'omni/markets', span: 6, scoped: true, title: 'Open interest, one-sided',
     info: "Traders' long and short positions in the selected markets at the end of each UTC day; OLP holds the opposite side. Market-level splits come from Omni API snapshots from 24 Jan 2026; every market was crypto before 19 May 2026. Earlier totals are Variational's reported figures.",
     source: 'Omni API, Variational reports', file: 'markets_scope', keys: ['oi'],
+    drill: ['segments', 'markets_oi'],
     // stacked bars by band, with Not split where the total is known without its split; one series is a line (one band
     // that holds the whole total, crypto on Crypto Perpetuals, stays bars)
     unit: 'usd', agg: 'last', mark: 'bar', singleMark: 'line', bands: 'oi', valueName: 'Open interest', legendRow: true,
@@ -271,6 +284,7 @@ export const CATALOG = [
     id: 'mk.ls', tab: 'omni/markets', span: 6, spanIn: { 'all.all': 4 }, scoped: true, title: 'Long/short ratio',
     info: "Traders' long open interest divided by their short open interest in the selected markets, at the end of each UTC day. The 7D range plots half-hourly values.",
     source: 'Omni API', file: 'markets_scope',
+    drill: ['sides', 'markets_oi'],
     unit: 'ratio', agg: 'last', mark: 'line',
     series: [S('ls_ratio', 'Long/short ratio', 'blue')],
     // the tooltip also carries the two sides behind the ratio
@@ -295,6 +309,7 @@ export const CATALOG = [
     id: 'mk.concentration', tab: 'omni/markets', span: 6, spanIn: { 'all.all': 4 }, few: 'hide', scoped: true, title: 'Ten largest markets',
     info: "Share of each day's total volume traded in the ten most active markets.",
     source: 'Omni API', file: 'markets_scope',
+    drill: ['top10'],
     unit: 'pct', agg: 'last', mark: 'line', unitLabel: 'Share of volume',
     series: [S('top10_share', 'Ten largest markets', 'blue')],
     headline: { rule: 'last', col: 'top10_share', label: 'Latest', delta: 'pp' },
@@ -304,6 +319,7 @@ export const CATALOG = [
     id: 'tf.share', tab: 'omni/markets', span: 6, only: { scope: 'all.all' }, hideEmpty: true, title: 'TradFi share',
     info: "TradFi perpetuals and swaps as a share of total Omni volume and open interest, measured over the trailing seven days.",
     source: 'Omni API', file: 'tradfi',
+    drill: ['tradfi_basis', 'tradfi_classes', 'tradfi_markets'],
     // the daily share is a weekly sawtooth (swaps are closed at weekends), so the lines are trailing seven-day shares
     unit: 'pct', agg: 'last', mark: 'line', unitLabel: '7-day average',
     series: [S('share_volume_7d', 'Volume', 'blue'), S('share_oi_7d', 'Open interest', 'teal')],
@@ -316,6 +332,7 @@ export const CATALOG = [
     id: 'tf.classes', tab: 'omni/markets', span: 6, only: { scope: 'all.all' }, title: 'TradFi volume, by asset class',
     info: "Share of TradFi volume by asset class, perpetuals and swaps combined, from 19 May 2026.",
     source: 'Omni API', file: 'tradfi',
+    drill: ['class_parts', 'tradfi_markets_class'],
     // tradfi.json's class volumes, stacked to 100% in each bar; FX, with no listing, draws nothing
     unit: 'pct', agg: 'sum', mark: 'bar', stack: true, shares: true, dynamic: 'classes', classes: 'volume_cls',
   },
@@ -335,6 +352,7 @@ export const CATALOG = [
     id: 'mk.turnover', tab: 'omni/markets', span: 6, few: { span: 4 }, scoped: true, title: 'Volume to open interest',
     info: "Average daily volume over the trailing seven days divided by average one-sided open interest over the same days, for each group of markets in the selection. A group appears once its open interest exceeds $1 million.",
     source: 'Omni API', file: 'markets_scope', keys: ['turnover'],
+    drill: ['turnover'],
     // one line per band of the scope's volume card, named and coloured as the bands (`crypto`: the crypto bands as one);
     // two or more lines carry their names at their ends, so this card never has a legend row to keep
     unit: 'times', agg: 'last', mark: 'line', unitLabel: '7-day average', dynamic: 'bandlines', bandLines: 'turnover', valueName: 'Volume to open interest',
@@ -343,6 +361,7 @@ export const CATALOG = [
     id: 'mk.flow', tab: 'omni/markets', span: 6, only: { scope: 'all.all' }, title: 'Markets listed and removed',
     info: "Markets added to and removed from Omni in each calendar month, dated by the first and last day each appears in the daily market data, from May 2026. First 30 days is the median volume a month's new markets traded in their first 30 days.",
     source: 'Omni API', file: 'flow', shape: 'monthly', keyPrefix: 'monthly.',
+    drill: ['flow'],
     unit: 'count', agg: 'sum', mark: 'bar', mirror: true,
     series: [S('listed', 'Listed', 'blue'), S('removed', 'Removed', 'grey', { neg: true })],
     controls: [{
@@ -374,24 +393,24 @@ export const CATALOG = [
     panels: [
       { key: 'volume', title: 'Trading volume, trailing 24h', unit: 'usd', agg: 'last', mark: 'bar', series: [S('vol24h', 'Volume, trailing 24h', 'blue')],
         info: "USD notional traded in this market over the trailing 24 hours, as of 00:00 UTC each day, from Omni API snapshots. History begins 24 Jan 2026.",
-        headline: { rule: 'last', col: 'vol24h', label: '{date}' } },
+        headline: { rule: 'last', col: 'vol24h', label: '{date}' }, drill: ['market'] },
       { key: 'oi', title: 'Open interest, long and short', unit: 'usd', agg: 'last', mark: 'area', mirror: true, series: [S('oi_long', 'Long', 'long'), S('oi_short', 'Short', 'short', { neg: true })],
         info: "Traders' long and short positions in this market, in USD notional. Daily values from Omni API snapshots, in UTC. History begins 24 Jan 2026.",
         // the file's one-sided total; until it carries one, the two sides are added here
-        headline: { rule: 'last', col: 'oi', or: 'lastStack', label: 'One-sided, {date}' } },
+        headline: { rule: 'last', col: 'oi', or: 'lastStack', label: 'One-sided, {date}' }, drill: ['market'] },
       { key: 'ls', title: 'Long/short ratio', unit: 'ratio', agg: 'last', mark: 'line', series: [S('ls_ratio', 'Long/short ratio', 'blue')], tip: [{ label: 'Long', col: 'oi_long' }, { label: 'Short', col: 'oi_short' }, { label: 'Long minus short', minus: ['oi_long', 'oi_short'] }],
         info: "Traders' long open interest divided by their short open interest in this market. Daily values from Omni API snapshots, in UTC. History begins 24 Jan 2026.",
-        headline: { rule: 'last', col: 'ls_ratio', label: '{date}' } },
+        headline: { rule: 'last', col: 'ls_ratio', label: '{date}' }, drill: ['market'] },
       { key: 'funding', title: 'Funding, annualised', only: 'perp', unit: 'rate', agg: 'last', mark: 'line', series: [S('funding_ann', 'Funding', 'blue')],
         info: "Funding rate applied in this market, annualised. Daily values from Omni API snapshots, in UTC. History begins 24 Jan 2026.",
-        headline: { rule: 'last', col: 'funding_ann', label: '{date}' } },
+        headline: { rule: 'last', col: 'funding_ann', label: '{date}' }, drill: ['market'] },
       { key: 'financing', title: 'Financing, annualised', only: 'swap', unit: 'rate', agg: 'last', mark: 'line', series: [S('fin_long_ann', 'Longs pay', 'blue'), S('fin_short_ann', 'Shorts receive', 'blue', { faint: true })],
         info: "Financing rates for long and short positions in this swap, annualised. Daily values from Omni API snapshots, in UTC. History begins 17 Oct 2026.",
-        headline: { rule: 'last', col: 'fin_long_ann', label: 'Longs pay, {date}' } },
+        headline: { rule: 'last', col: 'fin_long_ann', label: 'Longs pay, {date}' }, drill: ['market'] },
       // slippage is one way from mid; the file carries it at each size
       { key: 'slippage', title: 'Slippage by order size, quoted', unit: 'bps', agg: 'last', mark: 'line', series: [S('slip1k_bps', '$1K', 'ramp:1'), S('slip100k_bps', '$100K', 'ramp:3'), S('slip1m_bps', '$1M', 'ramp:5')],
         info: "Daily median of half the indicative bid-ask spread at each order size, in basis points from the mid price, from Omni API snapshots. History begins 24 Jan 2026 at $100K and 17 Oct 2026 at the other sizes.",
-        headline: { rule: 'last', col: 'slip100k_bps', label: '$100K, {date}' } },
+        headline: { rule: 'last', col: 'slip100k_bps', label: '$100K, {date}' }, drill: ['market'] },
     ],
     // the sixth card, for a market Omni shares with another venue (market_cost/index.json lists them): its own history
     // of what ex.venue pools per range, one daily median per venue, fees included (pipeline/compare.py, daily). No
@@ -443,6 +462,7 @@ export const CATALOG = [
     id: 'sh.vol_ex', tab: 'omni/share', span: 6, title: 'Volume against exchanges, 7-day average',
     info: "Omni's volume over the trailing seven UTC days as a percentage of each exchange's futures volume over the same days. Exchange volumes are CoinGecko's daily figures in BTC, converted to USD at CoinGecko's BTC price.",
     source: 'Omni API, CoinGecko', file: 'share',
+    drill: [{ k: 'venues', of: 'volume_7d', only: ['binance', 'okx', 'bybit'], name: 'Volume', sub: '7 days' }],
     unit: 'pct', agg: 'last', mark: 'line',
     series: [S('volume_7d.binance', 'Binance', 'amber'), S('volume_7d.okx', 'OKX', 'grey2'), S('volume_7d.bybit', 'Bybit', 'coral')],
   },
@@ -450,6 +470,7 @@ export const CATALOG = [
     id: 'sh.vol_dex', tab: 'omni/share', span: 6, title: 'Volume against perp DEXs, 7-day average',
     info: "Omni's volume over the trailing seven UTC days as a percentage of Hyperliquid's, Aster's and Lighter's over the same days. Venue volumes are from CoinGecko. Hyperliquid includes its HIP-3 markets and Lighter its Robinhood Chain markets.",
     source: 'Omni API, CoinGecko', file: 'share',
+    drill: [{ k: 'venues', of: 'volume_7d', only: ['hyperliquid', 'aster', 'lighter'], name: 'Volume', sub: '7 days' }],
     unit: 'pct', agg: 'last', mark: 'line',
     series: [S('volume_7d.hyperliquid', 'Hyperliquid', 'teal'), S('volume_7d.aster', 'Aster', 'rose'), S('volume_7d.lighter', 'Lighter', 'sky')],
   },
@@ -458,6 +479,7 @@ export const CATALOG = [
     id: 'sh.oi_ex', tab: 'omni/share', span: 6, title: 'Open interest against exchanges',
     info: "Omni's one-sided open interest as a percentage of each exchange's at the end of each UTC day, with the latest hourly value for the current day. Exchange figures are as reported to CoinGecko, collected since 30 Nov 2026. Bybit's is its single-sided figure.",
     source: 'Omni API, CoinGecko', file: 'share',
+    drill: [{ k: 'venues', of: 'oi', only: ['binance', 'okx', 'bybit'], name: 'Open interest', sub: 'one-sided' }],
     unit: 'pct', agg: 'last', mark: 'line', valueName: 'Omni as % of venue', category: 'Venue',
     series: [S('oi.binance', 'Binance', 'amber'), S('oi.okx', 'OKX', 'grey2'), S('oi.bybit', 'Bybit', 'coral')],
   },
@@ -465,6 +487,7 @@ export const CATALOG = [
     id: 'sh.oi_dex', tab: 'omni/share', span: 6, title: 'Open interest against perp DEXs',
     info: "Omni's one-sided open interest as a percentage of Hyperliquid's, Aster's and Lighter's at the end of each UTC day, per DefiLlama. Each contract is counted once; Hyperliquid's own figure counts both sides and is halved. Hyperliquid includes its HIP-3 markets.",
     source: 'Omni API, DefiLlama', file: 'share',
+    drill: [{ k: 'venues', of: 'oi', only: ['hyperliquid', 'aster', 'lighter'], name: 'Open interest', sub: 'one-sided' }],
     unit: 'pct', agg: 'last', mark: 'line', valueName: 'Omni as % of venue', category: 'Venue',
     series: [S('oi.hyperliquid', 'Hyperliquid', 'teal'), S('oi.aster', 'Aster', 'rose'), S('oi.lighter', 'Lighter', 'sky')],
   },
@@ -539,6 +562,7 @@ export const CATALOG = [
     id: 'ac.traded', tab: 'omni/accounts', span: 6, title: 'Accounts that traded',
     info: "Accounts charged a spread during the 1, 7 or 30 days ending on each date. A trade is identified on-chain when the Protocol Treasury collects its share of the spread from the account's settlement pool; $0.10 deposit and withdrawal fees are excluded. Available from 24 Jan 2026.",
     source: 'Arbitrum', file: 'accounts',
+    drill: ['traded'],
     unit: 'count', agg: 'last', mark: 'line',
     controls: [{
       key: 'window', label: 'Traded within', default: '1d', options: [
@@ -553,6 +577,7 @@ export const CATALOG = [
     id: 'ac.new', tab: 'omni/accounts', span: 6, title: 'Accounts first funded',
     info: "Accounts receiving their first deposit, per UTC day. Each Omni account holds its funds in its own settlement pool on Arbitrum.",
     source: 'Arbitrum', file: 'accounts',
+    drill: ['funded'],
     unit: 'count', agg: 'sum', mark: 'bar',
     series: [S('first_funded', 'Accounts first funded', 'blue')],
     toggles: ['cum'],
@@ -562,6 +587,7 @@ export const CATALOG = [
     id: 'ac.states', tab: 'omni/accounts', span: 6, title: 'Settlement pools, by state',
     info: "All settlement pools ever created, grouped by current status: holding at least $1, previously funded and now empty, or never funded.",
     source: 'Arbitrum', file: 'accounts',
+    drill: [{ k: 'parts', title: 'By state', name: 'Pools' }],
     unit: 'count', agg: 'last', mark: 'area', stack: true, valueName: 'Pools',
     series: [S('states.holding', 'Holding a balance', 'blue'), S('states.emptied', 'Emptied', 'sky'), S('states.never_funded', 'Never funded', 'grey')],
     toggles: ['share'],
@@ -571,6 +597,7 @@ export const CATALOG = [
     id: 'ac.volper', tab: 'omni/accounts', span: 6, title: 'Volume per active account, monthly',
     info: "Volume traded in each calendar month divided by the number of accounts active in the 30 days to month end.",
     source: 'Arbitrum, Omni API', file: 'accounts', shape: 'monthly', keyPrefix: 'monthly.',
+    drill: ['month_volume'],
     unit: 'usd', agg: 'last', mark: 'bar',
     series: [S('vol_per_active', 'Volume per active account', 'blue')],
     headline: { rule: 'last', col: 'vol_per_active', label: 'Latest month', delta: 'pct' },
@@ -581,6 +608,7 @@ export const CATALOG = [
     id: 'ac.rev_per', tab: 'omni/accounts', span: 6, title: 'Implied gross revenue per paying account, monthly',
     info: "Gross revenue per account that paid a spread in each month, shown as the mean or the median. Implied from on-chain data: USDC the Protocol Treasury collects from each account, divided by its share of spreads. Shown from April 2026, the first full month at a constant treasury share.",
     source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
+    drill: ['month_accounts'],
     unit: 'usd', agg: 'last', mark: 'bar',
     controls: [{
       key: 'measure', label: 'Measure', default: 'mean', options: [
@@ -594,6 +622,7 @@ export const CATALOG = [
     id: 'ac.rev_top', tab: 'omni/accounts', span: 6, title: 'Implied gross revenue from the largest accounts',
     info: "Share of each month's gross revenue paid by the 10, 100 and 1,000 highest-paying accounts. Implied from on-chain data: USDC the Protocol Treasury collects from each account, divided by its share of spreads. Shown from April 2026, the first full month at a constant treasury share.",
     source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
+    drill: [{ k: 'parts', title: 'Share of implied gross revenue', name: 'Share' }],
     unit: 'pct', agg: 'last', mark: 'line',
     series: [S('top10', 'Largest 10', 'blue'), S('top100', 'Largest 100', 'teal'), S('top1000', 'Largest 1,000', 'sky')],
     headline: { rule: 'last', col: 'half', label: 'Accounts paying half', unit: 'count' },
@@ -602,6 +631,7 @@ export const CATALOG = [
     id: 'ac.rev_age', tab: 'omni/accounts', span: 6, title: 'Implied gross revenue by month first funded',
     info: "Each month's gross revenue, grouped by how long before that month the paying account was first funded. Implied from on-chain data: USDC the Protocol Treasury collects from each account, divided by its share of spreads. Shown from April 2026, the first full month at a constant treasury share.",
     source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
+    drill: [{ k: 'parts', title: 'By month first funded', name: 'Share' }],
     unit: 'pct', agg: 'last', mark: 'bar', stack: true, shares: true,
     series: [S('age_12', '12 or more months before', 'sky'), S('age_6_11', '6 to 11 months before', 'coral'), S('age_3_5', '3 to 5 months before', 'amber'),
       S('age_1_2', '1 to 2 months before', 'teal'), S('age_0', 'Same month', 'blue')],
@@ -617,6 +647,7 @@ export const CATALOG = [
     id: 'dp.flows', tab: 'omni/deposits', span: 12, title: 'Deposits and withdrawals',
     info: "USDC deposited to and withdrawn from settlement pools by users, per UTC day, excluding settlement with OLP. New accounts are those first funded that day.",
     source: 'Arbitrum', file: 'accounts',
+    drill: ['flows', 'flow_split'],
     unit: 'usd', agg: 'sum', mark: 'bar', mirror: true,
     series: [S('deposits', 'Deposits', 'blue'), S('withdrawals', 'Withdrawals', 'amber', { neg: true })],
     net: { plus: 'deposits', minus: 'withdrawals', label: 'Net deposits' },
@@ -633,6 +664,7 @@ export const CATALOG = [
     id: 'dp.balances', tab: 'omni/deposits', span: 6, title: 'Settlement pool balances, on-chain USDC',
     info: "Total USDC held in settlement pools at the end of each UTC day. The balance changes with deposits, withdrawals and settlement with OLP.",
     source: 'Arbitrum', file: 'accounts',
+    drill: ['flows'],
     unit: 'usd', agg: 'last', mark: 'line',
     series: [S('pool_balance', 'Settlement pool balances', 'blue')],
     headline: { rule: 'last', col: 'pool_balance', label: 'Latest', delta: 'pct' },
@@ -692,6 +724,7 @@ export const CATALOG = [
     id: 'olp.period', tab: 'omni/olp', span: 6, title: 'OLP PnL, per two-week period',
     info: "OLP's reported profit or loss in each two-week period, in USD or per dollar of volume traded in that period.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
+    drill: ['period'],
     agg: 'last', mark: 'bar',
     controls: [{
       key: 'unit', label: 'Unit', default: 'usd', options: [
@@ -704,6 +737,7 @@ export const CATALOG = [
     id: 'olp.cum', tab: 'omni/olp', span: 6, title: 'OLP PnL, cumulative, reported',
     info: "OLP's lifetime profit or loss as reported in each of Variational's biweekly updates.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
+    drill: ['period'],
     unit: 'usd', agg: 'last', mark: 'line',
     series: [S('lifetime_olp_pnl', 'Lifetime OLP PnL', 'blue')],
   },
@@ -711,6 +745,7 @@ export const CATALOG = [
     id: 'olp.vault', tab: 'omni/olp', span: 12, height: 'xs', title: 'Core OLP Vault balance, on-chain USDC',
     info: "USDC held at the Core OLP Vault address on Arbitrum at the end of each UTC day. This is a working balance and excludes capital OLP holds on external venues for hedging.",
     source: 'Arbitrum', file: 'olp_chain',
+    drill: ['vault'],
     unit: 'usd', agg: 'last', mark: 'line',
     series: [S('vault_balance', 'Core OLP Vault', 'blue')],
     headline: { rule: 'last', col: 'vault_balance', label: 'Latest', delta: 'pct' },
@@ -747,6 +782,7 @@ export const CATALOG = [
     id: 'fin.waterfall', tab: 'financials/results', span: 12, form: 'waterfall', title: 'Gross revenue to net profit',
     info: "Gross revenue, the spread paid by traders, less market-making costs gives net revenue; less user rewards gives net profit, which is divided between the Protocol Treasury and OLP. Market-making costs are derived as gross revenue minus net revenue. Company-reported and unaudited.",
     source: 'Variational reports', file: 'financials', unit: 'usd',
+    drill: ['period'],
     // Period: the latest two weeks, the report periods ending inside the selected range, or any one report
     controls: [{ key: 'period', label: 'Period', default: 'latest', periods: true, options: [{ v: 'latest', label: 'Latest two weeks' }, { v: 'range', label: 'Selected range' }] }],
     steps: [
@@ -763,6 +799,7 @@ export const CATALOG = [
     id: 'fin.cumulative', tab: 'financials/results', span: 6, title: 'Cumulative results',
     info: "Running totals of the figures reported in Variational's biweekly updates since 6 Mar 2026.",
     source: 'Variational reports', file: 'financials', shape: 'ends:cumulative',
+    drill: ['period'],
     unit: 'usd', agg: 'last', mark: 'line',
     series: [S('spreads_paid', 'Gross revenue', 'blue'), S('net_revenue', 'Net revenue', 'teal'), S('net_profit', 'Net profit', 'amber')],
   },
@@ -770,6 +807,7 @@ export const CATALOG = [
     id: 'fin.statement', tab: 'financials/results', span: 6, title: 'Gross revenue, by destination',
     info: "Allocation of each two-week period's gross revenue to Protocol Treasury inflow, user rewards, market-making costs and OLP PnL. Treasury inflow plus OLP PnL equals net profit.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
+    drill: ['period'],
     unit: 'usd', agg: 'sum', mark: 'bar', stack: true, totalLabel: 'Gross revenue',
     series: [
       S('treasury_inflow', 'Protocol Treasury', 'blue'), S('rewards', 'Rewards', 'sky'),
@@ -781,6 +819,7 @@ export const CATALOG = [
     id: 'fin.margins', tab: 'financials/results', span: 6, title: 'Net revenue and net profit, share of gross revenue',
     info: "Net revenue and net profit as a percentage of gross revenue in each two-week period.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
+    drill: ['period'],
     unit: 'pct', agg: 'last', mark: 'line',
     series: [S('net_revenue_margin', 'Net revenue', 'teal'), S('net_profit_margin', 'Net profit', 'amber')],
   },
@@ -788,6 +827,7 @@ export const CATALOG = [
     id: 'fin.perdollar', tab: 'financials/results', span: 6, title: 'Gross revenue per dollar of volume',
     info: "Reported gross revenue, net revenue and net profit divided by volume traded in the same two-week period, in basis points.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
+    drill: ['period'],
     unit: 'bps', agg: 'last', mark: 'line',
     series: [S('spreads_bps', 'Gross revenue', 'blue'), S('net_revenue_bps', 'Net revenue', 'teal'), S('net_profit_bps', 'Net profit', 'amber')],
   },
@@ -795,6 +835,7 @@ export const CATALOG = [
     id: 'fin.daily', tab: 'financials/results', span: 12, title: 'Gross revenue, daily, implied from treasury inflow',
     info: "Daily gross revenue implied from on-chain data: USDC received by the Protocol Treasury, divided by its share of gross revenue (10%, then 20% from 25 Mar 2026, when loss refunds ended). Totals for each reporting period fall within 5% of the gross revenue Variational reports. Shown from 21 Feb 2026.",
     source: 'Arbitrum, Variational reports', file: 'spreads_daily',
+    drill: ['implied'],
     unit: 'usd', agg: 'sum', mark: 'bar',
     series: [S('implied', 'Gross revenue, implied', 'blue')],
     toggles: ['cum'],
@@ -850,6 +891,7 @@ export const CATALOG = [
     id: 'tr.holdings', tab: 'financials/treasury', span: 6, title: 'Protocol Treasury holdings, on-chain USDC',
     info: "USDC held at the Protocol Treasury address on Arbitrum at the end of each UTC day. Markers indicate the holdings Variational reported.",
     source: 'Arbitrum, Variational reports', file: 'treasury',
+    drill: ['treasury'],
     unit: 'usd', agg: 'last', mark: 'line',
     series: [S('balance', 'On-chain', 'blue')],
     markers: { list: 'reported', date: 'date', value: 'holdings', label: 'Reported', color: 'tint' },
@@ -858,6 +900,7 @@ export const CATALOG = [
     id: 'tr.inflow', tab: 'financials/treasury', span: 6, title: 'Protocol Treasury inflow, on-chain USDC',
     info: "USDC received by the Protocol Treasury per UTC day. The treasury collects its share of gross revenue directly from settlement pools and has made no outgoing payments to date.",
     source: 'Arbitrum', file: 'treasury',
+    drill: ['treasury'],
     unit: 'usd', agg: 'sum', mark: 'bar',
     series: [S('inflow', 'Inflow', 'blue')],
     toggles: ['cum'],
@@ -868,6 +911,7 @@ export const CATALOG = [
     id: 'tr.share', tab: 'financials/treasury', span: 12, title: 'Protocol Treasury share of gross revenue',
     info: "Reported Protocol Treasury inflow divided by reported gross revenue in each two-week period. Variational describes this share as subject to change.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
+    drill: ['period'],
     unit: 'pct', agg: 'last', mark: 'line', step: true,
     series: [S('treasury_share', 'Protocol Treasury share', 'blue')],
   },
@@ -968,6 +1012,7 @@ export const CATALOG = [
     id: 'rw.paid', tab: 'token/rewards', span: 12, title: 'Rewards paid, by type',
     info: "USDC paid to users' settlement pools from the referral reward wallet and the loss refund wallet, per UTC day. The loss refund program ended in March 2026. Wallet roles are inferred from payment patterns and reconcile with the totals Variational discloses.",
     source: 'Arbitrum', file: 'rewards',
+    drill: ['part_tiles'],
     unit: 'usd', agg: 'sum', mark: 'bar', stack: true, valueName: 'Rewards',
     series: [S('referral', 'Referral rewards', 'sky'), S('loss_refund', 'Loss refunds', 'grey')],
     toggles: ['cum'],

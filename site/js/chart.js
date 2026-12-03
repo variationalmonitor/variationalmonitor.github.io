@@ -553,8 +553,9 @@ export async function drawCharts(before) {
 }
 
 // ---------- the inspector (inspect.js): what a click opens, and the marker at the date its panel is open on ----------
-// a time chart's bar or point, and the period a waterfall shows
-const pickable = m => !!m && (m.type === 'time' || (m.type === 'waterfall' && !!m.period));
+// a time chart's bar or point, and the period a waterfall shows, on a card that says what its click opens (the catalog's
+// `drill`, card.js `pick`): a card with nothing more to say about a date than its own figure is not clickable
+const pickable = m => !!m && m.pick === true && (m.type === 'time' || (m.type === 'waterfall' && !!m.period));
 let marked = null;
 /** Mark a day or a half-hourly reading on every time chart on the page (null clears it); a chart drawn later keeps it. */
 export function markAt(key) {
