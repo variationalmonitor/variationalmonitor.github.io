@@ -15,7 +15,11 @@ preview_urls = false
 [assets]
 # a placeholder that never exists, so a bare `wrangler deploy` fails; the deploy always passes --assets
 directory = "./no-folder-pass-assets"
-# / serves index.html, /index.html redirects to /, a missing file is a plain 404 (as on GitHub Pages, the page has no
-# 404.html and routes by #/...)
-html_handling = "auto-trailing-slash"
-not_found_handling = "none"
+# The page routes by path, and the build writes <path>/index.html for every page and market (pipeline/build_pages.py).
+# drop-trailing-slash serves /omni/markets from omni/markets/index.html with no redirect (and redirects
+# /omni/markets/ and /omni/markets/index.html to it); / serves index.html. A path with no file (a market listed since
+# the build, an old route such as /markets) gets 404.html, the same page shell, with a 404 status: the page routes it
+# as usual and a search engine does not index it. A missing data file is a 404 as before (the shell is served with
+# it, never a 200 that a reader of data/*.json would take for the file).
+html_handling = "drop-trailing-slash"
+not_found_handling = "404-page"

@@ -1,0 +1,25 @@
+{
+  "note": "The description in each page's own file (pipeline/build_pages.py): what a search result and a link preview say under the title. Plain noun phrases, no marketing words. {listed} is the number of markets in markets_latest.json. A market page's text is written from its own file: perpetual or swap, its name, and its removal date when it is no longer listed.",
+  "pages": {
+    "overview": "Trading volume, open interest, revenue and accounts of Variational Omni, updated hourly.",
+    "omni/markets": "Trading volume, open interest and listings of the {listed} markets on Variational Omni, by asset class and instrument.",
+    "omni/share": "Variational Omni's trading volume and open interest as a percentage of large exchanges and perp DEXs.",
+    "omni/execution": "Round-trip cost and funding on Variational Omni beside other venues, market by market.",
+    "omni/accounts": "Active accounts, accounts that traded and accounts first funded on Variational Omni.",
+    "omni/deposits": "Deposits, withdrawals and settlement pool balances on Variational Omni, in on-chain USDC.",
+    "omni/olp": "PnL and offsetting open interest of Variational's OLP, and the Core OLP Vault balance.",
+    "financials/results": "Gross revenue, net revenue, rewards and net profit of Variational, per two-week report period.",
+    "financials/treasury": "Holdings and inflow of Variational's Protocol Treasury in on-chain USDC, and its share of gross revenue.",
+    "token/var": "$VAR before launch: Polymarket-implied FDV against revenue, points distributed and supply unlocks.",
+    "token/rewards": "Referral rewards, loss refunds and weekly points Variational has paid.",
+    "research": "Published research on Variational.",
+    "data": "Definitions and sources of every figure on Variational Monitor."
+  },
+  "market": {
+    "perp": "Trading volume, open interest and funding for {ticker}, the {name} perpetual, on Variational Omni.",
+    "swap": "Trading volume, open interest and financing for {ticker}, {name}, on Variational Omni.",
+    "removed": "Trading volume, open interest and funding history for {ticker}, the {name} perpetual, removed from Variational Omni on {removed}.",
+    "removed_swap": "Trading volume, open interest and financing history for {ticker}, {name}, removed from Variational Omni on {removed}."
+  },
+  "fallback": "Independent analytics for Variational, updated hourly. Not affiliated with Variational."
+}
