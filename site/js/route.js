@@ -115,7 +115,7 @@ export function firstScreen(entries, w = window.innerWidth, h = window.innerHeig
   const span = ({ span: s }) => (s === 3 ? (w < 1280 ? 6 : 3) : s === 8 ? (w <= 1180 ? 12 : 8)
     : s === 4 ? (w <= 1000 ? 12 : w <= 1180 ? 6 : 4) : s === 6 ? (w <= 1000 ? 12 : 6) : s);
   const plot = e => (e.height === 'sm' ? 180 : phone ? 240 : e.height === 'xs' || e.span === 4 ? 220 : e.span === 12 ? 340 : 280);
-  const tall = e => (e.form === 'stat' ? 110 : e.form === 'runrate' ? (phone ? 432 : w <= 1279 ? 434 : 208) : e.form === 'table' ? 800 : TABLE_FORMS.includes(e.form) ? 420 : plot(e) + 150);
+  const tall = e => (e.form === 'stat' ? 110 : e.form === 'runrate' ? (phone ? 435 : w <= 1279 ? 434 : 208) : e.form === 'table' ? 800 : TABLE_FORMS.includes(e.form) ? 420 : plot(e) + 150);
   const out = [];
   let y = phone ? 200 : 130, x = 0, row = 0;
   for (const e of entries) {

@@ -114,4 +114,12 @@ button.ins-r:hover .ins-c, a.ins-r:hover .ins-c { color: var(--brand); }
   .ins-body { padding: 0 var(--sp-4) var(--sp-5); }
   .ins-ctl { margin-right: calc(-1 * var(--sp-1)); }
   .ins-r { height: 40px; }
+  /* 44 px taps (X's in-app browser is a phone too): the four header buttons as 44 px boxes whose background stays
+     28 px, each row 44 px tall, and the markets' All reaching up into the space above its section */
+  .ins-ctl { gap: 0; margin: calc(-1 * var(--sp-2)) calc(-1 * var(--sp-3)) calc(-1 * var(--sp-2)) 0; }
+  .ins-ctl .icon-btn { width: 44px; height: 44px; padding: var(--sp-2); background-clip: content-box; }
+  .ins-link { margin-left: 0; }
+  .ins-r { height: 44px; }
+  .ins-more { position: relative; }
+  .ins-more::before { content: ""; position: absolute; inset: -22px -7px -2px; }
 }

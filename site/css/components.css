@@ -595,3 +595,41 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
   .mbar .qs-btn { display: inline-flex; width: 72px; justify-content: center; margin-left: auto; margin-right: var(--sp-1); }
   .mbar .qs-btn .qs-k, .rail > .qs-btn { display: none; }
 }
+
+/* ---------- a phone, X's in-app browser included (390 x 670): the controls answer a tap 44 px square ----------
+   A control keeps its look. Where its box is smaller, a transparent layer (::before) or a larger box whose padding
+   keeps the background to the old size takes the tap, and two neighbours sit 44 px apart centre to centre, so neither
+   takes the other's. */
+@media (max-width: 760px) {
+  .mbar .lockup { align-self: stretch; }
+  .mbar .menu-btn { width: 44px; height: 44px; margin-right: calc(-1 * var(--sp-1)); }
+  .mbar .qs-btn, .subhead #range button, .icon-btn.info, .ctl, a.crumb, .card-title.is-pointer { position: relative; }
+  .mbar .qs-btn::before, .subhead #range button::before, .icon-btn.info::before, .ctl::before, a.crumb::before, .card-title.is-pointer::before {
+    content: ""; position: absolute;
+  }
+  .mbar .qs-btn::before { inset: -7px 0; }                 /* from the padding box: the 1px border counted */
+  .subhead #range button::before { inset: -6px -1px; }
+  /* the ⓘ's area reaches left over the end of the title and up into the card's padding, so it never meets the
+     camera, the ⋯ or the controls' row */
+  .icon-btn.info::before { inset: -14px 0 -6px -20px; }
+  .ctl::before { inset: -10px 0 -8px; }
+  a.crumb::before { inset: -8px 0; }
+  .card-title.is-pointer::before { inset: -13px 0; }
+  .tabs button { height: 44px; }
+  /* the controls' row sits 16 px under the title row, where the two rows' tap areas meet */
+  .card-head, .card-ctl { row-gap: var(--sp-4); }
+  /* the camera and the ⋯: 44 px boxes, the camera one box to the left; the background stays 28 px */
+  .card-ctl .more, .card-ctl .cam { width: 44px; height: 44px; padding: var(--sp-2); background-clip: content-box; }
+  .card-ctl .more { top: var(--sp-2); right: var(--sp-1); }
+  .card-ctl .cam { top: var(--sp-2); right: calc(var(--sp-1) + 44px); }
+  .card:has(> .card-head .cam) .card-t { padding-right: 76px; }
+  .card.is-stat .card-ctl .more { top: 1px; right: 3px; height: 44px; padding: 10px var(--sp-2); }
+  .card.is-stat .icon-btn.info::before { left: -27px; }   /* a tile's ⓘ sits close to its ⋯: its area reaches further left */
+  /* table pages and a market's neighbours: 44 px boxes, the icons where they were */
+  .pager { gap: 0; }
+  .pager .icon-btn { width: 44px; height: 44px; margin: -8px 0; padding: var(--sp-2); background-clip: content-box; }
+  .mk-step { gap: 0; }
+  .mk-step .icon-btn { width: 44px; height: 44px; margin-bottom: -9px; padding: 9px; background-clip: content-box; }
+  .head-in > .mk-step { margin-right: -14px; }
+  .search-in { height: 44px; margin: -8px 0; }
+}

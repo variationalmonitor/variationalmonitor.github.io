@@ -80,8 +80,10 @@ const CSS = `
   .rr-st[data-i="3"] { grid-column: 1; } .rr-st[data-i="4"] { grid-column: 2; }
 }
 @media (max-width: 760px) {
-  .card.rr { height: 432px; padding: 14px var(--sp-4); }
-  .rr-grid { grid-template-columns: 14px minmax(0, 1fr); grid-template-rows: 20px 10px 52px 12px 52px 34px 52px 34px 52px 34px 52px; column-gap: 0; row-gap: 0; }
+  .card.rr { height: 435px; padding: 14px var(--sp-4); }
+  .rr-grid { grid-template-columns: 14px minmax(0, 1fr); grid-template-rows: 20px 13px 52px 12px 52px 34px 52px 34px 52px 34px 52px; column-gap: 0; row-gap: 0; }
+  /* the ⓘ takes a 44 px tap between the card's top edge (the card clips) and the first stage */
+  .rr-hd .icon-btn.info::before { inset: -12px 0 -8px -20px; }
   .rr-hd .rr-u { margin-left: auto; }
   .rr-ln { display: none; }
   /* the line runs unbroken down the gutter from the first stage's middle to the last's, through the rates' rows */

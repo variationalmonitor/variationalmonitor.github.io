@@ -51,6 +51,10 @@ export class MarketsTable {
     this.pager = h('div', { class: 'pager' });
     this.wrap = h('div', { class: 'tscroll' });
     this.bodyEl.append(this.wrap, this.pager);
+    // on a phone Volume and Open interest follow the pinned Market column; the table is drawn again across the width
+    this.narrow = window.matchMedia('(max-width: 760px)');
+    this.onNarrow = () => { if (this.file && !this.dead) this.render(); };
+    this.narrow.addEventListener('change', this.onNarrow);
   }
 
   async update() {
@@ -125,6 +129,7 @@ export class MarketsTable {
       { key: 'carry', label: 'Funding', sub: 'annualised', num: true, sortable: true, cell: r => (r.type === 'swap' ? (r.fin_long_ann == null && r.fin_short_ann == null ? '—' : `${fmt(r.fin_long_ann, 'rate')} / ${fmt(r.fin_short_ann, 'rate')}`) : fmt(r.funding_ann, 'rate')) },
       { key: 'ba', label: 'Slippage', sub: '$100K, bps', num: true, sortable: true, cell: r => (r.slip100k_bps == null && r.type === 'swap' ? h('span', { class: 'closed', text: 'Closed' }) : num(r.slip100k_bps)) },
     ].filter(Boolean);
+    if (this.narrow.matches) cols.splice(1, 0, ...cols.splice(3, 2));   // Market, Volume, Open interest, Type, Class, ...
     const table = renderTable({
       cols, rows, sort: st.sort, caption: this.entry.title,
       onSort: key => { st.sort = st.sort.key === key ? { key, dir: -st.sort.dir } : { key, dir: ['ticker', 'type', 'cls'].includes(key) ? 1 : -1 }; st.page = 0; this.render(); },
@@ -141,7 +146,7 @@ export class MarketsTable {
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Next page', disabled: st.page >= pages - 1, onclick: () => { st.page++; this.render(); } }, icon('next')));
   }
 
-  dispose() { this.dead = true; }
+  dispose() { this.dead = true; this.narrow.removeEventListener('change', this.onNarrow); }
 }
 Object.assign(MarketsTable.prototype, common);
 

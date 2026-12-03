@@ -635,6 +635,14 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   report period, days start + 1 to end, the convention that ties best to the reports) and `comparison` (day, the
   previous period's figure at that day, change). A complete day is a date of `spreads_daily.json` before its as_of day.
   The builder's check rebuilds it; the gate (`check_period`) recomputes it from financials and spreads_daily.
+- A phone, X's in-app browser included (390 x 670, 59% of visits come from X): the range buttons, the Markets tabs,
+  every ⓘ, camera and ⋯, the menu and search buttons, the logo, the card controls, table pagers, a market's
+  neighbours, the Markets search and the drill-down sheet's buttons and rows answer a tap 44 px square (the end of
+  `components.css`, the phone block of `inspect.css`, `live.js`, `runrate.js`). A control keeps its look: a transparent
+  `::before` or a 44 px box whose background stays the old size takes the tap, and neighbours sit 44 px apart centre to
+  centre. Left under 44 px: legend keys, sort headers, wallet links in rows, the Markets class chips (a sideways
+  scrolling row), the funding heatmap's cells and the $VAR page. On a phone the Markets table reads Market (pinned),
+  Volume, Open interest, then Type and Class.
 
 ## Checks before a push
 

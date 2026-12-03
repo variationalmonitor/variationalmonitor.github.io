@@ -78,6 +78,7 @@ const CSS = `
   .live-tape .live-t, .live-in > .live-k:first-child .live-t { min-height: 18px; }
   .live-v { font-size: 24px; letter-spacing: var(--tr-28); }
   .card.live > .icon-btn.info { top: 9px; right: 9px; }
+  .card.live > .icon-btn.info::before { inset: -9px -9px -11px -11px; }   /* 44 px, inside the card's corner (it clips) */
 }
 @media (prefers-reduced-motion: reduce) { .live-dot.is-live::after { display: none; } }
 `;
