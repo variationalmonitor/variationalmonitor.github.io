@@ -858,7 +858,7 @@ function reveal(plot) {
 // for QA scripts: what the panel shows
 window.__vm = Object.assign(window.__vm || {}, {
   inspect: () => (isOpen() ? {
-    levels: stack.map(x => ({ ...x })), title: head.title.textContent, when: head.when.textContent, listed: head.listed.hidden ? '' : head.listed.textContent,
+    levels: stack.map(x => ({ ...x })), title: head.title.textContent, when: (head.when.firstChild || head.when).textContent, listed: head.listed.hidden ? '' : head.listed.textContent,
     versus: top().v === 'day' ? vsOf(top()) : null, sections: [...body.children].map(e => e.dataset.k),
   } : null),
 });
