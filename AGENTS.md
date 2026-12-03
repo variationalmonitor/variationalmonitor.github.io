@@ -581,7 +581,7 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 - Overview's accounts card is `ov.traded`, "Accounts that traded", pointing to `ac.traded`, with its control, headline
   and info text, in the old slot and size. On Accounts `ac.traded` takes the first row across; the pairs beneath are
   as they were.
-- Protocol Treasury's fifth tile, `tr.t_share`, "Share of gross revenue": the latest day's share in
+- Protocol Treasury's fifth tile, `tr.t_share`, "Treasury share" with the label "Of gross revenue": the latest day's share in
   `spreads_daily.json`, labelled with the first day of the run that ends with it ("Since 25 Mar 2026"; headline rule
   `since` in `card.js`). The gate already ties every day's share to the reports' `treasury_share`. Five quarter tiles
   share one row from 1280 px wide, where the page runs on ten columns (base.css: tiles a fifth, halves and full rows

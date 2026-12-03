@@ -819,10 +819,10 @@ export const CATALOG = [
     // in place of the share line (owner, 3 Dec 2026): the share in force on the latest day and the day it began, from
     // spreads_daily.json's daily share, which the gate ties to each report's treasury_share. Five tiles share one row on
     // a wide window (base.css)
-    id: 'tr.t_share', tab: 'financials/treasury', span: 3, form: 'stat', title: 'Share of gross revenue',
+    id: 'tr.t_share', tab: 'financials/treasury', span: 3, form: 'stat', title: 'Treasury share',
     info: "The Protocol Treasury's share of gross revenue, which it collects directly from settlement pools. Reported treasury inflow divided by reported gross revenue in Variational's biweekly updates. The share was 10% before 25 Mar 2026, when loss refunds ended. Variational describes it as subject to change.",
     source: 'Variational reports, Variational announcements', file: 'spreads_daily',
-    headline: { rule: 'since', col: 'share', label: 'Since {date}', unit: 'pct' },
+    headline: { rule: 'last', col: 'share', label: 'Of gross revenue', unit: 'pct' },
   },
   {
     id: 'tr.holdings', tab: 'financials/treasury', span: 6, title: 'Protocol Treasury holdings, on-chain USDC',
