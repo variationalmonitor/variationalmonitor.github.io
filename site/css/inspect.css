@@ -1,0 +1,117 @@
+/* The inspector (js/inspect.js loads this with itself): the next level of a clicked chart, as a panel on the right edge,
+   or a sheet from the bottom on a phone. It lies over the page, which neither moves nor dims. The floating layers'
+   surface, the tables' rows, Geist Mono for the figures that line up. Tokens only. */
+
+.ins {
+  position: fixed; z-index: 70; top: var(--fx-h); right: 0; bottom: 0;
+  width: 432px; max-width: 100vw;
+  display: flex; flex-direction: column;
+  background: var(--pop);
+  border: 1px solid var(--line-strong); border-width: 1px 0 0 1px; border-top-left-radius: var(--r-card);
+  box-shadow: var(--hi-pop), -24px 0 48px -16px rgba(0, 0, 0, 0.55);
+  outline: none;
+}
+.ins-grip { display: none; }
+
+/* ---------- the header: the path, the subject with its controls, the card, the figure ---------- */
+.ins-head { flex: none; padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--line); }
+.ins-crumbs {
+  display: flex; align-items: center; gap: var(--sp-1); min-width: 0; height: var(--lh-12); margin-bottom: var(--sp-2);
+  overflow: hidden; white-space: nowrap;
+  font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); font-variant-numeric: var(--nums); color: var(--text-3);
+}
+.ins-crumbs > * { flex: none; }
+.ins-crumbs > :last-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }
+.ins-crumbs button { color: var(--text-3); border-radius: var(--r-sm); transition: color var(--t-fast) var(--ease); }
+.ins-crumbs button:hover { color: var(--text); }
+.ins-sep { padding: 0 2px; }
+.ins-top { display: flex; align-items: center; gap: var(--sp-2); min-height: 28px; }
+.ins-s {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: var(--fw-strong) var(--fs-15)/var(--lh-15) var(--sans); letter-spacing: var(--tr-15); font-variant-numeric: var(--nums); color: var(--text);
+}
+.ins-ctl { flex: none; display: flex; align-items: center; gap: 2px; margin-right: calc(-1 * var(--sp-2)); }
+.ins-ctl .icon-btn { color: var(--text-2); }
+.ins-ctl .icon-btn:disabled { color: var(--text-off); background: none; }
+.ins-link { margin-left: var(--sp-1); }
+.ins-t {
+  margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); color: var(--text-3);
+}
+.ins-f { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); margin-top: var(--sp-3); }
+.ins-fv {
+  font: var(--fw-figure) var(--fs-28)/var(--lh-28) var(--sans); letter-spacing: var(--tr-28);
+  font-variant-numeric: var(--nums); color: var(--text); white-space: nowrap;
+}
+.ins-d { display: inline-flex; align-items: center; gap: var(--sp-1); font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); font-variant-numeric: var(--nums); }
+.ins-d.up { color: var(--up); }
+.ins-d.down { color: var(--down); }
+.ins-d.flat { color: var(--text-3); }
+
+/* ---------- the rows: label, then the bar and the share, then the figure at one right edge in every section ---------- */
+.ins-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--sp-5) var(--sp-6); transition: opacity var(--t-mid) var(--ease); }
+.ins.is-busy .ins-body { opacity: 0.6; }
+.ins-sec { margin-top: var(--sp-5); }
+.ins-sec.no-h { margin-top: var(--sp-3); }
+.ins-sec.no-h + .ins-sec.no-h { margin-top: var(--sp-4); }
+.ins-h { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); height: 24px; border-bottom: 1px solid var(--line-strong); }
+.ins-hl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fw-label) var(--fs-11)/var(--lh-11) var(--sans); letter-spacing: var(--tr-11); font-variant-numeric: var(--nums); color: var(--text-3); }
+.ins-more {
+  flex: none; height: 20px; padding: 0 var(--sp-2); border-radius: var(--r-sm);
+  font: var(--fw-label) var(--fs-11)/1 var(--sans); letter-spacing: var(--tr-11); color: var(--text-3);
+  transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+}
+.ins-more:hover { color: var(--text); background: var(--fill-hover); }
+.ins-more[aria-pressed="true"] { color: var(--brand-tint); background: var(--brand-fill); }
+.ins-rows { display: flex; flex-direction: column; }
+.ins-r {
+  position: relative; display: flex; align-items: center; gap: var(--sp-2);
+  height: 36px; margin: 0 calc(-1 * var(--sp-2)); padding: 0 var(--sp-2);
+  border-bottom: 1px solid var(--line);
+  color: var(--text-2); text-align: left;
+  transition: background-color var(--t-fast) var(--ease);
+}
+.ins-r:last-child { border-bottom: 0; }
+a.ins-r:hover { text-decoration: none; }
+button.ins-r, a.ins-r { cursor: pointer; }
+button.ins-r:hover, a.ins-r:hover { background: var(--fill); }
+button.ins-r:active, a.ins-r:active { background: var(--fill-hover); }
+.ins-r:focus-visible { outline-offset: calc(-1 * var(--ring-off)); }
+/* the segment the markets are narrowed to: the markets table's selected row */
+.ins-r[aria-pressed="true"] { background: var(--brand-fill); box-shadow: inset 2px 0 0 var(--brand); }
+.ins-n { flex: 0 0 16px; font: var(--fw-text) var(--fs-11)/var(--lh-11) var(--mono); font-variant-numeric: var(--nums); color: var(--text-3); }
+.ins-l { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: var(--sp-2); overflow: hidden; }
+.ins-lt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fw-label) var(--fs-13)/var(--lh-13) var(--sans); letter-spacing: var(--tr-13); }
+.ins-lq { flex: none; white-space: nowrap; font: var(--fw-text) var(--fs-11)/var(--lh-11) var(--sans); letter-spacing: var(--tr-11); color: var(--text-3); }
+.ins-lq:empty { display: none; }
+.ins-r.is-strong .ins-lt, .ins-r.is-strong .ins-v { color: var(--text); }
+.ins-b { flex: 0 0 48px; height: 4px; overflow: hidden; border-radius: var(--r-mark); background: var(--fill); }
+.ins-b > i { display: block; width: 100%; height: 100%; transform: scaleX(0); transform-origin: 0 50%; transition: transform var(--t-mid) var(--ease); }
+.ins-p { flex: 0 0 56px; text-align: right; white-space: nowrap; font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--mono); font-variant-numeric: var(--nums); color: var(--text-3); }
+.ins-p.is-up { color: var(--up); }
+.ins-p.is-down { color: var(--down); }
+.ins-v { flex: 0 0 auto; min-width: 64px; text-align: right; white-space: nowrap; font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--mono); font-variant-numeric: var(--nums); color: var(--text); }
+.ins-v .hl-u.is-word { font-size: 0.92em; }
+.ins-v:empty { min-width: 0; }
+/* the slot for the arrow that says a row opens something, kept on every row so the figures line up */
+.ins-c { flex: 0 0 10px; display: flex; align-items: center; justify-content: flex-end; font: var(--fw-text) var(--fs-13)/1 var(--sans); color: var(--text-3); transition: color var(--t-fast) var(--ease); }
+button.ins-r:hover .ins-c, a.ins-r:hover .ins-c { color: var(--brand); }
+.ins-sec:not(.has-n) .ins-n, .ins-sec:not(.has-b) .ins-b, .ins-sec:not(.has-p) .ins-p { display: none; }
+
+/* ---------- a phone: a sheet from the bottom, at most 80% of the height, with a handle ---------- */
+@media (max-width: 760px) {
+  .ins {
+    top: auto; left: 0; width: auto; max-height: 56vh; max-height: 56dvh;
+    transition: max-height var(--t-mid) var(--ease);
+    border-width: 1px 0 0; border-radius: var(--r-card) var(--r-card) 0 0;
+    box-shadow: var(--hi-pop), 0 -16px 40px -12px rgba(0, 0, 0, 0.7);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .ins.is-tall { max-height: 80vh; max-height: 80dvh; }
+  .ins-grip { flex: none; display: flex; align-items: center; justify-content: center; height: 20px; touch-action: none; cursor: grab; }
+  .ins-grip > span { width: 36px; height: 4px; border-radius: 2px; background: var(--line-hover); }
+  .ins-head { padding: 0 var(--sp-4) var(--sp-3); touch-action: none; }
+  .ins-body { padding: 0 var(--sp-4) var(--sp-5); }
+  .ins-ctl { margin-right: calc(-1 * var(--sp-1)); }
+  .ins-r { height: 40px; }
+}

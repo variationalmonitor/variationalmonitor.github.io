@@ -90,3 +90,18 @@ export function xTicks(x, grain, maxTicks, range, geo) {
   }
   return put(best(everyK(all, i => day(d(i)))) || best(everyK(all, i => day(d(i))), 1) || [{ i: n - 1, label: day(d(n - 1)) }]);
 }
+
+// ---------- the inspector's marker ----------
+/** The slot of a time axis that holds a day or a half-hourly reading (`2026-11-23`, `2026-11-23T14:30Z`): the bucket
+ *  whose first and last day take the day in (a day, a week, a month, a two-week period); on a half-hourly axis the
+ *  reading itself, or a day's first reading. -1 when the axis does not reach it. */
+export function slotOf(x, key) {
+  if (!key || !x || !x.length) return -1;
+  const day = key.slice(0, 10), stamp = key.length > 10;
+  for (let j = 0; j < x.length; j++) {
+    const p = x[j], k = String(p.key);
+    if (k.length > 10) { if (stamp ? k === key : k.slice(0, 10) === day) return j; }
+    else if ((p.from || k) <= day && day <= (p.to || k)) return j;
+  }
+  return -1;
+}

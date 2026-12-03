@@ -8,7 +8,7 @@ import { Card, applyParams, paramsOf } from './card.js';
 import { MarketsTable, MarketPage } from './markets.js';
 import { LibraryPage } from './research.js';
 import { DataPage } from './datasets.js';
-import { Chart, drawCharts } from './chart.js';
+import { Chart, drawCharts, markAt } from './chart.js';
 import { fmtDate, fmtDay, fmtTime } from './format.js';
 import { h, closePop } from './ui.js';
 import { parse, prefetch, pageOf, faces, FACES, firstScreen, hasTable, filesOf } from './route.js';
@@ -29,8 +29,37 @@ const rangeCtx = (page, key) => (key && page.subRange ? `${page.id}/*` : 'main')
 const rangeDefault = (page, key) => (key && page.subRange ? page.subRange : '90d');
 const filtersOf = page => (page && page.filters) || [];
 const scopeKey = () => filtersOf(pageOf(tab)).map(f => G.f[f.key] || f.options[0][0]).join('.');
-const app = { G, meta: null, events: [], link, onState, open, openCard, pageOf, scopeKey, crumb };
+const app = { G, meta: null, events: [], link, onState, open, openCard, pageOf, scopeKey, crumb, here, write, go, inspector: null };
 let tab = null, sub = '', cards = [], focus = null, search = null;
+
+// ---------- the inspector: a click on a chart (`vm:pick`, chart.js) or a stage of the run-rate strip (`vm:inspect`) opens
+// the next level beside the page. Its code and stylesheet (inspect.js) load on the first click; the panel's place in the
+// address (`at`, `by`, `seg`, `stage`, with the card it is on as `card`) is written here ----------
+let inspecting = null;
+const inspector = () => inspecting || (inspecting = import('./inspect.js').then(m => m.start(app)));
+document.addEventListener('vm:pick', e => { const { detail, target } = e; inspector().then(p => p.pick(detail, target)); });
+// the strip opens a stage's home card unless a listener takes it: the panel does
+document.addEventListener('vm:inspect', e => {
+  if (!e.detail || e.detail.kind !== 'stage') return;
+  e.preventDefault();
+  const { detail, target } = e;
+  inspector().then(p => p.stage(detail.stage, target));
+});
+const INSPECT = ['at', 'by', 'seg', 'stage'];
+// an address without the panel's own parameters (nor the card it names): two that match differ only by the panel
+function bare(hash) {
+  const [p, q = ''] = String(hash || '').split('?'), s = new URLSearchParams(q);
+  if (INSPECT.some(k => s.has(k))) s.delete('card');
+  INSPECT.forEach(k => s.delete(k));
+  const t = s.toString();
+  return p + (t ? '?' + t : '');
+}
+let routed = '';   // the last address the shell or the panel wrote or followed
+// before the panel's code is in, a link's own panel parameters stay in the address (the panel opens once the page is drawn)
+function held() {
+  const q = new URLSearchParams(location.hash.split('?')[1] || ''), params = INSPECT.filter(k => q.has(k)).map(k => [k, q.get(k)]);
+  return params.length ? { card: q.get('card'), params } : null;
+}
 
 // ---------- the live strip's place on Overview: its code (live.js) loads only there, started with the page's files ----------
 class LiveSlot {
@@ -86,19 +115,44 @@ const $ = id => document.getElementById(id);
 const phone = () => window.matchMedia('(max-width: 760px)').matches;
 
 // ---------- url ----------
-function query(entry) {
+function query(entry, extra = []) {
   const q = new URLSearchParams();
   if (G.range !== (entry ? '90d' : rangeDefault(pageOf(tab), sub))) q.set('range', G.range);
   if (!sub || entry) filtersOf(pageOf(entry ? entry.tab : tab)).forEach(f => { const v = G.f[f.key]; if (v && v !== f.options[0][0]) q.set(f.key, v); });
   if (entry) { q.set('card', entry.id); paramsOf(entry).forEach(([k, v]) => q.set(k, v)); }
+  extra.forEach(([k, v]) => q.set(k, v));
   const s = q.toString();
   return s ? '?' + s : '';
 }
 
+/** The address of what is on screen: the page, the card last set and, while the panel is open, the card and level it shows. */
+function here() {
+  // while a route is on its way the address keeps the panel's parameters it names; the panel answers once it has followed
+  const ins = app.inspector && !following ? app.inspector.address() : held();
+  // while the panel is open the address names its card (or none, for a level no card holds)
+  const entry = ins ? ins.card && byId(ins.card) : focus && byId(focus);
+  return `#/${tab}${sub ? '/' + sub : ''}${query(!sub && entry && entry.tab === tab ? entry : null, ins ? ins.params : [])}`;
+}
+
 function syncUrl() {
-  const entry = focus && byId(focus);
-  const next = `#/${tab}${sub ? '/' + sub : ''}${query(!sub && entry && entry.tab === tab ? entry : null)}`;
-  if (location.hash !== next) history.replaceState(null, '', next);
+  const next = here();
+  if (location.hash !== next) history.replaceState(history.state, '', next);
+  routed = next;
+}
+
+/** The panel writes its level to the address: a new entry for a step down or up (Back retraces it), the same one for a
+ *  step sideways. `state` carries its path, so Back and Forward restore the trail as it was. */
+function write(state, push) {
+  const next = here();
+  if (push && location.hash !== next) history.pushState(state, '', next);
+  else history.replaceState(state, '', next);
+  routed = next;
+}
+
+/** Follow an address the panel leads to on another page (a market, a home card), carrying its path in the history entry. */
+function go(href, state) {
+  history.pushState(state, '', href);
+  route(false);
 }
 
 function link(entry) {
@@ -155,7 +209,9 @@ function setRange(v) {
   Chart.hideAll();
   drawRange();
   syncUrl();
-  cards.forEach(c => c.update());
+  const drawn = Promise.all(cards.map(c => c.update().catch(err => console.error(err))));
+  // an open panel reads the redrawn cards
+  if (inspecting) drawn.then(() => inspector()).then(p => p.refresh());
 }
 
 function drawAsOf() {
@@ -257,7 +313,8 @@ async function setFilters(set) {
   build();          // the scope decides which cards the page shows
   drawFilters();
   syncUrl();
-  present(seq, faces(FACES.sans));
+  await present(seq, faces(FACES.sans));
+  if (inspecting && seq === routing) inspector().then(p => p.refresh());
 }
 
 // ---------- rail: section, product, page ----------
@@ -411,8 +468,10 @@ function reveal() {
   }
 }
 
+let following = 0;   // the route the panel has yet to follow (it reads the address once the page is drawn)
 async function route(first) {
   const seq = ++routing, root = document.documentElement, at = parse();
+  following = seq;
   const set = prefetch(at);
   const { tab: next, sub: key, params, target } = at;
   // page filters from the link; a link that names a card or a filter sets them, a bare page link keeps them
@@ -435,6 +494,9 @@ async function route(first) {
   // arriving on a page with a range shorter than it offers uses the page's shortest range (the URL follows)
   if (tooShort(pageOf(tab), G.range)) G.range = chosen[ctx] = pageOf(tab).minRange;
   if (changed) { await layoutFile(page); if (seq !== routing) return; }
+  // a new page without the panel in its address draws no marker while it is built
+  const inspects = INSPECT.some(k => params.has(k));
+  if (changed && !inspects) markAt(null);
   closePop();
   setRail(false);
   // a new page is held back whole until its first rows are ready (present)
@@ -448,6 +510,9 @@ async function route(first) {
     const c = cards.find(x => x.entry && x.entry.id === target.id);
     if (c && !c.el.hidden) { c.el.scrollIntoView({ block: 'start' }); c.flash(); }
   } else if (changed && !first) window.scrollTo(0, 0);
+  // the panel follows the address: it opens on a link that names a level, and closes on a page that names none
+  if (inspects || inspecting) inspector().then(p => { if (seq === routing) { following = 0; p.sync(); } });
+  else if (seq === routing) following = 0;
 }
 
 // ---------- data-level state ----------
@@ -502,7 +567,11 @@ async function start() {
   onFixture(fixtureBar);
   // meta and events load beside the first page's files; a card waits for them before it draws
   app.ready = loadMeta();
-  window.addEventListener('hashchange', () => route(false));
+  // Back and Forward between two levels of the panel on one page move the panel alone; anything else is a new route
+  window.addEventListener('hashchange', () => {
+    if (inspecting && bare(location.hash) === bare(routed)) { routed = location.hash; inspector().then(p => p.sync()); return; }
+    route(false);
+  });
   window.addEventListener('resize', fitHead);
   window.addEventListener('scroll', stick, { passive: true });
   document.addEventListener('pointerdown', e => { if (!(e.target instanceof Element) || !e.target.closest('.plot')) Chart.hideAll(); });

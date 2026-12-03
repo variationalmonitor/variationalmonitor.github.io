@@ -125,6 +125,8 @@
 .span-4.lg-held > .card-body > .plot { min-height: calc(var(--plot-4) + var(--lg-row)); }
 .plot-canvas { position: absolute; inset: 0; border-radius: var(--r-sm); }
 .plot-canvas:focus-visible { outline-offset: var(--sp-1); }
+/* over a time chart's plot a click opens the next level (chart.js `is-pick`, inspect.js) */
+.plot-canvas.is-pick canvas { cursor: pointer; }
 .xhair { position: absolute; pointer-events: none; opacity: 0; transition: opacity var(--t-fast) var(--ease); }
 
 .tip {

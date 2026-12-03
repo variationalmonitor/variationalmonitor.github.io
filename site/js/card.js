@@ -477,6 +477,17 @@ export function buildTime(cfg, file, st, app) {
     // a legend is not drawn when every series already carries its name at the line's end
     series, legend: legend.length > 1 && !series.every(s => s.endLabel) ? legend : [], iso, events,
     table: () => timeTable({ gran, unit, series, total, x: bks }),
+    // one date of the file as it is (inspect.js), whatever the view: each series' value, and the whole the tooltip gives
+    // (the split's total, the parts added, or the plus side less the minus side)
+    at: key => {
+      const i = fr.dates.indexOf(key);
+      if (i < 0) return null;
+      const parts = defs.map((d, k) => ({ col: d.col, label: d.label, color: d.color, value: cols[k][i] == null ? null : cols[k][i] * (d.times || 1) }));
+      const vs = parts.map(p => p.value).filter(v => v != null);
+      const whole = totalCol ? totalCol[i] : !vs.length ? null : stackOn ? vs.reduce((a, v) => a + v, 0)
+        : cfg.mirror && cfg.net && parts.length === 2 ? (parts[0].value || 0) - (parts[1].value || 0) : null;
+      return { parts, total: whole ?? null };
+    },
   };
 }
 
@@ -723,7 +734,7 @@ function buildWaterfall(cfg, file, st, app) {
   });
   const a = P[idx[0]], z = P[idx[idx.length - 1]];
   const model = {
-    type: 'waterfall', unit: cfg.unit, name: 'Reported', cats: steps.map(sp => sp.label), bars, legend: [], headline: null,
+    type: 'waterfall', unit: cfg.unit, name: 'Reported', cats: steps.map(sp => sp.label), bars, legend: [], headline: null, period: z.end,
     unitLabel: idx.length === 1 ? `USD, ${fmtSpan(z.start || z.end, z.end)}` : `USD, ${idx.length} periods, ${fmtSpan(a.start || a.end, z.end)}`,
     plotH: steps.length * 40 + 26,
   };
@@ -803,7 +814,7 @@ function buildUnlock(cfg, file) {
 const BUILD = { time: buildTime, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
 
 // ---------- headline figures ----------
-function change(v, p, kind) {
+export function change(v, p, kind) {
   if (v == null || p == null || !kind) return null;
   // a percent of a zero or negative base, or of 500% and more, says less than the change in the series' own unit
   if (kind === 'pct') return p <= 0 || Math.abs((v - p) / p) >= 5 ? { v: v - p, unit: null } : { v: (v - p) / p, unit: 'pct' };
@@ -811,7 +822,7 @@ function change(v, p, kind) {
   return { v: v - p, unit: null };
 }
 
-function headlineOf(entry, cfg, file, app, opts = {}) {
+export function headlineOf(entry, cfg, file, app, opts = {}) {
   let hd = entry.headline;
   if (!hd) return null;
   // `at`: another rule and label for one range (ov.volume's daily average at All)
@@ -938,6 +949,7 @@ export class Card {
     this.el = h('section', { class: `card span-${entry.span}${size}${entry.compactCtl ? ' ctl-compact' : ''}`, id: `card-${entry.id}`, 'data-card': entry.id, 'aria-labelledby': `t-${entry.id}` },
       h('header', { class: 'card-head' }, h('div', { class: 'card-t' }, this.titleEl, this.infoBtn), this.ctlEl),
       this.hlEl, this.bodyEl, this.legendEl);
+    this.el.__card = this; // the inspector finds a clicked chart's card from its element
   }
 
   title() { return this.titleEl.textContent || this.entry.title; }

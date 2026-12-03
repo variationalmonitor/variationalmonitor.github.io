@@ -11,7 +11,7 @@
 
 /* global echarts */
 import { fmt, axisFmt, niceSteps } from './format.js';
-import { xTicks, scaleOf } from './ticks.js';
+import { xTicks, scaleOf, slotOf } from './ticks.js';
 
 // ---------- theme (read once from tokens.css: colours, faces, motion) ----------
 let T = null;
@@ -551,6 +551,17 @@ export async function drawCharts(before) {
   }
 }
 
+// ---------- the inspector (inspect.js): what a click opens, and the marker at the date its panel is open on ----------
+// a time chart's bar or point, and the period a waterfall shows
+const pickable = m => !!m && (m.type === 'time' || (m.type === 'waterfall' && !!m.period));
+let marked = null;
+/** Mark a day or a half-hourly reading on every time chart on the page (null clears it); a chart drawn later keeps it. */
+export function markAt(key) {
+  if ((key || null) === marked) return;
+  marked = key || null;
+  live.forEach(c => { if (c.ec && c.model) c.overlays(); });
+}
+
 // ---------- chart instance ----------
 const live = new Set();
 const ro = new ResizeObserver(entries => {
@@ -599,6 +610,8 @@ export class Chart {
     this.ec.on('click', p => { const it = p.data && p.data.item; if (it && this.model && this.model.onPick) this.model.onPick(it); });
     // a dot plot whose rows open a page (`onRow`): its row label is the link
     this.ec.on('click', p => { const m = this.model; if (m && m.onRow && p.componentType === 'yAxis') m.onRow(m.cats.indexOf(p.value)); });
+    // a click on the plot opens the next level (`vm:pick`, which app.js hands to inspect.js)
+    zr.on('click', e => this.pick(this.under(e.offsetX, e.offsetY)));
     if (this.model) this.render(this.model, true);
   }
 
@@ -787,6 +800,10 @@ export class Chart {
         g.push({ type: 'text', silent: true, z: 6, x: x0 + (Math.abs(o.ly - o.y) > 3 ? 12 : 8), y: o.ly - 6, style: { text: o.s.label, fill: o.s.strong ? t.text : t.text2, font: o.s.strong ? `600 11px ${t.sans}` : font } });
       });
     }
+    // the inspector's marker (markAt): a thin solid rule in the axis labels' colour at the date its panel is open on;
+    // never in an exported image
+    const mk = marked && !this.bare ? slotOf(m.x, marked) : -1;
+    if (mk >= 0) { const x = Math.round(px(mk)) + 0.5; g.push({ type: 'line', silent: true, z: 8, shape: { x1: x, y1: r.y, x2: x, y2: r.y + r.height }, style: { stroke: t.text3, lineWidth: 1 } }); }
     this.ec.setOption({ graphic: g }, { replaceMerge: ['graphic'] });
   }
 
@@ -828,9 +845,22 @@ export class Chart {
     const m = this.model;
     if (!m || !this.ec || m.type === 'treemap') return;
     const raw = m.type === 'time' ? this.ec.convertFromPixel({ xAxisIndex: 0 }, x) : this.ec.convertFromPixel({ yAxisIndex: 0 }, y);
+    // the pointer says a click opens something only over the plot
+    this.cv.classList.toggle('is-pick', this.under(x, y) >= 0);
     if (raw == null || Number.isNaN(raw)) return;
     this.setHover(this.observed(clamp(Math.round(raw), 0, this.count() - 1)), x, y, true);
   }
+
+  /** What a click at (x, y) opens: on a time chart's plot, the nearest observation; on a waterfall, the row. -1 elsewhere. */
+  under(x, y) {
+    const m = this.model, r = this.rect(), time = !!m && m.type === 'time';
+    if (!pickable(m) || !r || y < r.y || y > r.y + r.height || (time && (x < r.x || x > r.x + r.width))) return -1;
+    const raw = time ? this.ec.convertFromPixel({ xAxisIndex: 0 }, x) : this.ec.convertFromPixel({ yAxisIndex: 0 }, y);
+    return raw == null || Number.isNaN(raw) ? -1 : this.observed(clamp(Math.round(raw), 0, this.count() - 1));
+  }
+
+  /** Ask for the next level at index i: `vm:pick` from the plot, with this chart and the index. */
+  pick(i) { if (i >= 0) this.host.dispatchEvent(new CustomEvent('vm:pick', { bubbles: true, detail: { chart: this, index: i } })); }
 
   /** The nearest index that holds an observation, so the crosshair never rests on an empty day. */
   observed(i) {
@@ -849,6 +879,7 @@ export class Chart {
     if (!n || !this.ec) return;
     const fwd = this.model.type === 'time' || this.model.type === 'treemap' ? 'ArrowRight' : 'ArrowDown', back = this.model.type === 'time' || this.model.type === 'treemap' ? 'ArrowLeft' : 'ArrowUp';
     if (e.key === 'Escape') { this.leave(); return; }
+    if (e.key === 'Enter' && pickable(this.model) && this.idx >= 0) { this.pick(this.idx); return; }
     if (e.key === 'Enter' && this.model.type === 'treemap' && this.idx >= 0) { const leaf = this.leaves()[this.idx]; if (leaf && this.model.onPick) this.model.onPick(leaf.item); return; }
     if (e.key === 'Enter' && this.model.onRow && this.idx >= 0) { this.model.onRow(this.idx); return; }
     if (e.key !== fwd && e.key !== back && e.key !== 'Home' && e.key !== 'End') return;
@@ -866,7 +897,7 @@ export class Chart {
 
   focusLast() { const n = this.count(); if (n) this.setHover(this.model.type === 'time' ? this.observed(n - 1) : 0, null, null, true); }
 
-  leave() { this.hide(); if (this.onHover) this.onHover(-1, this); }
+  leave() { this.cv.classList.remove('is-pick'); this.hide(); if (this.onHover) this.onHover(-1, this); }
 
   hide() {
     if (this.idx < 0 || !this.ec) return;
