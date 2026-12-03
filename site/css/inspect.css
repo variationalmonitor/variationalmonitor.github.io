@@ -2,7 +2,7 @@
    or a sheet from the bottom on a phone, over the page, which neither moves nor dims. It is a narrow page: the page's
    own background with a card's edge, a card for its header (title, figure and change with what it is put against, the
    date where a card prints its unit label, the day's listings), then the dashboard's own parts: stat tiles, the
-   horizontal bars, the markets table, the statement and the time chart, drawn by the code and classes the pages use. This file only places them: no type size, colour, radius or
+   horizontal bars, the markets table and the time chart, drawn by the code and classes the pages use. This file only places them: no type size, colour, radius or
    bar dimension of its own. */
 
 .ins {
@@ -39,7 +39,10 @@
 .ins-listed { margin-top: var(--sp-1); }
 .ins-listed .ins-sep { margin: 0 var(--sp-2); }
 .ins-tk { padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; color: var(--text-2); cursor: pointer; }
-.ins-tk:hover { color: var(--brand); }
+.ins-tk:hover { color: var(--brand); text-decoration: none; }
+a.ins-tk { display: inline-flex; align-items: center; gap: var(--sp-1); }
+/* a header without a figure: its Versus control at the end of the date's line */
+.ins-when.has-ctl { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-top: var(--sp-3); }
 
 /* ---------- the body: cards and tiles on the page's grid gap ---------- */
 .ins-body {
@@ -55,18 +58,8 @@
 .ins-tiles > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 /* the markets table's header stays with its rows inside the panel, not under the page's stuck header */
 .ins .tbl-mk thead th { position: static; }
-/* the statement fits the panel's width: its label column gives up the page's minimum */
-.ins .st .st-l, .ins .st td { min-width: 0; }
-/* every row one line: the label column takes the room the two short columns of figures do not need, their gutters at
-   8 px (the table's own edges keep the card's padding) */
-.ins .st th, .ins .st td { padding: 0 var(--sp-2); }
-.ins .st .st-l { white-space: nowrap; }
 /* a bar card has no unit label above its plot, so its first row sits one row-step under the title, as rows do */
 .ins [data-kind="bars"] > .card-body { margin-top: 0; }
-/* the row linking the period's update: a statement label, which takes the brand on hover as the statement's own links do */
-.ins .st tr.is-link { cursor: pointer; }
-.ins .st tr.is-link a { display: inline-flex; align-items: center; gap: var(--sp-1); color: inherit; }
-.ins .st tr.is-link:hover a { color: var(--brand); text-decoration: none; }
 
 /* a full-width chart the panel was opened from keeps its plot clear of the panel: the plot ends at the panel's edge */
 .card.ins-room > .card-body { margin-right: var(--ins-room); }
@@ -90,6 +83,4 @@
   .ins-ctl { width: auto; margin: calc(-1 * var(--sp-2)) calc(-1 * var(--sp-3)) calc(-1 * var(--sp-2)) auto; }
   /* 44 px taps (X's in-app browser is a phone too): the four header buttons as 44 px boxes whose background stays 28 px */
   .ins-ctl .icon-btn { width: 44px; height: 44px; padding: var(--sp-2); background-clip: content-box; }
-  /* a phone's card is too narrow for the longest statement label on one line: there, and only there, it wraps */
-  .ins .st .st-l { white-space: normal; }
 }

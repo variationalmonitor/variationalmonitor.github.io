@@ -112,8 +112,9 @@ const TOP = prefix => [S(`${prefix}.crypto_majors`, 'Crypto majors', 'blue'), S(
 
 // `drill`: what a click on the card's chart opens beside the page for the clicked day, week, month or report period
 // (inspect-core.js DRILLS: names, or { k, ...arguments }): what moved the point and what is inside it, never a figure
-// the card's tooltip already gives. A card whose points hold nothing we publish (accounts, levels such as TVL and the
-// treasury, a market's own page) has none and is not clickable.
+// the card's tooltip already gives, nor what another page already shows. A card whose points hold nothing we publish
+// (accounts, levels such as TVL and the treasury, a market's own page, Operating Results, whose page carries the
+// statement by period and the daily chart) has none and is not clickable.
 export const CATALOG = [
   // ------------------------------------------------------------------ Overview: all products
   // The summary page, and the one page allowed to repeat (owner, 23 Nov 2026). Four totals, then the headline
@@ -187,7 +188,7 @@ export const CATALOG = [
     id: 'ov.revenue', tab: 'overview', span: 6, title: 'Gross revenue', pointer: 'fin.waterfall',
     info: "Spread paid by traders in each two-week reporting period, which Variational reports as spreads paid. Company-reported and unaudited.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
-    drill: ['period'],
+    drill: [{ k: 'period', chart: true, parts: [['volume', 'Volume', 'usd'], ['spreads_bps', 'Gross revenue per dollar of volume', 'bps']] }],
     unit: 'usd', agg: 'sum', mark: 'bar',
     series: [S('spreads_paid', 'Gross revenue', 'blue')],
     headline: { rule: 'last', col: 'spreads_paid', label: 'Latest two weeks', delta: 'pct' },
@@ -196,7 +197,7 @@ export const CATALOG = [
     id: 'ov.profit', tab: 'overview', span: 6, title: 'Net profit', pointer: 'fin.waterfall',
     info: "Gross revenue less market-making costs and user rewards in each two-week reporting period. Company-reported and unaudited.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
-    drill: ['period'],
+    drill: [{ k: 'period', parts: [['spreads_paid', 'Gross revenue', 'usd'], ['mm_costs', 'Market-making costs', 'usd'], ['rewards', 'Rewards', 'usd']] }],
     unit: 'usd', agg: 'sum', mark: 'bar',
     series: [S('net_profit', 'Net profit', 'blue')],
     headline: { rule: 'last', col: 'net_profit', label: 'Latest two weeks', delta: 'pct' },
@@ -237,7 +238,7 @@ export const CATALOG = [
     id: 'ov.olp', tab: 'overview', span: 4, title: 'OLP PnL', pointer: 'olp.period',
     info: "Profit or loss of OLP, the counterparty to every Omni trade, in each two-week period, as reported in Variational's biweekly updates.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
-    drill: ['period'],
+    drill: [{ k: 'period', parts: [['net_profit', 'Net profit', 'usd'], ['treasury_inflow', 'Protocol Treasury inflow', 'usd']] }],
     unit: 'usd', agg: 'last', mark: 'bar',
     series: [S('olp_pnl', 'OLP PnL', 'blue')],
     headline: { rule: 'last', col: 'olp_pnl', label: 'Latest two weeks', delta: 'pct' },
@@ -290,7 +291,7 @@ export const CATALOG = [
     id: 'mk.ls', tab: 'omni/markets', span: 6, scoped: true, title: 'Long/short ratio',
     info: "Traders' long open interest divided by their short open interest in the selected markets, at the end of each UTC day. The 7D range plots half-hourly values.",
     source: 'Omni API', file: 'markets_scope',
-    drill: ['markets_oi'],
+    drill: ['ls'],
     unit: 'ratio', agg: 'last', mark: 'line',
     series: [S('ls_ratio', 'Long/short ratio', 'blue')],
     // the tooltip also carries the two sides behind the ratio
@@ -337,7 +338,6 @@ export const CATALOG = [
     id: 'mk.turnover', tab: 'omni/markets', span: 6, spanIn: { 'crypto.all': 12, 'tradfi.perp': 12, 'tradfi.swap': 12 }, few: { span: 6 }, scoped: true, title: 'Volume to open interest',
     info: "Average daily volume over the trailing seven days divided by average one-sided open interest over the same days, for each group of markets in the selection. A group appears once its open interest exceeds $1 million.",
     source: 'Omni API', file: 'markets_scope', keys: ['turnover'],
-    drill: ['turnover'],
     // one line per band of the scope's volume card, named and coloured as the bands (`crypto`: the crypto bands as one);
     // two or more lines carry their names at their ends, so this card never has a legend row to keep
     unit: 'times', agg: 'last', mark: 'line', unitLabel: '7-day average', dynamic: 'bandlines', bandLines: 'turnover', valueName: 'Volume to open interest',
@@ -460,7 +460,7 @@ export const CATALOG = [
     id: 'sh.vol_ex', tab: 'omni/share', span: 6, title: 'Volume against exchanges, 7-day average',
     info: "Omni's volume over the trailing seven UTC days as a percentage of each exchange's futures volume over the same days. Exchange volumes are CoinGecko's daily figures in BTC, converted to USD at CoinGecko's BTC price.",
     source: 'Omni API, CoinGecko', file: 'share',
-    drill: [{ k: 'venues', of: 'volume_7d', only: ['binance', 'okx', 'bybit'], name: 'Volume', sub: '7 days' }],
+    drill: [{ k: 'venues', of: 'volume_7d', only: ['binance', 'okx', 'bybit'], name: 'Volume', sub: '7 days', pct: true }],
     unit: 'pct', agg: 'last', mark: 'line',
     series: [S('volume_7d.binance', 'Binance', 'amber'), S('volume_7d.okx', 'OKX', 'grey2'), S('volume_7d.bybit', 'Bybit', 'coral')],
   },
@@ -468,7 +468,7 @@ export const CATALOG = [
     id: 'sh.vol_dex', tab: 'omni/share', span: 6, title: 'Volume against perp DEXs, 7-day average',
     info: "Omni's volume over the trailing seven UTC days as a percentage of Hyperliquid's, Aster's and Lighter's over the same days. Venue volumes are from CoinGecko. Hyperliquid includes its HIP-3 markets and Lighter its Robinhood Chain markets.",
     source: 'Omni API, CoinGecko', file: 'share',
-    drill: [{ k: 'venues', of: 'volume_7d', only: ['hyperliquid', 'aster', 'lighter'], name: 'Volume', sub: '7 days' }],
+    drill: [{ k: 'venues', of: 'volume_7d', only: ['hyperliquid', 'aster', 'lighter'], name: 'Volume', sub: '7 days', pct: true }],
     unit: 'pct', agg: 'last', mark: 'line',
     series: [S('volume_7d.hyperliquid', 'Hyperliquid', 'teal'), S('volume_7d.aster', 'Aster', 'rose'), S('volume_7d.lighter', 'Lighter', 'sky')],
   },
@@ -477,7 +477,7 @@ export const CATALOG = [
     id: 'sh.oi_ex', tab: 'omni/share', span: 6, title: 'Open interest against exchanges',
     info: "Omni's one-sided open interest as a percentage of each exchange's at the end of each UTC day, with the latest hourly value for the current day. Exchange figures are as reported to CoinGecko, collected since 30 Nov 2026. Bybit's is its single-sided figure.",
     source: 'Omni API, CoinGecko', file: 'share',
-    drill: [{ k: 'venues', of: 'oi_exchange', name: 'Open interest', sub: 'one-sided' }],
+    drill: [{ k: 'venues', of: 'oi_exchange', name: 'Open interest', sub: 'one-sided', pct: true }],
     unit: 'pct', agg: 'last', mark: 'line', valueName: 'Omni as % of venue', category: 'Venue',
     series: [S('oi.binance', 'Binance', 'amber'), S('oi.okx', 'OKX', 'grey2'), S('oi.bybit', 'Bybit', 'coral')],
   },
@@ -485,7 +485,7 @@ export const CATALOG = [
     id: 'sh.oi_dex', tab: 'omni/share', span: 6, title: 'Open interest against perp DEXs',
     info: "Omni's one-sided open interest as a percentage of Hyperliquid's, Aster's and Lighter's at the end of each UTC day, per DefiLlama. Each contract is counted once; Hyperliquid's own figure counts both sides and is halved. Hyperliquid includes its HIP-3 markets.",
     source: 'Omni API, DefiLlama', file: 'share',
-    drill: [{ k: 'venues', of: 'oi_dex', name: 'Open interest', sub: 'one-sided' }],
+    drill: [{ k: 'venues', of: 'oi_dex', name: 'Open interest', sub: 'one-sided', pct: true }],
     unit: 'pct', agg: 'last', mark: 'line', valueName: 'Omni as % of venue', category: 'Venue',
     series: [S('oi.hyperliquid', 'Hyperliquid', 'teal'), S('oi.aster', 'Aster', 'rose'), S('oi.lighter', 'Lighter', 'sky')],
   },
@@ -591,7 +591,7 @@ export const CATALOG = [
     id: 'ac.rev_per', tab: 'omni/accounts', span: 6, title: 'Implied gross revenue per paying account, monthly',
     info: "Gross revenue per account that paid a spread in each month, shown as the mean or the median. Implied from on-chain data: USDC the Protocol Treasury collects from each account, divided by its share of spreads. Shown from April 2026, the first full month at a constant treasury share.",
     source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
-    drill: [{ k: 'month', cols: [['accounts', 'Paying accounts', 'count']] }],
+    drill: [{ k: 'month', cols: [['revenue', 'Implied gross revenue', 'usd'], ['accounts', 'Paying accounts', 'count']] }],
     unit: 'usd', agg: 'last', mark: 'bar',
     controls: [{
       key: 'measure', label: 'Measure', default: 'mean', options: [
@@ -704,7 +704,7 @@ export const CATALOG = [
     id: 'olp.period', tab: 'omni/olp', span: 6, title: 'OLP PnL, per two-week period',
     info: "OLP's reported profit or loss in each two-week period, in USD or per dollar of volume traded in that period.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
-    drill: ['period'],
+    drill: [{ k: 'period', parts: [['net_profit', 'Net profit', 'usd'], ['treasury_inflow', 'Protocol Treasury inflow', 'usd']], views: { unit: { bps: [['olp_pnl', 'OLP PnL', 'usd'], ['volume', 'Volume', 'usd']] } } }],
     agg: 'last', mark: 'bar',
     controls: [{
       key: 'unit', label: 'Unit', default: 'usd', options: [
@@ -717,7 +717,6 @@ export const CATALOG = [
     id: 'olp.cum', tab: 'omni/olp', span: 6, title: 'OLP PnL, cumulative, reported',
     info: "OLP's lifetime profit or loss as reported in each of Variational's biweekly updates.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
-    drill: [{ k: 'period', tiles: false }],
     unit: 'usd', agg: 'last', mark: 'line',
     series: [S('lifetime_olp_pnl', 'Lifetime OLP PnL', 'blue')],
   },
@@ -761,7 +760,6 @@ export const CATALOG = [
     id: 'fin.waterfall', tab: 'financials/results', span: 12, form: 'waterfall', title: 'Gross revenue to net profit',
     info: "Gross revenue, the spread paid by traders, less market-making costs gives net revenue; less user rewards gives net profit, which is divided between the Protocol Treasury and OLP. Market-making costs are derived as gross revenue minus net revenue. Company-reported and unaudited.",
     source: 'Variational reports', file: 'financials', unit: 'usd',
-    drill: ['period'],
     // Period: the latest two weeks, the report periods ending inside the selected range, or any one report
     controls: [{ key: 'period', label: 'Period', default: 'latest', periods: true, options: [{ v: 'latest', label: 'Latest two weeks' }, { v: 'range', label: 'Selected range' }] }],
     steps: [
@@ -778,7 +776,6 @@ export const CATALOG = [
     id: 'fin.cumulative', tab: 'financials/results', span: 6, title: 'Cumulative results',
     info: "Running totals of the figures reported in Variational's biweekly updates since 6 Mar 2026.",
     source: 'Variational reports', file: 'financials', shape: 'ends:cumulative',
-    drill: [{ k: 'period', tiles: false }],
     unit: 'usd', agg: 'last', mark: 'line',
     series: [S('spreads_paid', 'Gross revenue', 'blue'), S('net_revenue', 'Net revenue', 'teal'), S('net_profit', 'Net profit', 'amber')],
   },
@@ -786,7 +783,6 @@ export const CATALOG = [
     id: 'fin.statement', tab: 'financials/results', span: 6, title: 'Gross revenue, by destination',
     info: "Allocation of each two-week period's gross revenue to Protocol Treasury inflow, user rewards, market-making costs and OLP PnL. Treasury inflow plus OLP PnL equals net profit.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
-    drill: ['period'],
     unit: 'usd', agg: 'sum', mark: 'bar', stack: true, totalLabel: 'Gross revenue',
     series: [
       S('treasury_inflow', 'Protocol Treasury', 'blue'), S('rewards', 'Rewards', 'sky'),
@@ -798,7 +794,6 @@ export const CATALOG = [
     id: 'fin.margins', tab: 'financials/results', span: 6, title: 'Net revenue and net profit, share of gross revenue',
     info: "Net revenue and net profit as a percentage of gross revenue in each two-week period.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
-    drill: ['period'],
     unit: 'pct', agg: 'last', mark: 'line',
     series: [S('net_revenue_margin', 'Net revenue', 'teal'), S('net_profit_margin', 'Net profit', 'amber')],
   },
@@ -806,7 +801,6 @@ export const CATALOG = [
     id: 'fin.perdollar', tab: 'financials/results', span: 6, title: 'Gross revenue per dollar of volume',
     info: "Reported gross revenue, net revenue and net profit divided by volume traded in the same two-week period, in basis points.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
-    drill: ['period'],
     unit: 'bps', agg: 'last', mark: 'line',
     series: [S('spreads_bps', 'Gross revenue', 'blue'), S('net_revenue_bps', 'Net revenue', 'teal'), S('net_profit_bps', 'Net profit', 'amber')],
   },

@@ -729,6 +729,9 @@ export class Chart {
     // pieces. On every plot wide enough to carry it, on the page and in an exported image, so a screenshot or a
     // download says where the chart is from.
     if (m && r && r.width >= 220 && r.height >= 110) g.push(watermark(r.x, r.y, r.width, r.height, m.type !== 'time' && m.cats ? m.cats.length : 0));
+    // the drill-down panel's bars (bare charts) carry it whatever their size, diverging ones too, across the chart's
+    // width, so a screenshot of a panel says where it is from
+    else if (m && r && this.bare && m.type === 'hbar') g.push(watermark(0, r.y, this.ec.getWidth(), r.height, m.cats ? m.cats.length : 0));
     if (!m || m.type !== 'time' || !r) { this.ec.setOption({ graphic: g }, { replaceMerge: ['graphic'] }); return; }
     // bars say what one bar is: a small unit label at the top-left of the plot
     if (m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: `400 11px ${t.sans}` } });

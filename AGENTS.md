@@ -659,36 +659,45 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 - The owner kept the panel's look (spec 22) and rejected its content: it printed what the tooltip already says ("i can
   see the same info when i hover on the bar man whats the use?"). The rule since spec 23: the panel never shows a
   figure the card, its tooltip or its headline already gives for the point; only its header repeats the point's own
-  figure and date, to say what was clicked (and drops its change where the card's headline prints the same change). A
-  click answers what moved the point and what is inside it. A point with nothing inside it that we publish has no
-  panel: accounts, levels (TVL, the treasury, the OLP vault, pool balances), daily implied revenue, a market's own
-  page, cards whose parts are the tooltip, and half-hourly readings (7D) are not clickable, and an old link to one
+  figure and date (and drops its change where the card's headline prints the same change). Since spec 24 also: a
+  panel exists only where the point holds something no page already shows, and no two cards open the same panel.
+  21 cards have one (`drill` in the catalog, `site/js/inspect-core.js` `DRILLS`). Not clickable: accounts, levels
+  (TVL, the treasury, the OLP vault, pool balances), daily implied revenue, a market's own page, cards whose parts are
+  the tooltip, Volume to open interest (the Markets table again), every Operating Results card and the cumulative
+  OLP PnL (the statement by period and the daily chart again), and half-hourly readings (7D). An old link to one
   opens the page at the card without a panel.
 - It is made of the site's parts, drawn by their code and classes (`site/js/inspect.js`): a card for its header (card
-  title, the figure in the headline style, its change, a `Versus` control in the cards' control style, the date, the
-  day's listings and removals within the card's scope, each ticker opening its market), then the pages' forms in this
-  order: `Largest changes` (chart.js `hbar` diverging from zero, signed labels, up to eight markets or venues in the
-  colour the card gives them), stat tiles placing the point in its own history (`7-day average`, `30-day average`,
-  `Rank` "5 of 647"; `6-week`, `6-month` or `6-period average` for buckets and periods), then the table of what is
-  inside (every market of the point with its figures, `Share` where they add up and `Change`; ten rows, `Show all`,
-  sortable as the Markets table). `site/css/inspect.css` only places them; `tests/inspect.test.mjs` fails it on a type
-  size, colour or radius of its own. 464 px wide on a wide screen; a full-width chart it opens from draws its plot clear
-  of the panel (`ins-room`).
-- `Versus` sets what a day is put against: a flow's day (`agg: 'sum'`) the same weekday a week earlier by default
-  (TradFi is shut at weekends), a level's the day before; a week, a month or a period the one before, with no control.
-  It stays while stepping and is in the address (`vs`). A card names its panel in the catalog (`drill`,
-  `site/js/inspect-core.js` `DRILLS`): 28 cards have one. Changes and shares are taken from the files as they are
-  (one point's figure less another's, a market over its point's markets); a week of a flow adds its days' markets in
-  the browser, as its bar adds its days.
+  title, the figure in the headline style, its change, a `Versus` control in the cards' control style, at the end of
+  the date's line when there is no figure, the date, the day's listings within the card's scope or a period's
+  `Biweekly update` link in the label style), then the pages' forms: `Largest changes` (chart.js `hbar` diverging from
+  zero, signed labels, a unit label where its unit is not the header's, the watermark on every one), stat tiles, the
+  table of what is inside (every market of the point, `Share` where they add up, `Change`; ten rows, `Show all`,
+  sortable as the Markets table; no `24h` sub-label, the header gives the day). History tiles read `Versus 7-day
+  average` (30-day; 6-week, 6-month, 6-period): the point's difference from the average as the figure, the average
+  beneath, no arrow; `Rank` "5 of 647". `site/css/inspect.css` only places them; `tests/inspect.test.mjs` fails it on
+  a type size, colour or radius of its own.
+- `Versus`: a day is put against the same weekday a week earlier by default (Monday against Sunday is trivia for
+  anything built on volume, TradFi being shut at weekends); open interest panels (`ov.oi`, `mk.oi`, `mk.ls`,
+  `sh.oi_ex`, `sh.oi_dex`, `mk.peers`) against the day before, positions staying open over a weekend. A week, a month
+  or a period is put against the one before. It stays while stepping and is in the address (`vs`).
+- Per card: volume and open interest, what moved market by market and every market; `mk.ls` its own, in long minus
+  short (twice the long open interest less the whole, the largest imbalances first); `tf.share` its own seven days,
+  each market's volume over the seven days ending on the point against those ending on the comparison day; the four
+  cards against venues, each venue's own change in percent (`mk.peers`, a share of a sum, in dollars) and the levels;
+  the four period cards their own parts as tiles with their change on the period before (`ov.revenue` after its days
+  of implied revenue: volume and revenue per dollar; `ov.profit`: gross revenue, market-making costs, rewards; OLP
+  PnL: net profit and Protocol Treasury inflow, or OLP PnL and volume per dollar); deposits the accounts that
+  deposited and withdrew; the monthly account cards both parts of their ratio.
 - What the panel reads beyond the files the pages load, each with a builder check and a gate tie: every market of each
-  day in the day files (`markets`: ticker, segment, class, volume, open interest, long share, whole dollars;
-  `volume.market_total` their sum per segment, `check_days`, every market against the market files on a sample of
-  days); `data/month/<YYYY-MM>.json`, a whole month's markets added up, so a month of a flow reads two files and not
-  sixty (`check_days`, exactly the sum of its days); `accounts.json` `depositors` and `withdrawers`, the on-chain
-  aggregates' `unique_depositors` and `unique_withdrawers` (`check_depositors`; the largest deposit and withdrawal are
-  not kept by the aggregator, which holds no single transfer); `flow.json` `listed_markets` and `removed_markets`
-  (`check_markets_extra`); `tradfi.json` `volume_7d` (`check_tradfi_basis`); `share_levels.json`
-  (`check_share_levels`).
+  day in the day files (`markets`: ticker, segment, class, volume, open interest, long share, long open interest,
+  whole dollars; `volume.market_total` their sum per segment, `check_days`, every market against the market files on
+  a sample of days); `data/month/<YYYY-MM>.json`, a whole month's markets added up, so a month of a flow reads two
+  files and not sixty (`check_days`, exactly the sum of its days); `accounts.json` `depositors` and `withdrawers`, the
+  on-chain aggregates' `unique_depositors` and `unique_withdrawers` (`check_depositors`; the largest deposit and
+  withdrawal are not kept by the aggregator, which holds no single transfer); `revenue_accounts.json` `revenue`, a
+  month's implied gross revenue, the other part of per account (`check_revenue_accounts`); `flow.json`
+  `listed_markets` and `removed_markets` (`check_markets_extra`); `tradfi.json` `volume_7d` (`check_tradfi_basis`);
+  `share_levels.json` (`check_share_levels`).
 
 ## Checks before a push
 
