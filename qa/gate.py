@@ -2864,11 +2864,15 @@ def check_days(rep, docs):
                 meta[m[0]] = (m[1], m[2])
                 vol[m[0]] = (vol.get(m[0]) or 0) + m[3] if m[3] is not None else vol.get(m[0])
         rows = sorted(meta, key=lambda t: (vol[t] is None, -(vol[t] or 0), t))
+        # from November 2026 each market's open on the month's first day and close on its last
+        priced = ds[0] >= DAY_PRICES_FROM
+        opens = {m[0]: m[7] for m in days[ds[0]]["markets"] if len(m) == 9}
+        closes = {m[0]: m[8] for m in days[ds[-1]]["markets"] if len(m) == 9}
         doc = have.get(mo)
-        if doc != {"month": mo, "days": len(ds), "markets": [[t, meta[t][0], meta[t][1], vol[t]] for t in rows]}:
+        if doc != {"month": mo, "days": len(ds), "markets": [[t, meta[t][0], meta[t][1], vol[t]] + ([opens.get(t), closes.get(t)] if priced else []) for t in rows]}:
             bad.append("month/%s: %s; its %d days sum to a different list" % (mo, "missing" if doc is None else "differs", len(ds)))
     bad += ["month/%s: not a whole month of days with markets" % mo for mo in sorted(set(have) - set(months))]
-    rep.check("ties", "month/<YYYY-MM>: each market's volume is the sum of its days' in the day files, for every whole month", bad[:12],
+    rep.check("ties", "month/<YYYY-MM>: each market's volume is the sum of its days' in the day files, for every whole month, its price its first day's open and last day's close", bad[:12],
               "%d months" % len(months))
 
 

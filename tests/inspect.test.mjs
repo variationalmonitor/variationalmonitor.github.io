@@ -196,27 +196,48 @@ test('deposits: the accounts behind a day, new and returning unless the card dra
   assert.deepEqual(run('ac.rev_per', { kind: 'point', col: () => 29197, cmpCol: () => 34387 })[0].tiles.map(t => t.title), ['Implied gross revenue', 'Paying accounts']);
 });
 
-test('a day\'s price: Omni\'s own close and the day\'s change, on the volume tables, only on a day that has prices', async () => {
+test('price: Omni\'s own close and its change over the point, on every volume table, wherever the span has prices', async () => {
   // from 17 Oct 2026 a row ends with the open and the close
   const P = { date: '2026-11-30', markets: MK.map((m, i) => m.concat(i === 2 ? [null, 151.02] : [100, 101.5])) };
   const rows = I.dayMarkets(P);
   assert.deepEqual([rows[0].pxOpen, rows[0].pxClose], [100, 101.5]);
   assert.ok(Math.abs(rows[0].pxChg - 0.015) < 1e-12);
   assert.deepEqual([rows[2].pxOpen, rows[2].pxClose, rows[2].pxChg], [null, 151.02, null]);   // listed in the day: no open
-  const priced = over => I.drillSections(byId(over.id), ctx({ cur: rows, ...over })).find(s => s.k === 'mk');
-  // one column, last, sub-label 24h, sorting by the change
-  for (const id of ['ov.volume', 'mk.volume', 'mk.concentration', 'tf.classes']) {
+  const priced = over => I.drillSections(byId(over.id), ctx({ cur: rows, spanFrom: '2026-11-30', priceSpan: '24h', ...over })).find(s => s.k === 'mk');
+  // one column, last, sorting by the change; on a day, 24h
+  for (const id of ['ov.volume', 'mk.volume', 'mk.concentration', 'tf.classes', 'tf.share']) {
     const t = priced({ id });
     assert.deepEqual(t.cols[t.cols.length - 1], { label: 'Price', sub: '24h', num: true, type: 'price', key: 'pxChg', sortable: true }, id);
   }
-  // not on open interest or long/short, not on a week, a month or TradFi share's seven days, not on a day without prices
+  // seven days, a week, a month: the span's own words; a span starting before 17 Oct 2026 has no column
+  assert.equal(priced({ id: 'tf.share', days: 7, priceSpan: '7d', spanFrom: '2026-11-24' }).cols.at(-1).sub, '7d');
+  assert.equal(priced({ id: 'ov.volume', kind: 'bucket', priceSpan: 'Nov 2026', spanFrom: '2026-11-01' }).cols.at(-1).sub, 'Nov 2026');
+  assert.ok(!priced({ id: 'ov.volume', kind: 'bucket', spanFrom: '2026-10-12' }).cols.some(c => c.type === 'price'));
+  assert.equal(I.PRICES_FROM, '2026-10-17');
+  // not on open interest or long/short, not on a day without prices
   for (const id of ['ov.oi', 'mk.oi', 'mk.ls']) assert.ok(!priced({ id }).cols.some(c => c.type === 'price'), id);
-  assert.ok(!priced({ id: 'ov.volume', kind: 'bucket' }).cols.some(c => c.type === 'price'));
-  assert.ok(!priced({ id: 'tf.share', days: 7 }).cols.some(c => c.type === 'price'));
-  assert.ok(!run('ov.volume').find(s => s.k === 'mk').cols.some(c => c.type === 'price'));
+  assert.ok(!run('ov.volume', { spanFrom: '2026-11-23' }).find(s => s.k === 'mk').cols.some(c => c.type === 'price'));
+  // a span's price: the open of its first day to the close of its last; a market missing from either has none
+  const day = (d, o, c) => ({ date: d, markets: [['BTC-PERP', 'crypto', 'crypto', 10, 5, 0.5, 3, o, c], ['NEW-PERP', 'crypto', 'crypto', 1, 1, 0.5, 1, d === '2026-11-24' ? null : 5, 6]] });
+  const wk = I.pointMarkets([day('2026-11-24', 100, 102), day('2026-11-25', 102, 99), day('2026-11-26', 99, 110)], true);
+  const btc = wk.find(r => r.k === 'BTC-PERP');
+  assert.deepEqual([btc.v, btc.pxOpen, btc.pxClose], [30, 100, 110]);
+  assert.ok(Math.abs(btc.pxChg - 0.1) < 1e-12);
+  assert.equal(wk.find(r => r.k === 'NEW-PERP').pxChg, null);
+  // a whole month's file carries its own open and close
+  const mo = I.monthMarkets({ markets: [['BTC-PERP', 'crypto', 'crypto', 300, 100, 120], ['OLD-PERP', 'crypto', 'crypto', 5]] });
+  assert.ok(Math.abs(mo[0].pxChg - 0.2) < 1e-12);
+  assert.equal(mo[1].pxClose, null);
   // a price reads as a price: no magnitude
   const { fmt } = await import('../site/js/format.js');
   assert.deepEqual([89192.123, 151.02, 0.0152301, 1.5, 0.6512].map(v => fmt(v, 'mark')), ['$89,192', '$151.02', '$0.01523', '$1.50', '$0.6512']);
+});
+
+test('Deposits opens a panel on days only', async () => {
+  assert.ok(I.drillDayOnly(byId('dp.flows')));
+  for (const id of ['ov.volume', 'tf.share', 'ov.oi', 'ac.volper']) assert.ok(!I.drillDayOnly(byId(id)), id);
+  const card = await readFile(new URL('../site/js/card.js', import.meta.url), 'utf8');
+  assert.match(card, /!\(dayOnly && m\.x && m\.x\.some\(x => x\.from !== x\.to\)\)/);
 });
 
 test('the market map of the point under its table: the volume and open interest panels, sized by their figure', () => {

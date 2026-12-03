@@ -690,13 +690,15 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   of implied revenue: volume and revenue per dollar; `ov.profit`: gross revenue, market-making costs, rewards; OLP
   PnL: net profit and Protocol Treasury inflow, or OLP PnL and volume per dollar); deposits the accounts that
   deposited and withdrew; the monthly account cards both parts of their ratio.
-- Price (spec 25): on a day that has prices, the volume tables (`ov.volume`, `mk.volume`, `mk.concentration`,
-  `tf.classes`, whose class moves under the ticker) end with one `Price` column, sub-label `24h`: the close as a price
-  (`$89,192`, `$151.02`, `$0.01523`, the format unit `mark`, never a magnitude) and the day's change in percent beneath
-  it, sorting by the change. Not on a week, a month, TradFi share's seven days or a day before 17 Oct 2026; not on the
-  open interest tables (their long-share bar leaves about 20 px, the column needs 88). The owner's other form, `Open`,
+- Price (specs 25 and 29): every markets table of a volume panel (`ov.volume`, `mk.volume`, `mk.concentration`,
+  `tf.classes`, whose class sits under the ticker, `tf.share`) ends with one `Price` column wherever its span has
+  prices: the close of the point's last day as a price (`$89,192`, `$151.02`, `$0.01523`, the format unit `mark`, never
+  a magnitude) and beneath it the change over the point, the open of its first day to the close of its last, sub-label
+  `24h` on a day, `7d` over seven days or a week, the month in the header's words (`Nov 2026`); a month file carries
+  its first open and last close from November 2026. A span that starts before 17 Oct 2026 has none. Not on the open
+  interest tables (their long-share bar leaves about 20 px, the column needs 88). The owner's other form, `Open`,
   `Close`, `24h`, is `PRICE` in `inspect-core.js` and wants a panel of about 580 px. The price is never a headline, a
-  tile or a chart. On a phone the table scrolls sideways with `Market` pinned.
+  tile or a chart. On a phone the table scrolls sideways with `Market` pinned. Deposits opens a panel on days only.
 - Market map (3 Dec 2026, the owner: "market map of that day"): the last section of the volume panels (sized by
   volume; TradFi share over its seven days) and `ov.oi`, `mk.oi` (by open interest): the point's markets in the card's
   scope drawn by the Markets page's own treemap (`treemap.js`), a tile opening its market, the legend under it; 300 px

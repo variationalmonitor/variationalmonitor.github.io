@@ -27,7 +27,7 @@ import { renderTable } from './table.js';
 import { h, icon, toast, copyText } from './ui.js';
 import { stylesheet, pathTo, current } from './route.js';
 import {
-  dayName, cardLabel, drillSections, drillNeeds, drillHead, drillsOf, drillSegs, drillDays, listingsOf, nextIndex, bucketSpan, bucketBefore, daysOf, periodOf,
+  dayName, cardLabel, drillSections, drillNeeds, drillHead, drillsOf, drillSegs, drillDays, drillDayOnly, listingsOf, nextIndex, bucketSpan, bucketBefore, daysOf, periodOf,
   rangeFor, deltaKind, addressOf, wanted, same, dayMarkets, monthMarkets, pointMarkets, comparisonOf, versusDay,
 } from './inspect-core.js';
 
@@ -249,6 +249,18 @@ function pointName(lv) {
   const m = viewOf(lv, cardOf(lv.card)), x = m && m.x ? m.x.find(p => p.key === lv.key) : null;
   return x ? x.label : fmtDate(lv.key);
 }
+// The span a point's prices cover: its first day, and how the Price column names it (24h on a day, 7d over seven days or
+// a whole week, the month in the header's words, another span by its dates)
+function priceSpanOf(lv, c) {
+  const days = c ? drillDays(c.entry) : null;
+  if (lv.v === 'day') return days ? { from: isoDay(dayNum(lv.key) - days + 1), name: `${days}d` } : { from: lv.key, name: '24h' };
+  if (lv.v !== 'bucket') return { from: null, name: null };
+  const end = lv.to < lastDay() ? lv.to : lastDay(), n = dayNum(end) - dayNum(lv.from) + 1;
+  if (lv.by === 'w' && n === 7) return { from: lv.from, name: '7d' };
+  if (lv.by === 'm' && lv.from === lv.key && end === bucketSpan(lv.key, 'm')[1]) return { from: lv.from, name: fmtMonth(lv.key) };
+  return { from: lv.from, name: noYear(fmtSpan(lv.from, end)) };
+}
+
 // What a point is put against, by its date: in the header beside the change (`Mon 23 Nov`, `7 days to 23 Nov`,
 // `16–22 Nov`, `Oct 2026`, `30 Oct – 13 Nov`) and, shorter, as the Change column's sub-label (`23 Nov`)
 const noYear = t => t.replace(/ \d{4}$/, '');
@@ -396,7 +408,7 @@ function viewModel() {
   const ctx = {
     kind: lv.v, key: lv.key, cmpKey: cmp && cmp.key, cur: mk.cur, cmp: mk.cmp, scope, days: drillDays(c.entry),
     // what the point is put against, by its date: under a change chart's title and as the Change column's sub-label
-    cmpName: names.name, cmpShort: names.short,
+    cmpName: names.name, cmpShort: names.short, spanFrom: priceSpanOf(lv, c).from, priceSpan: priceSpanOf(lv, c).name,
     col: n => colOf(lv, n), cmpCol: n => colOf(cmp, n), file: n => peek(n), colors, view: c.st || {},
   };
   vm.sections = unshown(drillSections(c.entry, ctx), lv, m).map(s => drawn(s, c));
@@ -687,6 +699,8 @@ function pick(d, target) {
   const chart = d && d.chart, m = chart && chart.model, el = target && target.closest && target.closest('[data-card]'), c = el && el.__card;
   if (!m || !c || !drillsOf(c.entry).length) return;
   const id = el.dataset.card, k = c.charts && c.charts.length ? c.charts.indexOf(chart) : -1, panel = k >= 0 ? k : null;
+  // a panel of days only (Deposits) opens on no week or month
+  if (drillDayOnly(c.entry) && m.x && m.x[d.index] && m.x[d.index].from !== m.x[d.index].to) return;
   let lv;
   if (m.type === 'waterfall') lv = { v: 'period', card: id, key: m.period };
   else {
@@ -762,6 +776,7 @@ function derive(w) {
   }
   if (shape === 'monthly' || e.file === 'flow') return [{ v: 'point', card: w.card, key: w.at }];
   if (w.by === 'w' || w.by === 'm') {
+    if (drillDayOnly(e)) return null;
     const x = m && m.x ? m.x.find(p => p.key === w.at) : null, [from, to] = x ? [x.from, x.to] : bucketSpan(w.at, w.by);
     return [{ v: 'bucket', card: w.card, key: w.at, from, to, by: w.by }];
   }

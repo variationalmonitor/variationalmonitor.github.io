@@ -169,6 +169,17 @@ class Builder(unittest.TestCase):
         with mock.patch.object(days, "PRICES_FROM", D3):
             self.assertTrue(any("a price before" in x or "markets not one row" in x for x in days.invariants(index, early, days.load(self.out)[0])))
 
+    def test_a_priced_month_carries_its_first_open_and_last_close(self):
+        # a month from PRICES_FROM: each market's open on its first day and close on its last
+        april = ["2026-04-%02d" % i for i in range(1, 31)]
+        ds = {d: {"date": d, "markets": [["BTC-PERP", "crypto", "crypto", 10, 5, 0.5, 3, 100.0 + i, 101.0 + i]]} for i, d in enumerate(april)}
+        with mock.patch.object(days, "PRICES_FROM", "2026-04-01"):
+            m = days.month_sums({"last": "2026-04-30"}, ds)["2026-04"]
+        self.assertEqual(m["markets"], [["BTC-PERP", "crypto", "crypto", 300, 100.0, 130.0]])
+        # before it, volume only
+        plain = {d: dict(doc, markets=[r[:7] for r in doc["markets"]]) for d, doc in ds.items()}
+        self.assertEqual(days.month_sums({"last": "2026-04-30"}, plain)["2026-04"]["markets"], [["BTC-PERP", "crypto", "crypto", 300]])
+
     def test_a_mark_price_keeps_eight_significant_digits(self):
         self.assertEqual(days.price("163.7285884743461"), 163.72859)
         self.assertEqual(days.price("0.0000123456789012"), 1.2345679e-05)
@@ -347,7 +358,7 @@ class Gate(unittest.TestCase):
         self.assertEqual(list(month), ["2026-04"])
         self.assertEqual(month["2026-04"]["markets"][0][:3], tpl["markets"][0][:3])
         self.assertEqual(month["2026-04"]["markets"][0][3], tpl["markets"][0][3] * 30)
-        name = "month/<YYYY-MM>: each market's volume is the sum of its days' in the day files, for every whole month"
+        name = "month/<YYYY-MM>: each market's volume is the sum of its days' in the day files, for every whole month, its price its first day's open and last day's close"
         self.assertNotIn(name, self.failing(dict(docs, **{"month/2026-04": month["2026-04"]})))
         off = copy.deepcopy(month["2026-04"])
         off["markets"][0][3] += 1

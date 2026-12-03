@@ -53,7 +53,8 @@ with no rows and carries its markets too).
 
 site/data/month/<YYYY-MM>.json, for every calendar month whose every day is a per-market day: {month, days, markets},
 each market of its days as [ticker, segment, class, volume], its volume the sum of its days' whole dollars (null where
-no day has one), its segment and class its last day's, largest first (ties by ticker). The drill-down panel reads a
+no day has one), its segment and class its last day's, largest first (ties by ticker). A month whose first day has
+prices (from November 2026) adds [..., open, close]: the open of its first day and the close of its last. The drill-down panel reads a
 month of a flow's chart from it in place of its thirty-odd day files.
 
 Money is copied as the source files round it (cents), a market's figures to whole dollars; a segment is a sum in
@@ -354,7 +355,11 @@ def month_sums(index, days):
                 else:
                     vol.setdefault(t, None)
         rows = sorted(meta, key=lambda t: (vol[t] is None, -(vol[t] or 0), t))
-        out[mo] = {"month": mo, "days": len(ds), "markets": [[t, meta[t][0], meta[t][1], vol[t]] for t in rows]}
+        priced = ds[0] >= PRICES_FROM
+        opens = {m[0]: m[7] for m in days[ds[0]]["markets"] if len(m) == 9}
+        closes = {m[0]: m[8] for m in days[ds[-1]]["markets"] if len(m) == 9}
+        out[mo] = {"month": mo, "days": len(ds), "markets": [[t, meta[t][0], meta[t][1], vol[t]] + ([opens.get(t), closes.get(t)] if priced else [])
+                                                             for t in rows]}
     return out
 
 
