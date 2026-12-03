@@ -1341,7 +1341,7 @@ const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const onScreen = el => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < window.innerHeight && !el.closest('.is-held, [hidden]'); };
 /** A figure ticks from its old value to its new one over --t-slow on the page's curve. Its box keeps the wider of the
  *  two widths while it moves, so nothing beside it shifts until the last frame. */
-function tick(el, from, to, unit) {
+export function tick(el, from, to, unit) {
   if (calm() || !onScreen(el)) return;
   const t = theme(), final = el.textContent, round = unit === 'count';
   const at = v => figure(fmt(round ? Math.round(v) : v, unit));

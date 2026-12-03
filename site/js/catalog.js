@@ -79,6 +79,13 @@ export const CARD_ALIAS = {
   'fin.treasury': 'tr.holdings', 'var.points': 'rw.points',
 };
 
+// The run-rate strip that opens Overview comes in two variants, for the owner to choose between (3 Dec 2026).
+//   true  (B, the default): the strip is the first card, the live strip follows it, and the four all-time tiles are
+//         folded into it as the small line under their stage; their entries stay below, marked `foldsInto`, and are
+//         not drawn (a link to one opens the strip)
+//   false (A): the live strip, then the run-rate strip, then the four tiles as they were
+export const RUNRATE_FOLD = true;
+
 // Asset classes, base to top, in Variational's own names. Class keys are read from the files;
 // this table only names and colours them (the two keys of the earlier contract are still understood).
 export const CLASSES = [
@@ -107,33 +114,58 @@ const byGroup = prefix => GROUPS.map(([k, l, c]) => S(`${prefix}.${k}`, l, c));
 // the three groups of the whole universe: TradFi is every perpetual or swap on a non-crypto underlying
 const TOP = prefix => [S(`${prefix}.crypto_majors`, 'Crypto majors', 'blue'), S(`${prefix}.other_crypto`, 'Other crypto', 'sky'), S(`${prefix}.tradfi`, 'TradFi', 'amber')];
 
-export const CATALOG = [
+const ENTRIES = [
   // ------------------------------------------------------------------ Overview: all products
-  // The summary page, and the one page allowed to repeat (owner, 23 Nov 2026). Four totals, then the headline
-  // chart of every section in its plainest form: totals, no splits. Each card names its home card (`pointer`),
-  // where the same series is broken down, and its title opens that card. When a second product is live the
-  // figures here are Omni plus Pro. A tile marked `spark` draws its own series (the counter, or the running sum of
-  // what it adds up) as a faint line along its bottom edge.
+  // The summary page, and the one page allowed to repeat (owner, 23 Nov 2026). The run-rate strip and four totals
+  // (folded into the strip in variant B, RUNRATE_FOLD), then the headline chart of every section in its plainest
+  // form: totals, no splits. Each card names its home card (`pointer`), where the same series is broken down, and its
+  // title opens that card. When a second product is live the figures here are Omni plus Pro. A tile marked `spark`
+  // draws its own series (the counter, or the running sum of what it adds up) as a faint line along its bottom edge.
   {
-    id: 'ov.t_volume', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Cumulative volume', pointer: 'mk.volume',
+    // The business as one line (runrate.js, runrate.json): six stages, each opening its home card (`home`), each
+    // with its change against 12 weeks earlier and its own series; between two stages the rate at which one becomes
+    // the next (`rates`, printed before the stage named by `to`). Every figure is the pipeline's. In variant B a
+    // stage's small line is the all-time figure of the tile named by `fold` (its label, then the figure; `foldText`
+    // when the figure comes first).
+    id: 'ov.runrate', tab: 'overview', span: 12, form: 'runrate', title: 'Annualised run-rate',
+    unitLabel: 'Latest two weeks \u00d7 26', changeLabel: '12 weeks',
+    info: "Volume, gross revenue (reported as spreads paid), net profit and Protocol Treasury inflow from Variational's latest biweekly update, multiplied by 26. Accounts that traded were charged a spread in the last 30 days. FDV is Polymarket-implied, one day after launch. Changes are against 12 weeks earlier. Company-reported and unaudited.",
+    source: 'Variational reports, Arbitrum, Polymarket', file: 'runrate', keys: ['stages'],
+    stages: [
+      { key: 'accounts', label: 'Accounts that traded', unit: 'count', home: 'ac.traded', note: 'Last 30 days', fold: 'ov.t_accounts', foldText: '{v} funded' },
+      { key: 'volume', label: 'Trading volume', unit: 'usd', home: 'mk.volume', fold: 'ov.t_volume' },
+      { key: 'gross_revenue', label: 'Gross revenue', unit: 'usd', home: 'fin.waterfall', fold: 'ov.t_revenue' },
+      { key: 'net_profit', label: 'Net profit', unit: 'usd', home: 'fin.waterfall', fold: 'ov.t_profit' },
+      { key: 'treasury', label: 'Protocol Treasury inflow', unit: 'usd', home: 'tr.inflow' },
+      { key: 'fdv', label: 'Implied FDV', unit: 'usd', home: 'var.fdv', note: 'Polymarket', noChange: true },
+    ],
+    rates: [
+      { to: 'gross_revenue', key: 'per_dollar', unit: 'bps', caption: 'of volume' },
+      { to: 'net_profit', key: 'margin', unit: 'pct', caption: 'margin' },
+      { to: 'treasury', key: 'treasury_share', unit: 'pct', caption: 'of gross revenue' },
+      { to: 'fdv', key: 'fdv_revenue', unit: 'times', caption: 'gross revenue' },
+    ],
+  },
+  {
+    id: 'ov.t_volume', tab: 'overview', span: 3, form: 'stat', spark: true, foldsInto: 'ov.runrate', title: 'Cumulative volume', pointer: 'mk.volume',
     info: "Total USD notional traded on Variational since launch, as reported by the Omni API's cumulative volume counter.",
     source: 'Omni API', file: 'volume_daily',
     headline: { rule: 'last', col: 'cumulative', label: 'All time', unit: 'usd' },
   },
   {
-    id: 'ov.t_revenue', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Cumulative gross revenue', pointer: 'fin.cumulative',
+    id: 'ov.t_revenue', tab: 'overview', span: 3, form: 'stat', spark: true, foldsInto: 'ov.runrate', title: 'Cumulative gross revenue', pointer: 'fin.cumulative',
     info: "Total spread paid by traders, which Variational reports as spreads paid, summed across its biweekly updates since 6 Mar 2026, the first to disclose it. Company-reported and unaudited.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     headline: { rule: 'sumAll', col: 'spreads_paid', label: 'Since Feb 2026', unit: 'usd' },
   },
   {
-    id: 'ov.t_profit', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Cumulative net profit', pointer: 'fin.cumulative',
+    id: 'ov.t_profit', tab: 'overview', span: 3, form: 'stat', spark: true, foldsInto: 'ov.runrate', title: 'Cumulative net profit', pointer: 'fin.cumulative',
     info: "Gross revenue less market-making costs and user rewards, summed across Variational's biweekly updates since 6 Mar 2026, the first to disclose it. Company-reported and unaudited.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     headline: { rule: 'sumAll', col: 'net_profit', label: 'Since Feb 2026', unit: 'usd' },
   },
   {
-    id: 'ov.t_accounts', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Accounts funded', pointer: 'ac.new',
+    id: 'ov.t_accounts', tab: 'overview', span: 3, form: 'stat', spark: true, foldsInto: 'ov.runrate', title: 'Accounts funded', pointer: 'ac.new',
     info: "Accounts that have received at least one deposit since launch. Each Omni account holds its funds in its own settlement pool on Arbitrum.",
     source: 'Arbitrum', file: 'accounts',
     headline: { rule: 'sumAll', col: 'first_funded', label: 'All time', unit: 'count' },
@@ -976,6 +1008,11 @@ export const CATALOG = [
     headline: { rule: 'value', path: 'top10_share', label: 'Top 10 share', unit: 'pct' },
   },
 ];
+
+// Variant B leaves the folded tiles off the site; the strip reads their labels from FOLDED, and an old link to one opens it.
+export const FOLDED = ENTRIES.filter(c => c.foldsInto);
+export const CATALOG = RUNRATE_FOLD ? ENTRIES.filter(c => !c.foldsInto) : ENTRIES;
+if (RUNRATE_FOLD) FOLDED.forEach(c => { CARD_ALIAS[c.id] = c.foldsInto; });
 
 // an alias may carry presets (`mk.volume?asset=tradfi`): the card id is the part before the `?`
 export const byId = id => CATALOG.find(c => c.id === (CARD_ALIAS[id] || id).split('?')[0]);

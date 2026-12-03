@@ -29,7 +29,8 @@ Blocking
                (Market Share) against volume_daily, oi_daily, peers_oi, the raw snapshot and the stored CoinGecko copies,
                funding_map against the market files, execution_compare recomputed from the sample store, every
                day/<date> file against the daily series and its largest markets on a sample of days against the market
-               files
+               files, runrate (the run-rate strip on Overview) recomputed from financials, accounts, var and
+               volume_daily
   freshness    newest snapshot under 90 minutes old, on-chain under 26 hours, reports parsed; the intraday window
                (markets_scope.json, scope all.all) ends within 90 minutes of the data time and, once capture has
                run seven days, spans at least 6.5 days: a window cut short by missing raw snapshots fails
@@ -139,6 +140,7 @@ REQUIRED = {
     "var": ["as_of", "points", "genesis_share", "fdv", "per_point", "revenue", "inflow", "fdv_revenue", "inflow_fdv", "history",
             "calc", "unlock"],
     "flow": ["as_of", "monthly"],
+    "runrate": ["as_of", "period", "per_year", "stages", "rates"],
     "funding_map": ["as_of", "window_days", "groups", "tickers", "vol_window", "dates", "rate"],
     "execution_compare": ["as_of", "window_s", "sizes", "venues", "markets", "range", "readings"],
     # one file per UTC day, day/<YYYY-MM-DD>.json beside it (pipeline/build_days.py; check_days)
@@ -2022,6 +2024,91 @@ def period_days(start, end):
     return [(a + dt.timedelta(days=i)).isoformat() for i in range(1, (b - a).days + 1)]
 
 
+RUNRATE_STAGES = ["accounts", "volume", "gross_revenue", "net_profit", "treasury", "fdv"]
+RUNRATE_PERIODS = {"volume": "volume", "gross_revenue": "spreads_paid", "net_profit": "net_profit", "treasury": "treasury_inflow"}
+
+
+def check_runrate(rep, docs):
+    """runrate.json, the strip that opens Overview, recomputed here from the files whose cards it repeats: each period
+    figure is the latest two-week period times 26 (the statement's Latest x 26), its change is against the period six
+    before (12 weeks), its sparkline the last eight periods; accounts that traded is the latest traded_30d against
+    the count 84 days before, its sparkline the last 90 days; FDV and FDV to gross revenue are var.json's; the rates
+    are the latest period's; the all-time figures are the four Overview tiles'."""
+    name = "runrate: the Overview strip against financials, accounts, var and volume_daily"
+    rr, fin, acc, v, vd = (docs.get(k) or {} for k in ("runrate", "financials", "accounts", "var", "volume_daily"))
+    st, ps, bad = rr.get("stages") or {}, fin.get("periods") or [], []
+    if sorted(st) != sorted(RUNRATE_STAGES) or not ps:
+        rep.check("ties", name, ["runrate.stages is %s, or financials has no periods" % sorted(st)])
+        return
+    last = ps[-1]
+    base = ps[-7] if len(ps) > 6 else None
+    x26 = lambda p, f: None if p is None or p.get(f) is None else round(p[f] * PERIODS_PER_YEAR, 2)
+    chg = lambda a, b: None if a is None or b is None or b <= 0 else round(a / b - 1, 4)
+    near = lambda a, b, tol=0.011: (a is None and b is None) or (num(a) and num(b) and abs(a - b) <= tol)
+    if (rr.get("period") or {}) != {"start": last["start"], "end": last["end"]} or rr.get("per_year") != PERIODS_PER_YEAR:
+        bad.append("period %r is not the latest report period %s to %s" % (rr.get("period"), last["start"], last["end"]))
+    for key, field in RUNRATE_PERIODS.items():
+        s, want, prior = st[key], x26(last, field), x26(base, field)
+        if not near(s.get("value"), want):
+            bad.append("%s %r is not the period ending %s times 26 (%r)" % (key, s.get("value"), last["end"], want))
+        if field in (fin.get("annualised") or {}) and not near(s.get("value"), fin["annualised"][field]):
+            bad.append("%s %r is not financials.annualised.%s %r" % (key, s.get("value"), field, fin["annualised"][field]))
+        if s.get("end") != last["end"] or s.get("base_end") != (base or {}).get("end") or not near(s.get("base"), prior):
+            bad.append("%s compares %s with %s (%r), not the period six before" % (key, s.get("end"), s.get("base_end"), s.get("base")))
+        if not near(s.get("change"), chg(want, prior), 1e-4):
+            bad.append("%s change %r is not %r" % (key, s.get("change"), chg(want, prior)))
+        sp, eight = s.get("spark") or {}, ps[-8:]
+        if sp.get("dates") != [p["end"] for p in eight] or any(not near(a, x26(p, field)) for a, p in zip(sp.get("values") or [], eight)) \
+                or len(sp.get("values") or []) != len(eight):
+            bad.append("%s sparkline is not the last eight periods times 26" % key)
+    ad, a30 = acc.get("dates") or [], acc.get("traded_30d") or []
+    idx = [i for i, x in enumerate(a30) if x is not None]
+    s = st["accounts"]
+    if not idx:
+        bad.append("accounts.json has no traded_30d")
+    else:
+        i = idx[-1]
+        day = dt.date.fromisoformat(ad[i])
+        back, first = (day - dt.timedelta(days=84)).isoformat(), (day - dt.timedelta(days=89)).isoformat()
+        prior = a30[ad.index(back)] if back in ad else None
+        if s.get("value") != a30[i] or s.get("date") != ad[i]:
+            bad.append("accounts %r on %s is not traded_30d %r on %s" % (s.get("value"), s.get("date"), a30[i], ad[i]))
+        if s.get("base_date") != back or s.get("base") != prior or not near(s.get("change"), chg(a30[i], prior), 1e-4):
+            bad.append("accounts change %r is not against traded_30d on %s (%r)" % (s.get("change"), back, prior))
+        win = [k for k in range(i + 1) if ad[k] >= first]
+        if (s.get("spark") or {}).get("dates") != [ad[k] for k in win] or (s.get("spark") or {}).get("values") != [a30[k] for k in win]:
+            bad.append("accounts sparkline is not traded_30d over the 90 days to %s" % ad[i])
+        if s.get("all_time") != sum(x for x in acc.get("first_funded") or [] if x is not None):
+            bad.append("accounts all_time %r is not the sum of first_funded" % s.get("all_time"))
+    cum = fin.get("cumulative") or {}
+    for key, field in (("gross_revenue", "spreads_paid"), ("net_profit", "net_profit")):
+        if not near(st[key].get("all_time"), round(sum(p[field] for p in ps), 2)) or not near(st[key].get("all_time"), (cum.get(field) or [None])[-1]):
+            bad.append("%s all_time %r is not the sum of the periods" % (key, st[key].get("all_time")))
+    vdi = [i for i, x in enumerate(vd.get("cumulative") or []) if x is not None]
+    if not vdi or st["volume"].get("all_time") != vd["cumulative"][vdi[-1]] or st["volume"].get("all_time_date") != vd["dates"][vdi[-1]]:
+        bad.append("volume all_time %r is not volume_daily's latest cumulative" % st["volume"].get("all_time"))
+    f = st["fdv"]
+    if f.get("value") != v.get("fdv"):
+        bad.append("fdv %r is not var.fdv %r" % (f.get("value"), v.get("fdv")))
+    h = v.get("history") or {}
+    since = ps[-8:][0]["start"]
+    keep = [k for k, d in enumerate(h.get("dates") or []) if d >= since and h["fdv"][k] is not None]
+    if (f.get("spark") or {}).get("dates") != [h["dates"][k] for k in keep] or (f.get("spark") or {}).get("values") != [h["fdv"][k] for k in keep]:
+        bad.append("fdv sparkline is not var.json's history since %s" % since)
+    rates = rr.get("rates") or {}
+    for key, want in (("per_dollar", last.get("spreads_bps")), ("margin", last.get("net_profit_margin")),
+                      ("treasury_share", last.get("treasury_share")), ("fdv_revenue", v.get("fdv_revenue"))):
+        if rates.get(key) != want:
+            bad.append("rate %s %r is not %r" % (key, rates.get(key), want))
+    if num(last.get("volume")) and last["volume"] > 0 and not near(rates.get("per_dollar"), round(last["spreads_paid"] / last["volume"] * 1e4, 2), 1e-9):
+        bad.append("per_dollar does not follow from the latest period's gross revenue and volume")
+    if num(rates.get("fdv_revenue")) and num(v.get("fdv")) and num(st["gross_revenue"].get("value")) \
+            and abs(v["fdv"] / st["gross_revenue"]["value"] - rates["fdv_revenue"]) > 0.0051:
+        bad.append("fdv_revenue %r does not follow from the strip's FDV and gross revenue" % rates["fdv_revenue"])
+    rep.check("ties", name, bad, "period %s to %s, against %s; accounts on %s" % (
+        last["start"], last["end"], (base or {}).get("end"), st["accounts"].get("date")))
+
+
 def check_v31(rep, docs):
     fin, tre, sd = docs.get("financials") or {}, docs.get("treasury") or {}, docs.get("spreads_daily") or {}
     periods = [p for p in fin.get("periods", []) if is_date(p.get("start")) and is_date(p.get("end"))]
@@ -3239,6 +3326,7 @@ def main():
         ("ties", lambda: check_revenue_accounts(rep, docs)),
         ("ties", lambda: check_v3(rep, docs, now)),
         ("ties", lambda: check_v31(rep, docs)),
+        ("ties", lambda: check_runrate(rep, docs)),
         ("freshness", lambda: check_intraday(rep, docs)),
         ("ties", lambda: check_research(rep, docs)),
         ("ties", lambda: check_supplied(rep, docs)),

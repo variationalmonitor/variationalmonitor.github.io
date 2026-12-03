@@ -73,7 +73,7 @@ export function firstScreen(entries, w = window.innerWidth, h = window.innerHeig
   const span = ({ span: s }) => (s === 3 ? (w < 1280 ? 6 : 3) : s === 8 ? (w <= 1180 ? 12 : 8)
     : s === 4 ? (w <= 1000 ? 12 : w <= 1180 ? 6 : 4) : s === 6 ? (w <= 1000 ? 12 : 6) : s);
   const plot = e => (e.height === 'sm' ? 180 : phone ? 240 : e.height === 'xs' || e.span === 4 ? 220 : e.span === 12 ? 340 : 280);
-  const tall = e => (e.form === 'stat' ? 110 : e.form === 'table' ? 800 : TABLE_FORMS.includes(e.form) ? 420 : plot(e) + 150);
+  const tall = e => (e.form === 'stat' ? 110 : e.form === 'runrate' ? (phone ? 460 : w <= 1279 ? 390 : 205) : e.form === 'table' ? 800 : TABLE_FORMS.includes(e.form) ? 420 : plot(e) + 150);
   const out = [];
   let y = phone ? 200 : 130, x = 0, row = 0;
   for (const e of entries) {
@@ -102,7 +102,7 @@ export function prefetch({ tab, sub, params }) {
   const page = pageOf(tab);
   let set = FACES.sans;
   if (page && sub && page.sub === 'market') load(`market/${sub}`);
-  else if (tab === HOME) { load('live'); import('./live.js'); }   // the live strip's base and code, on Overview only
+  else if (tab === HOME) { load('live'); import('./live.js'); import('./runrate.js'); }   // the two strips' code, on Overview only
   if (page && !sub && !page.kind) {
     const lead = firstScreen(shownOf(page, params)), { scope } = filtersIn(page, params);
     if (page.few) load(scopeFile(page.few.file, scope));

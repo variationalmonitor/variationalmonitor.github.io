@@ -10,9 +10,11 @@ Writes  <store>/reports.json
         site/data/financials.json, site/data/spreads_daily.json, site/data/token.json,
         site/data/revenue_accounts.json (gross revenue by account, per month, see reports/account_revenue.py),
         site/data/research.json (the Research Library: a plain list of pieces, see reports/research.py),
-        site/data/var.json (the $VAR page beyond Polymarket, see reports/var.py)
+        site/data/var.json (the $VAR page beyond Polymarket, see reports/var.py),
+        site/data/runrate.json (the run-rate strip on Overview, see reports/runrate.py)
 Reads   pipeline/config/research/<slug>.json (one per piece); site/data/treasury.json from the on-chain
         package (run that builder first) for the on-chain inflow per period and spreads_daily.json;
+        site/data/accounts.json (chain) and site/data/volume_daily.json (market) for runrate.json;
         <VM_ONCHAIN_DATA>/paying.json (the on-chain aggregates) for revenue_accounts.json
 Store   <store>/telegram/, <store>/polymarket/, <store>/docs/
         (<store> is .cache/store, or $VM_STORE; site/data can be moved with $VM_SITE_DATA)
@@ -29,7 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from reports import account_revenue, collect, financials, research, spreads, token, var, xposts   # noqa: E402
+from reports import account_revenue, collect, financials, research, runrate, spreads, token, var, xposts   # noqa: E402
 from reports.util import (SITE_DATA, STORE, TELEGRAM_CACHE, parse_time,  # noqa: E402
                           read_json_or_none, utc_now, write_json)
 from sources import docs, polymarket, telegram                           # noqa: E402
@@ -66,6 +68,14 @@ def refresh_sources(now, clob: bool = False) -> None:
     _, meta = docs.load(STORE)
     if meta is None or now - parse_time(meta["fetched_at"]) > timedelta(hours=DOCS_REFRESH_HOURS):
         say("  docs       %s" % ("fetched" if docs.fetch(STORE) else "fetch failed, using the store"))
+
+
+def runrate_inputs():
+    """accounts.json and volume_daily.json, built earlier in the run by the chain and market builders."""
+    accounts, volume = read_json_or_none(SITE_DATA / "accounts.json"), read_json_or_none(SITE_DATA / "volume_daily.json")
+    if accounts is None or volume is None:
+        raise ValueError("accounts.json or volume_daily.json is missing (run the chain and market builders first)")
+    return accounts, volume
 
 
 # -------------------------------------------------------------------- build
@@ -173,13 +183,33 @@ def build(args) -> int:
         if errors:
             raise ValueError("; ".join(errors))
         write_json(SITE_DATA / "var.json", v)
+        var_doc = v
         p = v["points"]
         say("Var        %s points announced (to week %d, through %s; weeks never announced: %s); value per point %s; "
             "FDV to gross revenue %s; treasury inflow to FDV %s" % (
                 "{:,.2f}".format(p["total"]), p["last_week"], p["through"], ", ".join(map(str, p["unannounced"])) or "none",
                 v["per_point"], v["fdv_revenue"], v["inflow_fdv"]))
     except Exception as exc:
+        var_doc = None
         failures.append("var.json: %s" % exc)
+
+    # 3c. runrate.json (the run-rate strip on Overview: what it prints, from files built before it)
+    try:
+        if var_doc is None or fin is None:
+            raise ValueError("var.json or financials.json was not built")
+        inputs = runrate_inputs()
+        rr = runrate.build(fin, var_doc, *inputs)
+        errors = runrate.check(rr, fin, var_doc, *inputs)
+        if errors:
+            raise ValueError("; ".join(errors))
+        write_json(SITE_DATA / "runrate.json", rr)
+        st = rr["stages"]
+        say("Run-rate   period %s to %s; x26: volume %s, gross revenue %s, net profit %s, treasury %s; accounts %s (30 days); "
+            "12 weeks: %s" % (rr["period"]["start"], rr["period"]["end"], st["volume"]["value"], st["gross_revenue"]["value"],
+                              st["net_profit"]["value"], st["treasury"]["value"], st["accounts"]["value"],
+                              ", ".join("%s %s" % (k, st[k]["change"]) for k in runrate.STAGES[:-1])))
+    except Exception as exc:
+        failures.append("runrate.json: %s" % exc)
 
     # 4. research library: the list of pieces from their configs
     try:
@@ -264,6 +294,10 @@ def check() -> int:
             errors += var.check(vf, tok)
             if vf != dict(var.build(tok, fin, treasury_file, posts, text), as_of=vf["as_of"]):
                 errors.append("var.json differs from a rebuild from token.json, financials.json, treasury.json and the store")
+            try:
+                errors += runrate.check(read_json_or_none(SITE_DATA / "runrate.json"), fin, vf, *runrate_inputs())
+            except ValueError as exc:
+                errors.append("runrate: %s" % exc)
 
     errors += research.check(SITE_DATA, utc_now())
 
@@ -272,7 +306,7 @@ def check() -> int:
             say("CHECK FAILED  " + e)
         return 1
     say("check passed: reports.json, financials.json (%d periods, identities exact), spreads_daily.json, revenue_accounts.json, token.json, "
-        "var.json, research.json (%d piece(s))" % (len(fin["periods"]), len(research.load_pieces(utc_now()))))
+        "var.json, runrate.json, research.json (%d piece(s))" % (len(fin["periods"]), len(research.load_pieces(utc_now()))))
     return 0
 
 
