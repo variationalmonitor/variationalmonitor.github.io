@@ -210,10 +210,8 @@ test('price: Omni\'s own close and its change over the point, on every volume ta
     const t = priced({ id });
     assert.deepEqual(t.cols[t.cols.length - 1], { label: 'Price', sub: '24h', num: true, type: 'price', key: 'pxChg', sortable: true }, id);
   }
-  // a week, a month: the span's own words; a seven-day figure read on a day keeps that day's 24h (the owner: "obviously
-  // should be 24h not 7d"); a span starting before 17 Oct 2026 has no column
-  assert.equal(priced({ id: 'tf.share', days: 7, priceSpan: '24h', spanFrom: '2026-11-30' }).cols.at(-1).sub, '24h');
-  assert.equal(priced({ id: 'ov.volume', kind: 'bucket', priceSpan: '7d', spanFrom: '2026-11-23' }).cols.at(-1).sub, '7d');
+  // seven days, a week, a month: the span's own words; a span starting before 17 Oct 2026 has no column
+  assert.equal(priced({ id: 'tf.share', days: 7, priceSpan: '7d', spanFrom: '2026-11-24' }).cols.at(-1).sub, '7d');
   assert.equal(priced({ id: 'ov.volume', kind: 'bucket', priceSpan: 'Nov 2026', spanFrom: '2026-11-01' }).cols.at(-1).sub, 'Nov 2026');
   assert.ok(!priced({ id: 'ov.volume', kind: 'bucket', spanFrom: '2026-10-12' }).cols.some(c => c.type === 'price'));
   assert.equal(I.PRICES_FROM, '2026-10-17');
@@ -227,10 +225,6 @@ test('price: Omni\'s own close and its change over the point, on every volume ta
   assert.deepEqual([btc.v, btc.pxOpen, btc.pxClose], [30, 100, 110]);
   assert.ok(Math.abs(btc.pxChg - 0.1) < 1e-12);
   assert.equal(wk.find(r => r.k === 'NEW-PERP').pxChg, null);
-  // a seven-day figure read on a day: the volume of the span, the price of its last day alone
-  const tf = I.pointMarkets([day('2026-11-24', 100, 102), day('2026-11-25', 102, 99), day('2026-11-26', 99, 110)], true, true).find(r => r.k === 'BTC-PERP');
-  assert.deepEqual([tf.v, tf.pxOpen, tf.pxClose], [30, 99, 110]);
-  assert.ok(Math.abs(tf.pxChg - (110 / 99 - 1)) < 1e-12);
   // a whole month's file carries its own open and close
   const mo = I.monthMarkets({ markets: [['BTC-PERP', 'crypto', 'crypto', 300, 100, 120], ['OLD-PERP', 'crypto', 'crypto', 5]] });
   assert.ok(Math.abs(mo[0].pxChg - 0.2) < 1e-12);

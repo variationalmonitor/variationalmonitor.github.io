@@ -56,14 +56,12 @@ export function dayMarkets(day) {
 
 /** The markets of a week or a month as its bar draws it: a flow's days added up (each market's volume over the days,
  *  its open interest and long share from the last), a level's last day; null unless every day it adds has markets.
- *  A span's price is the open of its first day and the close of its last (a market missing from either has none);
- *  with `dayPrice`, the last day's own open and close: a seven-day figure read on a day (TradFi share) shows that
- *  day's price change, as every other day panel does (the owner: "obviously should be 24h not 7d"). */
-export function pointMarkets(days, sum, dayPrice) {
+ *  A span's price is the open of its first day and the close of its last (a market missing from either has none). */
+export function pointMarkets(days, sum) {
   const lists = days.map(dayMarkets);
   if (!lists.length || (sum ? lists.some(l => !l) : !lists[lists.length - 1])) return null;
   if (!sum) return lists[lists.length - 1];
-  const by = new Map(), first = new Map(lists[dayPrice ? lists.length - 1 : 0].map(r => [r.k, r.pxOpen])), last = new Map(lists[lists.length - 1].map(r => [r.k, r.pxClose]));
+  const by = new Map(), first = new Map(lists[0].map(r => [r.k, r.pxOpen])), last = new Map(lists[lists.length - 1].map(r => [r.k, r.pxClose]));
   for (const list of lists) {
     for (const r of list) {
       const o = by.get(r.k) || { ...r, v: null };

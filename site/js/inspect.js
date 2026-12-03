@@ -221,7 +221,7 @@ function marketsOf(lv, cmp, c) {
     if (!l) return { files: [], rows: null };
     if (span) {
       const end = l.v === 'day' ? l.key : (l.to < ix.last ? l.to : ix.last), use = daysOf(isoDay(dayNum(end) - span + 1), end);
-      return use.every(ok) ? { files: use.map(d => `day/${d}`), rows: pointMarkets(use.map(d => peek(`day/${d}`)), true, l.v === 'day') } : { files: [], rows: null };
+      return use.every(ok) ? { files: use.map(d => `day/${d}`), rows: pointMarkets(use.map(d => peek(`day/${d}`)), true) } : { files: [], rows: null };
     }
     if (l.v === 'day') return ok(l.key) ? { files: [`day/${l.key}`], rows: dayMarkets(peek(`day/${l.key}`)) } : { files: [], rows: null };
     const ds = daysOf(l.from, l.to < ix.last ? l.to : ix.last), use = sum ? ds : ds.slice(-1);
@@ -249,10 +249,11 @@ function pointName(lv) {
   const m = viewOf(lv, cardOf(lv.card)), x = m && m.x ? m.x.find(p => p.key === lv.key) : null;
   return x ? x.label : fmtDate(lv.key);
 }
-// The span a point's prices cover: its first day, and how the Price column names it (24h on a day, a seven-day figure
-// read on a day included; 7d over a whole week, the month in the header's words, another span by its dates)
-function priceSpanOf(lv) {
-  if (lv.v === 'day') return { from: lv.key, name: '24h' };
+// The span a point's prices cover: its first day, and how the Price column names it (24h on a day, 7d over seven days or
+// a whole week, the month in the header's words, another span by its dates)
+function priceSpanOf(lv, c) {
+  const days = c ? drillDays(c.entry) : null;
+  if (lv.v === 'day') return days ? { from: isoDay(dayNum(lv.key) - days + 1), name: `${days}d` } : { from: lv.key, name: '24h' };
   if (lv.v !== 'bucket') return { from: null, name: null };
   const end = lv.to < lastDay() ? lv.to : lastDay(), n = dayNum(end) - dayNum(lv.from) + 1;
   if (lv.by === 'w' && n === 7) return { from: lv.from, name: '7d' };
@@ -409,7 +410,7 @@ function viewModel() {
   const ctx = {
     kind: lv.v, key: lv.key, cmpKey: cmp && cmp.key, cur: mk.cur, cmp: mk.cmp, scope, days: drillDays(c.entry),
     // what the point is put against, by its date: under a change chart's title and as the Change column's sub-label
-    cmpName: names.name, cmpShort: names.short, spanFrom: priceSpanOf(lv).from, priceSpan: priceSpanOf(lv).name,
+    cmpName: names.name, cmpShort: names.short, spanFrom: priceSpanOf(lv, c).from, priceSpan: priceSpanOf(lv, c).name,
     col: n => colOf(lv, n), cmpCol: n => colOf(cmp, n), file: n => peek(n), colors, view: c.st || {},
   };
   vm.sections = unshown(drillSections(c.entry, ctx), lv, m).map(s => drawn(s, c));
