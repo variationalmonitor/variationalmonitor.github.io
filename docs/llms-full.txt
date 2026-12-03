@@ -2188,7 +2188,7 @@ def canonical_string(environment: str, key: str, timestamp_ms: int, method: str,
     """Returns the seven lines that are signed, joined by `\\n` with no newline at the end."""
     return "\n".join([
         SCHEME,
-        environment,                      # the deployment's name, for example "prod"
+        environment,                      # the deployment's name, for example "mainnet"
         key,                              # exactly as the x-variational-key header spells it
         str(timestamp_ms),
         method.upper(),
@@ -2251,7 +2251,7 @@ export function canonicalString(
 ): string {
   return [
     SCHEME,
-    environment, // the deployment's name, for example "prod"
+    environment, // the deployment's name, for example "mainnet"
     key, // exactly as the x-variational-key header spells it
     String(timestampMs),
     method.toUpperCase(),
@@ -2314,7 +2314,7 @@ func CanonicalString(environment, key string, timestampMs int64, method, pathAnd
 
 	return strings.Join([]string{
 		scheme,
-		environment, // the deployment's name, for example "prod"
+		environment, // the deployment's name, for example "mainnet"
 		key,         // exactly as the x-variational-key header spells it
 		strconv.FormatInt(timestampMs, 10),
 		strings.ToUpper(method),
@@ -2413,7 +2413,7 @@ pub fn canonical_string(
 ) -> String {
     [
         SCHEME,
-        // The deployment's name, for example "prod".
+        // The deployment's name, for example "mainnet".
         environment,
         // Exactly as the `x-variational-key` header spells it.
         key,
