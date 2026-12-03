@@ -24,7 +24,8 @@ ONCHAIN_DATA = Path(os.environ.get("VM_ONCHAIN_DATA") or ROOT / "data" / "onchai
 # months between the month of the revenue and the month the account was first funded: key, from, to (None = open).
 # Oldest first: the base of the stack.
 AGE_GROUPS = [("age_12", 12, None), ("age_6_11", 6, 11), ("age_3_5", 3, 5), ("age_1_2", 1, 2), ("age_0", 0, 0)]
-MONTHLY_KEYS = (["months", "accounts", "per_account", "median", "half", "top10", "top100", "top1000"]
+# revenue: the month's implied gross revenue (its spread pulls divided by the share), the other part of per_account
+MONTHLY_KEYS = (["months", "accounts", "revenue", "per_account", "median", "half", "top10", "top100", "top1000"]
                 + [g[0] for g in AGE_GROUPS] + ["treasury_share"])
 PAYING_COLUMNS = ["month", "payers", "spread_pulls_usd", "top10_usd", "top100_usd", "top1000_usd", "half_accounts", "median_usd"]
 
@@ -76,6 +77,7 @@ def build(fin: dict, paying: dict) -> dict:
             share, total, n = shares.pop(), m["spread_pulls_usd"], month_number(month)
             out["months"].append(month)
             out["accounts"].append(m["payers"])
+            out["revenue"].append(money(total / share))
             out["per_account"].append(money(total / share / m["payers"]))
             out["median"].append(money(m["median_usd"] / share))
             out["half"].append(m["half_accounts"])
@@ -116,6 +118,8 @@ def check(doc, fin: dict, paying) -> list[str]:
             errors.append("revenue_accounts %s: the months first funded do not add up to the whole" % month)
         if abs(mo["top10"][i] - 0.5) > 0.0001 and (mo["half"][i] <= 10) != (mo["top10"][i] > 0.5):
             errors.append("revenue_accounts %s: accounts paying half (%s) against the largest ten's share %s" % (month, mo["half"][i], mo["top10"][i]))
+        if abs(mo["revenue"][i] / mo["accounts"][i] - mo["per_account"][i]) > 0.011:
+            errors.append("revenue_accounts %s: revenue %s over %s accounts is not per_account %s" % (month, mo["revenue"][i], mo["accounts"][i], mo["per_account"][i]))
         if not (mo["median"][i] > 0 and mo["per_account"][i] > 0 and 0 < mo["half"][i] <= mo["accounts"][i]):
             errors.append("revenue_accounts %s: a figure per account is not positive, or more accounts pay half than pay" % month)
     return errors

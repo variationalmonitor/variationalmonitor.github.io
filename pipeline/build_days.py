@@ -19,8 +19,9 @@ means no data, never zero):
             summed per segment, which a market's share is of in the drill-down panel (per-market days only)
   oi        the same for one-sided open interest at the day's end (oi_daily), without market_total
   markets   every market with a row in the market files that day, largest volume first (ties by ticker), as [ticker,
-            segment, class, volume, open interest, long share] (per-market days only): the market file's vol24h and oi
-            in whole dollars and its long_share, null where the file has none. A market's volume is its market file's:
+            segment, class, volume, open interest, long share, long open interest] (per-market days only): the market
+            file's vol24h, oi and oi_long in whole dollars and its long_share, null where the file has none (long
+            minus short is twice the long less the open interest, which is long plus short). A market's volume is its market file's:
             on our own days from 17 Oct 2026 its 24-hour volume at the day's boundary reading, so the markets need not
             sum to the day's total, which is the counter's difference. The panel compares one day's markets with
             another's for the change of each
@@ -129,16 +130,18 @@ def classes_of(doc, i):
 
 
 def market_rows(markets):
-    """{date: [(ticker, volume, open interest, segment, class, long share)]} from the market files' daily arrays."""
+    """{date: [(ticker, volume, open interest, segment, class, long share, long open interest)]} from the market files'
+    daily arrays."""
     rows = {}
     for tk in sorted(markets):
         f = markets[tk]
         seg = SEGMENT_OF.get(f.get("group"))
         if seg is None:
             raise ValueError("market/%s.json: group %r has no segment" % (tk, f.get("group")))
-        ls = f.get("long_share") or []
+        ls, lo = f.get("long_share") or [], f.get("oi_long") or []
         for i, d in enumerate(f.get("dates") or []):
-            rows.setdefault(d, []).append((tk, f["vol24h"][i], f["oi"][i], seg, f.get("cls"), ls[i] if i < len(ls) else None))
+            rows.setdefault(d, []).append((tk, f["vol24h"][i], f["oi"][i], seg, f.get("cls"), ls[i] if i < len(ls) else None,
+                                           lo[i] if i < len(lo) else None))
     return rows
 
 
@@ -147,10 +150,10 @@ def dollars(x):
 
 
 def markets_of(rows):
-    """Every market of a day as [ticker, segment, class, volume, open interest, long share], largest volume first
-    (a market without volume last), ties by ticker; money in whole dollars."""
+    """Every market of a day as [ticker, segment, class, volume, open interest, long share, long open interest], largest
+    volume first (a market without volume last), ties by ticker; money in whole dollars."""
     xs = sorted(rows, key=lambda r: (r[1] is None, -(r[1] or 0), r[0]))
-    return [[r[0], r[3], r[4], dollars(r[1]), dollars(r[2]), r[5]] for r in xs]
+    return [[r[0], r[3], r[4], dollars(r[1]), dollars(r[2]), r[5], dollars(r[6])] for r in xs]
 
 
 def market_total(markets):
@@ -280,7 +283,7 @@ def month_sums(index, days):
             continue
         vol, meta = {}, {}
         for d in ds:
-            for t, seg, cls, v, _oi, _ls in days[d]["markets"]:
+            for t, seg, cls, v, _oi, _ls, _lo in days[d]["markets"]:
                 meta[t] = (seg, cls)
                 if v is not None:
                     vol[t] = vol.get(t, 0) + v
@@ -366,9 +369,11 @@ def invariants(index, days, docs):
         ms = doc.get("markets")
         if ms is not None:
             vals = [m[3] for m in ms if m[3] is not None]
-            if any(len(m) != 6 or not isinstance(m[0], str) or m[1] not in dict(SEGMENTS) for m in ms) \
+            if any(len(m) != 7 or not isinstance(m[0], str) or m[1] not in dict(SEGMENTS) for m in ms) \
                     or vals != sorted(vals, reverse=True) or len({m[0] for m in ms}) != len(ms):
                 bad.append("day/%s: markets not one row per ticker, largest volume first, in a known segment" % d)
+            if any(m[6] is not None and (m[4] is None or not -1 <= m[6] <= m[4] + 1) for m in ms if len(m) == 7):
+                bad.append("day/%s: a market's long open interest outside 0 to its open interest" % d)
             # what a market's share is of: the markets' own volume per segment, exactly
             if "volume" in doc and b.get("market_total") != market_total(ms):
                 bad.append("day/%s: market_total %s, the markets sum to %s" % (d, b.get("market_total"), market_total(ms)))

@@ -610,7 +610,7 @@ def check_schema(rep, docs, now):
             if not decimals_ok(r.get(key), places) or (r.get(key) is not None and r[key] < 0):
                 problems.append("share.json latest %s: %s %r" % (r.get("key"), key, r.get(key)))
                 break
-    for path in ("per_account", "median"):
+    for path in ("revenue", "per_account", "median"):
         each("revenue_accounts", "monthly." + path, 2, 0)
     for path in ("top10", "top100", "top1000", "age_12", "age_6_11", "age_3_5", "age_1_2", "age_0"):
         each("revenue_accounts", "monthly." + path, 4, 0, 1)
@@ -1629,8 +1629,8 @@ def check_revenue_accounts(rep, docs):
 
     Every closed month of paying.json is shown or left out, once. A month shown has one treasury share on every one
     of its days in spreads_daily.json (which the gate ties to the reports); its accounts, accounts paying half,
-    largest-account shares and shares by month first funded are paying.json's; per account and median are its
-    spread pulls divided by that share."""
+    largest-account shares and shares by month first funded are paying.json's; its revenue, per account and median are
+    its spread pulls divided by that share."""
     name = "revenue_accounts: against paying.json and the treasury share of spreads_daily"
     doc = docs.get("revenue_accounts")
     if not isinstance(doc, dict):
@@ -1670,6 +1670,8 @@ def check_revenue_accounts(rep, docs):
             for k in ("10", "100", "1000"):
                 if abs(mo["top" + k][i] - src["top%s_usd" % k] / total) > 0.00006:
                     bad.append("%s: top%s %s, paying.json gives %.4f" % (month, k, mo["top" + k][i], src["top%s_usd" % k] / total))
+            if abs(mo["revenue"][i] - total / share) > 0.011:
+                bad.append("%s: revenue %s is not the spread pulls %s over the share %s" % (month, mo["revenue"][i], total, share))
             if abs(mo["per_account"][i] - total / share / src["payers"]) > 0.011 or abs(mo["median"][i] - src["median_usd"] / share) > 0.011:
                 bad.append("%s: per account %s and median %s are not the spread pulls over the share %s" % (month, mo["per_account"][i], mo["median"][i], share))
             funded = {c: v for c, v in (by_cohort.get(month) or {}).items() if c != "none"}
@@ -2627,22 +2629,23 @@ def same_figures(a, b):
 
 
 def day_market_rows(docs):
-    """{date: [(ticker, volume, open interest, segment, class, long share)]} from the market files' daily arrays."""
+    """{date: [(ticker, volume, open interest, segment, class, long share, long open interest)]} from the market files'
+    daily arrays."""
     rows = {}
     for t, m in market_files(docs).items():
-        ls = m.get("long_share") or []
+        ls, lo = m.get("long_share") or [], m.get("oi_long") or []
         for i, d in enumerate(m.get("dates") or []):
             rows.setdefault(d, []).append((t, m["vol24h"][i], m["oi"][i], DAY_SEGMENT_OF.get(m.get("group")), m.get("cls"),
-                                           ls[i] if i < len(ls) else None))
+                                           ls[i] if i < len(ls) else None, lo[i] if i < len(lo) else None))
     return rows
 
 
 def day_markets(rows):
-    """Every market of a day as the day file writes it: [ticker, segment, class, volume, open interest, long share],
-    largest volume first (none last), ties by ticker, money in whole dollars."""
+    """Every market of a day as the day file writes it: [ticker, segment, class, volume, open interest, long share, long
+    open interest], largest volume first (none last), ties by ticker, money in whole dollars."""
     whole = lambda x: None if x is None else int(round(x))
     xs = sorted(rows, key=lambda r: (r[1] is None, -(r[1] or 0), r[0]))
-    return [[r[0], r[3], r[4], whole(r[1]), whole(r[2]), r[5]] for r in xs]
+    return [[r[0], r[3], r[4], whole(r[1]), whole(r[2]), r[5], whole(r[6])] for r in xs]
 
 
 def day_sample(days):
@@ -2766,7 +2769,7 @@ def check_days(rep, docs):
         if isinstance(ms, list) and "volume" in want:
             tot = {k: 0 for k, _ in DAY_SEGMENTS}
             for m in ms:
-                if isinstance(m, list) and len(m) == 6 and m[1] in tot and num(m[3]):
+                if isinstance(m, list) and len(m) == 7 and m[1] in tot and num(m[3]):
                     tot[m[1]] += m[3]
             if not same_figures(vb_.get("market_total"), {k: float(v) for k, v in tot.items()}):
                 bad.append("day/%s: volume.market_total %s, its markets sum to %s" % (d, vb_.get("market_total"), tot))
@@ -3321,7 +3324,8 @@ def compare_day(name, prev, new, prev_docs, docs, accept, now):
         else:
             blocking.append(text)
     # a market's figure, from a day file of either shape: every market as [ticker, segment, class, volume, open interest,
-    # long share] (whole dollars), or the 25 largest by volume and by open interest as [ticker, value, segment, class]
+    # long share, long open interest] (whole dollars), or the 25 largest by volume and by open interest as [ticker,
+    # value, segment, class]
     def market_values(doc, key):
         if isinstance(doc.get("markets"), list):
             k = 3 if key == "volume" else 4

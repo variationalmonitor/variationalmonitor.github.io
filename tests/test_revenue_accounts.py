@@ -55,6 +55,7 @@ class Build(unittest.TestCase):
         mo = R.build(FIN, PAYING)["monthly"]
         self.assertEqual((mo["accounts"], mo["half"], mo["treasury_share"]), ([200, 300], [3, 40], [0.2, 0.2]))
         self.assertEqual(mo["per_account"], [25, 33.33])            # 1,000 / 0.2 / 200 and 2,000 / 0.2 / 300
+        self.assertEqual(mo["revenue"], [5000, 10000])              # 1,000 / 0.2 and 2,000 / 0.2: per_account's other part
         self.assertEqual(mo["median"], [5, 12.5])
         self.assertEqual((mo["top10"], mo["top100"], mo["top1000"]), ([0.6, 0.2], [0.9, 0.75], [1.0, 0.995]))
         # April: 995 from accounts with a month first funded (the 5 with none is left out of the base)

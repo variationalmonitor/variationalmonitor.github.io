@@ -54,11 +54,13 @@ def series(dates, total, group, cls, **extra):
     return dict({"as_of": "2026-04-06T00:00:00Z", "dates": dates, "total": total, "group": g, "cls": c}, **extra)
 
 
-def market(ticker, group, cls, dates, vol, oi, long_share=None):
+def market(ticker, group, cls, dates, vol, oi, long_share=None, oi_long=None):
     m = {"ticker": ticker, "group": group, "cls": cls, "type": "swap" if ticker.endswith("-SWAP") else "perp",
          "dates": dates, "vol24h": vol, "oi": oi}
     if long_share is not None:
         m["long_share"] = long_share
+    if oi_long is not None:
+        m["oi_long"] = oi_long
     return m
 
 
@@ -105,7 +107,7 @@ def site_files():
         "markets_latest": {"rows": [{"ticker": "BTC-PERP", "listed": None}, {"ticker": "XAU-PERP", "listed": D4},
                                     {"ticker": "US100-SWAP", "listed": D4}, {"ticker": "KORU-PERP", "listed": D5}]},
         "market/BTC-PERP": market("BTC-PERP", "crypto_majors", "crypto", [D2, D3, D4, D5], [600.0, 700.1, 800.0, 900.0],
-                                  [300.0, 310.0, 320.0, 330.0], [0.6, 0.61, 0.62, 0.63]),
+                                  [300.0, 310.0, 320.0, 330.0], [0.6, 0.61, 0.62, 0.63], [180.0, 189.1, 198.4, 207.9]),
         # last row on 2 Apr, before every listed market had a row each day: not a removal
         "market/OLD-PERP": market("OLD-PERP", "other_crypto", "crypto", [D2], [50.0], [20.0]),
         # last row on 4 Apr and absent from the latest reading: removed that day; no volume on 3 Apr
@@ -154,8 +156,8 @@ class Builder(unittest.TestCase):
                    "classes": {"crypto": 325.0, "equity": 0.0, "etf": 0.0, "index": 40.0, "commodity": 10.0, "fx": 0.0, "pre_ipo": 0.0}},
             # every market with a row that day, largest volume first (a tie at $800 to the smaller ticker), whole dollars,
             # its long share where its file has one
-            "markets": [["BTC-PERP", "crypto", "crypto", 800, 320, 0.62], ["US100-SWAP", "swap", "index", 800, 40, None],
-                        ["XAU-PERP", "tradfi_perp", "commodity", 20, 10, None], ["AAA-PERP", "crypto", "crypto", 11, 5, None]],
+            "markets": [["BTC-PERP", "crypto", "crypto", 800, 320, 0.62, 198], ["US100-SWAP", "swap", "index", 800, 40, None, None],
+                        ["XAU-PERP", "tradfi_perp", "commodity", 20, 10, None, None], ["AAA-PERP", "crypto", "crypto", 11, 5, None, None]],
             "revenue": {"implied": 222.0},
             "accounts": {"traded": 9, "active": 14, "first_funded": 4},
             "flows": {"deposits": 400.0, "withdrawals": 80.0},
@@ -182,7 +184,7 @@ class Builder(unittest.TestCase):
         self.assertNotIn("period", ds[D5])                     # after the last report period
         self.assertNotIn("events", ds[D5])
         self.assertNotIn("traded", ds[D1]["accounts"])
-        self.assertEqual(ds[D5]["markets"][-1], ["KORU-PERP", "crypto", "crypto", 1, 0, None])    # unclassified counts as crypto
+        self.assertEqual(ds[D5]["markets"][-1], ["KORU-PERP", "crypto", "crypto", 1, 0, None, None])    # unclassified counts as crypto
         # a market without volume that day is still one of the day's markets
         self.assertEqual([m[0] for m in ds[D3]["markets"]], ["BTC-PERP", "AAA-PERP"])
         self.assertEqual(ds[D3]["markets"][1][3:5], [0, 5])
@@ -316,7 +318,8 @@ class Gate(unittest.TestCase):
 
     def test_market_totals_and_long_shares_tie(self):
         for edit, where in ((lambda d: d["day/" + D4]["volume"]["market_total"].update(crypto=812.0), "market_total"),
-                            (lambda d: d["day/" + D4]["markets"][0].__setitem__(5, 0.621), "every market")):
+                            (lambda d: d["day/" + D4]["markets"][0].__setitem__(5, 0.621), "every market"),
+                            (lambda d: d["day/" + D4]["markets"][0].__setitem__(6, 199), "every market")):
             docs = copy.deepcopy(self.docs)
             edit(docs)
             det = [x for v in self.failing(docs).values() for x in v] + list(self.failing(docs))
