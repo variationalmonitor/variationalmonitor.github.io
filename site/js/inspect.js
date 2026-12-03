@@ -743,7 +743,8 @@ function sync() {
   const opening = !isOpen(), cur = top(), nt = next[0];
   const how = opening ? 'open' : cur && cur.v === nt.v && cur.card === nt.card ? 'step' : 'swap';
   stack = next;
-  show(how);
+  // an old link's Versus or segment is ignored, and the address drops it so a copied link no longer carries it
+  show(how, q.has('vs') || q.has('seg') ? false : undefined);
 }
 // the address without a level the panel does not open (a card without a drill, a half-hourly reading, a market's day)
 function clean() { quiet = true; A.write(history.state, false); quiet = false; }
