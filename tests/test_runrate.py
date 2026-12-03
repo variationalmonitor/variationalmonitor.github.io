@@ -47,21 +47,12 @@ def accounts(days=200):
             "first_funded": [5 + (i % 3) for i in range(days)]}
 
 
-def var(fin):
-    hist = [(date(2026, 11, 20) + timedelta(days=i)).isoformat() for i in range(8)]
-    fdv = 1.2e9
-    return {"as_of": "2026-12-01T02:00:00Z", "fdv": fdv, "fdv_revenue": round(fdv / fin["annualised"]["spreads_paid"], 2),
-            "history": {"dates": ["2026-01-05"] + hist, "fdv": [9.9e8] + [1.25e9 - 1e7 * i for i in range(8)]}}
-
-
-def volume_daily():
-    return {"as_of": "2026-12-01T00:00:00Z", "dates": ["2026-11-29", "2026-11-30", "2026-12-01"], "cumulative": [5.0e11, 5.1e11, None]}
 
 
 class Build(unittest.TestCase):
     def setUp(self):
         self.fin = financials()
-        self.inputs = (self.fin, var(self.fin), accounts(), volume_daily())
+        self.inputs = (self.fin, accounts())
         self.rr = R.build(*self.inputs)
 
     def test_each_figure_is_the_latest_period_times_26(self):
@@ -79,33 +70,29 @@ class Build(unittest.TestCase):
         self.assertEqual(st["volume"]["change"], round(ps[-1]["volume"] / ps[-7]["volume"] - 1, 4))
 
     def test_accounts_are_the_30_day_count_against_84_days_before(self):
-        a, s = self.inputs[2], self.rr["stages"]["accounts"]
+        a, s = self.inputs[1], self.rr["stages"]["accounts"]
         self.assertEqual((s["value"], s["date"]), (a["traded_30d"][-1], a["dates"][-1]))
         back = (date.fromisoformat(a["dates"][-1]) - timedelta(days=84)).isoformat()
         self.assertEqual(s["base_date"], back)
         self.assertEqual(s["base"], a["traded_30d"][a["dates"].index(back)])
         self.assertEqual(len(s["spark"]["values"]), 90)
-        self.assertEqual(s["all_time"], sum(a["first_funded"]))
 
-    def test_series_rates_and_all_time_figures(self):
+    def test_five_stages_three_rates_no_valuation_and_no_all_time_figure(self):
         st, last = self.rr["stages"], self.fin["periods"][-1]
+        self.assertEqual(list(st), ["accounts", "volume", "gross_revenue", "net_profit", "treasury"])
         self.assertEqual(st["net_profit"]["spark"]["dates"], [p["end"] for p in self.fin["periods"][-8:]])
         self.assertEqual(st["net_profit"]["spark"]["values"][-1], st["net_profit"]["value"])
-        # the FDV's own history from the start of the first of those eight periods, never older
-        self.assertNotIn("2026-01-05", st["fdv"]["spark"]["dates"])
-        self.assertEqual(len(st["fdv"]["spark"]["values"]), 8)
-        self.assertNotIn("change", st["fdv"])
         self.assertEqual(self.rr["rates"], {"per_dollar": last["spreads_bps"], "margin": last["net_profit_margin"],
-                                            "treasury_share": last["treasury_share"], "fdv_revenue": self.inputs[1]["fdv_revenue"]})
-        self.assertEqual(st["volume"]["all_time"], 5.1e11)
-        self.assertEqual(st["gross_revenue"]["all_time"], sum(p["spreads_paid"] for p in self.fin["periods"]))
+                                            "treasury_share": last["treasury_share"]})
+        self.assertFalse(any("all_time" in s or "fdv" in s for s in st.values()))
+        self.assertNotIn("fdv", str(self.rr).lower())
 
     def test_a_period_without_volume_has_no_change(self):
         fin = financials(null_volume_at=3)            # the period six before the latest
-        rr = R.build(fin, var(fin), accounts(), volume_daily())
+        rr = R.build(fin, accounts())
         self.assertIsNone(rr["stages"]["volume"]["base"])
         self.assertIsNone(rr["stages"]["volume"]["change"])
-        self.assertEqual(R.check(rr, fin, var(fin), accounts(), volume_daily()), [])
+        self.assertEqual(R.check(rr, fin, accounts()), [])
 
     def test_the_check_passes_and_catches_a_wrong_figure(self):
         self.assertEqual(R.check(self.rr, *self.inputs), [])
@@ -116,15 +103,21 @@ class Build(unittest.TestCase):
         bad["stages"]["accounts"]["change"] = 0.5
         self.assertTrue(any("change" in e for e in R.check(bad, *self.inputs)))
         self.assertEqual(R.check(None, *self.inputs), ["runrate.json missing or malformed"])
+        bad = copy.deepcopy(self.rr)
+        bad["stages"]["fdv"] = {"value": 1e9, "spark": {"dates": [], "values": []}}
+        self.assertTrue(any("stages" in e for e in R.check(bad, *self.inputs)))
+        bad = copy.deepcopy(self.rr)
+        bad["rates"]["fdv_revenue"] = 6.5
+        self.assertTrue(any("rates" in e for e in R.check(bad, *self.inputs)))
 
 
 class GateTie(unittest.TestCase):
-    NAME = "runrate: the Overview strip against financials, accounts, var and volume_daily"
+    NAME = "runrate: the Overview strip against financials and accounts"
 
     def setUp(self):
         fin = financials()
-        self.docs = {"financials": fin, "var": var(fin), "accounts": accounts(), "volume_daily": volume_daily()}
-        self.docs["runrate"] = R.build(fin, self.docs["var"], self.docs["accounts"], self.docs["volume_daily"])
+        self.docs = {"financials": fin, "accounts": accounts()}
+        self.docs["runrate"] = R.build(fin, self.docs["accounts"])
 
     def problems(self):
         rep = gate.Report()
@@ -147,13 +140,22 @@ class GateTie(unittest.TestCase):
         s["change"] = round(ps[-1]["net_profit"] / ps[-2]["net_profit"] - 1, 4)
         self.assertTrue(any("not the period six before" in p for p in self.problems()))
 
-    def test_accounts_fdv_and_folded_tiles_are_checked(self):
-        self.docs["runrate"]["stages"]["accounts"]["all_time"] += 1
-        self.docs["runrate"]["stages"]["fdv"]["value"] = 1.0
+    def test_accounts_and_rates_are_checked(self):
+        self.docs["runrate"]["stages"]["accounts"]["value"] += 1
         self.docs["runrate"]["rates"]["margin"] = 0.9
         found = self.problems()
-        for want in ("accounts all_time", "fdv 1.0", "rate margin"):
+        for want in ("accounts ", "rate margin"):
             self.assertTrue(any(p.startswith(want) for p in found), (want, found))
+
+    def test_a_valuation_or_an_all_time_figure_fails(self):
+        self.docs["runrate"]["stages"]["fdv"] = {"value": 1e9}
+        self.assertTrue(any(p.startswith("runrate.stages is") for p in self.problems()))
+        del self.docs["runrate"]["stages"]["fdv"]
+        self.docs["runrate"]["rates"]["fdv_revenue"] = 6.5
+        self.docs["runrate"]["stages"]["volume"]["all_time"] = 5e11
+        found = self.problems()
+        self.assertTrue(any("runrate.rates are" in p for p in found), found)
+        self.assertTrue(any("carry ['all_time']" in p for p in found), found)
 
     def test_the_file_is_required(self):
         self.assertEqual(gate.REQUIRED["runrate"], ["as_of", "period", "per_year", "stages", "rates"])

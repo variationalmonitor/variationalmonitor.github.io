@@ -1,4 +1,4 @@
-// The run-rate strip that opens Overview: the business as one line. Six stages left to right, each a figure from
+// The run-rate strip that opens Overview: the business as one line. Five stages left to right, each a figure from
 // runrate.json with its change against 12 weeks earlier and its own series, joined by a thin line that carries, between
 // two stages, the rate at which one becomes the next. The text comes from runrate-model.js; nothing here computes a figure.
 //
@@ -10,20 +10,22 @@ import { load } from './data.js';
 import { fmtSpan, fmtStamp } from './format.js';
 import { h, icon, infoPop } from './ui.js';
 import { tick } from './card.js';
-import { FOLDED, RUNRATE_FOLD, byId } from './catalog.js';
+import { byId } from './catalog.js';
 import { stagesOf } from './runrate-model.js';
 
 // The strip's style, on Overview only, set by this module as a style element (no request of its own, nothing added to
 // the stylesheets every page waits for), before the strip is drawn. One grid holds the line and the stages, so a rate
 // always sits on the boundary between its two stages:
-//   wide (from 1280 px): one row of six; the title, its unit and the line share the rail above the stages, and each rate
+//   wide (from 1280 px): one row of five; the title, its unit and the line share the rail above the stages, and each rate
 //        sits on the line over the gap before the stage it leads to, its figure above the line and its caption below
-//   middle (761 to 1279 px): the title on its own row, then two rails and two rows of three; the rate between the rows
-//        opens the second rail
-//   phone: a stage per row, label left and figure right, the line running down the left with each rate between its rows
+//   middle (761 to 1279 px): the title on its own row, then two rails, a row of three and a row of two; the rate between
+//        the rows opens the second rail
+//   phone: a stage per row, label left and figure right, the line running unbroken down the left; a rate has a row of
+//        its own between its two stages, as far from either, and leaves the line on a short tick, so it reads as the
+//        step from one to the next, never as a caption of the stage above
 const CSS = `
 .card.rr { --rr-g: 16px; height: 208px; padding: 16px var(--sp-5); overflow: hidden; }
-.rr-grid { display: grid; grid-template-columns: repeat(6, minmax(max-content, 1fr)); grid-template-rows: 28px 134px; column-gap: var(--rr-g); row-gap: 14px; }
+.rr-grid { display: grid; grid-template-columns: repeat(5, minmax(max-content, 1fr)); grid-template-rows: 28px 134px; column-gap: var(--rr-g); row-gap: 14px; }
 .rr-hd { grid-row: 1; grid-column: 1 / -1; display: flex; align-items: center; min-width: 0; }
 .rr-hd .card-title { white-space: nowrap; }
 .rr-hd .icon-btn.info { margin-left: 2px; }
@@ -36,10 +38,9 @@ const CSS = `
 .rr-rate[data-to="gross_revenue"] { grid-column: 3; }
 .rr-rate[data-to="net_profit"] { grid-column: 4; }
 .rr-rate[data-to="treasury"] { grid-column: 5; }
-.rr-rate[data-to="fdv"] { grid-column: 6; }
 .rr-st { position: relative; grid-row: 2; min-width: 0; }
 .rr-st[data-i="0"] { grid-column: 1; } .rr-st[data-i="1"] { grid-column: 2; } .rr-st[data-i="2"] { grid-column: 3; }
-.rr-st[data-i="3"] { grid-column: 4; } .rr-st[data-i="4"] { grid-column: 5; } .rr-st[data-i="5"] { grid-column: 6; }
+.rr-st[data-i="3"] { grid-column: 4; } .rr-st[data-i="4"] { grid-column: 5; }
 /* a stage: label, figure, change, series, small line; the rows carry the space above each, so every stage aligns */
 .rr-b { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "l" "v" "d" "sp" "n"; grid-template-rows: 18px 36px 20px 38px 22px;
   width: 100%; height: 100%; text-align: left; color: inherit; cursor: pointer; }
@@ -74,29 +75,32 @@ const CSS = `
   .rr-rate[data-to="gross_revenue"] { grid-row: 2; grid-column: 3; }
   .rr-rate[data-to="net_profit"] { grid-row: 5; grid-column: 1; transform: none; align-items: flex-start; }
   .rr-rate[data-to="treasury"] { grid-row: 5; grid-column: 2; }
-  .rr-rate[data-to="fdv"] { grid-row: 5; grid-column: 3; }
   .rr-st[data-i="0"], .rr-st[data-i="1"], .rr-st[data-i="2"] { grid-row: 3; }
-  .rr-st[data-i="3"], .rr-st[data-i="4"], .rr-st[data-i="5"] { grid-row: 6; }
-  .rr-st[data-i="3"] { grid-column: 1; } .rr-st[data-i="4"] { grid-column: 2; } .rr-st[data-i="5"] { grid-column: 3; }
+  .rr-st[data-i="3"], .rr-st[data-i="4"] { grid-row: 6; }
+  .rr-st[data-i="3"] { grid-column: 1; } .rr-st[data-i="4"] { grid-column: 2; }
 }
 @media (max-width: 760px) {
-  .card.rr { height: 440px; padding: 14px var(--sp-4); }
-  .rr-grid { grid-template-columns: 14px minmax(0, 1fr); grid-template-rows: 20px 8px 52px 52px 18px 52px 18px 52px 18px 52px 18px 52px; column-gap: 0; row-gap: 0; }
+  .card.rr { height: 432px; padding: 14px var(--sp-4); }
+  .rr-grid { grid-template-columns: 14px minmax(0, 1fr); grid-template-rows: 20px 10px 52px 12px 52px 34px 52px 34px 52px 34px 52px; column-gap: 0; row-gap: 0; }
   .rr-hd .rr-u { margin-left: auto; }
   .rr-ln { display: none; }
-  /* the line runs down the gutter through each stage's row and gives way to the rate between two rows */
-  .rr-st::before { content: ""; position: absolute; left: -12px; top: 0; bottom: 0; width: 1px; background: var(--line-strong); }
+  /* the line runs unbroken down the gutter from the first stage's middle to the last's, through the rates' rows */
+  .rr-st::before { content: ""; position: absolute; left: -12px; top: -12px; bottom: 0; width: 1px; background: var(--line-strong); }
   .rr-st[data-i="0"]::before { top: 50%; }
-  .rr-st[data-i="5"]::before { bottom: 50%; }
-  .rr-rate[data-to] { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: flex-start; gap: 6px; height: 18px; transform: none; }
-  .rr-rate b, .rr-rate span { font-size: var(--fs-11); line-height: 18px; }
-  .rr-rate[data-to="gross_revenue"] { grid-row: 5; }
-  .rr-rate[data-to="net_profit"] { grid-row: 7; }
-  .rr-rate[data-to="treasury"] { grid-row: 9; }
-  .rr-rate[data-to="fdv"] { grid-row: 11; }
+  .rr-st[data-i="4"]::before { bottom: 50%; }
+  .rr-st[data-i="2"]::before, .rr-st[data-i="3"]::before, .rr-st[data-i="4"]::before { top: -34px; }
+  /* a rate: its own row between its two stages, off the line on a tick, its figure and caption quieter than a stage's */
+  /* 4 px down: a stage's figure stands taller than its label, so the rate sits as far from the change above it as from
+     the label below */
+  .rr-rate[data-to] { position: relative; top: 4px; grid-column: 2; align-self: center; flex-direction: row; align-items: center; justify-content: flex-start; gap: 6px; height: 20px; transform: none; }
+  .rr-rate[data-to]::before { content: ""; position: absolute; left: -12px; top: 50%; width: 9px; height: 1px; background: var(--line-strong); }
+  .rr-rate b, .rr-rate span { font-size: var(--fs-11); line-height: 20px; }
+  .rr-rate[data-to="gross_revenue"] { grid-row: 6; }
+  .rr-rate[data-to="net_profit"] { grid-row: 8; }
+  .rr-rate[data-to="treasury"] { grid-row: 10; }
   .rr-st[data-i] { grid-column: 2; align-self: stretch; display: flex; align-items: center; }
-  .rr-st[data-i="0"] { grid-row: 3; } .rr-st[data-i="1"] { grid-row: 4; } .rr-st[data-i="2"] { grid-row: 6; }
-  .rr-st[data-i="3"] { grid-row: 8; } .rr-st[data-i="4"] { grid-row: 10; } .rr-st[data-i="5"] { grid-row: 12; }
+  .rr-st[data-i="0"] { grid-row: 3; } .rr-st[data-i="1"] { grid-row: 5; } .rr-st[data-i="2"] { grid-row: 7; }
+  .rr-st[data-i="3"] { grid-row: 9; } .rr-st[data-i="4"] { grid-row: 11; }
   .rr-b { grid-template-columns: minmax(0, 1fr) 48px 92px; grid-template-areas: "l sp v" "d n n"; grid-template-rows: 28px 16px; column-gap: var(--sp-2); row-gap: 2px; height: auto; }
   .rr-b::before { inset: -3px -6px; }
   .rr-l { align-self: baseline; }
@@ -157,7 +161,7 @@ export class RunRate {
   }
 
   render(first) {
-    const e = this.entry, model = stagesOf(e, this.file, { fold: RUNRATE_FOLD, folded: FOLDED });
+    const e = this.entry, model = stagesOf(e, this.file);
     const was = this.shown;
     this.shown = new Map(model.map(s => [s.key, s.value]));
     const title = h('h2', { class: 'card-title', id: `t-${e.id}`, text: e.title });

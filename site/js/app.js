@@ -3,7 +3,7 @@
 // (`/omni/markets/<TICKER>`). Deep link: ?range=90d&card=<id>&<control>=<value>. Links are followed in place with the
 // History API; an old `#/...` link is turned into its path (route.js adopt).
 
-import { NAV, FOOT, HOME, CATALOG, RUNRATE_FOLD, cardsOf, pageCard, byId, assertResidency } from './catalog.js';
+import { NAV, FOOT, HOME, CATALOG, cardsOf, pageCard, byId, assertResidency } from './catalog.js';
 import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture } from './data.js';
 import { Card, applyParams, paramsOf } from './card.js';
 import { MarketsTable, MarketPage } from './markets.js';
@@ -390,10 +390,10 @@ function build() {
       if (e.pointer) point(c, e);
       return c;
     });
-    // Overview: the live strip (live.js) opens the page above the run-rate strip and the four tiles, or, when the
-    // tiles are folded into the run-rate strip (RUNRATE_FOLD), follows it. It leaves itself out without a base.
+    // Overview: the live strip (live.js) follows the run-rate strip, above the rest of the page. It leaves itself out
+    // without a base.
     if (tab === HOME) {
-      const rr = RUNRATE_FOLD ? cards.findIndex(c => c instanceof RunRateSlot) : -1;
+      const rr = cards.findIndex(c => c instanceof RunRateSlot);
       cards.splice(rr + 1, 0, new LiveSlot(app));
     }
   }

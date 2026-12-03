@@ -126,13 +126,14 @@ test('the address names a level and nothing malformed', () => {
   const lv = { v: 'day', card: 'ov.volume', key: '2026-11-26', seg: 'swap' };
   assert.deepEqual(I.addressOf(lv), [['at', '2026-11-26'], ['seg', 'swap']]);
   assert.deepEqual(I.addressOf({ v: 'bucket', key: '2026-11-01', by: 'm' }), [['at', '2026-11-01'], ['by', 'm']]);
-  assert.deepEqual(I.addressOf({ v: 'stage', stage: 'fdv' }), [['stage', 'fdv']]);
+  assert.deepEqual(I.addressOf({ v: 'stage', stage: 'treasury' }), [['stage', 'treasury']]);
   const w = I.wanted(q('card=ov.volume&at=2026-11-26&seg=swap'));
   assert.ok(I.same(lv, w, 'ov.volume'));
   assert.ok(!I.same({ ...lv, seg: undefined }, w, 'ov.volume'));
   assert.ok(!I.same(lv, w, 'ov.oi'));
-  assert.ok(I.same({ v: 'stage', stage: 'fdv' }, I.wanted(q('stage=fdv')), null));
-  assert.deepEqual(Object.keys(I.STAGES), ['accounts', 'volume', 'gross_revenue', 'net_profit', 'treasury', 'fdv']);
+  assert.ok(I.same({ v: 'stage', stage: 'treasury' }, I.wanted(q('stage=treasury')), null));
+  assert.deepEqual(Object.keys(I.STAGES), ['accounts', 'volume', 'gross_revenue', 'net_profit', 'treasury']);
+  assert.equal(I.wanted(q('stage=fdv')), null, 'no valuation stage');
 });
 
 test('the marker finds the slot that holds a day or a reading on every kind of time axis', () => {

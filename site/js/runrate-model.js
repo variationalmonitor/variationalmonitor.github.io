@@ -14,30 +14,21 @@ export function changeOf(v) {
  * The stages in reading order, each with the rate printed before it (null for the first two).
  *   entry   the catalog entry (labels, units, home cards, rates)
  *   file    runrate.json
- *   fold    true in variant B: the small line of a folded stage is its tile's all-time figure
- *   folded  the folded tiles' catalog entries (their labels)
  * A small line is { pre, fig, post }: words around one figure, any of them empty.
  */
-export function stagesOf(entry, file, { fold = false, folded = [] } = {}) {
+export function stagesOf(entry, file) {
   const stages = (file && file.stages) || {}, rates = (file && file.rates) || {};
-  const tile = id => folded.find(c => c.id === id);
   return entry.stages.map(s => {
     const d = stages[s.key] || {};
     const r = entry.rates.find(x => x.to === s.key);
     const value = d.value == null ? null : d.value;
-    let note = s.noChange ? null : (s.note ? { pre: s.note, fig: '', post: '' } : null);
-    const t = fold && s.fold ? tile(s.fold) : null;
-    if (t && d.all_time != null) {
-      const [pre, post = ''] = (s.foldText || `${t.headline.label} {v}`).split('{v}');
-      note = { pre, fig: fmt(d.all_time, t.headline.unit), post };
-    }
     const vals = ((d.spark && d.spark.values) || []).filter(v => v != null && Number.isFinite(v));
     return {
       key: s.key, label: s.label, home: s.home, unit: s.unit,
       value, text: fmt(value, s.unit),
-      change: s.noChange ? null : changeOf(d.change),
-      changeLabel: s.noChange ? s.note : entry.changeLabel,
-      note,
+      change: changeOf(d.change),
+      changeLabel: entry.changeLabel,
+      note: s.note ? { pre: s.note, fig: '', post: '' } : null,
       spark: vals,
       rate: r ? { key: r.key, text: rates[r.key] == null ? '—' : fmt(rates[r.key], r.unit), caption: r.caption } : null,
     };

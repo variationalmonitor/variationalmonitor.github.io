@@ -114,7 +114,7 @@ export function deltaKind(headline, unit) {
 // ---------- the address ----------
 export const STAGES = {
   accounts: 'Accounts that traded', volume: 'Trading volume', gross_revenue: 'Gross revenue', net_profit: 'Net profit',
-  treasury: 'Protocol Treasury inflow', fdv: 'Implied FDV',
+  treasury: 'Protocol Treasury inflow',
 };
 /** A level's own parameters in the address (app.js adds the card it is on). */
 export function addressOf(lv) {

@@ -358,13 +358,6 @@ const STAGE_VIEW = {
       periodRow('Share of gross revenue', 'treasury_share', 'pct', 'tr.share'),
     ] }],
   },
-  fdv: {
-    needs: () => [fileOf('var.fdv'), fileOf('var.t_fdvrev')],
-    rows: () => [{ k: 'fdv', rows: [
-      pointer('Implied FDV', 'var.fdv', null, null, ''), pointer('FDV to gross revenue', 'var.t_fdvrev', null, null, ''), pointer('Treasury inflow to FDV', 'var.t_inflow', null, null, ''),
-      pointer('Token launch by date', 'var.launch'),
-    ] }],
-  },
 };
 
 // The header and the rows of the top level, from what is in memory now; `needs` names the files still to come.

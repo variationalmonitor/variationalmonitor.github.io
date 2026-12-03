@@ -613,6 +613,17 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   injected into the preview (3 Dec 2026, Chrome 158): an old `#/` link counted one view at its path, each click in the
   rail and a Back one view at the new path (the query is not recorded). Hash routes were all counted as `/`.
 
+## Overview, the clean build (preview, branch `clean1`, 3 Dec 2026; not on `main`)
+
+- No valuation anywhere on Overview (the owner, 3 Dec 2026: "i don't want to see any valuation"). The run-rate strip
+  (`ov.runrate`, `runrate.js`, `runrate.json` from `pipeline/reports/runrate.py`) has five stages, Accounts that traded,
+  Trading volume, Gross revenue, Net profit and Protocol Treasury inflow, and three rates between them (per dollar of
+  volume, margin, share of gross revenue). It reads financials.json and accounts.json only; no FDV, no multiple, no
+  all-time figure (the four tiles print those). The builder's check and the gate (`check_runrate`) fail a sixth stage,
+  a fourth rate or any field beyond a stage's own.
+- Order on Overview: the run-rate strip, the live strip, then the rest. On a phone the strip's line runs unbroken
+  down the left and each rate has its own row between its two stages, on a short tick off the line.
+
 ## Checks before a push
 
     /usr/bin/python3 -m unittest discover -s tests -p "test_*.py"
