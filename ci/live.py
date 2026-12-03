@@ -4,7 +4,8 @@
     ci/live.py age                      minutes since the deployed build (meta.json built_at); writes age_min and
                                         fresh=1|0 to $GITHUB_OUTPUT (fresh: younger than --fresh-minutes)
     ci/live.py fetch --out qa/out/previous
-                                        download the deployed data files the gate compares history against
+                                        download the deployed data files the gate compares history against: the
+                                        whole-history files, market/<TICKER> and day/<date> files on a sample
 
 The base URL is $SITE_URL (default https://varmonitor.xyz). `fetch` writes _status.json:
   {"state": "ok"}       files downloaded
@@ -28,6 +29,23 @@ FILES = ["meta", "events", "volume_daily", "oi_daily", "peers_oi", "markets_late
          "revenue_accounts", "cohorts_traded", "share"]
 ALWAYS = ["BTC-PERP", "ETH-PERP", "SOL-PERP", "HYPE-PERP", "XAU-PERP", "XAU-SWAP", "US500-SWAP"]
 SAMPLE = 12
+# day/<date> files (pipeline/build_days.py): the newest few, still provisional in volume_daily, and a sample of the rest
+# that rotates with the day; a site that has no day/index.json yet (deployed before the folder existed) has none to compare
+DAY_LAST = 3
+DAY_SAMPLE = 12
+
+
+def day_names(index, today):
+    """The day files to compare, from the deployed day/index.json ({first, last, ...}): the DAY_LAST newest dates and
+    DAY_SAMPLE others ranked by a hash of today's date, so every day is compared over time."""
+    try:
+        a, b = dt.date.fromisoformat(index["first"]), dt.date.fromisoformat(index["last"])
+    except (KeyError, TypeError, ValueError):
+        return []
+    dates = [(a + dt.timedelta(days=k)).isoformat() for k in range((b - a).days + 1)]
+    newest, rest = dates[-DAY_LAST:], dates[:-DAY_LAST]
+    ranked = sorted(rest, key=lambda d: hashlib.sha256((today + d).encode()).hexdigest())
+    return ["day/" + d for d in sorted(ranked[:DAY_SAMPLE]) + newest]
 
 
 def get(path, tries=3):
@@ -81,6 +99,7 @@ def age(args):
 
 def fetch(args):
     os.makedirs(os.path.join(args.out, "market"), exist_ok=True)
+    os.makedirs(os.path.join(args.out, "day"), exist_ok=True)
     state, meta = live_meta()
     doc = {"state": state, "base": BASE, "fetched": [], "missing": [], "errors": []}
     if state == "ok":
@@ -98,6 +117,16 @@ def fetch(args):
         for t in [t for t in ALWAYS if t in tickers] + ranked[:SAMPLE]:
             if "market/" + t not in names:
                 names.append("market/" + t)
+        status, body = get("day/index")
+        if status == 200:
+            try:
+                names += ["day/index"] + day_names(json.loads(body.decode("utf-8")), day)
+            except ValueError:
+                names.append("day/index")         # unreadable: fetched again below, and the gate says so
+        elif status == 404:
+            doc["missing"].append("day/index")    # deployed before the day files existed: nothing to compare
+        else:
+            doc["errors"].append("day/index: %s" % body.decode("utf-8", "replace"))
         for name in names:
             status, body = get(name)
             if status == 200:
