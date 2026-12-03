@@ -58,7 +58,12 @@
 .ins .tbl-mk thead th { position: static; }
 /* the statement fits the panel's width: its label column gives up the page's minimum */
 .ins .st .st-l, .ins .st td { min-width: 0; }
-.ins .st .st-l { white-space: normal; }
+/* every row one line: the label column takes the room the two short columns of figures do not need, their gutters at
+   8 px (the table's own edges keep the card's padding) */
+.ins .st th, .ins .st td { padding: 0 var(--sp-2); }
+.ins .st .st-l { white-space: nowrap; }
+/* a bar card has no unit label above its plot, so its first row sits one row-step under the title, as rows do */
+.ins [data-kind="bars"] > .card-body { margin-top: 0; }
 /* the row linking the period's update: a statement label, which takes the brand on hover as the statement's own links do */
 .ins .st tr.is-link { cursor: pointer; }
 .ins .st tr.is-link a { display: inline-flex; align-items: center; gap: var(--sp-1); color: inherit; }
@@ -86,4 +91,6 @@
   .ins-ctl { width: auto; margin: calc(-1 * var(--sp-2)) calc(-1 * var(--sp-3)) calc(-1 * var(--sp-2)) auto; }
   /* 44 px taps (X's in-app browser is a phone too): the four header buttons as 44 px boxes whose background stays 28 px */
   .ins-ctl .icon-btn { width: 44px; height: 44px; padding: var(--sp-2); background-clip: content-box; }
+  /* a phone's card is too narrow for the longest statement label on one line: there, and only there, it wraps */
+  .ins .st .st-l { white-space: normal; }
 }

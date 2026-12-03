@@ -15,6 +15,19 @@ export const dayName = (d, short) => `${WEEKDAYS[new Date(dayNum(d) * 864e5).get
 /** A half-hourly reading: `Wed 2 Dec 2026, 14:30 UTC`; short, `14:30 UTC`. */
 export const stampName = (k, short) => (short ? `${k.slice(11, 16)} UTC` : `${dayName(k.slice(0, 10))}, ${k.slice(11, 16)} UTC`);
 
+/** A card's own headline label where it says what its figure is beyond the range ("net", "one-sided", "Within 1 day",
+ *  "Holding a balance"), for the panel to print before the date: the range, the date and the words that only say over
+ *  what span the card adds up or reads ("total", "Latest", "daily average") are left out, so most cards give ''. */
+const SPAN_WORDS = /^(latest( two weeks| month)?|total|daily average|average|all time|lifetime)$/i;
+export function cardLabel(headline, cfg) {
+  if (!headline || !headline.label) return '';
+  const c = cfg || {};
+  const text = headline.label.replace('{range}', '').replace('{date}', '').replace('{n}', '')
+    .replace('{basis}', c.basisLabel || '').replace('{window}', c.windowLabel || '');
+  const out = text.split(',').map(x => x.trim()).filter(x => x && !SPAN_WORDS.test(x)).join(', ');
+  return out ? out[0].toUpperCase() + out.slice(1) : '';
+}
+
 // ---------- the day file (data/day/<date>.json, spec 02) ----------
 // the three segments of the Markets page, in its colours (cool for crypto, warm for TradFi)
 export const SEGMENTS = [['crypto', 'Crypto perpetuals', 'blue'], ['tradfi_perp', 'TradFi perpetuals', 'coral'], ['swap', 'Swaps', 'amber']];

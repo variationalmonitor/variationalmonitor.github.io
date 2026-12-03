@@ -195,6 +195,21 @@ test('a market\'s own page: its figures for the day in its cards\' colours, the 
   assert.deepEqual(swap.tiles.map(t => t.title), ['Open interest, one-sided', 'Longs pay', 'Shorts receive', 'Long/short ratio']);
 });
 
+test('the header names what its figure is where the card\'s own label does, and nothing more', () => {
+  const cfgOf = (id, v) => { const e = byId(id), c = e.controls && e.controls[0], o = c && c.options.find(x => x.v === (v || c.default || c.options[0].v)); return { ...e, ...(o && o.set) }; };
+  const label = (id, v) => I.cardLabel(byId(id).headline, cfgOf(id, v));
+  assert.equal(label('dp.flows'), 'Net');
+  assert.equal(label('ov.oi'), 'One-sided');
+  assert.equal(label('ov.oi', 'dual'), 'Dual-sided');
+  assert.equal(label('ov.traded', '7d'), 'Within 7 days');
+  assert.equal(label('ac.states'), 'Holding a balance');
+  // the range and the words that only say over what span the card adds up print nothing
+  for (const id of ['ov.volume', 'mk.volume', 'fin.daily', 'ov.revenue', 'ov.tvl', 'ac.volper', 'rw.paid']) assert.equal(label(id), '', id);
+  const oi = byId('mk.market').panels.find(p => p.key === 'oi');
+  assert.equal(I.cardLabel(oi.headline, oi), 'One-sided');
+  assert.equal(I.cardLabel(null, {}), '');
+});
+
 test('a chart answers a click only where its card says what the click opens', async () => {
   const read = f => readFile(new URL(`../site/${f}`, import.meta.url), 'utf8');
   const [chart, card] = await Promise.all([read('js/chart.js'), read('js/card.js')]);

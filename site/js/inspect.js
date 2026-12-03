@@ -24,7 +24,7 @@ import { renderTable } from './table.js';
 import { h, icon, toast, copyText } from './ui.js';
 import { stylesheet, pathTo, current } from './route.js';
 import {
-  dayName, stampName, isStamp, segLabel, measureOf, drillSections, drillNeeds, drillHead,
+  dayName, stampName, isStamp, segLabel, measureOf, drillSections, drillNeeds, drillHead, cardLabel,
   nextIndex, bucketSpan, daysOf, periodOf, rangeFor, deltaKind, addressOf, wanted, same,
 } from './inspect-core.js';
 
@@ -96,8 +96,9 @@ const colAt = (fr, col, key) => { const a = fr && fr.col(col), i = fr ? fr.dates
 const lastDay = () => { const ix = peek('day/index'); return (ix && ix.last) || ((A.meta && A.meta.data_as_of) || new Date().toISOString()).slice(0, 10); };
 
 // The figure a card gives for one date (or reading, or period) of its file: none for a card drawn as shares of a whole
-// (each part is the figure there); the whole behind a split or a stack (or the plus side less the minus side); the one
-// series; the headline's own column, plotted or not (the accounts paying half of the largest accounts' card); the one
+// (each part is the figure there); the headline's own part where the card plots it (a stack whose headline is one of
+// its parts: pools holding a balance); the whole behind a split or a stack (or the plus side less the minus side); the
+// one series; the headline's own column, unplotted (the accounts paying half of the largest accounts' card); the one
 // line the chart draws in a share view (Omni's share among the venues); a report period's first line, its statement
 // beneath carrying the rest; else none, as several lines (venues, segments) have no one figure.
 function figureAt(c, m, key, period) {
@@ -105,6 +106,8 @@ function figureAt(c, m, key, period) {
   const got = m.at(key);
   if (!got) return null;
   const unit = c.cfg.unit, hd = c.entry.headline;
+  const mine = hd && hd.col && got.parts.length > 1 ? got.parts.find(p => p.col === hd.col) : null;
+  if (mine) return mine.value == null ? null : { value: mine.value, unit };
   if (got.total != null) return { value: got.total, unit };
   const has = got.parts.filter(p => p.value != null);
   if (got.parts.length === 1) return has.length ? { value: has[0].value, unit } : null;
@@ -188,6 +191,8 @@ const shiftDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).t
 const shiftMonth = (d, n) => { const t = new Date(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1 + n, 1)); return t.toISOString().slice(0, 10); };
 
 // ---------- names ----------
+// the card's own label before the date, where it says what the header's figure is (inspect-core cardLabel)
+const withLabel = (c, when, fig) => { const l = fig && c ? cardLabel(c.entry.headline, c.cfg) : ''; return l ? `${l}, ${when}` : when; };
 function bucketName(lv, short) {
   const whole = lv.by === 'm' && lv.from.slice(8) === '01' && lv.to === bucketSpan(lv.key, 'm')[1];
   if (whole) return fmtMonth(lv.key);
@@ -335,7 +340,8 @@ function viewModel() {
   };
   if (lv.v === 'bucket') {
     const f = bucketFig(lv), nb = neighbour(lv, -1), pf = nb ? bucketFig({ ...lv, ...nb }) : null;
-    vm.when = bucketName(lv); vm.title = titleOf(c, lv); vm.mark = lv.from;
+    vm.title = titleOf(c, lv); vm.mark = lv.from;
+    vm.when = withLabel(c, bucketName(lv), f);
     if (f) {
       vm.fig = f; vm.delta = deltaOf(f, pf, f.unit);
       const parts = bucketParts(lv, c, m);
@@ -353,12 +359,12 @@ function viewModel() {
   vm.delta = deltaOf(vm.fig, pk ? src.fig(pk.key) : null, vm.fig && vm.fig.unit);
   vm.mark = lv.key;
   if (lv.v === 'period') {
-    vm.when = periodSpan(lv.key);
+    vm.when = withLabel(c, periodSpan(lv.key), vm.fig);
     vm.needs = ['financials', 'spreads_daily'];
     vm.sections = periodSections(lv);
   } else {
     // a day, a half-hourly reading or a month: what the card's drills show for it (the catalog's `drill`)
-    vm.when = lv.v === 'day' ? dayName(lv.key) : lv.v === 'reading' ? stampName(lv.key) : pointName(lv);
+    vm.when = withLabel(lv.src === 'implied' ? null : c, lv.v === 'day' ? dayName(lv.key) : lv.v === 'reading' ? stampName(lv.key) : pointName(lv), vm.fig);
     const dv = drillView(lv, c, m, t);
     vm.needs = dv.needs.concat(lv.src === 'implied' ? ['spreads_daily'] : []);
     vm.sections = dv.sections;
