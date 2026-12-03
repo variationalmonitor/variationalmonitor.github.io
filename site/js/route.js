@@ -1,10 +1,49 @@
-// The hash route and what a page needs before it is shown: its files and its faces. boot.js runs this while the
+// The address and what a page needs before it is shown: its files and its faces. boot.js runs this while the
 // page's other modules are still loading, so the first page's files start one step earlier; app.js routes by it.
+//
+// Addresses are paths under the site's root with the segments a page has always had (`/omni/markets/BTC-PERP?range=30d`),
+// and the build writes a file for each, so a link carries its own title and preview image. A link from before
+// (`/#/omni/markets?range=30d`, in tweets and in the published article) still lands: adopt() turns its route into the
+// path in place, before anything is drawn and without a history entry.
 
 import { PAGES, HOME, ROUTE_ALIAS, cardsOf, byId, aliasQuery } from './catalog.js';
-import { load, scopeFile } from './data.js';
+import { load, scopeFile, ROOT } from './data.js';
 
 export const pageOf = id => PAGES.find(p => p.id === id);
+
+/** The route an address names, `<page path>[?<query>]` without the leading slash: an old `#/` route when the address
+ *  carries one (the path is then the front page), else the path under the site's root and its query. */
+export function routeOf(loc = location) {
+  const hash = String(loc.hash || '').replace(/^#/, '');
+  if (hash) return hash.replace(/^\/+/, '');
+  let path = String(loc.pathname || '/');
+  path = path.startsWith(ROOT) ? path.slice(ROOT.length) : path.replace(/^\/+/, '');
+  path = path.replace(/(^|\/)index\.html$/, '');
+  return path + String(loc.search || '');
+}
+/** The address of a route: the root and the route (`omni/markets?range=30d` gives `/omni/markets?range=30d`). */
+export const pathTo = route => ROOT + String(route || '').replace(/^#?\/*/, '');
+/** The address in the bar as the shell writes it: path and query. */
+export const current = () => location.pathname + location.search;
+/** Turn an old `#/` link into the path it names, in place: no new history entry, nothing drawn yet. True when it did. */
+export function adopt() {
+  if (!location.hash || location.hash === '#') return false;
+  history.replaceState(history.state, '', pathTo(routeOf()));
+  return true;
+}
+// a file the site serves rather than a page: data, store copy, images, styles and scripts, and anything with an extension
+const FILES = /^(data|store|og|css|js|fonts|vendor|next)\/|\.(json|png|svg|xml|txt|html?|css|m?js|woff2?|ico|gz|csv|pdf)$/i;
+/** Whether a link (a URL) is one of the site's own pages, to be followed in place. */
+export function isRoute(url) {
+  if (url.origin !== location.origin) return false;
+  if (url.hash && url.hash !== '#') return true;
+  return url.pathname.startsWith(ROOT) && !FILES.test(url.pathname.slice(ROOT.length));
+}
+
+// Following a link in place: the shell registers how (app.js), a module that only knows an address calls navigate().
+let follow = null;
+export const onNavigate = fn => { follow = fn; };
+export function navigate(href, state = null) { if (follow) follow(href, state); else location.assign(href); }
 
 /** A stylesheet a page needs beyond the three in index.html, appended once; resolves when it has loaded (or failed). */
 const sheets = new Map();
@@ -12,7 +51,7 @@ export function stylesheet(href) {
   if (!sheets.has(href)) {
     sheets.set(href, new Promise(resolve => {
       const link = document.createElement('link');
-      link.rel = 'stylesheet'; link.href = href;
+      link.rel = 'stylesheet'; link.href = ROOT + href;
       link.onload = link.onerror = () => resolve();
       document.head.append(link);
     }));
@@ -20,10 +59,9 @@ export function stylesheet(href) {
   return sheets.get(href);
 }
 
-/** `#/<page id>[/<key>]?<params>` as { tab, sub, params, target }. */
-export function parse() {
-  const raw = location.hash.replace(/^#\/?/, '');
-  const [p, query = ''] = raw.split('?');
+/** `/<page id>[/<key>]?<params>` (or an old `#/<page id>...`) as { tab, sub, params, target }. */
+export function parse(raw = routeOf()) {
+  const [p, query = ''] = String(raw).split('?');
   const params = new URLSearchParams(query);
   let path = p.replace(/\/+$/, '');
   try { path = decodeURIComponent(path); } catch { /* keep the raw path */ }

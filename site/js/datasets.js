@@ -3,6 +3,7 @@
 
 import { CATALOG, PAGES } from './catalog.js';
 import { h } from './ui.js';
+import { pathTo } from './route.js';
 
 export class DataPage {
   constructor() {
@@ -11,7 +12,7 @@ export class DataPage {
       PAGES.filter(p => CATALOG.some(c => c.tab === p.id)).map(p => h('div', { class: 'method-tab' },
         // the section and the page as two elements: `Omni` quieter, then `Markets`
         h('h3', { class: 'th-group' }, p.section ? [h('span', { class: 'th-sec', text: p.section }), ' '] : null, h('span', { text: p.label })),
-        CATALOG.filter(c => c.tab === p.id).map(c => h('a', { class: 'method-row', href: c.page ? `#/${p.id}` : `#/${p.id}?card=${c.id}` },
+        CATALOG.filter(c => c.tab === p.id).map(c => h('a', { class: 'method-row', href: pathTo(c.page ? p.id : `${p.id}?card=${c.id}`) },
           h('span', { class: 'method-t', text: c.title }),
           h('span', { class: 'method-i', text: c.info }),
           h('span', { class: 'method-s', text: c.source }))))));

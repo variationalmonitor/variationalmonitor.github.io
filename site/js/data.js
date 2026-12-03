@@ -12,9 +12,14 @@ const listeners = new Set();
 export const onFixture = fn => listeners.add(fn);
 export const hasFixture = () => fixtures.size > 0;
 
+// The site's root, from where this file is served (/js/data.js): every page path (/omni/markets/BTC-PERP) reads its
+// data, styles and scripts from here, never relative to its own address. '/' where the module is not served (tests).
+const served = new URL('../', import.meta.url);
+export const ROOT = /^https?:$/.test(served.protocol) ? served.pathname : '/';
+
 async function fetchJson(name) {
   try {
-    const res = await fetch(`data/${name}.json`, { cache: 'no-cache' });
+    const res = await fetch(`${ROOT}data/${name}.json`, { cache: 'no-cache' });
     if (!res.ok) return null;
     const json = await res.json();
     if (json && json.fixture === true) {

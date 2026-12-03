@@ -12,6 +12,7 @@
 /* global echarts */
 import { fmt, axisFmt, niceSteps } from './format.js';
 import { xTicks, scaleOf, slotOf } from './ticks.js';
+import { ROOT } from './data.js';
 
 // ---------- theme (read once from tokens.css: colours, faces, motion) ----------
 let T = null;
@@ -529,7 +530,7 @@ export function loadCharts() {
   if (!lib) {
     lib = window.echarts ? Promise.resolve() : new Promise((resolve, reject) => {
       const s = document.createElement('script');
-      s.src = 'vendor/echarts.min.js';
+      s.src = `${ROOT}vendor/echarts.min.js`;
       s.onload = () => resolve();
       s.onerror = () => { lib = null; s.remove(); reject(new Error('vendor/echarts.min.js did not load')); };
       document.head.append(s);

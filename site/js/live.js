@@ -9,7 +9,7 @@
 // (data/live_state.json, then the pool's own events). It pauses while the tab is hidden, tries the next public
 // endpoint when one fails, and when none answers keeps what it shows, with the dot at rest. It never reports an error.
 
-import { load } from './data.js';
+import { load, ROOT } from './data.js';
 import { fmt, fmtStamp, fmtDay } from './format.js';
 import { h, icon, infoPop } from './ui.js';
 
@@ -184,7 +184,7 @@ export class LiveStrip {
 
   /** A newer base than the one in use, read past the page's cache (a tab left hidden across builds). */
   async fresh() {
-    try { const res = await fetch('data/live.json', { cache: 'no-cache' }); return res.ok ? await res.json() : null; } catch { return null; }
+    try { const res = await fetch(`${ROOT}data/live.json`, { cache: 'no-cache' }); return res.ok ? await res.json() : null; } catch { return null; }
   }
 
   render() {

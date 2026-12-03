@@ -12,7 +12,7 @@ import { byId, PAGES } from './catalog.js';
 import { change, headlineOf, figure } from './card.js';
 import { markAt } from './chart.js';
 import { h, icon, toast, copyText } from './ui.js';
-import { stylesheet } from './route.js';
+import { stylesheet, pathTo, current } from './route.js';
 import {
   dayName, stampName, isStamp, SEGMENT_TAB, segLabel, measureOf, sameDay, blockOf, segments, markets, marketCount,
   nextIndex, bucketSpan, daysOf, periodOf, rangeFor, deltaKind, STAGES, addressOf, wanted, same,
@@ -35,7 +35,7 @@ const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const phone = () => window.matchMedia('(max-width: 760px)').matches;
 const top = () => stack[stack.length - 1] || null;
 const isOpen = () => !!root && !root.hidden && stack.length > 0;
-const pathOf = hash => String(hash || '').split('?')[0];
+const pathOf = address => String(address || '').split('?')[0];
 const MARKETS = PAGES.find(p => p.sub === 'market');
 
 /** Start with the shell; resolves once the stylesheet is in, so the panel never shows unstyled. */
@@ -50,13 +50,13 @@ export function start(app) {
 function address() {
   if (quiet) return null;
   const lv = top();
-  if (lv && lv.page === pathOf(location.hash)) return { card: lv.card && byId(lv.card) ? lv.card : null, params: addressOf(lv) };
+  if (lv && lv.page === pathOf(current())) return { card: lv.card && byId(lv.card) ? lv.card : null, params: addressOf(lv) };
   // a page on its way in (a link, Back, a market from a row) that the panel has not caught up with: the address keeps
   // what it names until the page is drawn and the panel follows it (sync)
   return held();
 }
 function held() {
-  const q = new URLSearchParams(location.hash.split('?')[1] || ''), w = wanted(q);
+  const q = new URLSearchParams(location.search), w = wanted(q);
   if (!w) return null;
   return { card: w.card, params: w.stage ? [['stage', w.stage]] : addressOf({ key: w.at, by: w.by, seg: w.seg }) };
 }
@@ -285,7 +285,7 @@ const cardLink = (id, ctl, q) => {
   const s = new URLSearchParams(q || {});
   s.set('range', A.G.range); s.set('card', id);
   Object.entries(ctl || {}).forEach(([k, v]) => s.set(k, v));
-  return `#/${e.tab}?${s}`;
+  return pathTo(`${e.tab}?${s}`);
 };
 // what a card prints as its headline (or a tile's figure), with its controls set as given
 function printed(id, ctl) {
@@ -585,7 +585,7 @@ async function show(how, push) {
   const opening = root.hidden || root.dataset.closing === '1';
   if (push !== undefined) {
     const lv = top();
-    lv.page = pathOf(location.hash);
+    lv.page = pathOf(current());
     lv.href = A.here();
     A.write({ vmi: stack.map(x => ({ ...x })) }, push);
   }
@@ -682,7 +682,7 @@ function pick(d, target) {
   }
   const t = tickerOf(c, null);
   if (t) lv.t = t;
-  const cur = top(), here = pathOf(location.hash);
+  const cur = top(), here = pathOf(current());
   if (isOpen() && cur.page === here && inside(cur, lv)) { stack.push(lv); show('down', true); reveal(target.closest('.plot')); return; }
   if (isOpen() && cur.v === lv.v && cur.card === lv.card && cur.key === lv.key && !cur.seg && stack.length === 1) return;
   const opening = !isOpen();
@@ -718,7 +718,7 @@ function descend(lv) { stack.push(lv); show('down', true); }
 function up(k) {
   const lv = stack[k];
   if (!lv || k >= stack.length - 1) return;
-  if (lv.page && lv.page !== pathOf(location.hash)) { A.go(lv.href, { vmi: stack.slice(0, k + 1).map(x => ({ ...x })) }); return; }
+  if (lv.page && lv.page !== pathOf(current())) { A.go(lv.href, { vmi: stack.slice(0, k + 1).map(x => ({ ...x })) }); return; }
   stack = stack.slice(0, k + 1);
   show('up', true);
 }
@@ -763,7 +763,7 @@ function toMarket(ticker, day) {
   if (!MARKETS) return;
   const q = new URLSearchParams();
   if (day) { const r = rangeFor(day, (A.meta && A.meta.data_as_of ? A.meta.data_as_of : lastDay()).slice(0, 10)); if (r !== (MARKETS.subRange || '7d')) q.set('range', r); q.set('at', day); }
-  const page = `#/${MARKETS.id}/${encodeURIComponent(ticker)}`, href = page + (q.toString() ? `?${q}` : '');
+  const page = pathTo(`${MARKETS.id}/${encodeURIComponent(ticker)}`), href = page + (q.toString() ? `?${q}` : '');
   const trail = day ? stack.map(x => ({ ...x })).concat([{ v: 'day', card: 'mk.market.volume', key: day, t: ticker, first: true, page, href }]) : null;
   A.go(href, trail ? { vmi: trail } : null);
 }
@@ -780,20 +780,20 @@ function toCard(id, day, q) {
     return;
   }
   const href = cardLink(id, null, q) + `&at=${day}`;
-  A.go(href, { vmi: stack.map(x => ({ ...x })).concat([{ ...lv, page: `#/${e.tab}`, href }]) });
+  A.go(href, { vmi: stack.map(x => ({ ...x })).concat([{ ...lv, page: pathTo(e.tab), href }]) });
 }
 
 // ---------- the address ----------
 /** Open, move or close the panel as the address says (a link, Back, Forward, a new page). */
 function sync() {
-  const q = new URLSearchParams(location.hash.split('?')[1] || '');
+  const q = new URLSearchParams(location.search);
   const w = wanted(q);
   if (!w) { if (isOpen()) close({ write: false }); return; }
   const st = history.state && Array.isArray(history.state.vmi) ? history.state.vmi : null;
   const lastOf = st && st[st.length - 1];
   const next = st && st.length && same(lastOf, w, lastOf.card && byId(lastOf.card) ? lastOf.card : null) ? st.map(x => ({ ...x })) : derive(w);
   if (!next || !next.length) { if (isOpen()) close({ write: false }); return; }
-  const here = location.hash, page = pathOf(here);
+  const here = current(), page = pathOf(here);
   next.forEach(x => { if (!x.page) { x.page = page; x.href = here; } });
   const opening = !isOpen(), cur = top(), nt = next[next.length - 1];
   const how = opening ? 'open' : cur && cur.v === nt.v && cur.card === nt.card && cur.seg === nt.seg && stack.length === next.length ? 'step' : stack.length > next.length ? 'up' : 'down';
@@ -804,9 +804,9 @@ function sync() {
 // the levels an address names, with the path that leads to them where the card shows it (a bucket around a day)
 function derive(w) {
   if (w.stage) return [{ v: 'stage', stage: w.stage, title: '' }];
-  const sub = pathOf(location.hash).split('/').length > 3 && MARKETS && pathOf(location.hash).startsWith(`#/${MARKETS.id}/`);
-  if (sub) {
-    const t = decodeURIComponent(pathOf(location.hash).slice(`#/${MARKETS.id}/`.length));
+  const at = pathOf(current()), pre = MARKETS ? pathTo(`${MARKETS.id}/`) : null;
+  if (pre && at.startsWith(pre) && at.length > pre.length) {
+    const t = decodeURIComponent(at.slice(pre.length));
     return isStamp(w.at) ? [{ v: 'reading', card: 'mk.market.volume', key: w.at, t }] : [{ v: 'day', card: 'mk.market.volume', key: w.at, t }];
   }
   const c = w.card ? cardOf(w.card) : null, m = c ? viewOf({}, c) : null;

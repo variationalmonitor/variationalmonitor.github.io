@@ -92,7 +92,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && open) { const a = open.anchor; closePop(); a.focus(); }
 });
 window.addEventListener('resize', closePop);
-window.addEventListener('hashchange', closePop);
+window.addEventListener('popstate', closePop);
 
 /** ⓘ popover: the catalog text, then Source and As of beneath a hairline. meta: [[label, value], …] */
 export function infoPop(anchor, text, meta = []) {

@@ -4,6 +4,7 @@
 // times the tape and the window need. live-core.js says which transfers are spread pulls.
 
 import { RPCS, TAPE, TAPE_MIN } from './live.js';
+import { ROOT } from './data.js';
 import {
   TREASURY, USDC, Pulls, readTransfer, transferFilter, poolEventFilter, balanceData, chargesOf, verifierCall, readVerified, VERIFY_MAX,
 } from './live-core.js';
@@ -127,7 +128,7 @@ const methods = {
   async loadState() {
     if (this.state) return;
     let st = null;
-    try { const res = await fetch('data/live_state.json', { cache: 'no-cache' }); st = res.ok ? await res.json() : null; } catch { st = null; }
+    try { const res = await fetch(`${ROOT}data/live_state.json`, { cache: 'no-cache' }); st = res.ok ? await res.json() : null; } catch { st = null; }
     if (!st || st.block !== this.base || !st.fee_due || !Array.isArray(st.window)) throw new Error('no base state');
     this.state = st;
     this.due = new Map(Object.entries(st.fee_due).map(([p, n]) => ['0x' + p, n]));

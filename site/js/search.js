@@ -5,7 +5,7 @@
 import { PAGES, CATALOG } from './catalog.js';
 import { load } from './data.js';
 import { h } from './ui.js';
-import { stylesheet } from './route.js';
+import { stylesheet, pathTo, navigate } from './route.js';
 
 const PER_GROUP = 6;
 
@@ -21,17 +21,17 @@ function score(text, q) {
 }
 
 function pagesIndex() {
-  return PAGES.map(p => ({ group: 'Pages', text: p.label, hint: p.section || '', href: `#/${p.id}` }));
+  return PAGES.map(p => ({ group: 'Pages', text: p.label, hint: p.section || '', href: pathTo(p.id) }));
 }
 function cardsIndex() {
   const label = id => (PAGES.find(p => p.id === id) || {}).label || '';
   // a card on Overview that repeats another card's chart (`pointer`) is found at its home
-  return CATALOG.filter(c => !c.page && !c.pointer && c.title).map(c => ({ group: 'Cards', text: c.title, hint: label(c.tab), href: `#/${c.tab}?card=${encodeURIComponent(c.id)}` }));
+  return CATALOG.filter(c => !c.page && !c.pointer && c.title).map(c => ({ group: 'Cards', text: c.title, hint: label(c.tab), href: pathTo(`${c.tab}?card=${encodeURIComponent(c.id)}`) }));
 }
 async function marketsIndex() {
   const file = await load('markets_latest');
   const page = PAGES.find(p => p.sub === 'market');
-  return (file && Array.isArray(file.rows) ? file.rows : []).map(r => ({ group: 'Markets', text: String(r.ticker), hint: String(r.name || ''), href: `#/${page ? page.id : 'omni/markets'}/${encodeURIComponent(r.ticker)}`, alt: r.name }));
+  return (file && Array.isArray(file.rows) ? file.rows : []).map(r => ({ group: 'Markets', text: String(r.ticker), hint: String(r.name || ''), href: pathTo(`${page ? page.id : 'omni/markets'}/${encodeURIComponent(r.ticker)}`), alt: r.name }));
 }
 
 // its stylesheet, once, before the box is first shown
@@ -120,7 +120,7 @@ export class Search {
     if (e.key === 'Enter') {
       e.preventDefault();
       const it = this.items[this.active];
-      if (it) { this.close(); location.hash = it.href; }
+      if (it) { this.close(); navigate(it.href); }
     }
   }
 }

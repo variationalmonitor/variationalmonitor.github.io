@@ -1,6 +1,7 @@
-// Shell: left rail, header strip, hash router, the global Range, deep links.
-// Routes are page ids from the nav config (`#/omni/markets`); a page may open a keyed sub-page
-// (`#/omni/markets/<TICKER>`). Deep link: ?range=90d&card=<id>&<control>=<value>.
+// Shell: left rail, header strip, router, the global Range, deep links.
+// Routes are page ids from the nav config, as paths (`/omni/markets`); a page may open a keyed sub-page
+// (`/omni/markets/<TICKER>`). Deep link: ?range=90d&card=<id>&<control>=<value>. Links are followed in place with the
+// History API; an old `#/...` link is turned into its path (route.js adopt).
 
 import { NAV, FOOT, HOME, CATALOG, RUNRATE_FOLD, cardsOf, pageCard, byId, assertResidency } from './catalog.js';
 import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture } from './data.js';
@@ -11,7 +12,7 @@ import { DataPage } from './datasets.js';
 import { Chart, drawCharts, markAt } from './chart.js';
 import { fmtDate, fmtDay, fmtTime } from './format.js';
 import { h, closePop } from './ui.js';
-import { parse, prefetch, pageOf, faces, FACES, firstScreen, hasTable, filesOf } from './route.js';
+import { parse, prefetch, pageOf, faces, FACES, firstScreen, hasTable, filesOf, pathTo, current, adopt, isRoute, routeOf, onNavigate } from './route.js';
 
 const RANGES = [['7d', '7D'], ['30d', '30D'], ['90d', '90D'], ['180d', '180D'], ['ytd', 'YTD'], ['1y', '1Y'], ['all', 'All']];
 // page kinds that are not card grids, and the sub-pages a page can open
@@ -47,8 +48,8 @@ document.addEventListener('vm:inspect', e => {
 });
 const INSPECT = ['at', 'by', 'seg', 'stage'];
 // an address without the panel's own parameters (nor the card it names): two that match differ only by the panel
-function bare(hash) {
-  const [p, q = ''] = String(hash || '').split('?'), s = new URLSearchParams(q);
+function bare(address) {
+  const [p, q = ''] = String(address || '').split('?'), s = new URLSearchParams(q);
   if (INSPECT.some(k => s.has(k))) s.delete('card');
   INSPECT.forEach(k => s.delete(k));
   const t = s.toString();
@@ -57,7 +58,7 @@ function bare(hash) {
 let routed = '';   // the last address the shell or the panel wrote or followed
 // before the panel's code is in, a link's own panel parameters stay in the address (the panel opens once the page is drawn)
 function held() {
-  const q = new URLSearchParams(location.hash.split('?')[1] || ''), params = INSPECT.filter(k => q.has(k)).map(k => [k, q.get(k)]);
+  const q = new URLSearchParams(location.search), params = INSPECT.filter(k => q.has(k)).map(k => [k, q.get(k)]);
   return params.length ? { card: q.get('card'), params } : null;
 }
 
@@ -131,12 +132,12 @@ function here() {
   const ins = app.inspector && !following ? app.inspector.address() : held();
   // while the panel is open the address names its card (or none, for a level no card holds)
   const entry = ins ? ins.card && byId(ins.card) : focus && byId(focus);
-  return `#/${tab}${sub ? '/' + sub : ''}${query(!sub && entry && entry.tab === tab ? entry : null, ins ? ins.params : [])}`;
+  return pathTo(`${tab}${sub ? '/' + sub : ''}${query(!sub && entry && entry.tab === tab ? entry : null, ins ? ins.params : [])}`);
 }
 
 function syncUrl() {
   const next = here();
-  if (location.hash !== next) history.replaceState(history.state, '', next);
+  if (current() !== next || location.hash) history.replaceState(history.state, '', next);
   routed = next;
 }
 
@@ -144,21 +145,26 @@ function syncUrl() {
  *  step sideways. `state` carries its path, so Back and Forward restore the trail as it was. */
 function write(state, push) {
   const next = here();
-  if (push && location.hash !== next) history.pushState(state, '', next);
+  if (push && current() !== next) history.pushState(state, '', next);
   else history.replaceState(state, '', next);
   routed = next;
 }
 
-/** Follow an address the panel leads to on another page (a market, a home card), carrying its path in the history entry. */
+/** Follow an address in place (a link, a row, a search result, a market or home card the panel leads to), as a new
+ *  history entry carrying `state` (the panel's path). The address already in the bar is not added again. */
 function go(href, state) {
-  history.pushState(state, '', href);
+  const url = new URL(href, location.href);
+  const next = url.hash && url.hash !== '#' ? pathTo(routeOf(url)) : url.pathname + url.search;
+  if (next === current() && !state) return;
+  history.pushState(state, '', next);
   route(false);
 }
+onNavigate(go);
 
 function link(entry) {
   // a card on a sub-page (a market's five cards) links to that sub-page
-  if (entry.sub) return `${location.origin}${location.pathname}#/${entry.tab}/${encodeURIComponent(entry.sub)}${G.range !== rangeDefault(pageOf(entry.tab), entry.sub) ? `?range=${G.range}` : ''}`;
-  return `${location.origin}${location.pathname}#/${entry.tab}${query(entry)}`;
+  if (entry.sub) return `${location.origin}${pathTo(`${entry.tab}/${encodeURIComponent(entry.sub)}`)}${G.range !== rangeDefault(pageOf(entry.tab), entry.sub) ? `?range=${G.range}` : ''}`;
+  return `${location.origin}${pathTo(entry.tab + query(entry))}`;
 }
 
 function onState(entry) { focus = entry.id; syncUrl(); }
@@ -170,7 +176,7 @@ function openCard(id) {
   const q = new URLSearchParams();
   filtersOf(pageOf(t.tab)).forEach(f => q.set(f.key, f.options[0][0]));
   q.set('range', G.range); q.set('card', t.id);
-  location.hash = `#/${t.tab}?${q}`;
+  go(pathTo(`${t.tab}?${q}`), null);
 }
 
 /** A card on the summary page opens its home card: a stat tile as a whole, a chart by its title. */
@@ -190,7 +196,7 @@ function point(card, entry) {
 }
 
 /** Open a page's sub-page, e.g. a market from a row of the markets table. */
-function open(pageId, key) { location.hash = `#/${pageId}/${encodeURIComponent(key)}`; }
+function open(pageId, key) { go(pathTo(`${pageId}/${encodeURIComponent(key)}`), null); }
 
 // ---------- header ----------
 // a page may set a shortest range; shorter options are shown disabled there
@@ -326,7 +332,7 @@ function navItem(p) {
     const label = h('div', { class: 'nav-p' + (kids.length ? '' : ' is-off') + (cur ? ' is-cur' : '') }, h('span', { class: 'nav-l', text: p.label }), tag);
     return kids.length ? [label, h('div', { class: 'nav-g' }, kids.flatMap(navItem))] : [label];
   }
-  return [h('a', { class: 'nav-a', href: `#/${p.id}`, 'aria-current': p.id === tab ? 'page' : null }, h('span', { class: 'nav-l', text: p.label }), tag)];
+  return [h('a', { class: 'nav-a', href: pathTo(p.id), 'aria-current': p.id === tab ? 'page' : null }, h('span', { class: 'nav-l', text: p.label }), tag)];
 }
 
 function drawNav() {
@@ -334,7 +340,7 @@ function drawNav() {
     g.section ? h('h2', { class: 'nav-h', text: g.section }) : null,
     ...g.pages.flatMap(navItem),
   ]).filter(Boolean));
-  $('foot').replaceChildren(h('a', { class: 'nav-a', href: `#/${FOOT.id}`, 'aria-current': FOOT.id === tab ? 'page' : null }, h('span', { class: 'nav-l', text: FOOT.label })));
+  $('foot').replaceChildren(h('a', { class: 'nav-a', href: pathTo(FOOT.id), 'aria-current': FOOT.id === tab ? 'page' : null }, h('span', { class: 'nav-l', text: FOOT.label })));
 }
 
 function setRail(on) {
@@ -401,7 +407,7 @@ function build() {
   if (sub && page.sub === 'market') {
     // the sub-page may keep controls beside its name (`crumb-x`: a market's previous and next, markets.js); the heading
     // is named by the trail alone
-    $('title').replaceChildren(h('a', { class: 'crumb', id: 'crumb-p', href: `#/${page.id}`, text: page.label }), h('span', { class: 'crumb-s', 'aria-hidden': 'true', text: '›' }),
+    $('title').replaceChildren(h('a', { class: 'crumb', id: 'crumb-p', href: pathTo(page.id), text: page.label }), h('span', { class: 'crumb-s', 'aria-hidden': 'true', text: '›' }),
       h('span', { class: 'crumb-c', id: 'crumb-c', text: sub }), h('span', { class: 'crumb-n', id: 'crumb-n' }), h('span', { class: 'crumb-x', id: 'crumb-x' }));
     $('title').setAttribute('aria-labelledby', 'crumb-p crumb-c crumb-n');
   } else { $('title').textContent = label; $('title').removeAttribute('aria-labelledby'); }
@@ -557,6 +563,7 @@ function fixtureBar() {
 
 async function start() {
   assertResidency();
+  adopt();
   // quick search: Cmd K or Ctrl K, the top of the rail, and the phone's top bar beside the menu button. The rail's
   // control goes in before the first route draws the navigation beneath it, so nothing it could push has been drawn.
   document.addEventListener('keydown', e => {
@@ -568,9 +575,23 @@ async function start() {
   // meta and events load beside the first page's files; a card waits for them before it draws
   app.ready = loadMeta();
   // Back and Forward between two levels of the panel on one page move the panel alone; anything else is a new route
-  window.addEventListener('hashchange', () => {
-    if (inspecting && bare(location.hash) === bare(routed)) { routed = location.hash; inspector().then(p => p.sync()); return; }
+  const moved = () => {
+    adopt();   // a `#/` route typed or followed on the page becomes its path
+    if (inspecting && bare(current()) === bare(routed)) { routed = current(); inspector().then(p => p.sync()); return; }
     route(false);
+  };
+  window.addEventListener('popstate', moved);
+  // a fragment change fires popstate too, which has already turned it into a path; a browser that fires only this does not
+  window.addEventListener('hashchange', () => { if (location.hash && location.hash !== '#') moved(); });
+  // a link to one of the site's pages is followed in place; a modified click, a new tab or a file goes to the browser
+  document.addEventListener('click', e => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
+    if (!a || (a.target && a.target !== '_self') || a.hasAttribute('download')) return;
+    const url = new URL(a.href, location.href);
+    if (!isRoute(url)) return;
+    e.preventDefault();
+    go(url.href, null);
   });
   window.addEventListener('resize', fitHead);
   window.addEventListener('scroll', stick, { passive: true });

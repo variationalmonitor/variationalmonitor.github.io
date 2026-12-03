@@ -7,7 +7,7 @@
 //   group: { section?: 'Header', pages: [item] }
 //   item:  a page    { id: 'route/path', label, kind?, sub?, range? }
 //          a product { label, product: true, pages?: [page], tag?: 'Not Live' }   a label, not a link; no pages when not live
-//   kind:  a page that is not a card grid ('research', 'data'); sub: the page kind opened by `#/<id>/<key>`
+//   kind:  a page that is not a card grid ('research', 'data'); sub: the page kind opened by `/<id>/<key>`
 //   filters: page-level filter rows, each { key, label, options: [[value, label]], off?: { value: { otherKey: otherValue } } };
 //            they live in the URL (`asset=tradfi&inst=swap`) and the first option is the default
 //   range: false when the page does not use the Range control
@@ -53,7 +53,7 @@ export const NAV = [
   },
   { section: 'Financials', pages: [{ id: 'financials/results', label: 'Operating Results', minRange: '30d' }, { id: 'financials/treasury', label: 'Protocol Treasury' }] },
   { section: 'Token', pages: [{ id: 'token/var', label: '$VAR', tag: 'Not Live' }, { id: 'token/rewards', label: 'Rewards and Points' }] },
-  // one list of pieces; an old link to a piece (`#/research/<slug>`) lands on the list
+  // one list of pieces; an old link to a piece (`/research/<slug>`, or `#/research/<slug>`) lands on the list
   { section: 'Research', pages: [{ id: 'research', label: 'Research Library', kind: 'research', range: false }] },
 ];
 // the rail's foot
@@ -398,7 +398,7 @@ const ENTRIES = [
     controls: [{ key: 'size', label: 'Size', default: 'vol', options: [{ v: 'vol', label: 'Volume' }, { v: 'oi', label: 'Open interest' }] }],
   },
   {
-    // the market page, `#/<page>/<TICKER>`: not a card on the grid, opened from a row of the table
+    // the market page, `/<page>/<TICKER>`: not a card on the grid, opened from a row of the table
     id: 'mk.market', tab: 'omni/markets', span: 12, form: 'market', page: true, title: 'Market history',
     info: "Daily values for this market from Omni API snapshots, in UTC. Volume is the trailing 24 hours as of 00:00. Slippage is the daily median of half the indicative bid-ask spread at each order size, in basis points from the mid price. History begins 24 Jan 2026.",
     source: 'Omni API', file: 'market/<TICKER>', keys: ['*'],

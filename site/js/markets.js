@@ -1,5 +1,5 @@
 // The one markets table (sort, filter, pages) and the market page a row opens:
-// five cards of one listing's history at `#/<markets page>/<TICKER>`.
+// five cards of one listing's history at `/<markets page>/<TICKER>`.
 
 import { load, snapshotsOnly } from './data.js';
 import { fmt, fmtStamp, fmtDate, dayNum } from './format.js';
@@ -8,6 +8,7 @@ import { CLASSES, TYPES } from './catalog.js';
 import { h, icon, infoPop, menu, toast, copyText } from './ui.js';
 import { renderTable } from './table.js';
 import { factsOf, typeOf } from './facts.js';
+import { pathTo } from './route.js';
 
 const PAGE = 25, NEW_DAYS = 14;
 const CLASS_LABEL = Object.fromEntries(CLASSES.map(([k, l]) => [k, l]));
@@ -180,15 +181,15 @@ export class MarketPage {
 
   /** The address of another market's page, keeping the range and any date the address names. */
   href(ticker) {
-    const q = new URLSearchParams((location.hash.split('?')[1]) || ''), keep = new URLSearchParams();
+    const q = new URLSearchParams(location.search), keep = new URLSearchParams();
     ['range', 'at'].forEach(k => { if (q.get(k)) keep.set(k, q.get(k)); });
     const s = keep.toString();
-    return `#/${this.entry.tab}/${encodeURIComponent(ticker)}${s ? '?' + s : ''}`;
+    return pathTo(`${this.entry.tab}/${encodeURIComponent(ticker)}${s ? '?' + s : ''}`);
   }
 
   step(dir) {
     const b = dir < 0 ? this.prev : this.next;
-    if (b.dataset.to) location.hash = this.href(b.dataset.to);
+    if (b.dataset.to) this.app.go(this.href(b.dataset.to), null);
   }
 
   // Desktop: the facts are the first row of the page grid, under the title, and the arrows follow the name in the
