@@ -29,11 +29,12 @@ Blocking
                (Market Share) against volume_daily, oi_daily, peers_oi, the raw snapshot and the stored CoinGecko copies,
                funding_map against the market files, execution_compare and market_cost recomputed from the
                sample store, each market file's facts (rank, share, neighbours, removal, same underlying) against
-               the latest table and swap_pairs, every day/<date> file against the daily series and its largest
-               markets on a sample of days against the market files (its market totals, open-interest long shares,
-               seven-day averages, period to date and accounts funded to date too), flow's markets per month against
-               the market files, tradfi's seven-day sums against tradfi and volume_daily, share_levels (the figures
-               behind Market Share's ratios) against share, the site's files and the stored CoinGecko copies
+               the latest table and swap_pairs, every day/<date> file against the daily series (its markets'
+               volume summed per segment to its market totals on every day, and every market against the market files
+               on a sample of days), flow's markets per month against the market files, tradfi's seven-day sums
+               against tradfi and volume_daily, accounts' depositors and withdrawers against the on-chain aggregates,
+               share_levels (the figures behind Market Share's ratios) against share, the site's files and the stored
+               CoinGecko copies
   freshness    newest snapshot under 90 minutes old, on-chain under 26 hours, reports parsed; the intraday window
                (markets_scope.json, scope all.all) ends within 90 minutes of the data time and, once capture has
                run seven days, spans at least 6.5 days: a window cut short by missing raw snapshots fails
@@ -131,7 +132,7 @@ REQUIRED = {
     "olp_market": ["as_of", "dates", "net_long", "matched_share"],
     "olp_chain": ["as_of", "dates", "vault_balance", "settlement"],
     "accounts": ["as_of", "dates", "first_funded", "active_1d", "active_7d", "active_30d", "traded_1d", "traded_7d", "traded_30d",
-                 "deposits", "withdrawals", "net_new", "net_returning", "pool_balance", "monthly", "states"],
+                 "deposits", "withdrawals", "depositors", "withdrawers", "net_new", "net_returning", "pool_balance", "monthly", "states"],
     "pools_snapshot": ["as_of", "total_balance", "tiers", "top_share", "top"],
     "token": ["as_of", "fdv", "launch", "points", "allocation"],
     "research": ["as_of", "pieces"],
@@ -2469,6 +2470,30 @@ def _day(s, k=0):
     return (dt.date.fromisoformat(s) + dt.timedelta(days=k)).isoformat()
 
 
+def check_depositors(rep, docs):
+    """accounts.json depositors and withdrawers: the store's on-chain aggregates' unique_depositors and
+    unique_withdrawers for every day, and none on a day without a deposit (withdrawal)."""
+    name = "accounts depositors and withdrawers against the on-chain aggregates"
+    try:
+        daily = strict_load(os.path.join(ONCHAIN_DATA, "daily.json"))
+    except (OSError, ValueError) as exc:
+        rep.check("ties", name, ["aggregates unreadable at %s: %s" % (ONCHAIN_DATA, str(exc)[:120])])
+        return
+    cols = daily.get("columns", [])
+    if any(c not in cols for c in ("date", "unique_depositors", "unique_withdrawers")):
+        rep.check("ties", name, ["daily.json lacks unique_depositors or unique_withdrawers"])
+        return
+    by_day = {r[cols.index("date")]: dict(zip(cols, r)) for r in daily["rows"]}
+    ac, bad = docs.get("accounts") or {}, []
+    for i, day in enumerate(ac.get("dates", [])):
+        r = by_day.get(day) or {}
+        for key, col, amount in (("depositors", "unique_depositors", "deposits"), ("withdrawers", "unique_withdrawers", "withdrawals")):
+            got = (ac.get(key) or [None] * (i + 1))[i]
+            if got != r.get(col) or (got or 0) > 0 and not ((ac.get(amount) or [0] * (i + 1))[i] or 0) > 0:
+                bad.append("accounts %s %s: %s, the aggregates give %s (%s %s)" % (key, day, got, r.get(col), amount, (ac.get(amount) or [None] * (i + 1))[i]))
+    rep.check("ties", name, bad[:12], "%d days" % len(ac.get("dates", [])))
+
+
 def check_tradfi_basis(rep, docs):
     """tradfi.json volume_7d: the TradFi volume and all volume over the seven calendar days to each date, the two sums
     share_volume_7d divides (the drill-down panel prints them), recomputed from tradfi's volume by instrument and
@@ -2579,7 +2604,6 @@ def check_markets_extra(rep, docs):
 
 # ---- day/<date>.json: one file per UTC day (pipeline/build_days.py), what the drill-down panel reads for a day
 
-DAY_TOP = 25                     # markets per day, largest first
 DAY_SAMPLE = 20                  # per-market days whose markets are recomputed, besides the latest
 DAY_SEGMENTS = (("crypto", ("crypto_majors", "other_crypto")), ("tradfi_perp", ("tradfi_perp",)), ("swap", ("tradfi_swap",)))
 DAY_SEGMENT_OF = {"crypto_majors": "crypto", "other_crypto": "crypto", "unclassified": "crypto", "tradfi_perp": "tradfi_perp",
@@ -2613,39 +2637,12 @@ def day_market_rows(docs):
     return rows
 
 
-def day_largest(rows, k):
-    """The largest markets by volume (k 1) or open interest (k 2); a row of open interest carries its long share."""
-    xs = sorted((r for r in rows if num(r[k]) and r[k] > 0), key=lambda r: (-r[k], r[0]))
-    return [[r[0], r[k], r[3], r[4]] + ([r[5]] if k == 2 and r[5] is not None else []) for r in xs[:DAY_TOP]]
-
-
-def day_turnover(docs):
-    """{date: {scope: {band: {volume, oi}}}}: the seven-day averages each scope's Volume to open interest line divides
-    (markets_scope), on the days the line has a value; the crypto line is the scope's crypto bands added."""
-    out = {}
-    scopes = (docs.get("markets_scope") or {}).get("scopes") or {}
-    for name in sorted(scopes):
-        sc = scopes[name]
-        dates, vb, ob = sc["dates"], sc["volume"]["bands"], sc["oi"]["bands"]
-        for band in sorted(sc.get("turnover") or {}):
-            line = sc["turnover"][band]
-            def col(bands):
-                if band != "crypto" or "crypto" in bands:
-                    return bands.get(band)
-                parts = [bands[k] for k in ("all_crypto", "crypto_majors", "other_crypto") if bands.get(k) is not None]
-                if not parts:
-                    return None
-                return [sum(round(x * 100) for x in vals if x is not None) / 100.0 if any(x is not None for x in vals) else None for vals in zip(*parts)]
-            v, o = col(vb), col(ob)
-            if v is None or o is None:
-                continue
-            for i, d in enumerate(dates):
-                w = range(i - 6, i + 1)
-                if line[i] is None or i < 6 or any(v[j] is None or o[j] is None for j in w):
-                    continue
-                avg = lambda a: round(round(sum(round(a[j] * 100) for j in w) / 7.0) / 100.0, 2)
-                out.setdefault(d, {}).setdefault(name, {})[band] = {"volume": avg(v), "oi": avg(o)}
-    return out
+def day_markets(rows):
+    """Every market of a day as the day file writes it: [ticker, segment, class, volume, open interest, long share],
+    largest volume first (none last), ties by ticker, money in whole dollars."""
+    whole = lambda x: None if x is None else int(round(x))
+    xs = sorted(rows, key=lambda r: (r[1] is None, -(r[1] or 0), r[0]))
+    return [[r[0], r[3], r[4], whole(r[1]), whole(r[2]), r[5]] for r in xs]
 
 
 def day_sample(days):
@@ -2707,27 +2704,6 @@ def check_days(rep, docs):
     for p in periods:
         for d in period_days(p["start"], p["end"]):
             period[d] = p["end"]
-    turnover = day_turnover(docs)
-    # implied gross revenue to date in its report period (start + 1 to end; then the 14 days after the latest report),
-    # stopping at the first day without a figure, and accounts first funded to date
-    sp_by = {d: v for d, v in zip((docs.get("spreads_daily") or {}).get("dates", []), (docs.get("spreads_daily") or {}).get("implied", [])) if num(v)}
-    spans = [period_days(p["start"], p["end"]) for p in periods]
-    if periods:
-        spans.append(period_days(periods[-1]["end"], (dt.date.fromisoformat(periods[-1]["end"]) + dt.timedelta(days=14)).isoformat()))
-    to_date = {}
-    for span in spans:
-        run_c = 0
-        for d in span:
-            if d not in sp_by:
-                break
-            run_c += round(sp_by[d] * 100)
-            to_date[d] = round(run_c / 100.0, 2)
-    funded, run_n = {}, 0
-    acc_doc = docs.get("accounts") or {}
-    for d, v in zip(acc_doc.get("dates", []), acc_doc.get("first_funded", [])):
-        if num(v):
-            run_n += v
-            funded[d] = run_n
 
     def series_block(doc, i, d):
         if i is None or doc["total"][i] is None:
@@ -2755,17 +2731,13 @@ def check_days(rep, docs):
             b = series_block(doc, i, d)
             if b is not None:
                 want[key] = b
-        if d in turnover:
-            want["turnover"] = turnover[d]
         j = sp_i.get(d)
         if j is not None and sp["implied"][j] is not None:
-            want["revenue"] = dict({"implied": sp["implied"][j]}, **({"period_to_date": to_date[d]} if d in to_date else {}))
+            want["revenue"] = {"implied": sp["implied"][j]}
         for key, doc, i, pairs in (("accounts", ac, ac_i.get(d), (("traded", "traded_1d"), ("active", "active_1d"), ("first_funded", "first_funded"))),
                                    ("flows", ac, ac_i.get(d), (("deposits", "deposits"), ("withdrawals", "withdrawals")))):
             if fields(doc, i, pairs):
                 want[key] = fields(doc, i, pairs)
-        if "first_funded" in want.get("accounts", {}):
-            want["accounts"]["funded_to_date"] = funded[d]
         j = tv_i.get(d)
         if j is not None and tvl["total"][j] is not None:
             want["tvl"] = tvl["total"][j]
@@ -2780,28 +2752,28 @@ def check_days(rep, docs):
             want["events"] = events[d]
         if d in period:
             want["period"] = period[d]
-        # the largest markets are tied on a sample below; here only where they must be
-        got = {k: ({kk: vv for kk, vv in v.items() if kk not in ("markets", "n", "market_total")} if k in ("volume", "oi") and isinstance(v, dict) else v)
-               for k, v in f.items()}
+        # the markets are tied on a sample below; here only where they must be, and what they sum to on every day
+        got = {k: ({kk: vv for kk, vv in v.items() if kk != "market_total"} if k == "volume" and isinstance(v, dict) else v)
+               for k, v in f.items() if k != "markets"}
         if not same_figures(got, want):
             diff = sorted(k for k in set(want) | set(got) if not same_figures(got.get(k), want.get(k)))
             bad.append("day/%s: %s differ from the daily series (%s)" % (d, ", ".join(diff), "; ".join("%s %s, want %s" % (k, json.dumps(got.get(k))[:90], json.dumps(want.get(k))[:90]) for k in diff[:2])))
-        # what a market's share is of in the panel: every market row's volume that day, per segment, to the cent
-        vb_ = f.get("volume") if isinstance(f.get("volume"), dict) else {}
-        if d in rows and "volume" in want:
+        # the markets: on every day with market rows, and what a market's share is of in the panel, their whole-dollar
+        # volume per segment, to the cent
+        ms, vb_ = f.get("markets"), (f.get("volume") if isinstance(f.get("volume"), dict) else {})
+        if (ms is not None) != (d in rows):
+            bad.append("day/%s: markets present %s, the market files have rows %s" % (d, ms is not None, d in rows))
+        if isinstance(ms, list) and "volume" in want:
             tot = {k: 0 for k, _ in DAY_SEGMENTS}
-            for r in rows[d]:
-                if num(r[1]):
-                    tot[r[3]] += round(r[1] * 100)
-            if not same_figures(vb_.get("market_total"), {k: v / 100.0 for k, v in tot.items()}):
-                bad.append("day/%s: volume.market_total %s, the market files give %s" % (d, vb_.get("market_total"), {k: v / 100.0 for k, v in tot.items()}))
+            for m in ms:
+                if isinstance(m, list) and len(m) == 6 and m[1] in tot and num(m[3]):
+                    tot[m[1]] += m[3]
+            if not same_figures(vb_.get("market_total"), {k: float(v) for k, v in tot.items()}):
+                bad.append("day/%s: volume.market_total %s, its markets sum to %s" % (d, vb_.get("market_total"), tot))
         elif "market_total" in vb_:
-            bad.append("day/%s: volume.market_total on a day without market rows" % d)
+            bad.append("day/%s: volume.market_total on a day without markets" % d)
         for key in ("volume", "oi"):
             b = f.get(key) if isinstance(f.get(key), dict) else {}
-            has_rows = d in rows and key in want
-            if ("markets" in b) != has_rows or (key == "volume" and ("n" in b) != has_rows) or (key == "oi" and "n" in b):
-                bad.append("day/%s: %s markets present %s, the market files have rows %s" % (d, key, "markets" in b, d in rows))
             for part in ("segments", "classes"):
                 if isinstance(b.get(part), dict) and num(b.get("total")) and sum(round(x * 100) for x in b[part].values()) != round(b["total"] * 100):
                     sums.append("day/%s: %s %s sum to %.2f, total %.2f" % (d, key, part, sum(b[part].values()), b["total"]))
@@ -2809,21 +2781,14 @@ def check_days(rep, docs):
     rep.check("ties", "day/<date>: every figure is volume_daily's, oi_daily's, spreads_daily's, accounts', tvl's, treasury's, financials' period, "
               "events', markets_latest's and markets_scope's for the day, its market totals the market files'", bad[:12], "%d day files" % len(days))
 
-    # the largest markets of the latest day and DAY_SAMPLE others, against the market files
+    # every market of the latest day and DAY_SAMPLE other days, against the market files
     bad, sample = [], day_sample([d for d in dates if d in rows])
     for d in sample:
-        f = days.get(d) or {}
-        for key, k in (("volume", 1), ("oi", 2)):
-            b = f.get(key)
-            if not isinstance(b, dict) or "markets" not in b:
-                continue
-            want = day_largest(rows[d], k)
-            if not same_figures(b["markets"], want) or [m[4:] for m in b["markets"]] != [m[4:] for m in want]:
-                off = [m for m, w in zip(b["markets"], want) if not same_figures(m, w)] or [len(b["markets"]), len(want)]
-                bad.append("day/%s: %s markets differ from the market files (%s)" % (d, key, json.dumps(off[:2])[:160]))
-            if key == "volume" and b.get("n") != len(rows[d]):
-                bad.append("day/%s: n %s, the market files have %d rows" % (d, b.get("n"), len(rows[d])))
-    rep.check("ties", "day/<date>: the largest markets of the latest day and %d others are the market files'" % DAY_SAMPLE, bad[:12],
+        got, want = (days.get(d) or {}).get("markets"), day_markets(rows[d])
+        if got != want:
+            off = [m for m, w in zip(got or [], want) if m != w] or [len(got or []), len(want)]
+            bad.append("day/%s: markets differ from the market files (%s)" % (d, json.dumps(off[:2])[:160]))
+    rep.check("ties", "day/<date>: every market of the latest day and %d other days is the market files'" % DAY_SAMPLE, bad[:12],
               "%d days: %s" % (len(sample), ", ".join(sample[:2] + ["..."] + sample[-2:]) if len(sample) > 4 else ", ".join(sample)))
 
 
@@ -3333,11 +3298,17 @@ def compare_day(name, prev, new, prev_docs, docs, accept, now):
             okd.append(text)
         else:
             blocking.append(text)
+    # a market's figure, from a day file of either shape: every market as [ticker, segment, class, volume, open interest,
+    # long share] (whole dollars), or the 25 largest by volume and by open interest as [ticker, value, segment, class]
+    def market_values(doc, key):
+        if isinstance(doc.get("markets"), list):
+            k = 3 if key == "volume" else 4
+            return {m[0]: m[k] for m in doc["markets"] if isinstance(m, list) and len(m) > k}
+        return {m[0]: m[1] for m in ((doc.get(key) or {}).get("markets") or [])}
     for key in ("volume", "oi"):
-        p_m = {m[0]: m[1] for m in ((prev.get(key) or {}).get("markets") or [])}
-        n_m = {m[0]: m[1] for m in ((new.get(key) or {}).get("markets") or [])}
+        p_m, n_m = market_values(prev, key), market_values(new, key)
         for t in sorted(set(p_m) & set(n_m)):
-            if num(p_m[t]) and num(n_m[t]) and abs(n_m[t] - p_m[t]) > MARKET_HISTORY["abs"]:
+            if num(p_m[t]) and num(n_m[t]) and abs(n_m[t] - p_m[t]) > max(MARKET_HISTORY["abs"], 0.5):
                 text = "%s %s.markets %s: %s -> %s" % (name, key, t, p_m[t], n_m[t])
                 (okd if waived("market/" + t) else blocking).append(text)
     return blocking, restated, okd
@@ -3656,6 +3627,7 @@ def main():
         ("ties", lambda: check_supplied(rep, docs)),
         ("ties", lambda: check_markets_extra(rep, docs)),
         ("ties", lambda: check_tradfi_basis(rep, docs)),
+        ("ties", lambda: check_depositors(rep, docs)),
         ("ties", lambda: check_share_levels(rep, docs)),
         ("ties", lambda: check_days(rep, docs)),
         ("ties", lambda: check_share(rep, docs, now)),

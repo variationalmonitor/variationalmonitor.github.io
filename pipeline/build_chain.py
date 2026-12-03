@@ -223,6 +223,9 @@ def build(args):
         "traded_7d": paid("accounts_paid_7d", 7),
         "traded_30d": paid("accounts_paid_30d", 30),
         "deposits": deposits, "withdrawals": withdrawals,
+        # the pools with a user deposit, and with a user withdrawal, that day (daily.json unique_depositors and
+        # unique_withdrawers): the drill-down panel's two tiles on Deposits and withdrawals
+        "depositors": [r["unique_depositors"] for r in rows], "withdrawers": [r["unique_withdrawers"] for r in rows],
         "net_new": net_new, "net_returning": net_returning,
         "pool_balance": [r["pool_tvl_usd"] for r in rows],
         # holding: balance of at least 1 USDC. never_funded: the pool has never received USDC of any kind.
@@ -408,7 +411,7 @@ def check(args):
     if doc:
         windows = (("traded_1d", "accounts_paid", 1), ("traded_7d", "accounts_paid_7d", 7), ("traded_30d", "accounts_paid_30d", 30))
         keys = ["first_funded", "active_1d", "active_7d", "active_30d", "traded_1d", "traded_7d", "traded_30d", "deposits", "withdrawals",
-                "net_new", "net_returning", "pool_balance"]
+                "depositors", "withdrawers", "net_new", "net_returning", "pool_balance"]
         dates = series_ok("accounts.json", doc, keys, allow_null=[w[0] for w in windows])
         if all(isinstance(doc.get(k), list) and len(doc[k]) == len(dates) for k in keys):
             for i, day in enumerate(dates):
@@ -419,6 +422,12 @@ def check(args):
                     break
             if any(v < 0 for v in doc["deposits"]) or any(v < 0 for v in doc["withdrawals"]):
                 bad("accounts.json", "deposits and withdrawals must be positive numbers")
+            # an account that deposited (withdrew) on a day with no deposit (withdrawal), or none on a day with one
+            for i, day in enumerate(dates):
+                if (doc["depositors"][i] > 0) != (doc["deposits"][i] > 0) or (doc["withdrawers"][i] > 0) != (doc["withdrawals"][i] > 0):
+                    bad("accounts.json", "depositors %s / withdrawers %s against deposits %s / withdrawals %s on %s"
+                        % (doc["depositors"][i], doc["withdrawers"][i], doc["deposits"][i], doc["withdrawals"][i], day))
+                    break
             if any(v <= 0 for v in doc["pool_balance"]):
                 bad("accounts.json", "non-positive pool balance")
             for i in range(len(dates)):

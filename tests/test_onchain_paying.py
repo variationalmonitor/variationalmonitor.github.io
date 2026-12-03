@@ -133,7 +133,7 @@ def onchain_fixture(src, out):
             return sum(daily_paid[max(0, i - n + 1):i + 1])
         r.update(date=d, first_block=i * 10, last_block=i * 10 + 9, partial=d == dates[-1],
                  pools_created=2, pools_created_cum=2 * (i + 1), accounts_first_funded=1, pools_balance_ge_1usd=i + 1, pools_unactivated=0,
-                 user_deposits_usd=10.0, net_flow_new_usd=10.0, net_flow_returning_usd=0.0, pool_tvl_usd=100.0 + i,
+                 user_deposits_usd=10.0, unique_depositors=1, net_flow_new_usd=10.0, net_flow_returning_usd=0.0, pool_tvl_usd=100.0 + i,
                  olp_vault_balance_usd=50.0, treasury_inflow_usd=2.0, treasury_balance_usd=2.0 * (i + 1), referral_pool_balance_usd=1.0,
                  active_pools=500, active_pools_7d=600, active_pools_30d=700,
                  accounts_paid=paid, accounts_paid_7d=win(7), accounts_paid_30d=win(30),

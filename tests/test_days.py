@@ -148,20 +148,16 @@ class Builder(unittest.TestCase):
             "date": D4,
             "volume": {"total": 1630.55, "segments": {"crypto": 810.55, "tradfi_perp": 20.0, "swap": 800.0},
                        "classes": {"crypto": 810.55, "equity": 0.0, "etf": 0.0, "index": 800.0, "commodity": 20.0, "fx": 0.0, "pre_ipo": 0.0},
-                       # a tie at $800 goes to the smaller ticker
-                       "markets": [["BTC-PERP", 800.0, "crypto", "crypto"], ["US100-SWAP", 800.0, "swap", "index"],
-                                   ["XAU-PERP", 20.0, "tradfi_perp", "commodity"], ["AAA-PERP", 10.55, "crypto", "crypto"]],
-                       "n": 4,
-                       # every market row's volume that day per segment: what a market's share is of in the panel
-                       "market_total": {"crypto": 810.55, "tradfi_perp": 20.0, "swap": 800.0}},
+                       # the markets' whole-dollar volume per segment: what a market's share is of in the panel
+                       "market_total": {"crypto": 811.0, "tradfi_perp": 20.0, "swap": 800.0}},
             "oi": {"total": 375.0, "segments": {"crypto": 325.0, "tradfi_perp": 10.0, "swap": 40.0},
-                   "classes": {"crypto": 325.0, "equity": 0.0, "etf": 0.0, "index": 40.0, "commodity": 10.0, "fx": 0.0, "pre_ipo": 0.0},
-                   # a market file's long share rides with its row of open interest
-                   "markets": [["BTC-PERP", 320.0, "crypto", "crypto", 0.62], ["US100-SWAP", 40.0, "swap", "index"],
-                               ["XAU-PERP", 10.0, "tradfi_perp", "commodity"], ["AAA-PERP", 5.0, "crypto", "crypto"]]},
-            # the period's days run 2 to 4 Apr and 2 Apr has no figure: no period to date in it
+                   "classes": {"crypto": 325.0, "equity": 0.0, "etf": 0.0, "index": 40.0, "commodity": 10.0, "fx": 0.0, "pre_ipo": 0.0}},
+            # every market with a row that day, largest volume first (a tie at $800 to the smaller ticker), whole dollars,
+            # its long share where its file has one
+            "markets": [["BTC-PERP", "crypto", "crypto", 800, 320, 0.62], ["US100-SWAP", "swap", "index", 800, 40, None],
+                        ["XAU-PERP", "tradfi_perp", "commodity", 20, 10, None], ["AAA-PERP", "crypto", "crypto", 11, 5, None]],
             "revenue": {"implied": 222.0},
-            "accounts": {"traded": 9, "active": 14, "first_funded": 4, "funded_to_date": 10},
+            "accounts": {"traded": 9, "active": 14, "first_funded": 4},
             "flows": {"deposits": 400.0, "withdrawals": 80.0},
             "tvl": 1.3e4,
             "treasury": {"balance": 30.0, "inflow": 10.0},
@@ -177,7 +173,7 @@ class Builder(unittest.TestCase):
         self.assertEqual(d1, {"date": D1,
                               "volume": {"total": 1000.0, "segments": {"crypto": 1000.0, "tradfi_perp": 0.0, "swap": 0.0}},
                               "oi": {"total": 400.0, "segments": {"crypto": 400.0, "tradfi_perp": 0.0, "swap": 0.0}},
-                              "accounts": {"active": 11, "first_funded": 1, "funded_to_date": 1}, "flows": {"deposits": 100.5, "withdrawals": 50.25},
+                              "accounts": {"active": 11, "first_funded": 1}, "flows": {"deposits": 100.5, "withdrawals": 50.25},
                               "tvl": 1e4})
 
     def test_an_absent_key_means_no_data(self):
@@ -186,25 +182,19 @@ class Builder(unittest.TestCase):
         self.assertNotIn("period", ds[D5])                     # after the last report period
         self.assertNotIn("events", ds[D5])
         self.assertNotIn("traded", ds[D1]["accounts"])
-        self.assertEqual(ds[D5]["volume"]["markets"][-1], ["KORU-PERP", 1.0, "crypto", "crypto"])    # unclassified counts as crypto
-        self.assertNotIn("KORU-PERP", [m[0] for m in ds[D5].get("oi", {}).get("markets", [])])
-        # a market without volume is not among the largest, and is still counted in n
-        self.assertEqual([m[0] for m in ds[D3]["volume"]["markets"]], ["BTC-PERP"])
-        self.assertEqual(ds[D3]["volume"]["n"], 2)
-        self.assertEqual([m[0] for m in ds[D3]["oi"]["markets"]], ["BTC-PERP", "AAA-PERP"])
+        self.assertEqual(ds[D5]["markets"][-1], ["KORU-PERP", "crypto", "crypto", 1, 0, None])    # unclassified counts as crypto
+        # a market without volume that day is still one of the day's markets
+        self.assertEqual([m[0] for m in ds[D3]["markets"]], ["BTC-PERP", "AAA-PERP"])
+        self.assertEqual(ds[D3]["markets"][1][3:5], [0, 5])
+        self.assertNotIn("markets", ds[D1])
 
-    def test_the_panels_figures_period_to_date_funded_to_date_and_the_seven_day_averages(self):
+    def test_every_market_of_the_day_and_what_their_shares_are_of(self):
         ds = self.build()[1]
-        # after the latest report (ending 4 Apr) the period in progress runs 14 days: 5 Apr is its first
-        self.assertEqual(ds[D5]["revenue"], {"implied": 333.25, "period_to_date": 333.25})
-        self.assertEqual([ds[d]["accounts"]["funded_to_date"] for d in (D1, D2, D3, D4, D5)], [1, 3, 6, 10, 15])
-        # the Crypto line's seven days: crypto majors and other crypto as one band, averaged to the cent
-        self.assertEqual(ds[D5]["turnover"], {"all.all": {"crypto": {"volume": 100.01, "oi": 50.0}}})
-        self.assertNotIn("turnover", ds[D4])
-        self.assertNotIn("market_total", ds[D1]["volume"])      # no market rows that day
         self.assertEqual(ds[D5]["volume"]["market_total"], {"crypto": 901.0, "tradfi_perp": 30.0, "swap": 100.0})
-        to_date = days.period_to_date({"dates": [D2, D3, D4], "implied": [1.0, 2.5, None]}, [{"start": D1, "end": D4}])
-        self.assertEqual(to_date, {D2: 1.0, D3: 3.5})
+        self.assertEqual(len(ds[D5]["markets"]), 4)
+        self.assertNotIn("market_total", ds[D1]["volume"])      # no market rows that day
+        for d, doc in ds.items():
+            self.assertFalse({"turnover", "n"} & set(doc) | {"markets", "n"} & set(doc.get("volume", {})) | {"markets"} & set(doc.get("oi", {})), d)
 
     def test_listings_and_removals_only_where_every_market_has_a_row(self):
         ds = self.build()[1]
@@ -215,11 +205,6 @@ class Builder(unittest.TestCase):
         self.assertEqual(ds[D2]["period"], D4)                 # a period's days run from start + 1 to end
         self.assertNotIn("period", ds[D1])
 
-    def test_the_largest_are_cut_at_top_n(self):
-        with mock.patch.object(days, "TOP_N", 2):
-            ds = self.build()[1]
-        self.assertEqual([m[0] for m in ds[D4]["volume"]["markets"]], ["BTC-PERP", "US100-SWAP"])
-        self.assertEqual(ds[D4]["volume"]["n"], 4)
 
     def test_write_keeps_unchanged_files_and_removes_stale_ones(self):
         index, ds = self.build()
@@ -303,17 +288,14 @@ class Gate(unittest.TestCase):
     def test_segments_that_do_not_sum_and_markets_that_are_not_the_files_fail(self):
         docs = copy.deepcopy(self.docs)
         docs["day/" + D4]["oi"]["segments"]["swap"] = 41.0
-        docs["day/" + D5]["volume"]["markets"][0][1] = 901.0
+        docs["day/" + D5]["markets"][0][4] = 331
         bad = self.failing(docs)
         self.assertIn("day/<date>: segments and classes sum to the day's total", bad)
-        self.assertTrue(any(k.startswith("day/<date>: the largest markets") for k in bad))
+        self.assertTrue(any(k.startswith("day/<date>: every market") for k in bad))
 
-    def test_the_panels_figures_tie_market_totals_long_shares_turnover_and_sums_to_date(self):
-        for edit, where in ((lambda d: d["day/" + D4]["volume"]["market_total"].update(crypto=810.56), "market_total"),
-                            (lambda d: d["day/" + D4]["oi"]["markets"][0].__setitem__(4, 0.621), "the largest markets"),
-                            (lambda d: d["day/" + D5]["turnover"]["all.all"]["crypto"].update(oi=50.01), "turnover"),
-                            (lambda d: d["day/" + D5]["revenue"].update(period_to_date=333.26), "revenue"),
-                            (lambda d: d["day/" + D3]["accounts"].update(funded_to_date=7), "accounts")):
+    def test_market_totals_and_long_shares_tie(self):
+        for edit, where in ((lambda d: d["day/" + D4]["volume"]["market_total"].update(crypto=812.0), "market_total"),
+                            (lambda d: d["day/" + D4]["markets"][0].__setitem__(5, 0.621), "every market")):
             docs = copy.deepcopy(self.docs)
             edit(docs)
             det = [x for v in self.failing(docs).values() for x in v] + list(self.failing(docs))
@@ -321,9 +303,9 @@ class Gate(unittest.TestCase):
 
     def test_markets_must_be_where_the_market_files_have_rows(self):
         docs = copy.deepcopy(self.docs)
-        del docs["day/" + D2]["volume"]["markets"]
+        del docs["day/" + D2]["markets"]
         det = [x for v in self.failing(docs).values() for x in v]
-        self.assertTrue(any("day/%s: volume markets present False" % D2 in x for x in det))
+        self.assertTrue(any("day/%s: markets present False" % D2 in x for x in det))
 
     def test_the_sample_is_the_latest_day_and_others_spread_over_the_history(self):
         ds = ["2026-01-%02d" % k for k in range(1, 32)] + ["2026-02-%02d" % k for k in range(1, 29)]
@@ -380,10 +362,10 @@ class History(unittest.TestCase):
 
     def test_a_market_value_is_held_and_a_figure_may_not_vanish(self):
         new = copy.deepcopy(self.ds[D2])
-        new["volume"]["markets"][0][1] = 601.0
+        new["markets"][0][3] = 602
         del new["oi"]["segments"]
         b, r, a = self.compare(D2, new)
-        self.assertEqual(sorted(b), sorted(["day/%s volume.markets BTC-PERP: 600.0 -> 601.0" % D2] +
+        self.assertEqual(sorted(b), sorted(["day/%s volume.markets BTC-PERP: 600 -> 602" % D2] +
                                            ["day/%s oi.segments.%s: %s became null" % (D2, k, v) for k, v in self.ds[D2]["oi"]["segments"].items()]))
 
     def test_a_deployed_day_file_that_is_no_longer_built_blocks_and_a_new_folder_is_not_compared(self):
