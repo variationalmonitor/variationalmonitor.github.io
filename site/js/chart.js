@@ -112,17 +112,17 @@ function catTicks(x, plotW, bars, ends) {
   return ticks;
 }
 
-// The watermark: the site's address in the page face at the weight and tracking of the name in the rail (base.css .lk),
-// upright, white on a clear canvas at the screen's density, one per type size, kept once its face is in. No mark.
-// The owner's calls on 3 Dec 2026, over three rounds: faint, below and right of the plot's centre, not in italics,
-// and between the first size (up to 30 px, "촌스러워") and the second (12 to 15 px, too small).
+// The watermark: the site's address in the page face at its regular weight, with the tracking of the name in the rail
+// (base.css .lk), upright, white on a clear canvas at the screen's density, one per type size, kept once its face is
+// in. No mark. The owner's calls on 3 Dec 2026, over four rounds: faint, below and right of the plot's centre, not in
+// italics, not bold, and between the first size (up to 30 px, "촌스러워") and the second (12 to 15 px, too small).
 const SITE = 'varmonitor.xyz';
 const WM = { opacity: 0.08, at: [0.74, 0.7], size: [16, 22] };
 const stamps = new Map();
 function stamp(size) {
   const dpr = window.devicePixelRatio || 1, key = `${size}@${dpr}`;
   if (stamps.has(key)) return stamps.get(key);
-  const font = `600 ${size}px ${theme().sans}`, track = `${+(-0.015 * size).toFixed(3)}px`;
+  const font = `400 ${size}px ${theme().sans}`, track = `${+(-0.015 * size).toFixed(3)}px`;
   mctx.font = font; mctx.letterSpacing = track;
   const tw = mctx.measureText(SITE).width;
   mctx.letterSpacing = '0px';

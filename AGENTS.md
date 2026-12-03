@@ -586,8 +586,8 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   removed; `qa/render.mjs` no longer stands in for Arbitrum). An old `card=ov.live` link opens Overview's first tile.
   The gate's history check compares only the files `ci/live.py fetch` downloads (`FILES`), which never included the
   two, so their absence holds no deploy. The code is in git history at `b7eb683` for the token launch.
-- The charts' watermark is the site's address, `varmonitor.xyz`, with no mark: the page face at 600 with the rail
-  name's tracking, upright, white at 8%, 16 to 22 px with the plot's width, below and right of the plot's centre
+- The charts' watermark is the site's address, `varmonitor.xyz`, with no mark: the page face at its regular weight
+  (400) with the rail name's tracking, upright, white at 8%, 16 to 22 px with the plot's width, below and right of the plot's centre
   (74% across, 70% down), on every plot at least 220 px wide and drawn over the series (`stamp()`, `watermark()` and
   `WM` in `site/js/chart.js`). It is added to what is beneath it (`blend: 'lighter'`), not laid over it: plain white
   this faint shows on the dark plot and vanishes on a bar, so the bars seemed to cut the word. On a chart of rows
@@ -597,7 +597,7 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   which the keyboard's tooltip had wrong). A downloaded image carries the same watermark in its plot and no mark in
   its footer. The owner's words, over three rounds: in each chart so a screenshot still carries it, `varmonitor.xyz`,
   transparent, no logo, the rail name's font; on 14 to 30 px at 26% in the centre, "fainter", "a bit more lower
-  right", smaller ("촌스러워"); on 12 to 15 px at 13% slanted, "bigger, fainter, no italics".
+  right", smaller ("촌스러워"); on 12 to 15 px at 13% slanted, "bigger, fainter, no italics"; on that at 600, "is it in bold? if so unbold it".
 
 ### A market's own page, one level deeper (preview, branch `next-market`; not on `main`)
 
