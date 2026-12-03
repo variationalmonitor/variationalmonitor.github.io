@@ -586,6 +586,32 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   link; `site/js/facts.js`), previous and next by rank beside the title (`[` and `]`), the cost card as a sixth card
   (`cost` in the `mk.market` entry), and Execution's dot rows open a market's page (`opens` on `ex.venue`).
 
+## Real addresses and link previews (preview, branch `proto-paths`, 3 Dec 2026; not on `main`)
+
+- Every page is a path with the segments it had after `#/` (`/omni/markets/BTC-PERP?range=30d`), followed in place
+  with the History API (`site/js/route.js`: `routeOf`, `pathTo`, `adopt`, `isRoute`, `navigate`; `app.js` `go`, the
+  click handler and `popstate`). An old `#/` link is turned into its path by `boot.js` with `replaceState` before
+  anything is drawn: no history entry, no flash. Every asset and data file is addressed from the root (`data.js`
+  `ROOT`, `index.html`), so one shell serves any path.
+- `pipeline/build_pages.py` (the last builder; it never holds the build) writes `<path>/index.html` for each page and
+  each market of `market/index.json`: `site/index.html` byte for byte outside its `<!--head ... <!--/head-->` block
+  (title, description from `pipeline/config/pages.json`, canonical, Open Graph and X tags). Also `404.html` (the shell,
+  noindex), `sitemap.xml`, `robots.txt` and `og/index.json`. The site root is the data folder's parent
+  (`VM_SITE_ROOT` overrides). The generated files are git-ignored.
+- Cloudflare (`hosting/wrangler.toml`): `drop-trailing-slash` serves `/omni/markets` from `omni/markets/index.html`
+  without a redirect; a path without a file gets `404.html` with a 404 status (`404-page`), and the page routes it.
+- Preview images: after the gate, `qa/og/pages.mjs` (30 s budget, continue-on-error) moves through the built site in
+  the page checks' browser and draws `og/<path>.png` for the 13 pages and the 30 largest markets with the first two
+  headline figures each prints; `ci/live.py og` fills any it did not draw with the deployed copy, else `og.png`. The
+  image address carries the data time (`?v=`). The standby runs both (`preview_images`).
+- Checks: `qa/gate.py check_pages` (page section) reads the files back; `qa/render.mjs` serves paths as the host does,
+  moves in place with pushState and popstate, loads paths cold for the layout-shift check, and loads five old `#/`
+  links cold (`page: old #/ links land on their path`). `tests/route.test.mjs`, `tests/test_pages.py`.
+- Cloudflare Web Analytics: the beacon Cloudflare injects runs with `spa: 2` (Chrome's soft-navigation entries,
+  falling back to the Navigation API, then to wrapped pushState and popstate). With Cloudflare's own beacon file
+  injected into the preview (3 Dec 2026, Chrome 158): an old `#/` link counted one view at its path, each click in the
+  rail and a Back one view at the new path (the query is not recorded). Hash routes were all counted as `/`.
+
 ## Checks before a push
 
     /usr/bin/python3 -m unittest discover -s tests -p "test_*.py"
