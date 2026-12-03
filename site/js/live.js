@@ -211,8 +211,10 @@ export class LiveStrip {
     this.tape.replaceChildren(...rows);
   }
 
-  /** The chain's time now: the last head's time plus the time since it was read. */
-  chainNow() { return this.headTs + (this.headAt ? (performance.now() - this.headAt) / 1000 : 0); }
+  /** The chain's time now: the last head's time plus the time since it was read. Before the first read the head is
+   *  the base's block, up to an hour old, so the clock stands in for it: a charge from the base is then dated by how
+   *  long ago it really was, not by its distance from the base's last block. */
+  chainNow() { return this.headAt ? this.headTs + (performance.now() - this.headAt) / 1000 : Math.max(this.headTs, Date.now() / 1000); }
 
   // ---------- reading the chain ----------
   wake() {
