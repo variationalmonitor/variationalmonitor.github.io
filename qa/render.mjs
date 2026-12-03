@@ -6,6 +6,11 @@
 //   node qa/render.mjs --no-shift                          skip the layout-shift check (hourly data publishes)
 //   node qa/render.mjs --probe                             exit 0 if a browser can be launched, 1 if not
 //
+// Pages are addresses under the site's root (`/omni/markets?range=30d`), served as the host serves them: a page path
+// from its own file (<path>/index.html, pipeline/build_pages.py, looked for beside the data folder and in --site), any
+// other missing path as 404.html with a 404 status (hosting/wrangler.toml). The sweep moves between states in place, as
+// a link or Back does (pushState, then popstate); the layout-shift loads are cold loads of each path.
+//
 // qa/gate.py --render runs this and merges the result. Run alone, it prints the findings and exits 1 on a
 // blocking one.
 //
@@ -28,6 +33,8 @@
 //   empty       no card says "No data yet" while its data file has values; no chart without a single point
 //   scroll      the page never scrolls sideways
 //   fixture     the FIXTURE DATA bar is never shown
+//   links       old #/ links (shared before the site had paths) land on their path with their parameters, drawn, and
+//               without a history entry of their own
 //   shift       layout shift: every route loaded cold in installed Chrome at each width of SHIFT_BUDGET, once as
 //               served and once with its faces, data and chart library held back by different delays, adds up to
 //               no more than the width's budget from navigation until a second after the page has settled
@@ -43,7 +50,7 @@
 
 import { createServer } from 'node:http';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -104,16 +111,32 @@ async function launch() {
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png' };
 
+// the folders that hold the page files: the build writes them beside the data folder (its parent), else --site
+const PAGE_ROOTS = [...new Set([path.dirname(DATA), SITE])];
+const isFile = f => { try { return statSync(f).isFile(); } catch { return false; } };
+
 function serve() {
   const server = createServer(async (req, res) => {
+    const send = (status, file) => readFile(file).then(body => res.writeHead(status, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' }).end(body));
     try {
-      let rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-      if (rel.endsWith('/')) rel += 'index.html';
-      const base = rel.startsWith('/data/') ? DATA : SITE;
-      const file = path.normalize(path.join(base, rel.startsWith('/data/') ? rel.slice('/data'.length) : rel));
-      if (!file.startsWith(base)) { res.writeHead(403).end(); return; }
-      const body = await readFile(file);
-      res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' }).end(body);
+      const rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+      if (rel.startsWith('/data/')) {
+        const file = path.normalize(path.join(DATA, rel.slice('/data'.length)));
+        if (!file.startsWith(DATA + path.sep)) { res.writeHead(403).end(); return; }
+        if (isFile(file)) { await send(200, file); return; }
+      } else {
+        // as the host does: the file itself, else the page file of the path (a trailing slash is the same page)
+        const tries = rel.endsWith('/') ? [rel + 'index.html'] : [rel, rel + '/index.html'];
+        for (const root of PAGE_ROOTS) {
+          for (const t of tries) {
+            const file = path.normalize(path.join(root, t));
+            if (!file.startsWith(root + path.sep) && file !== root) continue;
+            if (isFile(file)) { await send(200, file); return; }
+          }
+        }
+      }
+      const shell = PAGE_ROOTS.map(r => path.join(r, '404.html')).find(isFile);
+      if (shell) await send(404, shell); else res.writeHead(404, { 'Content-Type': 'text/plain' }).end('not found');
     } catch { res.writeHead(404, { 'Content-Type': 'text/plain' }).end('not found'); }
   });
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server)));
@@ -285,7 +308,57 @@ async function staticChecks() {
   check('copy: word budgets, banned words, colons in titles (catalog)', copy, { blocking: false });
   const waterfalls = CATALOG.filter(c => c.form === 'waterfall').map(c => c.id);
   const tiles = new Set(CATALOG.filter(c => c.form === 'stat').map(c => c.id));
-  return { CATALOG, cardRoutes, guessed, derived, waterfalls, tiles };
+  // old #/ links to visit: the front page, a page with a range, a market, a card on its page, a route of an earlier version
+  const home = (nav.find(n => n.id && !n.section) || {}).path;
+  const card = CATALOG.find(c => routeOf(c) && routeOf(c) !== home && routeOf(c) !== marketsRoute && !c.only && !c.page && !c.requires && !c.foldsInto && !c.hideEmpty);
+  const legacy = [];
+  if (home) legacy.push({ link: `#/${home}?range=7d`, path: `/${home}`, params: { range: '7d' } });
+  if (marketsRoute) legacy.push({ link: `#/${marketsRoute}?range=30d`, path: `/${marketsRoute}`, params: { range: '30d' } });
+  if (marketsRoute && ticker) legacy.push({ link: `#/${marketsRoute}/${ticker}?range=30d`, path: `/${marketsRoute}/${ticker}`, params: { range: '30d' } });
+  if (card) legacy.push({ link: `#/${routeOf(card)}?card=${card.id}&range=all`, path: `/${routeOf(card)}`, params: { card: card.id, range: 'all' } });
+  const old = Object.entries(cat.ROUTE_ALIAS || {}).find(([, to]) => to === marketsRoute);
+  if (old && ticker) legacy.push({ link: `#/${old[0]}/${ticker}`, path: `/${marketsRoute}/${ticker}`, params: {} });
+  return { CATALOG, cardRoutes, guessed, derived, waterfalls, tiles, legacy, home };
+}
+
+// ---------------------------------------------------------------- old links
+
+// Each old #/ link loaded cold in a page of its own, as a reader following a tweet does: it must end on its path with
+// its parameters, with the page drawn and no history entry beyond the one a plain path makes.
+async function legacySweep(browser, base, cases, home) {
+  const problems = [];
+  const visit = async link => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+    await stubRpc(context);
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(String(e.message).slice(0, 160)));
+    const traffic = { open: 0 };
+    page.on('request', () => { traffic.open++; });
+    const done = () => { traffic.open = Math.max(0, traffic.open - 1); };
+    page.on('requestfinished', done);
+    page.on('requestfailed', done);
+    try {
+      await page.goto(base + link, { waitUntil: 'load' });
+      await settle(page, traffic);
+      return { ...(await page.evaluate(() => ({ path: location.pathname, search: location.search, hash: location.hash, length: history.length,
+        title: (document.getElementById('title') || {}).textContent || '', cards: document.querySelectorAll('section.card:not([hidden])').length }))), errors };
+    } finally { await context.close(); }
+  };
+  const plain = home ? await visit(home) : null;
+  for (const c of cases) {
+    const r = await visit(c.link);
+    const q = new URLSearchParams(r.search);
+    const wrong = [];
+    if (r.path !== c.path) wrong.push(`path ${r.path}, not ${c.path}`);
+    Object.entries(c.params).forEach(([k, v]) => { if (q.get(k) !== v) wrong.push(`${k}=${q.get(k)}, not ${v}`); });
+    if (r.hash) wrong.push(`the address keeps ${r.hash}`);
+    if (plain && r.length !== plain.length) wrong.push(`history holds ${r.length} entries, a plain path ${plain.length}`);
+    if (!r.title.trim() || !r.cards) wrong.push('the page is not drawn');
+    if (r.errors.length) wrong.push(`page error: ${r.errors[0]}`);
+    if (wrong.length) problems.push(`${c.link}: ${wrong.join('; ')}`);
+  }
+  return { problems, note: `${cases.length} old links (${cases.map(c => c.link).join(', ')})` };
 }
 
 // ---------------------------------------------------------------- one page state
@@ -338,7 +411,7 @@ const inspect = waterfalls => {
   const de = document.documentElement;
   const fx = document.getElementById('fixture');
   return {
-    cards, hash: location.hash, title: document.title,
+    cards, at: location.pathname + location.search, title: document.title,
     scrollWidth: de.scrollWidth, clientWidth: de.clientWidth,
     fixture: !!fx && !fx.hidden,
     stale: !!document.querySelector('.asof.is-stale'),
@@ -393,7 +466,7 @@ async function shiftsOf(browser, base, route, width, held) {
     })).observe({ type: 'layout-shift', buffered: true });
   });
   try {
-    await page.goto(`${base}#/${route}`, { waitUntil: 'load' });
+    await page.goto(`${base}${route}`, { waitUntil: 'load' });
     const ok = await settle(page, traffic);
     await page.waitForTimeout(1000);
     const shifts = await page.evaluate(() => window.__shifts);
@@ -439,7 +512,7 @@ async function main() {
   }
   const started = Date.now();
   if (!existsSync(path.join(SITE, 'index.html'))) throw new Error(`no index.html in ${SITE}`);
-  const { CATALOG, cardRoutes, guessed, derived, waterfalls, tiles } = await staticChecks();
+  const { CATALOG, cardRoutes, guessed, derived, waterfalls, tiles, legacy, home } = await staticChecks();
   const byId = new Map(CATALOG.map(c => [c.id, c]));
   const routes = (opt('routes', null) ? opt('routes').split(',') : cardRoutes.concat(guessed, derived.map(d => d.route)));
   const notRoutes = new Set();
@@ -469,12 +542,13 @@ async function main() {
     page.on('console', msg => { if (msg.type() === 'error' && !/Failed to load resource/.test(msg.text())) found.console.push(`${where}: console error: ${msg.text().slice(0, 200)}`); });
     page.on('pageerror', err => found.console.push(`${where}: page error: ${String(err.message).slice(0, 200)}`));
 
-    await page.goto(base + '#/overview?range=90d', { waitUntil: 'load' });
+    await page.goto(base + 'overview?range=90d', { waitUntil: 'load' });
     await settle(page, traffic);
     for (const route of routes) {
       for (const range of RANGES) {
         where = `${route} ${range} @${width}`;
-        await page.evaluate(h => { location.hash = h; }, `#/${route}?range=${range}`);
+        // in place, as a link or Back moves the page: a new history entry, then popstate
+        await page.evaluate(h => { history.pushState(null, '', h); dispatchEvent(new PopStateEvent('popstate', { state: null })); }, `/${route}?range=${range}`);
         const ok = await settle(page, traffic);
         if (!ok) {
           found.settle.push(`${where}: the page did not settle within 15 seconds`);
@@ -484,11 +558,11 @@ async function main() {
         states++;
         if (DUMP) dump.push({ route, range, width, ...s });
         stale = stale || s.stale;
-        if (!s.hash.startsWith(`#/${route}`)) {
+        if (!s.at.startsWith(`/${route}`)) {
           // a page name taken from the navigation that the router does not know is simply not a route
           if (guessed.includes(route)) { notRoutes.add(route); states--; break; }
           const d = derived.find(x => x.route === route);
-          found.settle.push(d ? `#/${route} (${d.what}) is not a page: the router went to ${s.hash}` : `${where}: the router went to ${s.hash}`);
+          found.settle.push(d ? `/${route} (${d.what}) is not a page: the router went to ${s.at}` : `${where}: the router went to ${s.at}`);
           if (d) { notRoutes.add(route); states--; break; }
         }
         if (s.fixture) found.fixture.push(`${where}: the FIXTURE DATA bar is showing`);
@@ -538,6 +612,7 @@ async function main() {
     }
     await context.close();
   }
+  const links = await legacySweep(browser, base, legacy, home);
   await browser.close();
   // The layout-shift check runs when the code changes (a push, a run by hand, a local run). An hourly data publish
   // passes --no-shift: it must never be held by a check that data does not change.
@@ -570,6 +645,7 @@ async function main() {
   check('page: no chart without a point', collapse(found.blank));
   check('page: no horizontal page scroll', collapse(found.scroll));
   check('page: the fixture bar is never shown', collapse(found.fixture));
+  check('page: old #/ links land on their path with their parameters, in one history entry', links.problems, { note: links.note });
   check('page: no layout shift over the budget on any route, at a phone and a desktop width', shift.problems, { note: shift.note });
   // qa/accept.json may list pairs of cards whose figures are allowed to coincide: {"headline": [{"cards": ["a.x", "b.y"], "reason": "..."}]}
   let waived = [];
