@@ -621,8 +621,20 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   volume, margin, share of gross revenue). It reads financials.json and accounts.json only; no FDV, no multiple, no
   all-time figure (the four tiles print those). The builder's check and the gate (`check_runrate`) fail a sixth stage,
   a fourth rate or any field beyond a stage's own.
-- Order on Overview: the run-rate strip, the live strip, then the rest. On a phone the strip's line runs unbroken
-  down the left and each rate has its own row between its two stages, on a short tick off the line.
+- Order on Overview: the run-rate strip, the live strip, the current period's card, then the four tiles and the rest.
+  On a phone the strip's line runs unbroken down the left and each rate has its own row between its two stages, on a
+  short tick off the line.
+- "Implied gross revenue, current period" (`ov.period`, `form: 'period'`, `buildPeriod` in `card.js`): this period's
+  cumulative implied gross revenue by complete UTC day against the latest reported period's on one 14-day axis, the
+  live strip's figure for today as its tip (`vm:live` from `live.js`; the tip is the only figure added in the browser,
+  and only while the strip reads the day after the last complete one). Headline: to date and its change against the
+  last period at the same day, both from `period.json`. A click opens the panel on that day's implied gross revenue
+  (this period's day where complete, else the last period's under the cursor). No projection, no forecast, no score.
+- `period.json` (`pipeline/reports/period.py`, reports builder after `runrate.json`): `current` (start = the latest
+  report's end, the 14 days after it, the cumulative series over complete days, `to_date`), `previous` (the latest
+  report period, days start + 1 to end, the convention that ties best to the reports) and `comparison` (day, the
+  previous period's figure at that day, change). A complete day is a date of `spreads_daily.json` before its as_of day.
+  The builder's check rebuilds it; the gate (`check_period`) recomputes it from financials and spreads_daily.
 
 ## Checks before a push
 

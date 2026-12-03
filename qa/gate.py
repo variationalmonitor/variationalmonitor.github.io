@@ -31,7 +31,8 @@ Blocking
                sample store, each market file's facts (rank, share, neighbours, removal, same underlying) against
                the latest table and swap_pairs, every day/<date> file against the daily series and its largest
                markets on a sample of days against the market files, runrate (the run-rate strip on Overview)
-               recomputed from financials and accounts
+               recomputed from financials and accounts, period (the reporting period in progress on Overview)
+               recomputed from financials and spreads_daily
   freshness    newest snapshot under 90 minutes old, on-chain under 26 hours, reports parsed; the intraday window
                (markets_scope.json, scope all.all) ends within 90 minutes of the data time and, once capture has
                run seven days, spans at least 6.5 days: a window cut short by missing raw snapshots fails
@@ -146,6 +147,7 @@ REQUIRED = {
             "calc", "unlock"],
     "flow": ["as_of", "monthly"],
     "runrate": ["as_of", "period", "per_year", "stages", "rates"],
+    "period": ["as_of", "days", "current", "previous", "comparison"],
     "funding_map": ["as_of", "window_days", "groups", "tickers", "vol_window", "dates", "rate"],
     "execution_compare": ["as_of", "window_s", "sizes", "venues", "markets", "range", "readings"],
     # one file per UTC day, day/<YYYY-MM-DD>.json beside it (pipeline/build_days.py; check_days)
@@ -2230,6 +2232,62 @@ def check_runrate(rep, docs):
         last["start"], last["end"], (base or {}).get("end"), st["accounts"].get("date")))
 
 
+PERIOD_DAYS = 14
+
+
+def check_period(rep, docs):
+    """period.json, the card of the reporting period in progress on Overview, recomputed here: the current period is
+    the 14 days after the latest report's end date, the previous period the latest report period (days start + 1 to
+    end, period_days); each cumulative series sums spreads_daily's implied gross revenue in cents over the complete UTC
+    days (before the file's as_of day), stopping at the first day without a figure; the comparison is to_date against
+    the previous period's cumulative figure at the same day. Nothing else: no projection, no score."""
+    name = "period: the current period on Overview against financials and spreads_daily"
+    pdoc, fin, sd = (docs.get(k) or {} for k in ("period", "financials", "spreads_daily"))
+    ps, bad = fin.get("periods") or [], []
+    if not ps or not isinstance(pdoc.get("current"), dict) or not isinstance(pdoc.get("previous"), dict):
+        rep.check("ties", name, ["period.json or financials.periods is empty"])
+        return
+    if sorted(pdoc) != sorted(REQUIRED["period"]):
+        bad.append("period.json keys are %s" % sorted(pdoc))
+    last, cur, prev = ps[-1], pdoc["current"], pdoc["previous"]
+    cut = str(sd.get("as_of") or "")[:10]
+    by_day = {d: v for d, v in zip(sd.get("dates") or [], sd.get("implied") or []) if d < cut and v is not None}
+
+    def run(days):
+        out, c = [], 0
+        for d in days:
+            if d not in by_day:
+                break
+            c += int(round(by_day[d] * 100))
+            out.append(round(c / 100.0, 2))
+        return out
+    end = (dt.date.fromisoformat(last["end"]) + dt.timedelta(days=PERIOD_DAYS)).isoformat()
+    want_days, prev_days = period_days(last["end"], end), period_days(last["start"], last["end"])
+    if (cur.get("start"), cur.get("end"), cur.get("days")) != (last["end"], end, want_days) or pdoc.get("days") != PERIOD_DAYS:
+        bad.append("current period %s to %s is not the %d days after the latest report's end %s" % (cur.get("start"), cur.get("end"), PERIOD_DAYS, last["end"]))
+    if (prev.get("start"), prev.get("end"), prev.get("days")) != (last["start"], last["end"], prev_days):
+        bad.append("previous period %s to %s is not the latest report period" % (prev.get("start"), prev.get("end")))
+    c_want, p_want = run(want_days), run(prev_days)
+    if cur.get("cumulative") != c_want:
+        bad.append("current cumulative (%d days) is not spreads_daily summed over the period's complete days (%d)" % (len(cur.get("cumulative") or []), len(c_want)))
+    if prev.get("cumulative") != p_want:
+        bad.append("previous cumulative is not spreads_daily summed over the period ending %s" % last["end"])
+    k = len(c_want)
+    if cur.get("complete_days") != k or cur.get("to_date") != (c_want[-1] if k else None):
+        bad.append("to_date %r over %r days is not %r over %d" % (cur.get("to_date"), cur.get("complete_days"), c_want[-1] if k else None, k))
+    cmp = pdoc.get("comparison")
+    if not k:
+        if cmp is not None:
+            bad.append("a comparison before the first complete day")
+    else:
+        base = p_want[min(k, len(p_want)) - 1] if p_want else None
+        chg = round(c_want[-1] / base - 1, 4) if num(base) and base > 0 else None
+        if not isinstance(cmp, dict) or sorted(cmp) != ["change", "day", "previous_at_day"] \
+                or cmp.get("day") != k or cmp.get("previous_at_day") != base or cmp.get("change") != chg:
+            bad.append("comparison %r is not day %d against %r (%r)" % (cmp, k, base, chg))
+    rep.check("ties", name, bad, "period %s to %s, %d complete day(s), against the period ending %s" % (last["end"], end, k, last["end"]))
+
+
 def check_v31(rep, docs):
     fin, tre, sd = docs.get("financials") or {}, docs.get("treasury") or {}, docs.get("spreads_daily") or {}
     periods = [p for p in fin.get("periods", []) if is_date(p.get("start")) and is_date(p.get("end"))]
@@ -3550,6 +3608,7 @@ def main():
         ("ties", lambda: check_v3(rep, docs, now)),
         ("ties", lambda: check_v31(rep, docs)),
         ("ties", lambda: check_runrate(rep, docs)),
+        ("ties", lambda: check_period(rep, docs)),
         ("freshness", lambda: check_intraday(rep, docs)),
         ("ties", lambda: check_research(rep, docs)),
         ("ties", lambda: check_supplied(rep, docs)),

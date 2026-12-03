@@ -221,7 +221,10 @@ function timeOption(m, W, H, small) {
   };
   // two to four labels on a small card, up to eight on a wide one
   const maxTicks = plotW < 150 ? 1 : clamp(Math.floor(plotW / (small ? 64 : 84)), 2, plotW < 420 ? 4 : 8);
-  const ticks = m.cat ? catTicks(m.x, plotW, hasBars, { min: alignMin, max: alignMax }) : xTicks(m.x, m.grain, maxTicks, m.range, geo);
+  // `ticksAt`: the slots a category axis names when not every slot's label fits (the current period: days 1, 7 and 14)
+  const all = m.cat && m.ticksAt ? catTicks(m.x, plotW, hasBars, { min: alignMin, max: alignMax }) : null;
+  const ticks = all && all.size < m.x.length ? new Map(m.ticksAt.map(i => [i, m.x[i].tick]))
+    : m.cat ? all || catTicks(m.x, plotW, hasBars, { min: alignMin, max: alignMax }) : xTicks(m.x, m.grain, maxTicks, m.range, geo);
 
   // bar geometry: capped width, a gap between neighbours, and a 1px separator of the card's colour between stacked
   // segments
@@ -1009,7 +1012,7 @@ function tipContent(m, i) {
     const rows = el('div', 'tip-rows');
     const vis = m.series.filter(s => !s.hidden && s.values[i] != null);
     const order = m.stacked ? [...vis].reverse() : vis;
-    order.forEach(s => rows.append(tipRow(colorOf(s.color), fmt(s.values[i], s.unit || m.unit), s.label, '', s.mark === 'line' ? '' : s.mark === 'marker' ? 'dot' : 'sq')));
+    order.forEach(s => rows.append(tipRow(colorOf(s.color), fmt(s.values[i], s.unit || m.unit), s.labels ? s.labels[i] : s.label, '', s.mark === 'line' ? '' : s.mark === 'marker' ? 'dot' : 'sq')));
     if (!vis.length) rows.append(tipRow(null, '—', 'No observation'));
     if (m.total && m.total.values[i] != null && vis.length > 1) rows.append(tipRow(null, fmt(m.total.values[i], m.total.unit || m.unit), m.total.label, 'is-total'));
     // figures behind the plotted one (long, short and their difference behind a ratio)

@@ -670,7 +670,7 @@ function pick(d, target) {
     if (g === 'p') lv = { v: 'period', card: id, panel, key: x.key };
     else if (g === 'i' || isStamp(x.key)) lv = { v: 'reading', card: id, panel, key: x.key };
     else if (g === 'd' && x.from !== x.to && !m.cat) lv = { v: 'bucket', card: id, panel, key: x.key, from: x.from, to: x.to, by: m.grain === 'm' ? 'm' : 'w' };
-    else if (g === 'd') lv = { v: 'day', card: id, panel, key: x.key };
+    else if (g === 'd') lv = { v: 'day', card: id, panel, key: x.key, ...(m.pickAs || {}) };   // `pickAs`: the period card's days are implied gross revenue
     else lv = { v: 'point', card: id, panel, key: x.key };
   }
   const t = tickerOf(c, null);

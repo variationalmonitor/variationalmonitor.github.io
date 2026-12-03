@@ -197,6 +197,8 @@ export class LiveStrip {
     this.shownTre = this.treasury;
     this.lRev.textContent = `So far, ${fmtDay(this.day)} UTC`;
     this.drawTape();
+    // the figure for today, for the current period's card to draw as its tip (card.js liveTip)
+    document.dispatchEvent(new CustomEvent('vm:live', { detail: { day: this.day, gross: this.spread / 1e6 / this.share } }));
   }
 
   drawTape() {
@@ -230,5 +232,5 @@ export class LiveStrip {
 
   hold() {}
   flash() {}
-  dispose() { this.dead = true; clearTimeout(this.timer); document.removeEventListener('visibilitychange', this.onVis); }
+  dispose() { this.dead = true; clearTimeout(this.timer); document.removeEventListener('visibilitychange', this.onVis); document.dispatchEvent(new CustomEvent('vm:live', { detail: null })); }
 }

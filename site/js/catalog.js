@@ -137,6 +137,15 @@ export const CATALOG = [
     ],
   },
   {
+    // The reporting period in progress (card.js buildPeriod, period.json): this period's cumulative implied gross
+    // revenue by complete UTC day, the live strip's figure for today as its tip, against the last period's line on the
+    // same 14-day axis; a click on a day opens the panel on it. No projection. The Range control does not change it.
+    id: 'ov.period', tab: 'overview', span: 12, form: 'period', title: 'Implied gross revenue, current period', pointer: 'fin.daily',
+    unitLabel: 'USD, cumulative by day', unit: 'usd',
+    info: "Gross revenue implied from on-chain Protocol Treasury inflow (USDC received divided by its share of gross revenue), summed by UTC day over the reporting period in progress, against the latest reported period at the same day. Day 1 follows a report's end date. The last point is today so far.",
+    source: 'Arbitrum, Variational reports', file: 'period',
+  },
+  {
     id: 'ov.t_volume', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Cumulative volume', pointer: 'mk.volume',
     info: "Total USD notional traded on Variational since launch, as reported by the Omni API's cumulative volume counter.",
     source: 'Omni API', file: 'volume_daily',

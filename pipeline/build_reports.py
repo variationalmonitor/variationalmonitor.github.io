@@ -11,7 +11,8 @@ Writes  <store>/reports.json
         site/data/revenue_accounts.json (gross revenue by account, per month, see reports/account_revenue.py),
         site/data/research.json (the Research Library: a plain list of pieces, see reports/research.py),
         site/data/var.json (the $VAR page beyond Polymarket, see reports/var.py),
-        site/data/runrate.json (the run-rate strip on Overview, see reports/runrate.py)
+        site/data/runrate.json (the run-rate strip on Overview, see reports/runrate.py),
+        site/data/period.json (the reporting period in progress on Overview, see reports/period.py)
 Reads   pipeline/config/research/<slug>.json (one per piece); site/data/treasury.json from the on-chain
         package (run that builder first) for the on-chain inflow per period and spreads_daily.json;
         site/data/accounts.json (chain) for runrate.json;
@@ -31,7 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from reports import account_revenue, collect, financials, research, runrate, spreads, token, var, xposts   # noqa: E402
+from reports import account_revenue, collect, financials, period, research, runrate, spreads, token, var, xposts   # noqa: E402
 from reports.util import (SITE_DATA, STORE, TELEGRAM_CACHE, parse_time,  # noqa: E402
                           read_json_or_none, utc_now, write_json)
 from sources import docs, polymarket, telegram                           # noqa: E402
@@ -209,6 +210,22 @@ def build(args) -> int:
     except Exception as exc:
         failures.append("runrate.json: %s" % exc)
 
+    # 3d. period.json (the reporting period in progress on Overview: its cumulative implied gross revenue by day)
+    try:
+        sd = read_json_or_none(SITE_DATA / "spreads_daily.json")
+        if fin is None or sd is None:
+            raise ValueError("financials.json or spreads_daily.json was not built")
+        pd = period.build(fin, sd)
+        errors = period.check(pd, fin, sd)
+        if errors:
+            raise ValueError("; ".join(errors))
+        write_json(SITE_DATA / "period.json", pd)
+        cur, cmp = pd["current"], pd["comparison"] or {}
+        say("Period     %s to %s, %d complete day(s), to date %s; against the period ending %s at the same day: %s" % (
+            cur["start"], cur["end"], cur["complete_days"], cur["to_date"], pd["previous"]["end"], cmp.get("change")))
+    except Exception as exc:
+        failures.append("period.json: %s" % exc)
+
     # 4. research library: the list of pieces from their configs
     try:
         index = research.build(now)
@@ -259,6 +276,8 @@ def check() -> int:
             errors += runrate.check(read_json_or_none(SITE_DATA / "runrate.json"), fin, runrate_inputs())
         except ValueError as exc:
             errors.append("runrate: %s" % exc)
+        sd = read_json_or_none(SITE_DATA / "spreads_daily.json")
+        errors += period.check(read_json_or_none(SITE_DATA / "period.json"), fin, sd) if sd is not None else ["period: spreads_daily.json missing"]
 
     tok = read_json_or_none(SITE_DATA / "token.json")
     if tok is None:
@@ -304,7 +323,7 @@ def check() -> int:
             say("CHECK FAILED  " + e)
         return 1
     say("check passed: reports.json, financials.json (%d periods, identities exact), spreads_daily.json, revenue_accounts.json, token.json, "
-        "var.json, runrate.json, research.json (%d piece(s))" % (len(fin["periods"]), len(research.load_pieces(utc_now()))))
+        "var.json, runrate.json, period.json, research.json (%d piece(s))" % (len(fin["periods"]), len(research.load_pieces(utc_now()))))
     return 0
 
 
