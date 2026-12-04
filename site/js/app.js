@@ -241,8 +241,10 @@ function drawAsOf() {
   // the hourly copy of the relay's figures, used while neither the socket nor the snapshot answers: As of its time on
   // every page of the group
   const fbAt = app.live && app.live.fallbackAt && pg && pg.state ? app.live.fallbackAt : null;
+  // `Live` only over something: a page whose every card is hidden (nothing true to show yet) reads As of (audit B07)
+  const shows = cards.some(c => c.el && !c.el.hidden);
   const rh = rehearsalLine(), lv = fbAt ? { at: fbAt, on: false } : lgd && lgd.status !== 'live' && lgd.ts ? { at: lgd.ts, on: false }
-    : app.live && (isLive || rh) ? { at: app.live.at, on: app.live.on && isLive } : null;
+    : app.live && (isLive || rh) ? { at: app.live.at, on: app.live.on && isLive && shows } : null;
   // a page whose live sources are connected: Live and the time of the last event; once they stop, As of that time
   // (a phone gives the time alone: the title, the rehearsal's note and the time share one line)
   const sec = s => `${s.slice(11, 19)} UTC`;
@@ -647,14 +649,16 @@ async function startLive(seq) {
     armTimer = setTimeout(() => { if (seq === routing && !app.live) startLive(seq); }, Math.max(1000, Math.min(30000, Date.parse(launch.at) - 120000 - Date.now())));
     return;
   }
-  const treasury = (!f.token || rh) && !f.treasury ? await loadTreasury() : null;
+  // the treasury's base whenever the page's file holds none, whatever else it holds (audit B07: the hourly copy of the
+  // relay's figures names the token but carries no treasury, and Buyback and Burn opened with no card)
+  const treasury = !f.treasury ? await loadTreasury() : null;
   if (seq !== routing) return;
   livePage = page;
   cards.forEach(c => { c.live = true; });
   // a rehearsal starts from the before-launch state: no real figures are mixed with its own (the treasury is the
   // rehearsal object's own, read from the same chain)
   const file = rh ? { as_of: f.as_of, token: null, treasury: (treasury || f).treasury, treasury_daily: (treasury || f).treasury_daily }
-    : treasury && !f.token ? { ...f, treasury: treasury.treasury, treasury_daily: treasury.treasury_daily } : f;
+    : treasury && treasury.treasury ? { ...f, treasury: treasury.treasury, treasury_daily: treasury.treasury_daily } : f;
   const preview = previewed(page.state.file);
   // a newer treasury base after a gap (the token's figures come whole from the relay's ledger)
   const rereadBase = async () => { const t = await loadTreasury(); return t && t.treasury ? { treasury: t.treasury, treasury_daily: t.treasury_daily } : null; };
@@ -686,8 +690,10 @@ async function restate() {
 let readyWas = null, builtHome = false;
 function redraw(ids) {
   // a copy of a card on another page (`pointer`) moves with its home
-  cards.filter(c => c.entry && (!ids || ids.includes(c.entry.id) || (c.entry.pointer && ids.includes(c.entry.pointer)))).forEach(c => { c.live = true; c.update().catch(err => console.error(err)); });
+  const drawn = cards.filter(c => c.entry && (!ids || ids.includes(c.entry.id) || (c.entry.pointer && ids.includes(c.entry.pointer)))).map(c => { c.live = true; return c.update().catch(err => console.error(err)); });
   drawAsOf();
+  // the header again once those cards have drawn: a card that has just appeared, or gone, decides whether it reads Live
+  if (drawn.length) Promise.all(drawn).then(drawAsOf);
   // a group page whose first figure has just arrived turns on by itself: the rail, and the page if it is the one open
   const now = PAGES.filter(p => p.readyWhen).map(p => readyOf(p)).join();
   if (readyWas !== null && now !== readyWas) { drawNav(); const pg = pageOf(tab); if (pg && pg.readyWhen) restate(); }
