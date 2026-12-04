@@ -74,6 +74,20 @@ class ShareChangeTests(unittest.TestCase):
             doc, rows = spreads.build(fin, Path(tmp))
         return fin, doc, rows
 
+    def test_the_verification_file_adds_each_period_from_the_day_after_the_last_report(self):
+        # revenue_check.json: every closed period's daily sum (start + 1 through end, so a boundary day is counted once)
+        # against the reported gross revenue
+        fin, doc, rows = self._build(PERIODS)
+        chk = spreads.reconciliation(doc, fin)
+        self.assertEqual(chk["columns"], ["start", "end", "reported", "daily_sum", "difference"])
+        self.assertEqual(chk["rows"], [["2026-03-06", "2026-03-20", 14000, 14000.0, 0.0], ["2026-03-20", "2026-04-03", 14000, 14000.0, 0.0],
+                                       ["2026-04-03", "2026-04-17", 14000, 14000.0, 0.0]])
+        self.assertEqual(chk["as_of"], doc["as_of"])
+        # a period reported 4% lower reads +4.17%
+        low = {"periods": [dict(p) for p in fin["periods"]]}
+        low["periods"][-1]["spreads_paid"] = 13440
+        self.assertEqual(spreads.reconciliation(doc, low)["rows"][-1][4], 0.0417)
+
     def test_build_recovers_a_flat_revenue(self):
         fin, doc, rows = self._build(PERIODS)
         self.assertEqual(doc["dates"][0], "2026-03-07")

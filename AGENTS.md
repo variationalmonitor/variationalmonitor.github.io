@@ -82,16 +82,26 @@ description of the site; this file is for whoever changes the code.
 - A figure backed out from another through an assumed relationship says "Implied" in its title, not only in the
   popover: gross revenue from the Protocol Treasury's collections (its share of each spread), FDV from Polymarket
   prices. Plain arithmetic on reported or observed figures (a ratio, a sum, an average, an annualised figure) does
-  not.
+  not. One exception, the owner's decision on 4 Dec 2026: Overview's `Gross revenue` (`ov.revenue`) draws the daily
+  figure implied from the treasury's collections and keeps the title `Gross revenue` ("the chart title should be kept
+  gross revenue and you verify it with the biweekly reports in the backend, cuz 1) i want daily updates on revenue
+  and 2) its basically very accurate"). Its info text says what the title does not; every other card keeps
+  "Implied" (`fin.daily`, the three per-account cards).
 - Navigation names in Title Case, card titles in sentence case. Figures in one colour: the currency sign and the
   magnitude suffix are never toned differently from the digits.
 - No icons beside navigation items, no countdown to the next update, no video, no sentence under a card title. The
   logo is the one the owner decided on 1 Dec 2026, Variational's mark and the name "Variational Monitor" in one
   colour, in the page face; it is not to be changed without the owner.
-- Two tiles or chart headlines on one page never print the same figure: the gate blocks it. Two cards that measure
-  nearly the same thing will collide sooner or later, so do not add the second one. There is one waiver, granted by
-  the owner and listed in `qa/accept.json`: the on-chain and the reported Protocol Treasury holdings tiles. Only the
-  owner grants a waiver; never add one.
+- Two tiles or chart headlines on one page never print the same figure: one measure printed twice, under two
+  definitions that are the same number by construction (a tile adding a column up, a chart headline reading the last
+  point of its running total), blocks the gate. The rendered check reads the text and the unrounded value each
+  printed figure carries (`card.js` sets `data-value` and `data-unit` on `.hl-v`; a waterfall's bar ends keep theirs in
+  its model): the same text with values agreeing to the cent (a share or a ratio to the four decimals its files carry)
+  blocks, and so does a figure with no value; the same text from different values only warns, "printed alike by
+  chance" (`qa/residency.mjs`). Two cards that measure nearly the same thing will collide sooner or later, so do not
+  add the second one. There is one waiver, granted by the owner and listed in `qa/accept.json`: the on-chain and the
+  reported Protocol Treasury holdings tiles. A waiver is needed only for a blocking pair. Only the owner grants a
+  waiver; never add one.
 - Comparisons with other venues stay symmetric: no block of cards about a single rival, and no card whose only point
   is to check one source against another.
 - The owner decides what is on the site. Nothing existing is removed, merged or replaced without his word, and a
@@ -715,8 +725,9 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   The gate's history check compares only the files `ci/live.py fetch` downloads (`FILES`), which never included the
   two, so their absence holds no deploy. The code is in git history at `b7eb683` for the token launch.
 - The charts' watermark is the site's address, `varmonitor.xyz`, with no mark: the page face at its regular weight
-  (400) with the rail name's tracking, upright, white at 8%, 16 to 22 px with the plot's width, below and right of the plot's centre
-  (74% across, 70% down), on every plot at least 220 px wide and drawn over the series (`stamp()`, `watermark()` and
+  (400) with the rail name's tracking, upright, white at 16%, 16 to 26 px (a 31st of the plot's width), medium weight (500), in the plot's lower right
+  (86% across, 82% down; 8% at 16 to 22 px and 74%/70% until 4 Dec 2026, when the owner asked for it "more apparent" and named
+  Blockworks' watermark as the touch he likes), on every plot at least 220 px wide and drawn over the series (`stamp()`, `watermark()` and
   `WM` in `site/js/chart.js`). It is added to what is beneath it (`blend: 'lighter'`), not laid over it: plain white
   this faint shows on the dark plot and vanishes on a bar, so the bars seemed to cut the word. On a chart of rows
   (bars across, dots, the waterfall) it takes the gap between two rows, so no row's rule runs through the word. The
@@ -814,9 +825,9 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   short (twice the long open interest less the whole, the largest imbalances first); `tf.share` its own seven days,
   each market's volume over the seven days ending on the point against those ending on the comparison day; the four
   cards against venues, each venue's own change in percent (`mk.peers`, a share of a sum, in dollars) and the levels;
-  the four period cards their own parts as tiles with their change on the period before (`ov.revenue` after its days
-  of implied revenue: volume and revenue per dollar; `ov.profit`: gross revenue, market-making costs, rewards; OLP
-  PnL: net profit and Protocol Treasury inflow, or OLP PnL and volume per dollar); deposits the accounts that
+  the three period cards their own parts as tiles with their change on the period before (`ov.profit`: gross revenue,
+  market-making costs, rewards; OLP PnL: net profit and Protocol Treasury inflow, or OLP PnL and volume per dollar;
+  `ov.revenue` has no panel since it draws the daily figure); deposits the accounts that
   deposited and withdrew; the monthly account cards both parts of their ratio.
 - Price (specs 25 and 29): every markets table of a volume panel (`ov.volume`, `mk.volume`, `mk.concentration`,
   `tf.classes`, whose class sits under the ticker, `tf.share`) ends with one `Price` column wherever its span has
@@ -843,6 +854,57 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   month's implied gross revenue, the other part of per account (`check_revenue_accounts`); `flow.json`
   `listed_markets` and `removed_markets` (`check_markets_extra`); `tradfi.json` `volume_7d` (`check_tradfi_basis`);
   `share_levels.json` (`check_share_levels`).
+
+### The Interval control (preview, branch `interval`; not on `main`)
+
+- The owner (4 Dec 2026): "i need daily, weekly, monthly bar toggle in the charts possible". Every chart of bars over
+  days carries `Interval` with Daily, Weekly and Monthly, in the cards' control form, after the card's own controls
+  (`INTERVAL` in `catalog.js`). `buildTime` decides (`view.interval`), so a card that comes to draw such bars takes it
+  with no catalog entry: today `ov.volume`, `ov.revenue`, `mk.volume`, `mk.oi` (while it draws bars), `tf.classes`,
+  `ac.new`, `dp.flows`, `fin.daily`, `tr.inflow`, `rw.paid` and a market page's volume card. None on report periods,
+  monthly files, points weeks, lines, sampled days, or while Cumulative draws its daily running total.
+- It opens on the range's own bar (`barGran`, stepped down for a young series), so a reader who never touches it sees
+  the site as before. It offers that bar and each other one that draws at least three bars over the days in view, by
+  the rule that keeps a chart free of empty slots (`barsOf` in `data.js`), each at least 1.5 px of the plot as drawn
+  (`MIN_BAR_PX`; the card's width less 48 px for the value axis). With one interval left (7D) it is not shown. The offer
+  is read again when the card's width changes (Daily at All on a wide card, not on a phone). A choice the range or the
+  width cannot draw falls back to the range's own bar and is kept for the session, so it returns where it can be drawn.
+- Weeks run Monday to Sunday and months are calendar months, as `buckets` has always drawn them; the first and last
+  bars of a range hold only its days and are named by them (`5–6 Sep 2026`). A flow adds up over a bar, a level takes
+  its last day. The unit line, the tooltip, the table view, Share and the drill-down panel follow the bar drawn
+  (`grain`); the headline is the range's figure whatever the interval (`headlineOf` does not read it).
+- A card's link carries `interval=d|w|m` when the card draws another bar than its range's own (`intervalParam`); a
+  link opens with it, and one the range or the width cannot draw falls back. When a fallback drops it the address is
+  written again (`app.reparam`). A market page's card links carry no control, as before.
+- On a desktop, where its name would give the header another row, it shows its value alone (`iv-compact`, as
+  `compactCtl`). On a phone it sits on the controls' row under the title and answers a tap 44 px square.
+- Checks: `tests/interval.test.mjs`; `qa/render.mjs` opens a weekly and a monthly view of `ov.volume` and `mk.oi` at the
+  first width and holds each to its unit line, control, address and unchanged headline (`INTERVAL_VIEWS`), outside the
+  residency check.
+
+## Changes on 4 Dec 2026
+
+- From 01:00 UTC every hourly build was held and the live site stayed on its 00:00 UTC data for hours, on the day
+  Variational's founder sent his followers to it: the rendered residency check blocked because two unrelated Overview
+  figures printed the same text, `ov.t_revenue` (cumulative gross revenue, reported) and `ov.vault` (the Core OLP
+  Vault's on-chain balance), both $71.0M. The owner waived the pair (`25d3d83`) and agreed to the lasting fix: "a
+  chance match between two different measures only warns while a true repeat still blocks". The check now compares
+  the unrounded values behind the printed text (see the rule under "Rules for anything a reader sees"); the pair is a
+  warning, and its waiver is gone.
+- Overview's `Gross revenue` is the daily figure (the owner: "i want daily updates on revenue", and the implied figure
+  is "basically very accurate"): the series `fin.daily` draws, the range's total as its headline (the daily average
+  at All, as Trading volume), pointing to `fin.daily`, no panel; the title rule's one exception (above). The backend
+  verifies it: the reports builder writes `revenue_check.json`, which no page reads, with every closed period's daily
+  sum from the day after the previous report's end through its end against the reported gross revenue (17 periods
+  from 25 Mar 2026 within 4.53%, mean absolute 1.72%); the gate warns when the latest differs by more than 5% and
+  `ci/report_alert.py` keeps the `report-alert` issue past 10%, never blocking. The older rule in
+  `pipeline/reports/spreads.py` (`TOLERANCE`, 5% on every period) still fails the reports build and so holds a
+  deploy; it is left as it was. The card names its home (`pointer`), so the catalog residency check counts it as
+  `fin.daily`'s copy on Overview, which may repeat a page's chart.
+
+- Operating Results' daily card is titled `Gross revenue, implied from treasury inflow` (was `Gross revenue, daily,
+  implied from treasury inflow`): with the Interval control its bars may be weeks or months, and the owner's call on
+  4 Dec 2026 was "drop daily". Its id (`fin.daily`), file and info text are unchanged.
 
 ## The $VAR page after launch (preview, branch `tge2` from `panel2`, 3 Dec 2026; not on `main`)
 

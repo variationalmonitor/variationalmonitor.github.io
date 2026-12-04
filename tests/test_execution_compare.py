@@ -84,6 +84,16 @@ class Compare(unittest.TestCase):
         self.assertEqual((x["hl"], x["hl_fee"]), (3.0, 18.0))                  # trade[XYZ] gold, 9 bps a side
         self.assertEqual(doc["range"]["All"]["XAU-SWAP"]["funding"], {"n": 0, "omni": None, "hl": None, "lighter": None})
 
+    def test_a_sample_without_a_fee_reading_does_not_withhold_the_fee(self):
+        # 11 Nov 2026: two of a swap's first twelve samples priced the book and read no fee; the other readings stand
+        rows = [dict(cost("20261111T0600Z", "XAU", "100k", 2.0, hl=3.0, hl_fee=None), omni="XAU-SWAP"),
+                dict(cost("20261111T0630Z", "XAU", "100k", 2.0, hl=3.0, hl_fee=9.0), omni="XAU-SWAP"),
+                dict(cost("20261202T0700Z", "XAU", "100k", 2.0, hl=3.0, hl_fee=9.0), omni="XAU-SWAP")]
+        sp = C.spec(CONFIG, "XAU-SWAP")
+        self.assertEqual(C.fee(sp, "hl", rows), 18.0)
+        self.assertIsNone(C.fee(sp, "hl", rows[:1]))                 # no reading at all: no fee
+        self.assertIsNone(C.fee(sp, "hl", rows + [dict(rows[1], hl_fee_side_bps=5.0)]))   # an unverified reading still withholds
+
     def test_unverified_fee_is_withheld_and_cap(self):
         rows = [cost("20261202T0700Z", "AAA-PERP", "100k", 3.0, hl=2.0, hl_fee=5.0)]
         rows += [cost("20261202T0700Z", "M%02d-PERP" % i, "100k", 1.0, hl=1.0) for i in range(60)]

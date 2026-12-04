@@ -7,7 +7,8 @@
     /usr/bin/python3 pipeline/build_reports.py --clob            also read Polymarket's CLOB price history (off by default)
 
 Writes  <store>/reports.json
-        site/data/financials.json, site/data/spreads_daily.json, site/data/token.json,
+        site/data/financials.json, site/data/spreads_daily.json, site/data/revenue_check.json (the daily figure's
+        period-by-period verification, which no page reads), site/data/token.json,
         site/data/revenue_accounts.json (gross revenue by account, per month, see reports/account_revenue.py),
         site/data/research.json (the Research Library: a plain list of pieces, see reports/research.py),
         site/data/var.json (the $VAR page beyond Polymarket, see reports/var.py),
@@ -113,6 +114,8 @@ def build(args) -> int:
         say("Spreads    implied daily spreads paid, %s to %s, treasury share %s; against reported spreads paid per period:"
             % (daily["dates"][0], daily["dates"][-1], ", ".join(sorted({"%.4g" % s for s in daily["share"]}))))
         say(spreads.table(rows))
+        # the period-by-period verification of the daily figure, written whatever the periods say (never blocking)
+        write_json(SITE_DATA / "revenue_check.json", spreads.reconciliation(daily, fin))
         outside = [r for r in rows if abs(r[4]) > spreads.TOLERANCE]
         if outside or not rows:
             raise ValueError("%d period(s) outside %.0f%%" % (len(outside), spreads.TOLERANCE * 100) if rows else "no report period covered")
@@ -252,6 +255,9 @@ def check() -> int:
         if fin != financials.build(records, spreads.load_treasury(SITE_DATA)[0]):
             errors.append("financials.json differs from a rebuild from reports.json and treasury.json")
         errors += spreads.check(read_json_or_none(SITE_DATA / "spreads_daily.json"), fin, SITE_DATA)
+        sd, rc = read_json_or_none(SITE_DATA / "spreads_daily.json"), read_json_or_none(SITE_DATA / "revenue_check.json")
+        if sd is not None and rc != spreads.reconciliation(sd, fin):
+            errors.append("revenue_check.json is missing or differs from a rebuild from spreads_daily.json and financials.json")
         errors += account_revenue.check(read_json_or_none(SITE_DATA / "revenue_accounts.json"), fin, account_revenue.load_paying())
 
     tok = read_json_or_none(SITE_DATA / "token.json")
