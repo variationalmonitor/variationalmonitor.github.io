@@ -7,7 +7,7 @@
 // path in place, before anything is drawn and without a history entry.
 
 import { PAGES, HOME, ROUTE_ALIAS, cardsOf, byId, aliasQuery } from './catalog.js';
-import { load, scopeFile, ROOT } from './data.js';
+import { load, peek, scopeFile, previewed, ROOT } from './data.js';
 
 export const pageOf = id => PAGES.find(p => p.id === id);
 
@@ -132,10 +132,19 @@ function filtersIn(page, params) {
   const f = Object.fromEntries((page.filters || []).map(x => [x.key, params.get(x.key) || x.options[0][0]]));
   return { f, scope: (page.filters || []).map(x => f[x.key]).join('.') };
 }
+// the state a page with two states is expected in, for the order of loading only: its file's word once it has arrived,
+// and until then live only where a preview build serves its own file (the shell decides on the file itself)
+function expected(page) {
+  const s = page.state, f = s && peek(s.file);
+  if (!s) return null;
+  if (f === undefined) return previewed(s.file) ? 'live' : 'before';
+  const v = f ? s.live.split('.').reduce((o, k) => (o == null ? undefined : o[k]), f) : null;
+  return v != null && v !== false ? 'live' : 'before';
+}
 // the cards such a link shows
 function shownOf(page, params) {
-  const { f, scope } = filtersIn(page, params);
-  return cardsOf(page.id).filter(e => !e.only || Object.entries(e.only).every(([k, v]) => (k === 'scope' ? scope === v : f[k] === v)));
+  const { f, scope } = filtersIn(page, params), state = expected(page);
+  return cardsOf(page.id).filter(e => (!e.state || e.state === state) && (!e.only || Object.entries(e.only).every(([k, v]) => (k === 'scope' ? scope === v : f[k] === v))));
 }
 
 /** Start loading what a page's first screen needs, all at once: the files its cards read and its faces (the rest
@@ -147,6 +156,7 @@ export function prefetch({ tab, sub, params }) {
   if (page && !sub && !page.kind) {
     const lead = firstScreen(shownOf(page, params)), { scope } = filtersIn(page, params);
     if (page.few) load(scopeFile(page.few.file, scope));
+    if (page.state) load(page.state.file);
     lead.flatMap(e => filesOf(e, scope)).forEach(f => load(f));
     if (hasTable(lead)) set = set.concat(FACES.mono);
   }

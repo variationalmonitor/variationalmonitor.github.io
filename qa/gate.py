@@ -117,6 +117,12 @@ MAX_TELEGRAM_CHECK_H = 3
 MAX_EXTERNAL_AGE_D = 3
 RECONCILE_MAX_SHARE = 1e-4        # on-chain ledger against balanceOf: unexplained USD over all pool balances
 
+# The $VAR live page's files and their keys: checked as warnings, never blocking (none of them may hold the site; the
+# build writes each in its empty state when it cannot make it). var_live: {as_of, token: null} before launch;
+# var_launch: {} until the launch is announced (spec 33); var_treasury: {} until the publish job has read the treasury
+# once (spec 36)
+VAR_FILES = {"var_live": ["as_of", "token"], "var_launch": [], "var_treasury": []}
+
 # Contract keys per file (extra keys are allowed and listed as information).
 REQUIRED = {
     "meta": ["built_at", "code", "data_as_of", "publication_date", "article_url", "split_start", "continuous_start",
@@ -408,12 +414,33 @@ def load_site(rep):
     # every file a catalog card reads must be produced
     wanted = catalog_files()
     missing += ["%s.json is read by a card in site/js/catalog.js but is not produced" % f
-                for f in wanted if f not in docs and f not in REQUIRED]
+                for f in wanted if f not in docs and f not in REQUIRED and f not in VAR_FILES]
     missing += ["%s.json is still in site/data: the per-piece research files are gone from the contract" % n
                 for n in docs if n.startswith("research/")]
     rep.check("files", "every contract file is present and strict JSON", problems + missing,
               "%d files in %s; the catalog reads %d files" % (len(docs), os.path.relpath(SITE_DATA, ROOT) if SITE_DATA.startswith(ROOT) else SITE_DATA, len(wanted)))
     rep.check("files", "no file carries \"fixture\": true", fixtures)
+    var_missing = ["%s.json is missing" % n for n in VAR_FILES if n not in docs]
+    var_missing += ["%s.json lacks %s" % (n, ", ".join(k for k in keys if k not in docs[n])) for n, keys in VAR_FILES.items()
+                    if isinstance(docs.get(n), dict) and any(k not in docs[n] for k in keys)]
+    # dated: var_live by its as_of, a filled treasury base by its treasury's as_of (the launch facts are the operator's)
+    if isinstance(docs.get("var_live"), dict) and not is_time(docs["var_live"].get("as_of")):
+        var_missing.append("var_live.json: as_of %r is not a UTC time" % docs["var_live"].get("as_of"))
+    vtd = docs.get("var_treasury")
+    if isinstance(vtd, dict) and vtd and not is_time((vtd.get("treasury") or {}).get("as_of")):
+        var_missing.append("var_treasury.json: treasury.as_of is not a UTC time")
+    rep.check("files", "the $VAR page's files are present, with their keys and times (a warning: they never hold the site)", var_missing, warn=True)
+    # the $VAR launch rehearsal (preview/var-rehearsal.json) is for preview builds only and must never be in a build
+    rehearsal = ["%s.json carries rehearsal data (%r)" % (n, d.get("rehearsal")) for n, d in docs.items() if isinstance(d, dict) and "rehearsal" in d]
+    rehearsal += ["site/preview is in the site folder"] if os.path.isdir(os.path.join(ROOT, "site", "preview")) else []
+    rehearsal += ["%s is in the site folder" % os.path.relpath(f, ROOT) for f in glob.glob(os.path.join(ROOT, "site", "**", "var-rehearsal*"), recursive=True)
+                  if os.path.isfile(f)]
+    try:
+        with open(os.path.join(ROOT, "site", "index.html"), encoding="utf-8") as fh:
+            rehearsal += ["site/index.html carries the preview switch"] if 'name="vm-preview"' in fh.read() else []
+    except OSError:
+        pass
+    rep.check("files", "no rehearsal data and no preview switch in the build", rehearsal)
     return docs
 
 
@@ -478,6 +505,9 @@ def check_schema(rep, docs, now):
         # day/<date> file is its date and a month/<YYYY-MM> file its month (day/index carries the as_of)
         if name in ("events", "meta") or name.startswith("market/") or name.startswith("month/") or (name.startswith("day/") and name != "day/index") \
                 or not isinstance(doc, dict):
+            continue
+        # the $VAR page's files are dated in their own warning check (VAR_FILES): they never hold the site
+        if name in VAR_FILES:
             continue
         as_of = doc.get("as_of")
         if not is_time(as_of):
@@ -976,6 +1006,43 @@ def check_identities(rep, docs):
         if v.get("genesis_share") != share:
             bad.append("var.genesis_share %r is not the allocation's Genesis Distribution %r" % (v.get("genesis_share"), share))
     rep.check("identities", "var: FDV, weekly points and Genesis Distribution share are token.json's; value per point follows", bad)
+
+    # var_live.json: the $VAR page's launch state. Until a launch indexer is built it holds only its time and a null
+    # token; at no time does it carry a valuation (no market cap, FDV, multiple or Polymarket figure: the owner)
+    lv, bad = docs.get("var_live"), []
+    if isinstance(lv, dict):
+        def keys_of(node, out):
+            if isinstance(node, dict):
+                for k, x in node.items():
+                    out.add(str(k).lower())
+                    keys_of(x, out)
+            elif isinstance(node, list):
+                for x in node:
+                    keys_of(x, out)
+            return out
+        banned = sorted(keys_of(lv, set()) & {"market_cap", "fdv", "polymarket", "valuation", "multiple", "mcap", "implied"})
+        if banned:
+            bad.append("var_live carries a valuation (%s)" % ", ".join(banned))
+        if lv.get("token") is not None or sorted(lv) != ["as_of", "token"]:
+            bad.append("var_live is not {as_of, token: null}: no launch indexer is built")
+    # a warning: none of the $VAR page's files can hold the site (the build writes each in its empty state if need be)
+    rep.check("identities", "var_live: before launch, {as_of, token: null}; never a valuation", bad, warn=True)
+
+    # var_launch.json: empty, or the time and a venue the page reads, every address well formed, never a valuation
+    la, bad = docs.get("var_launch"), []
+    if isinstance(la, dict) and la:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z", str(la.get("at", ""))):
+            bad.append("var_launch.at is not a UTC time")
+        if not la.get("venues") or any(v.get("venue") not in ("bybit", "binance", "okx", "upbit", "bithumb", "coinbase", "kucoin", "gate", "bitget", "mexc", "hyperliquid") for v in la["venues"]):
+            bad.append("var_launch.venues names no venue the page reads")
+        for k in ("token", "distributor", "burn"):
+            if k in la and not re.fullmatch(r"0x[0-9a-f]{40}", str(la[k])):
+                bad.append("var_launch.%s is not a lowercase address" % k)
+        if {"market_cap", "fdv", "polymarket", "valuation", "multiple", "mcap", "implied"} & {str(k).lower() for k in la}:
+            bad.append("var_launch carries a valuation")
+    elif not isinstance(la, dict):
+        bad.append("var_launch is not an object")
+    rep.check("identities", "var_launch: empty, or a time and a venue the page reads", bad, warn=True)
     if soft:
         rep.check("identities", "token: strike probabilities fall as the strike rises", soft, warn=True)
 
@@ -3571,7 +3638,9 @@ def nav_pages():
     with open(os.path.join(ROOT, "site", "js", "catalog.js"), encoding="utf-8") as fh:
         text = fh.read()
     nav = text[text.index("export const NAV"):text.index("export const ROUTE_ALIAS")]
-    pages = re.findall(r"\bid:\s*'([a-z][a-z0-9/]*)',\s*label:\s*'([^']+)'", nav)
+    # a page's title is its heading where it has one (the $VAR group's Price page is `$VAR`), else its label
+    pages = [(pid, heading or label) for pid, label, heading in
+             re.findall(r"\bid:\s*'([a-z][a-z0-9/]*)',\s*label:\s*'([^']+)'(?:,\s*heading:\s*'([^']+)')?", nav)]
     m = re.search(r"\bid:\s*'([a-z][a-z0-9/]*)',[^\n]*\bsub:\s*'market'", nav)
     return pages, (m.group(1) if m else None)
 
@@ -3663,6 +3732,14 @@ def page_description(entry, plain, docs, day, fields, ticker=None):
     return plain
 
 
+def nav_live_only():
+    """The pages that exist only once the $VAR token trades (`liveOnly: true` in their navigation entry)."""
+    with open(os.path.join(ROOT, "site", "js", "catalog.js"), encoding="utf-8") as fh:
+        text = fh.read()
+    nav = text[text.index("export const NAV"):text.index("export const ROUTE_ALIAS")]
+    return {pid for pid, rest in re.findall(r"\bid:\s*'([a-z][a-z0-9/]*)'([^}]*)\}", nav) if re.search(r"\bliveOnly:\s*true", rest)}
+
+
 def check_pages(rep, docs):
     problems = []
     with open(os.path.join(ROOT, "site", "index.html"), encoding="utf-8") as fh:
@@ -3707,7 +3784,7 @@ def check_pages(rep, docs):
             problems.append("%s is not site/index.html with one head block of its own" % rel)
             return
         head = heads[0]
-        url = "%s/%s" % (origin, rel[:-len("/index.html")]) if canonical else None
+        url = ("%s/%s" % (origin, canonical) if isinstance(canonical, str) else "%s/%s" % (origin, rel[:-len("/index.html")])) if canonical else None
         got = {"title": tag(head, r"<title>([^<]*)</title>"), "canonical": tag(head, r'<link rel="canonical" href="([^"]*)"'),
                "og:url": tag(head, r'<meta property="og:url" content="([^"]*)"'),
                "og:image": tag(head, r'<meta property="og:image" content="([^"]*)"'),
@@ -3725,10 +3802,21 @@ def check_pages(rep, docs):
         if bad:
             problems.append("%s: %s" % (rel, "; ".join(bad)))
 
+    # dormant until launch (build_pages.py): a `liveOnly` page is its group's home, noindex, out of the sitemap and the images
+    dormant = (docs.get("var_live") or {}).get("token") is None and not docs.get("var_launch")
+    asleep = nav_live_only() if dormant else set()
+    labels = dict(pages)
     for i, (pid, label) in enumerate(pages):
+        if pid in asleep:
+            g = pid.rsplit("/", 1)[0]
+            page(pid + "/index.html", "%s, Variational Monitor" % labels.get(g, label), "%s/og/%s.png?v=%s" % (origin, g, v), canonical=g)
+            continue
         plain = cfg["pages"].get(pid, "").format(listed=listed)
+        entry = (cfg.get("described") or {}).get(pid)
+        if entry and entry.get("dormant_only") and not dormant:
+            entry = None                  # the $VAR page's points description holds only before the launch
         page(pid + "/index.html", "Variational Monitor" if i == 0 else "%s, Variational Monitor" % label, "%s/og/%s.png?v=%s" % (origin, pid, v),
-             desc=page_description((cfg.get("described") or {}).get(pid), plain, docs, day, {"listed": listed}), plain=plain)
+             desc=page_description(entry, plain, docs, day, {"listed": listed}), plain=plain)
     # no valuation figure on the $VAR page's description
     var_desc = None
     try:
@@ -3751,7 +3839,7 @@ def check_pages(rep, docs):
                 problems.append("404.html is not marked noindex")
     except OSError:
         pass
-    paths = [p for p, _ in pages] + (["%s/%s" % (markets, t) for t in tickers] if markets else [])
+    paths = [p for p, _ in pages if p not in asleep] + (["%s/%s" % (markets, t) for t in tickers] if markets else [])
     try:
         with open(os.path.join(SITE_ROOT, "sitemap.xml"), encoding="utf-8") as fh:
             locs = re.findall(r"<loc>([^<]*)</loc>", fh.read())
@@ -3767,7 +3855,7 @@ def check_pages(rep, docs):
         problems.append("robots.txt is missing")
     try:
         images = strict_load(os.path.join(SITE_ROOT, "og", "index.json")).get("images") or []
-        want = sorted("og/%s.png" % p for p in [p for p, _ in pages] + ["%s/%s" % (markets, t) for t in own])
+        want = sorted("og/%s.png" % p for p in [p for p, _ in pages if p not in asleep] + ["%s/%s" % (markets, t) for t in own])
         if sorted(x.get("file") for x in images) != want:
             problems.append("og/index.json lists %d images, not one per page and one for each of the %d largest markets"
                             % (len(images), len(own)))

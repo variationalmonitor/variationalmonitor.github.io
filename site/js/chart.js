@@ -43,6 +43,8 @@ export function theme() {
       blue: v('--s-blue'), sky: v('--s-sky'), teal: v('--s-teal'), amber: v('--s-amber'), coral: v('--s-coral'), rose: v('--s-rose'),
       sand: v('--s-sand'), grey: v('--s-grey'), grey2: v('--s-grey-2'), slate: v('--s-slate'), long: v('--s-long'), short: v('--s-short'),
       brand: v('--brand'), tint: v('--brand-tint'),
+      // the up and down colours, for bars that mean up and down (the Holders chart's joined and left)
+      up: v('--up'), down: v('--down'),
     },
     ramp: [1, 2, 3, 4, 5].map(i => v(`--s-ramp-${i}`)),
     // the faces come from the tokens, so the canvas follows a change of --sans or --mono
@@ -166,7 +168,7 @@ function timeOption(m, W, H, small) {
   const hasBars = bars.length > 0;
   const ends = vis.filter(s => s.endLabel);
   const endFont = `500 11px ${t.sans}`;
-  const lineOnly = vis.length > 0 && vis.every(s => s.mark === 'line' || s.mark === 'marker');
+  const lineOnly = (vis.length > 0 && vis.every(s => s.mark === 'line' || s.mark === 'marker')) || (!!m.candles && !vis.length);
   // a line keeps room at the right for the halo round its last point; bars run to the card's text edge
   const right = ends.length ? Math.ceil(Math.max(...ends.map(s => textWidth(s.label, endFont)))) + 16 : hasBars ? 0 : 12;
 
@@ -185,6 +187,7 @@ function timeOption(m, W, H, small) {
       });
       vis.filter(s => s.mark === 'marker').forEach(s => s.draw.forEach(v => { if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }));
     } else vis.forEach(s => s.draw.forEach(v => { if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }));
+    if (m.candles) { m.candles.l.forEach(v => { if (v != null) lo = Math.min(lo, v); }); m.candles.h.forEach(v => { if (v != null) hi = Math.max(hi, v); }); }
     if (Number.isFinite(lo)) {
       let a, b;
       if (lineOnly) {
@@ -218,7 +221,7 @@ function timeOption(m, W, H, small) {
   const tickFont = `400 11px ${t.mono}`;
   const geo = {
     plotW, room: { left: labW + 12, right },
-    place: i => (hasBars ? (i + 0.5) * band : n > 1 ? i * plotW / (n - 1) : plotW / 2),
+    place: i => (hasBars || m.pane ? (i + 0.5) * band : n > 1 ? i * plotW / (n - 1) : plotW / 2),
     measure: text => textWidth(text, tickFont),
   };
   // two to four labels on a small card, up to eight on a wide one
@@ -291,6 +294,8 @@ function timeOption(m, W, H, small) {
           value: v,
           itemStyle: {
             ...(i === lastI && s.id !== 'notsplit' ? { color: lit(color, 0.42) } : {}),
+            // `bySign`: above zero in the up colour, below in the down (net buy volume, spec 42)
+            ...(s.bySign ? { color: lit(v >= 0 ? t.up : t.down, i === lastI ? 0.42 : 0.2) } : {}),
             borderRadius: m.paired ? (v >= 0 ? [rad, rad, 0, 0] : [0, 0, rad, rad]) : outerPos[i] === si ? [rad, rad, 0, 0] : outerNeg[i] === si ? [0, 0, rad, rad] : 0,
           },
         })),
@@ -327,11 +332,73 @@ function timeOption(m, W, H, small) {
   const evRows = evx.some((x, i) => i && x - evx[i - 1] < 96) ? 2 : 1;
   m.evRows = evRows;
 
+  if (m.candles) {
+    // candles in place of the line: the up colour where a candle closes above its open, the down colour below
+    series.push({
+      id: 'candles', name: 'Candles', type: 'candlestick', silent: true, z: 4, barMaxWidth: 12,
+      itemStyle: { color: t.up, color0: t.down, borderColor: t.up, borderColor0: t.down, borderWidth: 1 },
+      data: m.x.map((_, i) => (m.candles.c[i] == null ? '-' : [m.candles.o[i], m.candles.c[i], m.candles.l[i], m.candles.h[i]])),
+    });
+  }
+  const top = 8 + (m.unitLabel ? 16 : 0) + (m.events && m.events.length ? 14 * evRows : 0);
+  const xAxis = {
+    type: 'category', data: m.x.map(p => p.key), boundaryGap: hasBars || !!m.pane,
+    axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false },
+    axisLabel: {
+      // every position answers with text of full height (a figure space where there is no tick): the library
+      // sizes the room beneath the plot from a sample of positions, and must not find them all empty
+      ...baseAxisLabel(t), margin: 10, interval: i => ticks.has(i), formatter: (_, i) => ticks.get(i) || '\u2007',
+      // sampled dates are spaced here, and their first and last labels are never dropped
+      // xTicks has already spaced a time axis's labels, so none is hidden by the library's own guess
+      hideOverlap: false, alignMinLabel: alignMin, alignMaxLabel: alignMax,
+    },
+  };
+  const yAxis = {
+    type: 'value', splitNumber: 4, min: yLo, max: yHi, interval: yStep,
+    axisLine: { show: false }, axisTick: { show: false },
+    splitLine: { lineStyle: { color: GRID, width: 1, type: 'solid' } },
+    // left-aligned at the card's text edge; the plot starts 12px past the widest label
+    axisLabel: { ...baseAxisLabel(t), align: 'left', margin: labW + 12, formatter: yFmt },
+  };
+  if (m.pane) {
+    // A pane of bars beneath the plot, on the same time axis (the volume of each interval under the price): a fifth of
+    // the height, its own scale from zero to a round top that is its one label, the dates under it. A two-sided pane
+    // (`series`, one of them `neg`: the Holders chart's joined and left) is a third of the height, on a scale as deep
+    // below its zero as above it, each side's round top its label.
+    const two = Array.isArray(m.pane.series) && m.pane.series.length > 0;
+    const paneH = two ? clamp(Math.round(H * 0.32), 64, 120) : clamp(Math.round(H * 0.22), 44, 88);
+    const vals = two ? m.pane.series.flatMap(s => s.values).filter(v => v != null) : m.pane.values.filter(v => v != null);
+    const sc = scaleOf(0, Math.max(1, ...vals.map(Math.abs))), pFmt = axisFmt(m.pane.unit, 0, sc.hi, sc.hi), lo = two ? -sc.hi : 0;
+    const bw = clamp(band - (band >= 6 ? 2 : band >= 3 ? 1 : 0), 0.5, 24), rad = Math.min(2, band / 4);
+    const shade = c => ({ type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: lighten(c, 0.2) }, { offset: 1, color: lighten(c, 0.05) }] });
+    if (two) {
+      m.pane.series.forEach(s => series.push({
+        id: 'pane-' + s.id, name: s.label, type: 'bar', silent: true, z: 3, xAxisIndex: 1, yAxisIndex: 1, stack: 'pane', barWidth: bw,
+        itemStyle: { color: colorOf(s.color), opacity: 0.85 },
+        data: s.values.map(v => (v == null ? null : { value: s.neg ? -v : v, itemStyle: { borderRadius: s.neg ? [0, 0, rad, rad] : [rad, rad, 0, 0] } })),
+      }));
+    } else {
+      series.push({
+        id: 'pane', name: m.pane.label, type: 'bar', silent: true, z: 3, xAxisIndex: 1, yAxisIndex: 1, barWidth: bw,
+        itemStyle: { color: shade(colorOf('grey')), opacity: 0.85 }, data: m.pane.values.map(v => (v == null ? null : { value: v, itemStyle: { borderRadius: [rad, rad, 0, 0] } })),
+      });
+    }
+    m.paneTop = sc.hi;
+    return {
+      backgroundColor: 'transparent', textStyle: { fontFamily: t.sans },
+      grid: [{ left: labW + 12, right, top, bottom: 24 + paneH + 36, containLabel: false }, { left: labW + 12, right, height: paneH, bottom: 24, containLabel: false }],
+      xAxis: [{ ...xAxis, axisLabel: { ...xAxis.axisLabel, show: false } }, { ...xAxis, gridIndex: 1 }],
+      yAxis: [yAxis, { type: 'value', gridIndex: 1, min: lo, max: sc.hi, interval: sc.hi, axisLine: { show: false }, axisTick: { show: false },
+        splitLine: { lineStyle: { color: GRID, width: 1, type: 'solid' } }, axisLabel: { ...baseAxisLabel(t), align: 'left', margin: labW + 12, formatter: v => (v ? pFmt(Math.abs(v)) : '') } }],
+      series,
+    };
+  }
+
   return {
     backgroundColor: 'transparent',
     textStyle: { fontFamily: t.sans },
     // the plot starts 12px past the widest tick label, which sits at the card's text edge; the dates take 24px beneath
-    grid: { left: labW + 12, right, top: 8 + (m.unitLabel ? 16 : 0) + (m.events && m.events.length ? 14 * evRows : 0), bottom: 24, containLabel: false },
+    grid: { left: labW + 12, right, top, bottom: 24, containLabel: false },
     xAxis: {
       type: 'category', data: m.x.map(p => p.key), boundaryGap: hasBars,
       axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false },
@@ -365,6 +432,8 @@ function hbarOption(m, W) {
   const valW = Math.ceil(Math.max(...all.map(v => textWidth(f(v), vfont)))) + 14;
   // values below zero run left of a zero line, with their figure at the left tip
   const lo = Math.min(0, ...all.map(v => v || 0)), pad = lo < 0 ? valW : 0;
+  // a figure at the end of each row (`tail`), in a column of its own right of the bars' figures
+  const tailW = m.tail ? Math.ceil(Math.max(textWidth(m.tail.title, font), ...m.tail.labels.map(x => textWidth(x, vfont)))) + 16 : 0;
   // a reference value (1.0x, parity) is marked by a dashed rule, and the axis always reaches it
   const refMax = m.ref != null ? Math.max(m.ref * 1.08, ...all.map(v => v || 0)) : m.max;
   const bars = (vals, k) => ({
@@ -384,11 +453,14 @@ function hbarOption(m, W) {
   });
   return {
     backgroundColor: 'transparent', textStyle: { fontFamily: t.sans },
-    grid: { left: labW + pad, right: valW, top: m.unitLabel || m.ref != null ? 20 : 6, bottom: 6, containLabel: false },
-    yAxis: {
+    grid: { left: labW + pad, right: valW + tailW, top: m.unitLabel || m.ref != null || m.tail ? 20 : 6, bottom: 6, containLabel: false },
+    yAxis: [{
       type: 'category', inverse: true, data: m.cats, axisLine: { show: false }, axisTick: { show: false },
       axisLabel: { color: t.text2, fontFamily: t.sans, fontSize: 12, fontWeight: 500, align: 'left', margin: labW + pad },
-    },
+    }].concat(m.tail ? [{
+      type: 'category', inverse: true, position: 'right', offset: valW, data: m.tail.labels, axisLine: { show: false }, axisTick: { show: false },
+      axisLabel: { color: t.text, fontFamily: t.mono, fontSize: 12, fontWeight: 500, align: 'right', margin: tailW },
+    }] : []),
     xAxis: { type: 'value', show: false, min: lo < 0 ? lo : 0, max: refMax },
     series: two ? [bars(m.values, 0), bars(m.values2, 1)] : [bars(m.values, 0)],
   };
@@ -677,6 +749,33 @@ export class Chart {
   rect() {
     if (!this.ec || (this.model && this.model.type === 'treemap')) return null;
     const g = this.ec.getModel().getComponent('grid');
+    const r = g && g.coordinateSystem.getRect();
+    // a plot with a pane beneath (volume under the price) answers the pointer over both
+    const p = this.model && this.model.pane ? this.ec.getModel().getComponent('grid', 1) : null;
+    if (!r || !p) return r;
+    const q = p.coordinateSystem.getRect();
+    return { x: r.x, y: r.y, width: r.width, height: q.y + q.height - r.y };
+  }
+  /** A live line's last point pulses once, briefly (a ring that grows and fades); not under reduced motion. */
+  pulse() {
+    const m = this.model;
+    if (!m || m.type !== 'time' || still() || !this.ec) return;
+    const s = m.series.find(x => !x.hidden && x.mark === 'line' && !x.dim);
+    if (!s) return;
+    let i = s.draw.length - 1;
+    while (i >= 0 && s.draw[i] == null) i--;
+    if (i < 0) return;
+    const [cx, cy] = [this.ec.convertToPixel({ xAxisIndex: 0 }, i), this.ec.convertToPixel({ yAxisIndex: 0 }, s.draw[i])];
+    const ring = el('span', 'pulse');
+    ring.style.left = `${cx}px`; ring.style.top = `${cy}px`;
+    this.host.append(ring);
+    ring.animate([{ transform: 'translate(-50%, -50%) scale(0.6)', opacity: 0.7 }, { transform: 'translate(-50%, -50%) scale(2.6)', opacity: 0 }],
+      { duration: 700, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' }).onfinish = () => ring.remove();
+  }
+
+  /** The main plot alone, without a pane beneath. */
+  plotRect() {
+    const g = this.ec && this.ec.getModel().getComponent('grid');
     return g && g.coordinateSystem.getRect();
   }
 
@@ -734,14 +833,22 @@ export class Chart {
     }
     // a cross-section says which date it shows, where a bar chart says what one bar is
     if (m && (m.type === 'hbar' || m.type === 'waterfall' || m.type === 'dots') && m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: `400 11px ${t.sans}` } });
+    // the heading of a bar chart's end column (`tail`), right-aligned over it
+    if (m && m.type === 'hbar' && m.tail && this.ec) g.push({ type: 'text', silent: true, z: 1, x: this.ec.getWidth(), y: 1, style: { text: m.tail.title, fill: t.text3, font: `400 11px ${t.sans}`, align: 'right' } });
     // The watermark: the site's address, inside the plot and over the series, so the marks do not cut it into
     // pieces. On every plot wide enough to carry it, on the page and in an exported image, so a screenshot or a
     // download says where the chart is from.
-    if (m && r && r.width >= 220 && r.height >= 110) g.push(watermark(r.x, r.y, r.width, r.height, m.type !== 'time' && m.cats ? m.cats.length : 0));
+    const wr = m && m.pane ? this.plotRect() : r;
+    if (m && wr && wr.width >= 220 && wr.height >= 110) g.push(watermark(wr.x, wr.y, wr.width, wr.height, m.type !== 'time' && m.cats ? m.cats.length : 0));
     // the drill-down panel's bars (bare charts) carry it whatever their size, diverging ones too, across the chart's
     // width, so a screenshot of a panel says where it is from
     else if (m && r && this.bare && m.type === 'hbar') g.push(watermark(0, r.y, this.ec.getWidth(), r.height, m.cats ? m.cats.length : 0));
     if (!m || m.type !== 'time' || !r) { this.ec.setOption({ graphic: g }, { replaceMerge: ['graphic'] }); return; }
+    if (m.pane) {
+      const q = this.ec.getModel().getComponent('grid', 1).coordinateSystem.getRect();
+      // the pane says what one bar is, at the plot's left edge in the gap above it, clear of both axes' labels
+      g.push({ type: 'text', silent: true, z: 1, x: q.x, y: q.y - 19, style: { text: m.pane.label, fill: t.text3, font: `400 11px ${t.sans}` } });
+    }
     // bars say what one bar is: a small unit label at the top-left of the plot
     if (m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: `400 11px ${t.sans}` } });
     const px = i => this.ec.convertToPixel({ xAxisIndex: 0 }, i);
@@ -1029,7 +1136,8 @@ function tipContent(m, i) {
     if (!vis.length) rows.append(tipRow(null, '—', 'No observation'));
     if (m.total && m.total.values[i] != null && vis.length > 1) rows.append(tipRow(null, fmt(m.total.values[i], m.total.unit || m.unit), m.total.label, 'is-total'));
     // figures behind the plotted one (long, short and their difference behind a ratio)
-    (m.tipExtra || []).forEach((x, k) => { if (x.values[i] != null) rows.append(tipRow(null, fmt(x.values[i], x.unit), x.label, k === 0 ? 'is-total' : '')); });
+    // a pane's series (`plain`) are rows of their own with their colour, not a total
+    (m.tipExtra || []).forEach((x, k) => { if (x.values[i] != null) rows.append(x.plain ? tipRow(x.color ? colorOf(x.color) : null, fmt(x.values[i], x.unit), x.label, '', 'sq') : tipRow(null, fmt(x.values[i], x.unit), x.label, k === 0 ? 'is-total' : '')); });
     out.push(rows);
     return out;
   }

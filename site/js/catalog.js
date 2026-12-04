@@ -13,7 +13,13 @@
 //   range: false when the page does not use the Range control
 //   minRange: the shortest range the page offers (a seven-day window cannot hold a two-week report period);
 //             shorter options are shown disabled, and arriving with one uses this range instead
+//   state: { file, live, ranges, range, span } a page with a before and a live state ($VAR): live once `live` has a
+//          value in `file`. A card that names a `state` ('before' or 'live') is on the page only in that state; the
+//          others are in both. In the live state the page keeps a range of its own: the options `ranges` (one longer
+//          than the series at `span` is shown disabled), opening at `range`; the rail's tag is not shown
 // A card names its page in its own entry (`tab`); no code refers to a page by name.
+// the $VAR pages' one state: the file whose `token` makes them live, their ranges and their span
+const VAR_STATE = { file: 'var_live', live: 'token', ranges: ['24h', '7d', '30d', 'all'], range: 'all', span: 'hourly.ts' };
 export const NAV = [
   { pages: [{ id: 'overview', label: 'Overview' }] },
   {
@@ -52,7 +58,24 @@ export const NAV = [
     ],
   },
   { section: 'Financials', pages: [{ id: 'financials/results', label: 'Operating Results', minRange: '30d' }, { id: 'financials/treasury', label: 'Protocol Treasury' }] },
-  { section: 'Token', pages: [{ id: 'token/var', label: '$VAR', tag: 'Not Live' }, { id: 'token/rewards', label: 'Rewards and Points' }] },
+  // $VAR: one page before the token trades (`Not Live`), and from the switch a group of four, as Omni is under Products
+  // (spec 37, the owner: "as the token matures so will the token data"): Price at /token/var, then Buyback and Burn,
+  // Genesis Distribution and Holders. They share one state (`state`: live once var_live.json, or the launch's seed, carries
+  // the token) and one relay socket; a group page before the switch opens Price (`liveOnly`). `heading` names the page
+  // where its rail name alone would not ($VAR, not Price)
+  {
+    section: 'Token', pages: [
+      {
+        label: '$VAR', product: true, group: true, pages: [
+          { id: 'token/var', label: 'Price', heading: '$VAR', tag: 'Not Live', wallet: true, state: VAR_STATE },
+          { id: 'token/var/buyback', label: 'Buyback and Burn', liveOnly: true, wallet: true, state: VAR_STATE },
+          { id: 'token/var/genesis', label: 'Genesis Distribution', liveOnly: true, wallet: true, state: VAR_STATE },
+          { id: 'token/var/holders', label: 'Holders', liveOnly: true, wallet: true, state: VAR_STATE },
+        ],
+      },
+      { id: 'token/rewards', label: 'Rewards and Points' },
+    ],
+  },
   // one list of pieces; an old link to a piece (`/research/<slug>`, or `#/research/<slug>`) lands on the list
   { section: 'Research', pages: [{ id: 'research', label: 'Research Library', kind: 'research', range: false }] },
 ];
@@ -112,6 +135,9 @@ export const VENUE_COLOR = { hl: 'teal', lighter: 'sky' };
 export const INTERVAL = { key: 'interval', label: 'Interval', options: [{ v: 'd', label: 'Daily' }, { v: 'w', label: 'Weekly' }, { v: 'm', label: 'Monthly' }] };
 
 const S = (col, label, color, extra) => ({ col, label, color, ...extra });
+// where claimed $VAR tokens are (var_live.json did.rows keys): one colour each, the bar and the table's per-wallet bars alike
+const WHERE_COLORS = { held: 'blue', locked: 'teal', exchange: 'amber', pool: 'coral', elsewhere: 'grey' };
+const WHERE_LABELS = { held: 'Held by recipient', locked: 'Locked in vesting', exchange: 'Sent to an exchange', pool: 'Into DEX pools', elsewhere: 'Moved elsewhere' };
 const byGroup = prefix => GROUPS.map(([k, l, c]) => S(`${prefix}.${k}`, l, c));
 // the three groups of the whole universe: TradFi is every perpetual or swap on a non-crypto underlying
 const TOP = prefix => [S(`${prefix}.crypto_majors`, 'Crypto majors', 'blue'), S(`${prefix}.other_crypto`, 'Other crypto', 'sky'), S(`${prefix}.tradfi`, 'TradFi', 'amber')];
@@ -121,6 +147,18 @@ const TOP = prefix => [S(`${prefix}.crypto_majors`, 'Crypto majors', 'blue'), S(
 // the card's tooltip already gives, nor what another page already shows. A card whose points hold nothing we publish
 // (accounts, levels such as TVL and the treasury, a market's own page, Operating Results, whose page carries the
 // statement by period and the daily chart) has none and is not clickable.
+// The buyback and burn cards' Unit (`var.burn`, `var.burn_days`): USD, the money for buyback and burn per day (the
+// treasury's inflow, with spend once buys are on chain), or tokens burned per day; each offered only with its series.
+// Not keyed `unit`: a control's key takes the chosen value, which would stand in for the unit
+const BURN_UNIT = {
+  key: 'measure', label: 'Unit', default: 'usd', options: [
+    // the owner (4 Dec 2026): nothing on the page begins with "For"; the spend series (no data yet, never shown) is `Spent`
+    // until it has data and the owner names it
+    { v: 'usd', label: 'USD', needs: 'treasury_daily.inflow', set: { shape: 'sub:treasury_daily', unit: 'usd', series: [S('inflow', 'Buyback and burn', 'blue'), S('spend', 'Spent', 'teal')] } },
+    { v: 'tokens', label: 'Tokens', needs: 'daily.burned', set: { shape: 'sub:daily', unit: 'tokens', series: [S('burned', 'Burned', 'blue')] } },
+  ],
+};
+
 export const CATALOG = [
   // ------------------------------------------------------------------ Overview: all products
   // The summary page, and the one page allowed to repeat (owner, 23 Nov 2026). Four totals, then the headline
@@ -902,28 +940,31 @@ export const CATALOG = [
   // No share line either (owner, 3 Dec 2026): the share is a tile above.
 
   // ------------------------------------------------------------------ Token · $VAR
-  // Before the token trades: three tiles from var.json, the Polymarket and allocation cards, then the calculator, the
-  // unlocks and FDV against revenue.
+  // Two states (the page's `state`). Before the token trades: three tiles from var.json, the Polymarket and allocation
+  // cards, then the calculator, the unlocks and FDV against revenue. Live (var_live.json): four tiles, then in the order
+  // a holder checks them, whether the token is being bought (the burn), whether supply is reaching the market (the
+  // Genesis Distribution claimed, where claimed tokens are, the unlocks) and who holds it (the largest recipients), then
+  // the price. Clean data only: no market cap, no FDV, no multiple, no Polymarket figure (the owner, 3 Dec 2026).
   {
-    id: 'var.t_points', tab: 'token/var', span: 4, form: 'stat', title: 'Points distributed',
+    id: 'var.t_points', tab: 'token/var', span: 4, form: 'stat', state: 'before', title: 'Points distributed',
     info: "Points announced by Variational since the program began on 17 Dec 2025: 3,000,000 retroactive points plus weekly distributions. Excludes weeks 1, 2, 4 and 5, for which no figure was announced, and referral, boost and campaign points, for which no totals are published.",
     source: 'Variational announcements', file: 'var',
     figure: { path: 'points.total', unit: 'count', label: 'To week {n}', n: 'points.last_week' },
   },
   {
-    id: 'var.t_fdvrev', tab: 'token/var', span: 4, form: 'stat', title: 'FDV to gross revenue',
+    id: 'var.t_fdvrev', tab: 'token/var', span: 4, form: 'stat', state: 'before', title: 'FDV to gross revenue',
     info: "Polymarket-implied FDV one day after launch, divided by annualised gross revenue (the latest two-week period multiplied by 26). Variational reports gross revenue as spreads paid.",
     source: 'Polymarket, Variational reports', file: 'var',
     figure: { path: 'fdv_revenue', unit: 'times', label: 'Polymarket-implied FDV' },
   },
   {
-    id: 'var.t_inflow', tab: 'token/var', span: 4, form: 'stat', title: 'Treasury inflow to FDV',
+    id: 'var.t_inflow', tab: 'token/var', span: 4, form: 'stat', state: 'before', title: 'Treasury inflow to FDV',
     info: "Annualised Protocol Treasury inflow, based on the last 30 days, as a percentage of Polymarket-implied FDV. Variational's documentation states an intention to use 100% of revenue directed to the treasury to buy and burn $VAR.",
     source: 'Arbitrum, Polymarket', file: 'var',
     figure: { path: 'inflow_fdv', unit: 'pct', label: 'Last 30 days' },
   },
   {
-    id: 'var.fdv', tab: 'token/var', span: 6, rows: 2, title: 'FDV one day after launch, Polymarket-implied',
+    id: 'var.fdv', tab: 'token/var', span: 6, rows: 2, state: 'before', title: 'FDV one day after launch, Polymarket-implied',
     info: "Polymarket prices for \"Variational FDV above X one day after launch\", interpreted as probabilities. The implied median is the valuation at 50% probability, interpolated on a log scale between the two nearest strikes.",
     source: 'Polymarket', file: 'token', keys: ['fdv.strikes', 'fdv.history'],
     controls: [{
@@ -935,7 +976,7 @@ export const CATALOG = [
     headline: { rule: 'value', path: 'fdv.median', label: 'Implied median', unit: 'usd' },
   },
   {
-    id: 'var.launch', tab: 'token/var', span: 6, title: 'Token launch by date, Polymarket-implied',
+    id: 'var.launch', tab: 'token/var', span: 6, state: 'before', title: 'Token launch by date, Polymarket-implied',
     info: "Polymarket prices for \"Will Variational launch a token by\" each date, interpreted as probabilities.",
     source: 'Polymarket', file: 'token', shape: 'launch',
     unit: 'pct', agg: 'last', mark: 'line', dynamic: 'launch', keys: ['launch'],
@@ -944,14 +985,14 @@ export const CATALOG = [
     headline: { rule: 'launchP', label: 'By 31 Dec 2026', match: '31 Dec 2026', unit: 'pct', delta: 'pp' },
   },
   {
-    id: 'var.alloc', tab: 'token/var', span: 6, form: 'segmented', title: '$VAR supply at genesis, by allocation',
+    id: 'var.alloc', tab: 'token/var', span: 6, form: 'segmented', state: 'before', title: '$VAR supply at genesis, by allocation',
     info: "Token allocation at genesis, per Variational's $VAR documentation. The Genesis Distribution is fully unlocked at launch; team and investor tokens are locked for 12 months and then unlock over at least three years.",
     source: 'Variational docs', file: 'token', keys: ['allocation'],
     colors: ['blue', 'teal', 'grey'],
   },
   {
     // the reader's entries stay in the browser
-    id: 'var.calc', tab: 'token/var', span: 6, form: 'calc', title: 'Value of your points',
+    id: 'var.calc', tab: 'token/var', span: 6, form: 'calc', state: 'before', title: 'Value of your points',
     info: "Value per point equals FDV multiplied by the Genesis Distribution's 32% share of supply, divided by total points. Total points default to those Variational has announced; unannounced weeks and referral, boost and campaign points increase the actual total, so the realised value per point is likely lower.",
     source: 'Polymarket, Variational announcements, Variational docs', file: 'var',
     controls: [
@@ -959,13 +1000,244 @@ export const CATALOG = [
       { key: 'pts', label: 'Points', choices: 'points', options: [{ v: 'custom', label: 'Custom' }] },
     ],
   },
+  // ---- live, top to bottom: five tiles (the buyback third); $VAR price with its volume beneath and the launch's events
+  // marked; the buyback and burn; the Genesis Distribution (claimed and still held two rows tall, beside where claimed
+  // tokens are over recipients by allocation size; then the largest recipients across the row); the holders
   {
-    id: 'var.unlock', tab: 'token/var', span: 6, form: 'unlock', title: '$VAR supply unlocks',
+    id: 'var.t_price', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Price',
+    info: "Last trade price in USD on the exchange with the most spot volume in the token, with its change over the preceding 24 hours; in the first day of trading, the change since the close of the first five minutes.",
+    source: 'Bybit', sourceFrom: 'market.exchange', file: 'var_live',
+    figure: { path: 'market.price', unit: 'price', label: '24 hours', change: 'market.change_24h', or: { change: 'market.since_launch', label: 'Since launch' } },
+  },
+  {
+    id: 'var.t_volume', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Volume, 24h',
+    info: "Trading volume over the trailing 24 hours on the exchange with the most spot volume in the token, as its own ticker reports it, in USD; where the token trades on several, their sum.",
+    source: 'Bybit', sourceFrom: 'market.exchange', file: 'var_live',
+    figure: { path: 'market.volume_24h', unit: 'usd', label: '{n}', n: 'market.volume_label', orLabel: 'Across venues' },
+  },
+  {
+    // net buy volume (spec 42 item 4): market buys less market sells over the 24 hours, signed; the card below draws it
+    id: 'var.t_net', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Net buy volume, 24h',
+    info: "Trades that bought the token at market less those that sold it, in USD, over the 24 hours to the time stated, read from each trade's taker side. The label names the exchanges whose trades are counted.",
+    source: 'Exchanges', file: 'var_live',
+    figure: { path: 'market.net_buy_24h', unit: 'usd', signed: true, label: '{n}', n: 'market.net_label' },
+  },
+  {
+    // on the page from the first minute: 0 until the first burn; its label is what the buyback cost where the buyer's
+    // purchases are known, the unit otherwise
+    // the money for buyback and burn, live from the first minute: the Protocol Treasury's inflow on Arbitrum, moving
+    // with every settlement transaction into it (varlive.js). The face says only `Buyback and burn` (the owner, 4 Dec
+    // 2026: "erase for"): never inflow, never that a buyback happened; the source and meaning are in the info text. The
+    // same title at every width
+    id: 'var.t_burn24', tab: 'token/var/buyback', span: 3, form: 'stat', state: 'live', title: 'Buyback and burn, 24h',
+    info: "Revenue directed to Variational's Protocol Treasury on Arbitrum in the 24 hours to the time stated, read from every USDC transfer into its address, with its change against the 24 hours before. Variational states it intends to use 100% of it to buy and burn $VAR.",
+    source: 'Arbitrum', file: 'var_live', asOfPath: 'treasury.as_of',
+    // spec 42: its change against the previous 24 hours
+    figure: { path: 'treasury.inflow_24h', unit: 'usd', whole: true, change: 'treasury.change_24h' },
+  },
+  {
+    // spec 42: the same money added up from the first trade, live; never the same figure as the 24-hour tile beside it
+    id: 'var.t_burn_all', tab: 'token/var/buyback', span: 3, form: 'stat', state: 'live', title: 'Buyback and burn, since launch',
+    info: "Revenue directed to Variational's Protocol Treasury from the token's first trade to the time stated, read from every USDC transfer into its address. Variational states it intends to use 100% of it to buy and burn $VAR.",
+    source: 'Arbitrum', file: 'var_live', asOfPath: 'treasury.as_of', distinctFrom: 'treasury.inflow_24h',
+    figure: { path: 'treasury.since_launch', unit: 'usd', whole: true, hideZero: true },
+  },
+  {
+    id: 'var.t_claimed', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'Genesis Distribution claimed', titleShort: 'Claimed',
+    info: 'Tokens that have left the Genesis Distribution contract for recipients, as a share of the tokens the contract received, and the number of distinct recipient addresses.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
+    figure: { path: 'genesis.share', unit: 'pct', label: '{n} recipients', n: 'genesis.recipients', nUnit: 'count' },
+  },
+  {
+    id: 'var.t_held', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'Claimed tokens still held', titleShort: 'Still held',
+    info: "Share of the claimed tokens their recipients still hold: in the recipient's own address, or locked in a vesting contract the recipient owns. Tokens a recipient received from elsewhere count as moved first.",
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
+    figure: { path: 'genesis.held_share', unit: 'pct', label: '{n} tokens', n: 'genesis.held', nUnit: 'tokens' },
+  },
+  {
+    // spec 42: what recipients sent to an exchange (its own address, or a deposit address learned from it) or into a DEX
+    // pool in the last 24 hours
+    id: 'var.t_venues', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'To exchanges and DEXs, 24h', titleShort: 'To exchanges, 24h',
+    info: "Tokens Genesis Distribution recipients sent in the 24 hours to the time stated to an exchange (an address Bybit, KuCoin or MEXC publishes, or one that forwarded tokens to it) or into a DEX pool. The label is its share of the tokens claimed.",
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
+    figure: { path: 'genesis.to_venues_24h', unit: 'tokens', label: '{n} of claimed', n: 'genesis.to_venues_share', nUnit: 'pct', hideZero: true },
+  },
+  {
+    id: 'var.t_exited', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'Recipients that exited', titleShort: 'Exited',
+    info: "Recipients that claimed and now hold under 0.1% of their claim, counting tokens locked in a vesting contract they own as held, as a share of all recipients that claimed. The label is the number of addresses.",
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
+    figure: { path: 'genesis.exited_share', unit: 'pct', label: '{n} wallets', n: 'genesis.exited', nUnit: 'count', hideZero: true },
+  },
+  {
+    // the price as a line with the volume of each interval as bars beneath it, on one time axis; five-minute candles
+    // while the window is young, hourly beyond (`buildPrice`)
+    id: 'var.price', tab: 'token/var', span: 12, form: 'price', state: 'live', title: '$VAR price',
+    info: 'Closing price of each interval in USD, with its trading volume beneath, on the exchange with the most spot volume in the token: five-minute candles while they fit the range, hourly otherwise. High and low leave out the opening five minutes.',
+    source: 'Bybit', sourceFrom: 'market.exchange', file: 'var_live', keys: ['candles'],
+    toggles: ['candles'],
+    rates: [{ path: 'market.high', unit: 'price', label: 'High', pre: true }, { path: 'market.low', unit: 'price', label: 'Low', pre: true },
+      { path: 'market.since_launch', unit: 'pct', label: 'Since launch', pre: true, delta: true, when: 'market.change_24h' }],
+  },
+  {
+    id: 'var.net', tab: 'token/var', span: 12, state: 'live', title: 'Net buy volume',
+    info: "Trades that bought the token at market less those that sold it, in USD, per interval of the price chart above: above zero where buyers led, below where sellers did. Past 24 hours the total is the range's, since launch at All.",
+    // the price card's own bars on its own axis (`netbars`, card.js buildNet), so the two read together
+    source: 'Exchanges', file: 'var_live', form: 'netbars', keys: ['candles.n'], unit: 'usd', unitLabel: false,
+  },
+  {
+    // volume by exchange (spec 42): one row per exchange the relay reads, largest first, each one's own price and 24-hour
+    // volume in USD (a KRW pair at that exchange's own rate) and its share of the sum, the Volume 24h tile's parts
+    id: 'var.venues', tab: 'token/var', span: 12, form: 'rows', state: 'live', title: 'Volume, by exchange',
+    info: "Each exchange's spot market in the token: its last price and its own 24-hour volume in USD, a won pair converted at the exchange's own won to USDT rate, and its share of the volume summed over every exchange listed.",
+    source: 'Exchanges', file: 'var_live', keys: ['market.by_exchange'], list: 'market.by_exchange', showFirst: 10,
+    // the pair under the exchange's name, so the four figures fit a phone
+    columns: [{ field: 'exchange', label: 'Exchange', kind: 'text', sub: 'pair' },
+      { field: 'price', label: 'Price', unit: 'price', num: true }, { field: 'volume_24h', label: 'Volume 24h', unit: 'usd', num: true },
+      { field: 'share', label: 'Share', kind: 'share', num: true }],
+  },
+  {
+    // buyback and burn, second on the page under the price from the first minute, so nothing shifts when the first burn
+    // lands. The owner's edits (4 Dec 2026): burned to date against supply, today's money for buyback and burn beside it
+    // (live), no pace figures, no line over the plot, no list of burns; per day in USD (the treasury's inflow, with spend
+    // beside it once buys are on chain: `spend`, USDC sent where the token file's `treasury.buy_to` names) or tokens
+    // burned; beside the plot the latest transactions into the treasury, moving live. The days as a table are the next card
+    id: 'var.burn', tab: 'token/var/buyback', span: 12, state: 'live', title: 'Buyback and burn',
+    info: 'Tokens sent to the burn address to date, against total supply. USD: revenue directed to the Protocol Treasury per UTC day, which Variational states it intends to use in full to buy and burn $VAR. Tokens: tokens burned per day, once burns occur. The list: its latest incoming transactions.',
+    source: 'On-chain, Arbitrum, Bybit', file: 'var_live', asOfAlso: { path: 'treasury.as_of', label: 'Protocol Treasury' },
+    mark: 'bar', agg: 'sum', dailyUpTo: 90, toggles: ['cum'], unitLabel: false, siteEvents: false,
+    controls: [BURN_UNIT],
+    headline: { rule: 'value', path: 'burn.tokens', unit: 'tokens', label: '{n} of supply', n: 'burn.share', nUnit: 'pct' },
+    progress: 'burn.share',
+    // the owner (4 Dec 2026): "drop the for there too"
+    rates: [{ path: 'treasury.today', unit: 'usd', whole: true, label: 'Buyback and burn today' }],
+    tape: { list: 'treasury.latest', n: 5, title: 'Latest inflows', field: 'usd', unit: 'usd', explorer: 'treasury.explorer' },
+  },
+  {
+    // the same days as a table, its own card under the chart (the owner, 4 Dec 2026: "daily buyback table should belong
+    // independently"): newest first, today's row moving live, ten rows and the pager; its own Unit, as cards keep theirs
+    id: 'var.burn_days', tab: 'token/var/buyback', span: 12, form: 'days', state: 'live', title: 'Buyback and burn, by day', tableOf: 'var.burn',
+    info: 'The amount of each UTC day, newest first. USD: revenue directed to the Protocol Treasury that day, which Variational states it intends to use in full to buy and burn $VAR. Tokens: tokens burned that day, once burns occur.',
+    source: 'On-chain, Arbitrum', file: 'var_live', asOfAlso: { path: 'treasury.as_of', label: 'Protocol Treasury' },
+    mark: 'bar', agg: 'sum', dailyUpTo: 90, siteEvents: false,
+    controls: [BURN_UNIT],
+  },
+  {
+    // lines from the first hours on (`thin: false`): a launch's first day has fewer than 14 hours
+    id: 'var.claimed', tab: 'token/var/genesis', span: 6, rows: 2, state: 'live', thin: false, title: 'Genesis Distribution, claimed and still held',
+    info: "Tokens claimed from the Genesis Distribution and the part of them still held by their recipients (in their own address or a vesting contract they own), cumulative at the end of each hour, as shares of the distribution. The gap is what recipients moved on.",
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', shape: 'sub:hourly',
+    unit: 'pct', agg: 'last', mark: 'line',
+    series: [S('claimed_share', 'Claimed', 'blue'), S('held_share', 'Still held', 'teal')],
+    // the file's events marked on this chart (`fileEvents`: those whose `on` is claimed): claiming opened
+    fileEvents: 'claimed',
+    // the latest claims, each a transaction; live events add to it (varlive.js)
+    tape: { list: 'claims_latest', n: 5, title: 'Latest claims', wallet: true },
+  },
+  {
+    id: 'var.where', tab: 'token/var/genesis', span: 6, form: 'segmented', state: 'live', title: 'Claimed tokens, by where they are',
+    info: "Claimed tokens by where they were at the time stated; tokens received from elsewhere count as moved first. Locked: a vesting contract the recipient owns. Exchange: an address Bybit, KuCoin or MEXC publishes, or one that forwarded tokens to it. DEX pools: sales and liquidity. Elsewhere: any other address.",
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['did.rows'],
+    list: 'did.rows', asOf: 'did.at', colorsBy: WHERE_COLORS,
+  },
+  {
+    id: 'var.bands', tab: 'token/var/genesis', span: 6, form: 'hbar', state: 'live', title: 'Recipients, by allocation size',
+    info: 'Recipient addresses by tokens claimed from the Genesis Distribution, in bands of size: how many sit in each band, or the band\'s share of the distribution. The median allocation is the middle recipient\'s claim.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['bands.rows'],
+    list: 'bands.rows', category: 'Tokens received', oneHue: true, rowH: 32,
+    controls: [{
+      key: 'measure', label: 'Measure', default: 'recipients', options: [
+        { v: 'recipients', label: 'Recipients', set: { field: 'recipients', unit: 'count', name: 'Recipients', other: { name: 'Share of the distribution', unit: 'pct', field: 'share' } } },
+        { v: 'share', label: 'Share', set: { field: 'share', unit: 'pct', name: 'Share of the distribution', other: { name: 'Recipients', unit: 'count', field: 'recipients' } } },
+      ],
+    }],
+    headline: { rule: 'value', path: 'bands.median', unit: 'tokens', label: 'Median allocation', suffix: 'token.symbol' },
+    // spec 42: each band's share of its claimed tokens still held, at the end of its row
+    tail: { field: 'held_share', unit: 'pct', title: 'Still held' },
+  },
+  {
+    // each wallet's own bar of where its claim is, in the colours of the card above; Holding and Exited filter by what
+    // is still held; Received, Held and Share sort
+    id: 'var.top', tab: 'token/var/genesis', span: 12, form: 'rows', state: 'live', title: 'Largest Genesis Distribution recipients',
+    info: 'Recipient addresses ranked by tokens claimed from the Genesis Distribution: where the claim is, what is still held, the claim\'s share of the distribution, and 24h, the tokens moved in or out over 24 hours other than the claim. Exited: under 0.1% of the claim still held.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['top'], list: 'top', pageSize: 10, sortable: true, opens: 'wallet',
+    controls: [{
+      key: 'show', label: 'Show', default: 'all', options: [
+        { v: 'all', label: 'All', set: { rowsWhere: null } },
+        { v: 'holding', label: 'Holding', set: { rowsWhere: { field: 'exited', is: false } } },
+        { v: 'exited', label: 'Exited', set: { rowsWhere: { field: 'exited', is: true } } },
+      ],
+    }],
+    columns: [
+      { label: 'Wallet', field: 'address', kind: 'address', explorer: 'token.explorer' },
+      { label: 'Where', field: 'where', kind: 'split', colorsBy: WHERE_COLORS, labels: WHERE_LABELS },
+      { label: 'Received', field: 'tokens', unit: 'tokens', num: true, sort: true },
+      { label: 'Held', field: 'held', unit: 'tokens', num: true, sort: true },
+      // spec 42: the tokens moved in or out over the last 24 hours, the claim left out
+      { label: '24h', field: 'change_24h', unit: 'tokens', num: true, sort: true, signed: true },
+      // a phone keeps the bar and the two amounts; the share follows from what was received
+      { label: 'Share', field: 'share', unit: 'pct', num: true, sort: true, wide: true },
+    ],
+  },
+  {
+    id: 'var.unlock', tab: 'token/var', span: 6, form: 'unlock', state: 'before', title: '$VAR supply unlocks',
     info: "Unlock terms per Variational's $VAR documentation. The Genesis Distribution is fully unlocked at launch. Team and investor tokens are locked for 12 months and then unlock over at least three years; no further dates are specified. The Ecosystem Reserve is allocated at the Foundation's discretion, with no published schedule.",
     source: 'Variational docs', file: 'var', keys: ['unlock'],
   },
+  // ---- live: holders, from the chain
   {
-    id: 'var.multiples', tab: 'token/var', span: 12, form: 'multiples', title: 'FDV against revenue, Polymarket-implied',
+    // spec 42: the count is the tile's; the chart prints no headline of its own
+    id: 'var.t_holders', tab: 'token/var/holders', span: 3, form: 'stat', state: 'live', title: 'Holders',
+    info: 'Addresses holding more than a millionth of a token, other than the zero and burn addresses, at the time stated, from every transfer since the token was deployed. The change is against 24 hours earlier, or against launch in the first day.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
+    figure: { path: 'holders.count', unit: 'count', label: '24 hours', deltaPath: 'holders.change_24h', orDelta: { path: 'holders.since_launch', label: 'Since launch' } },
+  },
+  {
+    id: 'var.t_wallets', tab: 'token/var/holders', span: 3, form: 'stat', state: 'live', title: '100 largest wallets', titleShort: 'Largest wallets',
+    info: 'Share of total supply held by the 100 largest addresses without contract code (an account carrying only a delegation counts as one), leaving out the exchange addresses Bybit, KuCoin and MEXC publish and those that forward to them. The change is in points over seven days, once they exist.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
+    figure: { path: 'holders.wallets_top.share', unit: 'pct', label: 'Of supply', changePp: 'holders.wallets_top.change_7d' },
+  },
+  {
+    // spec 42 item 12: bars under the line, addresses that joined (a balance from zero) above zero and that left (back to
+    // zero) below, per hour at 24H and per day beyond (per hour at every range while the token is seven days old or
+    // less, as the net buy bars); the header prints the range's joined and left
+    id: 'var.holders', tab: 'token/var/holders', span: 6, state: 'live', thin: false, title: 'Holders',
+    info: 'Addresses holding more than a millionth of a token, other than the zero and burn addresses, at the end of each hour or day, from every transfer since deployment. Bars: addresses that joined (a balance from zero) and left (back to zero) in each hour or day.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', shape: 'sub:hourly',
+    // `pane`: the bars in their own band beneath the line on their own scale (a quiet day's fifty an hour stay visible
+    // under eighteen thousand holders), as the volume under the price
+    unit: 'count', agg: 'last', mark: 'line', unitLabel: false,
+    pane: { series: ['joined', 'left'], label: 'Joined and left, per {per}' },
+    byRange: { '24h': {}, other: { shape: 'sub:daily' } }, hourlyWhileYoung: true,
+    headline: { rule: 'sum', col: 'joined', label: 'Joined', also: [{ col: 'left', label: 'Left' }] },
+    series: [S('holders', 'Holders', 'blue'), S('joined', 'Joined', 'up', { mark: 'bar', agg: 'sum' }), S('left', 'Left', 'down', { mark: 'bar', agg: 'sum', neg: true })],
+  },
+  {
+    id: 'var.holder_bands', tab: 'token/var/holders', span: 6, form: 'hbar', state: 'live', title: 'Holders, by balance',
+    info: 'Holding addresses by balance, in bands of size: how many sit in each band, or the band\'s share of supply.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['holders.bands'],
+    list: 'holders.bands', category: 'Balance', oneHue: true, rowH: 32,
+    controls: [{
+      key: 'measure', label: 'Measure', default: 'holders', options: [
+        { v: 'holders', label: 'Holders', set: { field: 'holders', unit: 'count', name: 'Holders', other: { name: 'Share of supply', unit: 'pct', field: 'share' } } },
+        { v: 'share', label: 'Share', set: { field: 'share', unit: 'pct', name: 'Share of supply', other: { name: 'Holders', unit: 'count', field: 'holders' } } },
+      ],
+    }],
+  },
+  {
+    // a contract says what it is where the chain shows it, or where the project's own pages name it; a wallet, nothing
+    id: 'var.holders_top', tab: 'token/var/holders', span: 12, form: 'rows', state: 'live', title: 'Largest holders',
+    info: 'Addresses ranked by balance, with the balance as a share of total supply and its change over the last seven days. A contract is named only where the chain shows what it is or the project documents it.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['holders.top'], list: 'holders.top', pageSize: 10, sortable: true, opens: 'wallet',
+    columns: [
+      { label: 'Wallet', field: 'address', kind: 'address', explorer: 'token.explorer', note: 'what' },
+      { label: 'Balance', field: 'balance', unit: 'tokens', num: true, sort: true },
+      { label: 'Share', field: 'share', unit: 'pct', num: true, sort: true },
+      { label: '7-day change', field: 'change_7d', unit: 'tokens', num: true, sort: true, signed: true },
+    ],
+  },
+  {
+    id: 'var.multiples', tab: 'token/var', span: 12, form: 'multiples', state: 'before', title: 'FDV against revenue, Polymarket-implied',
     info: "Each day's Polymarket-implied FDV relative to revenue known at that date: annualised gross revenue (the latest two-week period multiplied by 26) and annualised Protocol Treasury inflow (the preceding 30 days).",
     source: 'Polymarket, Variational reports, Arbitrum', file: 'var', shape: 'sub:history',
     panels: [
@@ -1022,6 +1294,7 @@ export const CATALOG = [
     headline: { rule: 'value', path: 'top10_share', label: 'Top 10 share', unit: 'pct' },
   },
 ];
+
 
 // an alias may carry presets (`mk.volume?asset=tradfi`): the card id is the part before the `?`
 export const byId = id => CATALOG.find(c => c.id === (CARD_ALIAS[id] || id).split('?')[0]);

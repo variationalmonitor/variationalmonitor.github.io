@@ -2,7 +2,7 @@
 // plot, legend. Source and as-of time live in the ⓘ. Everything is driven by the catalog entry.
 
 import { load, loadScope, frame, windowOf, buckets, aggregate, barGran, barsOf, intervalsOf, INTERVALS, sumRange, lastAt, firstIndex, snapshotBlock, sumCols } from './data.js';
-import { fmt, fmtDate, fmtDay, fmtPoint, fmtSpan, fmtMonth, fmtStamp, RANGE_LABEL, rangeDays, dayNum, isoDay } from './format.js';
+import { fmt, fmtDate, fmtDay, fmtPoint, fmtSpan, fmtMonth, fmtStamp, fmtTime, RANGE_LABEL, rangeDays, dayNum, isoDay } from './format.js';
 import { Chart, drawCharts, colorOf, ramp, rampAt, theme } from './chart.js';
 import { VENUE_COLOR, CLASSES, INTERVAL } from './catalog.js';
 import { h, icon, infoPop, menu, toast, download, copyText } from './ui.js';
@@ -13,13 +13,14 @@ const pick = (obj, path) => path.split('.').reduce((o, k) => (o == null ? undefi
 const hasValue = v => (Array.isArray(v) ? v.some(x => x != null) : v != null);
 const lastIndex = arr => { for (let i = arr.length - 1; i >= 0; i--) if (arr[i] != null) return i; return -1; };
 const bare = v => (v == null ? '—' : v.toFixed(1)); // a figure whose unit is in its column header
-const RANGE_KEY = { '7d': '7D', '30d': '30D', '90d': '90D', '180d': '180D', ytd: 'YTD', '1y': '1Y', all: 'All' };
-const TOGGLES = { share: 'Share', cum: 'Cumulative', venues: 'Venues' };
+const RANGE_KEY = { '24h': '24H', '7d': '7D', '30d': '30D', '90d': '90D', '180d': '180D', ytd: 'YTD', '1y': '1Y', all: 'All' };
+const TOGGLES = { share: 'Share', cum: 'Cumulative', venues: 'Venues', candles: 'Candles' };
 /** The toggles a card shows for a configuration and the view it draws: Share where the chart stacks or splits, Cumulative
- *  where the file carries the running total or the view can add one up, Venues where the entry has it. */
-const togglesOf = (e, cfg, view, cumLock, cumOff) => ['share', 'cum', 'venues'].filter(key => (e.toggles || []).includes(key) && (
+ *  where the file carries the running total or the view can add one up, Venues where the entry has it, Candles where the
+ *  view has a price pane. */
+const togglesOf = (e, cfg, view, cumLock, cumOff) => ['share', 'cum', 'venues', 'candles'].filter(key => (e.toggles || []).includes(key) && (
   key === 'share' ? !cumLock && (cfg.stack || cfg.mirror || (cfg.bands && !(view && view.single)))
-    : key === 'cum' ? !cumOff && !(view && view.scattered) : true));
+    : key === 'cum' ? !cumOff && !(view && view.scattered) : key === 'candles' ? !!(view && view.pane) : true));
 // headline rules that add up the selected range
 const RANGE_SUMS = ['sum', 'sumStack', 'net'];
 // the forms drawn as a plot: they offer the table view, the PNG and the camera button
@@ -47,7 +48,7 @@ const states = new Map();
 const barsOverDays = e => e.mark === 'bar' && !/^(periods|monthly|points|ends:)/.test(e.shape || '');
 export function stateOf(entry) {
   if (!states.has(entry.id)) {
-    const st = { share: false, cum: false, venues: false, table: false, iso: null, page: 0, events: entry.span === 12, interval: null, ivNow: undefined, ivOwn: undefined };
+    const st = { share: false, cum: false, venues: false, candles: false, table: false, iso: null, page: 0, events: entry.span === 12, interval: null, ivNow: undefined, ivOwn: undefined };
     // a control whose choices come from the files starts at its first choice, known once they arrive
     (entry.controls || []).forEach(c => { st[c.key] = c.choices ? null : c.default || c.options[0].v; });
     Object.assign(st, entry.defaults || {});
@@ -182,9 +183,9 @@ function bucketLabel(b, gran, fr) {
 }
 
 // What one bar is: `USD per day`, `per week`, `Share at day end`, `USD per two weeks`.
-function unitLabelOf(unit, gran, { share, flow, cum }) {
+function unitLabelOf(unit, gran, { share, flow, cum, unitWord }) {
   const period = { d: 'day', w: 'week', m: 'month', p: 'two weeks', wk: 'week' }[gran];
-  const word = share ? 'Share' : unit === 'usd' ? 'USD' : '';
+  const word = share ? 'Share' : unit === 'usd' ? 'USD' : unitWord || '';
   if (cum) return `Cumulative${word ? ' ' + word : ''}`;
   if (!share && ['bps', 'pct', 'rate', 'times'].includes(unit)) return gran === 'p' ? 'per two-week period' : `per ${period}`;
   return `${word}${word ? ' ' : ''}${flow ? `per ${period}` : `at ${period} end`}`;
@@ -221,6 +222,10 @@ function latestBars(cfg, fr, defs, cols, li) {
 
 // ---------- the time-series model ----------
 export function buildTime(cfg, file, st, app) {
+  // `byRange`: settings of a range (net buy volume: per hour to 7D, per day beyond, no headline at 24H)
+  if (cfg.byRange) cfg = { ...cfg, ...(cfg.byRange[app.G.range] || cfg.byRange.other || {}) };
+  // `hourlyWhileYoung`: per hour at every range while the token has traded seven days or fewer (one day is not one bar)
+  if (cfg.hourlyWhileYoung && ((pick(file, 'daily.dates') || []).length <= 7)) cfg = { ...cfg, shape: 'sub:hourly', intradayBars: true };
   const fr = frame(file, cfg.shape);
   if (!fr || !fr.dates.length) return null;
   const range = app.G.range;
@@ -312,10 +317,12 @@ export function buildTime(cfg, file, st, app) {
   // a banded card with no bands to draw may name another mark for its one series (open interest: a line)
   if (single && cfg.singleMark) baseMark = cfg.singleMark;
   // half-hourly snapshots are levels read through the day: a line, whatever the daily mark
-  if (fr.grain === 'i' && baseMark === 'bar') baseMark = 'line';
+  if (fr.grain === 'i' && baseMark === 'bar' && !cfg.intradayBars) baseMark = 'line';
   // bars take their period from the range; lines (and cumulative views) stay daily
   const barLike = baseMark === 'bar' && !cumOn;
   let gran = fr.grain === 'd' ? (barLike ? barGran(range, fr.dates[fr.dates.length - 1]) : 'd') : fr.grain;
+  // `dailyUpTo`: bars stay daily while the days in view are no more than that (a token in its first weeks at All)
+  if (barLike && fr.grain === 'd' && cfg.dailyUpTo && i1 - i0 + 1 <= cfg.dailyUpTo) gran = 'd';
 
   // A chart never shows an empty slot. Of the dates that hold a value inside the range:
   //  1. when they cover every period from the first to the last (a day, or the week or month one bar stands
@@ -362,14 +369,17 @@ export function buildTime(cfg, file, st, app) {
   const agged = c => (at ? at.map(i => (i < 0 || c[i] == null ? null : c[i])) : aggregate(c, bks, agg));
 
   let series = defs.map((d, k) => {
-    const v = agged(cols[k]);
+    // a series may add up its buckets where the card reads levels (the Holders chart's joined and left under its count)
+    const v = d.agg && d.agg !== agg ? aggregate(cols[k], bks, d.agg) : agged(cols[k]);
     return {
       id: d.col, label: d.label, color: d.color, neg: !!d.neg, mark: d.mark || baseMark, step: !!cfg.step,
       lg: d.lg || d.col, lgLabel: d.lgLabel || d.label, dim: d.dim, strong: d.strong, endLabel: d.endLabel,
-      faint: !!d.faint,
+      faint: !!d.faint, bySign: !!d.bySign,
       values: d.times ? v.map(x => (x == null ? null : x * d.times)) : v,
     };
   });
+  // each bucket's own amount, kept before a Cumulative view replaces the values (the buyback card's table of days)
+  series.forEach(s => { s.raw = s.values; });
   // a part with no value in view has no segment and no legend entry
   if (stackOn) series = series.filter(s => s.values.some(v => v != null));
   if (!series.length) return null;
@@ -475,7 +485,8 @@ export function buildTime(cfg, file, st, app) {
 
   // events inside the window; on a category axis only an event on one of the sampled dates
   let events = [];
-  if (st.events && app.events && bks.length > 1 && fr.grain !== 'i') {
+  // `siteEvents: false`: a chart on another timeline than Omni's (the token page's buyback card) draws none of the site's events
+  if (st.events && cfg.siteEvents !== false && app.events && bks.length > 1 && fr.grain !== 'i') {
     events = app.events.map(e => {
       let idx = -1;
       if (sampled) idx = bks.findIndex(b => b.key === e.date);
@@ -487,16 +498,41 @@ export function buildTime(cfg, file, st, app) {
     }).filter(Boolean);
   }
 
+  // the file's own dated events that name this chart (`fileEvents`: claiming opened on the claimed chart), on the bucket
+  // that holds each; one outside the buckets in view is not drawn
+  if (cfg.fileEvents && Array.isArray(file.events) && bks.length > 1) {
+    const at = bks.map(b => Date.parse(b.key)), step = at[1] - at[0];
+    events = events.concat(file.events.filter(e => e && e.on === cfg.fileEvents && typeof e.label === 'string').map(e => {
+      const t = Date.parse(e.ts);
+      let idx = -1;
+      at.forEach((x, k) => { if (x <= t) idx = k; });
+      return idx < 0 || t >= at[at.length - 1] + step ? null : { index: idx, label: e.label };
+    }).filter(Boolean));
+  }
   const hasBars = series.some(s => s.mark === 'bar');
-  let unitLabel = cfg.unitLabel === false ? null : hasBars ? unitLabelOf(cfg.unit, gran, { share: shareAxis, flow: agg === 'sum' || fr.grain !== 'd', cum: cumBars }) : cfg.unitLabel || null;
+  let unitLabel = cfg.unitLabel === false ? null : hasBars ? unitLabelOf(cfg.unit, gran, { share: shareAxis, flow: agg === 'sum' || fr.grain !== 'd', cum: cumBars, unitWord: cfg.unitWord }) : cfg.unitLabel || null;
   // a category axis of sampled dates says how many it holds: `USD per day, 13 sampled days`
   if (sampled) unitLabel = [unitLabel, `${sampled} sampled day${sampled === 1 ? '' : 's'}`].filter(Boolean).join(', ');
+  // `unitLabel: false`: no line over the plot at all, the sampled-days note included (the buyback card: the owner, 4 Dec 2026)
+  if (cfg.unitLabel === false) unitLabel = null;
   // ticks name the day, with its year when the dates run across calendar years; a tooltip names the full date,
   // and a day whose day-end reading was not taken at midnight says so
   const years = sampled && bks[0].key.slice(0, 4) !== bks[bks.length - 1].key.slice(0, 4);
   const approx = fr.grain === 'd' ? fr.col('approx') : null;
+  // `pane`: series drawn as bars in a band beneath the plot on their own scale, on the same time axis (the Holders
+  // chart's joined above that band's zero and left below it, as the volume under the price); the table keeps them
+  let pane = null, plotted = series;
+  if (cfg.pane && Array.isArray(cfg.pane.series)) {
+    const ps = series.filter(s => cfg.pane.series.includes(s.id));
+    if (ps.length) {
+      plotted = series.filter(s => !ps.includes(s));
+      const per = gran === 'd' ? 'day' : gran === 'w' ? 'week' : gran === 'm' ? 'month' : 'hour';
+      pane = { label: cfg.pane.label.replace('{per}', per), unit, values: [], series: ps.map(s => ({ id: s.id, label: s.label, color: s.color, neg: !!s.neg, values: s.values })) };
+      tipExtra = (tipExtra || []).concat(ps.map(s => ({ label: s.label, unit, values: s.values, plain: true, color: s.color })));
+    }
+  }
   return {
-    type: 'time', grain: gran, unit, stacked, total, share: shareAxis, absAxis: mirror && !stacked, yMin, yMax,
+    type: 'time', grain: gran, unit, stacked, total, share: shareAxis, absAxis: mirror && !stacked, yMin, yMax, pane,
     // `single`: one series, so no Share view
     paired: !!cfg.paired, single: single || oneBand, tipExtra, range, cat: !!sampled, sampled, scattered, unitLabel,
     // bars over days: the interval drawn, the range's own, those offered and those a plot of another width would offer
@@ -507,7 +543,7 @@ export function buildTime(cfg, file, st, app) {
       tick: sampled ? (years ? fmtDate(b.key) : fmtDay(b.key)) : undefined,
     })),
     // a legend is not drawn when every series already carries its name at the line's end
-    series, legend: legend.length > 1 && !series.every(s => s.endLabel) ? legend : [], iso, events,
+    series: plotted, legend: legend.length > 1 && !series.every(s => s.endLabel) ? legend : [], iso, events,
     table: () => timeTable({ gran, unit, series, total, x: bks }),
     // one date of the file as it is (inspect.js), whatever the view: each series' value, and the whole the tooltip gives
     // (the split's total, the parts added, or the plus side less the minus side)
@@ -535,6 +571,70 @@ function timeTable({ gran, unit, series, total, x }) {
   return { cols, rows };
 }
 
+// ---------- the token's price since launch: the close as a line, the volume of each interval as bars beneath ----------
+// The candles are the reader's (var_live.json `candles`: five-minute for the first seven days of trading, hourly
+// throughout). The card takes the finest block that runs to the as-of time and holds no more than PRICE_MAX candles in
+// the range. Dated events (`events`) are marked on the candle that holds them; one outside the range is not drawn.
+const PRICE_MAX = 400;
+function buildPrice(cfg, file, st, app) {
+  const C = file.candles || {}, end = Date.parse(file.live_at || file.as_of), range = app.G.range;
+  const days = rangeDays(range, String(file.live_at || file.as_of).slice(0, 10));
+  const from = Number.isFinite(days) ? end - days * 864e5 : -Infinity;
+  let b = null, idx = [];
+  for (const blk of ['m1', 'm5', 'h1'].map(k => C[k]).filter(x => x && Array.isArray(x.ts) && x.ts.length)) {
+    if (Date.parse(blk.ts[blk.ts.length - 1]) + 2 * blk.step * 6e4 < end) continue;   // stops before the as-of time
+    b = blk; idx = blk.ts.map((_, i) => i).filter(i => Date.parse(blk.ts[i]) >= from);
+    if (idx.length <= PRICE_MAX) break;
+  }
+  if (!b || !idx.length) return null;
+  // a launch's first minute (one candle, launch.js): the line runs from its open at its start to its close at its end,
+  // so the chart is on the page from the first trade and nothing below it moves when the second minute arrives
+  if (idx.length === 1) {
+    const i = idx[0], t = Date.parse(b.ts[i]), next = new Date(t + b.step * 6e4).toISOString().slice(0, 16) + 'Z';
+    b = { step: b.step, ts: [b.ts[i], next], o: [b.o[i], b.c[i]], h: [b.h[i], b.c[i]], l: [b.l[i], b.c[i]], c: [b.o[i], b.c[i]], v: [b.v[i], null] };
+    idx = [0, 1];
+  }
+  const at = k => idx.map(i => b[k][i]), close = at('c'), vol = at('v'), step = b.step;
+  const per = step === 1 ? 'minute' : step === 5 ? '5 minutes' : step === 60 ? 'hour' : `${step} minutes`;
+  const x = idx.map(i => ({ key: b.ts[i], from: b.ts[i], to: b.ts[i], label: fmtPoint(b.ts[i]) }));
+  const events = (file.events || []).filter(e => e && (!e.on || e.on === 'price')).map(e => {
+    const t = Date.parse(e.ts), k = idx.findIndex(i => t >= Date.parse(b.ts[i]) && t < Date.parse(b.ts[i]) + step * 6e4);
+    return k < 0 ? null : { index: k, label: String(e.label) };
+  }).filter(Boolean);
+  const candles = st.candles ? { o: at('o'), h: at('h'), l: at('l'), c: close } : null;
+  return {
+    type: 'time', grain: 'i', unit: 'price', range, x, events, legend: [], stacked: false, total: null,
+    series: [{ id: 'close', label: candles ? 'Close' : 'Price', color: 'blue', mark: 'line', lg: 'close', lgLabel: 'Price', values: close, draw: close, hidden: !!candles }],
+    candles, pane: { values: vol, label: `Volume, USD per ${per}`, unit: 'usd' },
+    tipExtra: (candles ? [['Open', 'o'], ['High', 'h'], ['Low', 'l']].map(([label, k]) => ({ label, unit: 'price', values: candles[k] })) : [])
+      .concat([{ label: 'Volume', unit: 'usd', values: vol }]),
+    table: () => ({
+      cols: [{ label: 'Time, UTC' }].concat(['Open', 'High', 'Low', 'Close', 'Volume, USD'].map(label => ({ label, num: true }))),
+      rows: [...idx].reverse().map(i => [fmtPoint(b.ts[i]).replace(' UTC', '')].concat(['o', 'h', 'l', 'c'].map(k => fmt(b[k][i], 'price')), [fmt(b.v[i], 'usd')])),
+    }),
+  };
+}
+
+// Net buy volume per bar (spec 42 item 4): the bars the price card's volume pane has at the same moment and range (its
+// block, its keys, its axis), each bar's market buys less market sells, above zero in the up colour and below in the
+// down. No headline at 24H (the tile's), none in the token's first day; past them the range's total, signed, labelled
+// `Since launch` at All.
+function buildNet(cfg, file, st, app) {
+  const p = buildPrice({ ...cfg, form: 'price' }, file, { ...st, candles: false }, app);
+  if (!p) return null;
+  const C = file.candles || {}, keys = p.x.map(x => x.key);
+  const blk = ['m1', 'm5', 'h1'].map(k => C[k]).find(b => b && Array.isArray(b.n) && b.ts.includes(keys[0]));
+  if (!blk) return null;
+  const at = new Map(blk.ts.map((t, i) => [t, blk.n[i]])), vals = keys.map(k => (at.has(k) ? at.get(k) : null));
+  const first = file.market && Date.parse(file.market.first_trade), end = Date.parse(file.live_at || file.as_of);
+  const young = !Number.isFinite(first) || end - first < 864e5, range = app.G.range;
+  const total = vals.reduce((a, v) => a + (v || 0), 0);
+  const headline = range === '24h' || young ? null : { value: total, unit: 'usd', signed: true, label: range === 'all' ? 'Since launch' : RANGE_LABEL[range], delta: null };
+  return { ...p, series: [{ id: 'net', label: 'Net buy volume', color: 'blue', mark: 'bar', lg: 'net', lgLabel: 'Net buy volume', values: vals, draw: vals, raw: vals, bySign: true }],
+    candles: null, pane: null, tipExtra: [], events: [], unit: 'usd', headline,
+    table: () => ({ cols: [{ label: 'Time, UTC' }, { label: 'Net buy volume, USD', num: true }], rows: [...keys].reverse().map((k, i) => [fmtPoint(k).replace(' UTC', ''), fmt(vals[keys.length - 1 - i], 'usd', { sign: true })]) }) };
+}
+
 // ---------- category forms ----------
 // Ordered buckets as horizontal bars with the value at the tip (pool tiers, FDV strikes, launch dates).
 function buildHbar(cfg, file) {
@@ -547,7 +647,11 @@ function buildHbar(cfg, file) {
     type: 'hbar', cats, values, unit: cfg.unit, name: cfg.name,
     colors: cfg.oneHue ? list.map(() => colorOf('blue')) : ramp(list.length), // date buckets are one series, one hue
     max: cfg.unit === 'pct' ? 1 : undefined, extra: other ? [other] : [], ref: cfg.ref,
-    plotH: list.length * (list.length > 7 ? 30 : 40) + 12 + (cfg.ref != null ? 14 : 0), fit: list.length < 5 || cfg.ref != null, legend: [],
+    // `asOf`: a cross-section names the time it was taken
+    unitLabel: cfg.asOf && typeof pick(file, cfg.asOf) === 'string' ? fmtPoint(pick(file, cfg.asOf)) : undefined,
+    plotH: list.length * (cfg.rowH || (list.length > 7 ? 30 : 40)) + 12 + (cfg.ref != null || cfg.asOf || cfg.tail ? 14 : 0), fit: list.length < 5 || cfg.ref != null || !!cfg.asOf, legend: [],
+    // `tail`: one more figure at the end of each row, under its heading (spec 42: each band's share still held)
+    tail: cfg.tail ? { title: cfg.tail.title, labels: list.map(r => (Number.isFinite(r[cfg.tail.field]) ? fmt(r[cfg.tail.field], cfg.tail.unit) : '')) } : null,
   };
   model.table = () => ({
     cols: [{ label: cfg.category || 'Bucket' }, { label: cfg.name, num: true }].concat(other ? [{ label: other.label, num: true }] : []),
@@ -677,12 +781,17 @@ function buildDots(cfg, file, st, app) {
 }
 
 function buildSegmented(cfg, file) {
-  const list = file.allocation || [];
-  if (!list.length) return null;
-  const segs = list.map((r, i) => ({ label: String(r.label), pct: r.pct, color: (cfg.colors || [])[i] || 'grey' }));
+  // the allocation, or a list the entry names (`list`: rows of label, share and key; `colorsBy` colours by key), with
+  // each part's share in the legend and the time the split was taken (`asOf`)
+  const list = cfg.list ? pick(file, cfg.list) || [] : file.allocation || [];
+  if (!list.length || !list.some(r => r.pct > 0 || r.share > 0)) return null;
+  const segs = list.map((r, i) => ({ label: String(r.label), pct: r.pct ?? r.share, color: (cfg.colorsBy && cfg.colorsBy[r.key]) || (cfg.colors || [])[i] || 'grey' }));
+  const at = cfg.asOf ? pick(file, cfg.asOf) : null;
   return {
-    type: 'segmented', segs, fit: true,
-    legend: segs.map((s, i) => ({ id: 's' + i, label: s.label, color: s.color, key: 'rect', fixed: true })),
+    // where the legend prints each share, the bar carries none of its own (a narrow part cannot hold its figure)
+    type: 'segmented', segs, fit: true, asOf: typeof at === 'string' ? fmtPoint(at) : null, shares: !!cfg.list,
+    // a part with nothing in it has no place in the legend either (no vesting yet in a launch's first hours)
+    legend: segs.filter(s => !cfg.list || s.pct > 0).map((s, i) => ({ id: 's' + i, label: s.label, value: cfg.list ? fmt(s.pct, 'pct') : null, color: s.color, key: 'rect', fixed: true })),
     table: () => ({
       cols: [{ label: 'Allocation' }, { label: 'Share of supply', num: true }],
       rows: segs.map(s => [s.label, fmt(s.pct, 'pct')]),
@@ -694,15 +803,29 @@ function buildSegmented(cfg, file) {
 function buildStat(cfg, file) {
   if (!cfg.figure) return { type: 'stat', legend: [], fit: true }; // the figure comes from the entry's headline rule
   const f = cfg.figure, v = pick(file, f.path);
-  if (v == null) return null;
+  // `hideZero`: a tile with nothing yet to count is not drawn (no tile at zero that could be absent, spec 42)
+  if (v == null || (f.hideZero && v === 0)) return null;
+  // `distinctFrom`: a tile that would print the same figure as another tile is not drawn for that moment (since launch
+  // against 24 hours in the first day)
+  if (cfg.distinctFrom) { const o = pick(file, cfg.distinctFrom); if (Number.isFinite(o) && fmt(o, f.unit, { whole: f.whole }) === fmt(v, f.unit, { whole: f.whole })) return null; }
   const n = f.of ? pick(file, f.of) : null;
   if (f.of && n == null) return null;
   const when = f.date ? pick(file, f.date) : null;
-  const count = f.n ? pick(file, f.n) : null; // a number the label names (`To week {n}`)
-  const label = (f.label || '').replace('{date}', when ? fmtDate(String(when).slice(0, 10)) : '').replace('{n}', count == null ? '' : String(count));
+  const count = f.n ? pick(file, f.n) : null; // a number the label names (`To week {n}`), in its own unit (`nUnit`)
+  // `orLabel`: the label while the number it names is not known (the buyback's cost where the purchases are not on chain)
+  const label = f.n && count == null && f.orLabel ? f.orLabel
+    : (f.label || '').replace('{date}', when ? fmtDate(String(when).slice(0, 10)) : '').replace('{n}', count == null ? '' : f.nUnit ? fmt(count, f.nUnit) : String(count));
+  // `change`: the file's own change of the figure, a share (a price against 24 hours earlier)
+  let ch = f.change ? pick(file, f.change) : null, lab = label, du = 'pct';
+  // the fallback's label only with its figure: a launch's first five minutes have no launch price yet, so no change at all
+  if (!Number.isFinite(ch) && f.or) { const alt = pick(file, f.or.change); if (Number.isFinite(alt)) { ch = alt; lab = f.or.label; } else lab = ''; }
+  // an absolute change in the figure's own unit (`deltaPath`: holders against 24 hours earlier, since launch on the first
+  // day), or a change in points (`changePp`: a share against seven days earlier)
+  if (f.deltaPath) { const d = pick(file, f.deltaPath), alt = f.orDelta ? pick(file, f.orDelta.path) : null; if (Number.isFinite(d)) { ch = d; du = f.unit; } else if (Number.isFinite(alt)) { ch = alt; du = f.unit; lab = f.orDelta.label; } }
+  if (f.changePp) { const d = pick(file, f.changePp); if (Number.isFinite(d)) { ch = d; du = 'pp'; } }
   return {
     type: 'stat', legend: [], fit: true,
-    headline: { value: v, text: f.of ? `${fmt(v, 'count')} of ${fmt(n, 'count')}` : null, unit: f.unit, label, delta: null },
+    headline: { value: v, text: f.of ? `${fmt(v, 'count')} of ${fmt(n, 'count')}` : null, unit: f.unit, whole: !!f.whole, signed: !!f.signed, label: lab, delta: Number.isFinite(ch) ? { v: ch, unit: du } : null },
   };
 }
 
@@ -898,7 +1021,9 @@ function buildUnlock(cfg, file) {
   };
 }
 
-const BUILD = { time: buildTime, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
+// `days`: a time chart's periods as a table (renderDays)
+const buildDays = (cfg, file, st, app) => { const v = buildTime({ ...cfg, form: 'time' }, file, { ...st, cum: false }, app); return v && v.type === 'time' ? { type: 'days', grain: v.grain, unit: v.unit, x: v.x, series: v.series, legend: [], fit: true } : null; };
+const BUILD = { netbars: buildNet, days: buildDays, time: buildTime, price: buildPrice, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
 
 // what a view's model holds for its layout or its look, not its figures
 const NOT_FIGURES = new Set(['legend', 'plotH', 'fit', 'colors', 'color', 'notes', 'pager', 'interval', 'pick', 'missing', 'unitLabel']);
@@ -935,6 +1060,8 @@ function headlineOf(entry, cfg, file, app, opts = {}) {
   if (!hd) return null;
   // `at`: another rule and label for one range (ov.volume's daily average at All)
   if (hd.at && hd.at[app.G.range]) hd = { ...hd, ...hd.at[app.G.range] };
+  // `none`: no headline for this range (net buy volume at 24H, whose home is the tile)
+  if (hd.none) return null;
   const range = app.G.range, label = hd.label.replace('{range}', RANGE_LABEL[range]);
   const unit = hd.unit || cfg.unit;
   const out = (value, prev, lab = label) => {
@@ -948,7 +1075,19 @@ function headlineOf(entry, cfg, file, app, opts = {}) {
     return L ? { value: L.v, unit: entry.unit, label: entry.cumulative.headline, delta: null } : null;
   }
   // `{range}` in a path picks the file's figure for the selected range (`share_volume_range.{range}`)
-  if (hd.rule === 'value') return out(pick(file, hd.path.replace('{range}', RANGE_KEY[range])));
+  if (hd.rule === 'value') {
+    // `n`: a number the label names (`{n} of supply`), in its own unit (`nUnit`); `suffix`: a word after the figure the
+    // file names (the token's symbol: 2.9 EDGE)
+    const n = hd.n ? pick(file, hd.n) : null, v = pick(file, hd.path.replace('{range}', RANGE_KEY[range]));
+    let o = out(v, null, hd.n ? label.replace('{n}', n == null ? '' : fmt(n, hd.nUnit || 'count')) : label), sfx = hd.suffix && pick(file, hd.suffix);
+    // `deltaPath`: the change the file gives with the figure (holders against 24 hours earlier), or `or` while it has none
+    if (o && hd.deltaPath) {
+      let d = pick(file, hd.deltaPath), lab = label;
+      if (!Number.isFinite(d) && hd.or) { d = pick(file, hd.or.deltaPath); lab = hd.or.label; }
+      o = { ...o, label: lab, delta: Number.isFinite(d) ? { v: d, unit } : null };
+    }
+    return o && typeof sfx === 'string' && /^[A-Za-z0-9$]{1,12}$/.test(sfx) ? { ...o, text: `${fmt(v, unit)}\u00a0${sfx}` } : o;
+  }
   if (hd.rule === 'listLast') {
     const list = file[hd.list], it = Array.isArray(list) && list.length ? list[list.length - 1] : null;
     return it ? out(it[hd.value], null, label.replace('{date}', it[hd.date] ? fmtDate(String(it[hd.date]).slice(0, 10)) : '')) : null;
@@ -1008,7 +1147,10 @@ function headlineOf(entry, cfg, file, app, opts = {}) {
     };
     const lead = cols ? Math.min(...cols.map(firstIndex).filter(i => i >= 0), Infinity) : firstIndex(fr.col(entry.net.plus));
     const prev = hasPrev && lead >= 0 && win.i0 - len >= lead ? tot(win.i0 - len, win.i0 - 1) : null;
-    return out(tot(win.i0, win.i1), prev);
+    // `also`: more sums over the same window, printed beside the headline (the Holders chart: Joined, and Left)
+    const o = out(tot(win.i0, win.i1), prev);
+    if (o && hd.also) o.also = hd.also.map(a => ({ v: sumRange(fr.col(a.col) || [], win.i0, win.i1), unit: a.unit || unit, label: a.label })).filter(a => a.v != null);
+    return o;
   }
   if (hd.rule === 'stackShare' || hd.rule === 'stackShareLast') {
     // part of a stack as a share of the whole: over the range, or at the latest date or period
@@ -1055,6 +1197,7 @@ export class Card {
     this.entry = entry; this.app = app; this.st = stateOf(entry);
     this.seq = 0; this.charts = [];
     this.titleEl = h('h2', { class: 'card-title', id: `t-${entry.id}`, text: entry.title });
+    this.setTitle(entry.title);
     this.infoBtn = h('button', { class: 'icon-btn info', type: 'button', 'aria-label': `About: ${entry.title}`, 'aria-expanded': 'false', onclick: () => this.openInfo() }, icon('info'));
     this.ctlEl = h('div', { class: 'card-ctl' });
     this.hlEl = h('div', { class: 'hl', id: `h-${entry.id}` });
@@ -1068,13 +1211,35 @@ export class Card {
     this.el.__card = this; // the inspector finds a clicked chart's card from its element
   }
 
-  title() { return this.titleEl.textContent || this.entry.title; }
-  source() { return (this.cfg || this.entry).source; }
-  asOf() { return this.file && this.file.as_of ? fmtStamp(this.file.as_of) : ''; }
+  title() { return this.titleText || this.titleEl.textContent || this.entry.title; }
+  // `titleShort`: a tile's title on a phone, where the full one would take three lines (the full one stays its name)
+  setTitle(text) {
+    this.titleText = text;
+    const short = this.entry.titleShort;
+    this.titleEl.removeAttribute('data-short');
+    if (!short || text !== this.entry.title) { this.titleEl.textContent = text; this.titleEl.removeAttribute('aria-label'); return; }
+    // the short title is drawn by the stylesheet (`data-short`), so the element's text stays the full title wherever it is read
+    this.titleEl.replaceChildren(h('span', { class: 't-long', text }));
+    this.titleEl.setAttribute('data-short', short);
+    this.titleEl.setAttribute('aria-label', text);
+  }
+  source() {
+    // `sourceFrom`: a source the file names (the token's chain, read on chain)
+    const e = this.entry, named = e.sourceFrom && this.file ? pick(this.file, e.sourceFrom) : null;
+    return typeof named === 'string' && named ? named : (this.cfg || e).source;
+  }
+  // `asOfPath`: a figure on its own clock (the treasury's inflow) names its time from the file instead of the page's
+  asOf() {
+    const at = this.file && (this.entry.asOfPath ? pick(this.file, this.entry.asOfPath) : this.file.as_of);
+    return typeof at === 'string' && at ? fmtStamp(at) : '';
+  }
 
-  // the ⓘ: catalog text, any note the file carries for this card, then Source and As of beneath a hairline
+  // the ⓘ: catalog text, any note the file carries for this card, then Source and As of beneath a hairline; a card with
+  // a second clock (`asOfAlso`: the treasury's, beside a rehearsal's token figures) names it on its own line
   openInfo() {
-    infoPop(this.infoBtn, [this.entry.info].concat((this.view && this.view.notes) || []), [['Source', this.source()], ['As of', this.asOf()]]);
+    const also = this.entry.asOfAlso, at = also && this.file ? pick(this.file, also.path) : null;
+    infoPop(this.infoBtn, [this.entry.info].concat((this.view && this.view.notes) || []),
+      [['Source', this.source()], ['As of', this.asOf()]].concat(typeof at === 'string' && at ? [[also.label, fmtStamp(at)]] : []));
   }
 
   async update() {
@@ -1084,23 +1249,23 @@ export class Card {
     const seq = ++this.seq, e = this.entry, st = this.st;
     // a scoped card reads the block the page filters select (its own file); its title may follow the scope. The
     // shell's meta and events (the reference day, event rules) load beside it
-    const [raw, extra] = await Promise.all([e.scoped ? loadScope(e.file, this.app.scopeKey()) : load(e.file),
-      e.headline && e.headline.denFile ? load(e.headline.denFile) : null, this.app.ready]);
+    const [raw, extra, also] = await Promise.all([e.scoped ? loadScope(e.file, this.app.scopeKey()) : load(e.file),
+      e.headline && e.headline.denFile ? load(e.headline.denFile) : null, e.also ? load(e.also) : null, this.app.ready]);
     if (this.dead || seq !== this.seq) return;
     this.el.classList.remove('is-loading');
-    const { file, app } = this.readAt(raw);
+    const { file, app } = this.readAt(raw, also);
     const by = e.titleBy && Object.values(this.app.G.f).find(v => e.titleBy[v]);
-    this.titleEl.textContent = by ? e.titleBy[by] : e.title;
+    this.setTitle(by ? e.titleBy[by] : e.title);
     if (!file) { this.file = null; this.drawn = null; this.empty(); return; }
     // a title that names what the file says (`titleFrom`: the largest shared market's ticker)
     const named = e.titleFrom && pick(file, e.titleFrom.path);
-    if (named) this.titleEl.textContent = e.titleFrom.format.replace('{}', String(named));
+    if (named) this.setTitle(e.titleFrom.format.replace('{}', String(named)));
     this.file = file;
     const { cfg, shown, title, cumOff, cumLock } = this.compose(file, st, app);
     this.cumLock = cumLock;
     this.cumOff = cumOff;
     // a title that says what the chosen view draws (`set: { title }` on a control's option: Funding on ex.venue)
-    if (title !== e.title) this.titleEl.textContent = title;
+    if (title !== e.title) this.setTitle(title);
     this.cfg = cfg;
     // the market map's code loads with the first map drawn (treemap.js)
     if (cfg.form === 'treemap' && !BUILD.treemap) BUILD.treemap = (await import('./treemap.js')).buildTreemap;
@@ -1140,13 +1305,86 @@ export class Card {
     // its plot takes the legend's row (`.lg-held`), set before the plot is drawn
     this.el.classList.toggle('lg-held', !!e.legendRow && !(view.legend || []).length && !st.table);
     this.renderBody(cfg, view);
+    this.renderNote(cfg, file, view);
     this.renderLegend(view);
+    this.renderTape(file);
+  }
+
+  /** `plotNote`: a second clock, named top right of the plot where an as-of goes, while the file carries the text (the
+   *  treasury's figures, Variational's real ones, read live beside a rehearsal's token figures: `Protocol Treasury, live`). */
+  renderNote(cfg, file, view) {
+    const text = cfg.plotNote && view.type === 'time' && !this.st.table ? pick(file, cfg.plotNote) : null;
+    if (typeof text !== 'string' || !text) { if (this.noteEl) { this.noteEl.remove(); this.noteEl = null; } return; }
+    if (!this.noteEl) { this.noteEl = h('div', { class: 'plot-note' }); this.bodyEl.style.position = 'relative'; }
+    this.noteEl.textContent = text;
+    if (this.noteEl.parentNode !== this.bodyEl) this.bodyEl.append(this.noteEl);
+  }
+
+  /** `form: 'days'`: the amount of each period a time chart of the same entry draws, newest first, ten rows a page with
+   *  the site's pager: Date and Amount in the card's unit (whole dollars in USD, so today's row moves with each
+   *  transfer). The buyback and burn card's days (`var.burn_days`), the same days its chart draws. */
+  renderDays(view) {
+    const s = view.series[0];
+    const rows = view.x.map((b, i) => ({ label: view.grain === 'd' ? fmtDate(b.key) : b.label, v: (s.raw || s.values)[i] })).filter(r => r.v != null).reverse();
+    const size = 10, pages = Math.max(1, Math.ceil(rows.length / size));
+    this.dayPage = Math.min(this.dayPage || 0, pages - 1);
+    const from = this.dayPage * size, unit = view.unit;
+    const cols = [{ key: 'date', label: 'Date', cell: r => r.row.label }, { key: 'amount', label: 'Amount', num: true, cell: r => fmt(r.row.v, unit, { whole: true }) }];
+    const table = renderTable({ cols, rows: rows.slice(from, from + size).map(row => ({ row })), caption: this.title() });
+    const pager = rows.length > size ? h('div', { class: 'pager' },
+      h('span', { class: 'pager-t', text: `${fmt(from + 1, 'count')}–${fmt(Math.min(rows.length, from + size), 'count')} of ${fmt(rows.length, 'count')}` }),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Previous page', disabled: this.dayPage === 0, onclick: () => { this.dayPage--; this.renderDays(this.view); } }, icon('prev')),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Next page', disabled: this.dayPage >= pages - 1, onclick: () => { this.dayPage++; this.renderDays(this.view); } }, icon('next'))) : null;
+    this.bodyEl.replaceChildren(...[h('div', { class: 'tscroll' }, table), pager].filter(Boolean));
+  }
+
+  /** Tapes beside the plot (`tape`: one, or a list of them, each the latest entries of a list, newest first): time,
+   *  amount, the transaction. A tape names its amount (`field`, `unit`: the treasury's inflows in USD, burns in tokens)
+   *  and the explorer its transactions open on (`explorer`, a path in the file). A tape with nothing to list is not
+   *  drawn (`Latest burns` before the first burn), and the other takes the column alone. */
+  renderTape(file) {
+    const tapes = [].concat(this.entry.tape || []);
+    if (!tapes.length) return;
+    if (!this.tapeEl) {
+      this.tapeParts = tapes.map(t => {
+        const rows = h('ol', { class: 'tape-rows' });
+        return { t, rows, head: null, el: h('div', { class: 'tape' }, h('h3', { class: 'tape-t', text: t.title }), rows) };
+      });
+      this.tapeEl = h('div', { class: 'tapes' }, this.tapeParts.map(x => x.el));
+      this.el.classList.add('has-tape');
+      this.el.append(this.tapeEl);
+    }
+    this.tapeParts.forEach(part => this.fillTape(file, part));
+  }
+
+  fillTape(file, part) {
+    const t = part.t, list = (pick(file, t.list) || []).slice(0, t.n || 5), field = t.field || 'tokens', unit = t.unit || 'tokens';
+    const base = pick(file, t.explorer || 'token.explorer'), when = r => (typeof r.ts === 'string' ? `${fmtDay(r.ts)}, ${fmtTime(r.ts)}` : '—');
+    const ok = typeof base === 'string' && EXPLORER.test(base) ? base : 'https://arbiscan.io';
+    const key = r => `${r.tx || ''}${r.ts}`;
+    const head = list.length ? key(list[0]) : '', fresh = part.head && head && head !== part.head ? list.findIndex(r => key(r) === part.head) : -1;
+    part.head = head;
+    part.el.hidden = !list.length;
+    if (!list.length) { part.rows.replaceChildren(); return; }
+    part.rows.replaceChildren(...list.map((r, k) => h('li', { class: 'tape-r' + (t.wallet ? ' is-claim' : '') + (fresh > 0 && k < fresh ? ' is-new' : '') },
+      // a claim: its time opens the transaction, then the tokens and the wallet; a burn or an inflow: time, amount, the transaction
+      t.wallet && /^0x[0-9a-fA-F]{64}$/.test(r.tx || '') ? h('a', { class: 'tape-a', href: `${ok}/tx/${r.tx}`, target: '_blank', rel: 'noopener noreferrer', text: when(r) })
+        : h('span', { class: 'tape-a', text: when(r) }),
+      h('span', { class: 'tape-x', text: fmt(r[field], unit) }),
+      t.wallet ? address(r.wallet, ok) : address(r.tx, ok, 'tx'))));
+    // the rows that arrived enter at the top: the list slides down by them, the new ones fade in (not under reduced motion)
+    if (fresh > 0 && !calm() && typeof part.rows.animate === 'function') {
+      part.rows.animate([{ transform: `translateY(-${32 * Math.min(fresh, 5)}px)` }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+      part.rows.querySelectorAll('.is-new').forEach(li => li.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 320, easing: 'ease-out' }));
+    }
   }
 
   /** The file as the card reads it at the page's range, and the app it reads it with: at 7D a snapshot-native card reads
    *  the file's half-hourly block, which carries the same names as the daily one; a file with no daily date yet is read
    *  that way at every range, drawn as at 7D. */
-  readAt(raw) {
+  readAt(raw0, also) {
+    // `also`: a second file a card reads beside its own, kept under `@<name>`
+    const raw = also && raw0 ? { ...raw0, [`@${this.entry.also}`]: also } : raw0;
     const snaps = this.entry.intraday && raw ? snapshotBlock(raw, this.app.G.range) : null;
     if (!snaps) return { file: raw, app: this.app };
     const app = snaps.range !== this.app.G.range ? Object.create(this.app, { G: { value: { ...this.app.G, range: snaps.range } } }) : this.app;
@@ -1187,8 +1425,9 @@ export class Card {
     return { cfg, shown: res.shown, title, cumLock: !!(e.cumulative && st.cum && has(e.cumulative.col)), cumOff: !!(e.cumulative && !has(e.cumulative.col)) };
   }
 
-  /** The view that configuration draws. */
+  /** The view that configuration draws; none while the file lacks what the card needs (`needs` on the entry). */
   viewOf(cfg, file, st, app, cumOff, plotW) {
+    if (cfg.needs && pick(file, cfg.needs) == null) return null;
     return (BUILD[cfg.form || 'time'] || buildTime)(cfg, file, { ...st, plotW, ...(cumOff ? { cum: false } : {}) }, app);
   }
 
@@ -1213,10 +1452,10 @@ export class Card {
     const e = this.entry;
     let d = this.drawn;
     if (!d && e.lazy && !this.woken) {
-      const [raw, extra] = await Promise.all([e.scoped ? loadScope(e.file, this.app.scopeKey()) : load(e.file),
-        e.headline && e.headline.denFile ? load(e.headline.denFile) : null]);
+      const [raw, extra, also] = await Promise.all([e.scoped ? loadScope(e.file, this.app.scopeKey()) : load(e.file),
+        e.headline && e.headline.denFile ? load(e.headline.denFile) : null, e.also ? load(e.also) : null]);
       if (!raw) return [];
-      d = { ...this.readAt(raw), extra, plotW: 0 };
+      d = { ...this.readAt(raw, also), extra, plotW: 0 };
     }
     if (!d || !d.file) return [];
     const base = { ...this.st }, now = this.compose(d.file, base, d.app);
@@ -1255,8 +1494,9 @@ export class Card {
 
   empty(keepControls) {
     this.el.classList.add('is-empty');
-    // a card may stay off the page until its series exists (`hideEmpty`), instead of showing an empty frame
-    this.el.hidden = !!this.entry.hideEmpty;
+    // a card may stay off the page until its series exists (`hideEmpty`), instead of showing an empty frame; so does every
+    // card of a page's live state, which a launch fills from nothing (launch.js): a card appears when it has something true
+    this.el.hidden = !!(this.entry.hideEmpty || this.entry.state === 'live');
     this.el.classList.remove('is-stat', 'is-fit');
     this.dropCharts();
     if (!keepControls) this.ctlEl.replaceChildren();
@@ -1358,12 +1598,15 @@ export class Card {
   renderHeadline(view) {
     const hd = this.headline, was = this.shown;
     this.shown = hd && !hd.text && Number.isFinite(hd.value) ? { value: hd.value, unit: hd.unit } : null;
+    const rateEls = this.rates();
+    // a card with figures beside its plot and no headline of its own (the price card: High, Low, Since launch) prints them alone
+    if (!hd && rateEls) { this.hlEl.hidden = false; this.hlEl.replaceChildren(' ', rateEls); rateEls.classList.add('is-alone'); return; }
     if (!hd) { this.hlEl.replaceChildren(); this.hlEl.hidden = true; return; }
     this.hlEl.hidden = false;
     // the printed figure carries its unrounded value and unit, for the gate to tell two measures printed alike by chance
     // from one measure printed twice (qa/residency.mjs); a figure given as text carries none
     const num = !hd.text && Number.isFinite(hd.value);
-    const value = h('span', { class: 'hl-v', 'data-value': num ? String(hd.value) : null, 'data-unit': num ? hd.unit || null : null }, figure(hd.text || fmt(hd.value, hd.unit)));
+    const value = h('span', { class: 'hl-v', 'data-value': num ? String(hd.value) : null, 'data-unit': num ? hd.unit || null : null }, figure(hd.text || fmt(hd.value, hd.unit, { whole: hd.whole, sign: !!hd.signed })));
     const kids = [value];
     if (hd.delta && Number.isFinite(hd.delta.v)) {
       const d = hd.delta, txt = fmt(d.v, d.unit, { sign: true });
@@ -1373,11 +1616,39 @@ export class Card {
         dir === 'flat' ? null : icon(dir), h('span', { text: txt })));
     }
     kids.push(h('span', { class: 'hl-l', text: hd.label }));
+    if (rateEls) kids.push(rateEls);
+    if (hd.also && hd.also.length) kids.push(h('span', { class: 'hl-rates' }, hd.also.map(a => h('span', { class: 'hl-rate' }, h('b', { text: fmt(a.v, a.unit) }), ' ', h('span', { text: a.label })))));
+    const e = this.entry;
+    // `progress`: a thin bar under the headline, the share the file names (supply burned)
+    const prog = e.progress && this.file ? pick(this.file, e.progress) : null;
+    if (Number.isFinite(prog)) {
+      const fill = h('span', { class: 'hl-fill' });
+      fill.style.width = `${Math.max(0, Math.min(1, prog)) * 100}%`;
+      kids.push(h('span', { class: 'hl-bar', role: 'img', 'aria-label': `${fmt(prog, 'pct')} of supply` }, fill));
+    }
     // a space before the figure, which the flex row does not draw, so a tile's text reads "<title> <figure>"
     if (view.type === 'stat') this.hlEl.replaceChildren(' ', kids[0], h('span', { class: 'hl-sub' }, kids.slice(1)));
     else this.hlEl.replaceChildren(' ', ...kids);
     // a figure that changes in view (a new build, another range) ticks to its new value
-    if (was && this.shown && was.unit === this.shown.unit && was.value !== this.shown.value) tick(value, was.value, this.shown.value, hd.unit);
+    // a figure that changes in view ticks to its new value; on a live page (an event arrived) it fades in once instead
+    if (was && this.shown && was.unit === this.shown.unit && was.value !== this.shown.value) {
+      if (this.live) { const now = Date.now(); if (!this.faded || now - this.faded > 1000) { this.faded = now; fadeIn(value); } }
+      else tick(value, was.value, this.shown.value, hd.unit);
+    }
+  }
+
+  /** `rates`: small figures beside the headline, each from the file: a figure and what it is (`per day`), or the label
+   *  first (`pre`: High $1.19); a change in the up or down colour (`delta`); shown only while another path has a value
+   *  (`when`: Since launch once the price tile has its 24-hour change). Null when there is none. */
+  rates() {
+    const f = this.file, list = (this.entry.rates || []).filter(r => !r.when || (f && pick(f, r.when) != null))
+      .map(r => ({ r, v: f ? pick(f, r.path) : null })).filter(x => Number.isFinite(x.v));
+    if (!list.length) return null;
+    return h('span', { class: 'hl-rates' }, list.map(({ r, v }) => {
+      const txt = fmt(v, r.unit, { sign: !!r.delta, whole: !!r.whole }), dir = r.delta && /[1-9]/.test(txt) ? (v > 0 ? ' up' : ' down') : '';
+      const fig = h('b', { class: dir ? `hl-d${dir}` : null, text: txt }), lab = h('span', { text: r.label });
+      return h('span', { class: 'hl-rate' + (r.pre ? ' is-pre' : '') }, ...(r.pre ? [lab, ' ', fig] : [fig, ' ', lab]));
+    }));
   }
 
   /** The tile's sparkline: its own series (the counter, or the running sum of what it adds up), drawn once per file. */
@@ -1417,7 +1688,12 @@ export class Card {
       s.minHeight = view.plotH ? `${view.plotH}px` : '';
       s.flex = view.plotH && view.fit !== false && (view.fit || view.type === 'dots' || view.type === 'waterfall') ? '0 0 auto' : '';
       s.height = s.flex ? `${view.plotH}px` : '';
-      this.chart.render(view);
+      // a live event redraws at once: no transition for a bar that has only grown; the line's last point pulses once
+      // when it has moved
+      this.chart.render(view, !!this.live);
+      const end = view.type === 'time' ? lastPoint(view) : null;
+      if (this.live && end && this.lastEnd && (end.v !== this.lastEnd.v || end.i !== this.lastEnd.i)) this.chart.pulse();
+      this.lastEnd = end;
       this.renderPager(view);
       return;
     }
@@ -1439,9 +1715,9 @@ export class Card {
         view.segs.filter(s => s.pct > 0).map(s => {
           const c = colorOf(s.color);
           return h('div', { class: 'seg-b', tabindex: '0', title: `${s.label}, ${fmt(s.pct, 'pct')}`, style: { flex: `${s.pct} 1 0`, background: c, color: ink(c) } },
-            s.pct >= 0.06 ? h('span', { text: fmt(s.pct, 'pct', { axis: true }) }) : null);
+            s.pct >= 0.06 && !view.shares ? h('span', { text: fmt(s.pct, 'pct', { axis: true }) }) : null);
         }));
-      this.bodyEl.replaceChildren(h('div', { class: 'segwrap' }, bar));
+      this.bodyEl.replaceChildren(h('div', { class: 'segwrap' }, view.asOf ? h('div', { class: 'seg-asof', text: view.asOf }) : null, bar));
     } else if (view.type === 'calc') {
       this.renderCalc(view);
     } else if (view.type === 'unlock') {
@@ -1452,6 +1728,8 @@ export class Card {
       this.bodyEl.replaceChildren(statementTable(view, this.title()));
     } else if (view.type === 'rows') {
       this.renderRows(cfg, view);
+    } else if (view.type === 'days') {
+      this.renderDays(view);
     } else {
       this.bodyEl.replaceChildren();
     }
@@ -1494,19 +1772,39 @@ export class Card {
   }
 
   renderRows(cfg, view) {
-    const st = this.st, n = view.list.length, size = cfg.showFirst ? (st.all ? n : cfg.showFirst) : cfg.pageSize || 10;
+    const st = this.st;
+    // `rowsWhere`: the rows a control keeps (Holding, Exited); `sortable`: a column marked `sort` orders the rows
+    let list = cfg.rowsWhere ? view.list.filter(r => r[cfg.rowsWhere.field] === cfg.rowsWhere.is) : view.list;
+    if (cfg.sortable && st.sort) {
+      const k = st.sort.key, d = st.sort.dir;
+      list = [...list].sort((a, b) => ((a[k] ?? -Infinity) - (b[k] ?? -Infinity)) * d);
+    }
+    view = { ...view, list };
+    const n = view.list.length, size = cfg.showFirst ? (st.all ? n : cfg.showFirst) : cfg.pageSize || 10;
     const pages = Math.max(1, Math.ceil(n / size));
     st.page = Math.min(st.page || 0, pages - 1);
     const from = st.page * size;
     const cols = cfg.columns.map(c => ({
-      label: c.label, num: c.num, cls: c.kind === 'address' ? 'c-addr' : c.kind === 'rank' ? 'c-rank' : '',
+      key: c.field, sortable: !!(cfg.sortable && c.sort),
+      label: c.label, num: c.num, cls: (c.kind === 'address' ? 'c-addr' : c.kind === 'rank' ? 'c-rank' : c.kind === 'split' ? 'c-split' : '') + (c.wide ? ' c-wide' : ''),
       cell: r => {
         const v = r.row[c.field];
         if (c.kind === 'rank') return String(r.i + 1);
-        if (c.kind === 'address') return address(v);
+        if (c.kind === 'split') return split(v, c.colorsBy || {}, c.labels || {});
+        if (c.kind === 'address') {
+          const a = address(v, c.explorer ? pick(this.file, c.explorer) : null), what = c.note && r.row[c.note];
+          return what ? h('span', { class: 'addr-n' }, a, h('span', { class: 'addr-w', text: String(what) })) : a;
+        }
+        if (c.signed) return fmt(v, c.unit, { sign: true });
         if (c.kind === 'date') return v ? fmtDate(String(v).slice(0, 10)) : '—';
         if (c.kind === 'bare') return bare(v);
-        if (c.kind === 'text') return Array.isArray(v) ? v.join(', ') : v == null ? '—' : String(v);
+        if (c.kind === 'text') {
+          const t = Array.isArray(v) ? v.join(', ') : v == null ? '—' : String(v);
+          // `sub`: a second line under the name (the pair under its exchange)
+          return c.sub && r.row[c.sub] ? h('span', { class: 'cell-two' }, h('span', { text: t }), h('span', { class: 'cell-sub', text: String(r.row[c.sub]) })) : t;
+        }
+        // a share with its inline bar (the volume by exchange table)
+        if (c.kind === 'share') { const bar = h('span', { class: 'cell-bar', 'aria-hidden': 'true' }, h('span', { class: 'cell-fill' })); bar.firstChild.style.width = `${Math.max(0, Math.min(1, v || 0)) * 100}%`; return h('span', { class: 'cell-share' }, bar, h('span', { text: fmt(v, 'pct') })); }
         return fmt(v, c.unit);
       },
     }));
@@ -1520,7 +1818,10 @@ export class Card {
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Previous page', disabled: st.page === 0, onclick: () => { st.page--; this.renderRows(cfg, view); } }, icon('prev')),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Next page', disabled: st.page >= pages - 1, onclick: () => { st.page++; this.renderRows(cfg, view); } }, icon('next'))) : null;
     // a list that fits one page has no pager (replaceChildren would print a null as text)
-    this.bodyEl.replaceChildren(...[h('div', { class: 'tscroll' }, renderTable({ cols, rows, caption: this.title(), rowClass })), pager].filter(Boolean));
+    const onSort = cfg.sortable ? key => { st.sort = st.sort && st.sort.key === key ? { key, dir: -st.sort.dir } : { key, dir: -1 }; st.page = 0; this.renderRows(cfg, this.view); } : null;
+    const sort = cfg.sortable ? st.sort || { key: (cfg.columns.find(c => c.sort) || {}).field, dir: -1 } : null;
+    const onRow = cfg.opens === 'wallet' && this.app.openWallet ? r => this.app.openWallet(r.row.address) : null;
+    this.bodyEl.replaceChildren(...[h('div', { class: 'tscroll' }, renderTable({ cols, rows, caption: this.title(), rowClass, sort, onSort, onRow })), pager].filter(Boolean));
   }
 
   renderLegend(view) {
@@ -1532,7 +1833,7 @@ export class Card {
       const c = colorOf(l.color);
       if (l.key === 'ring') key.style.borderColor = c; else key.style.background = c;
       if (l.opacity) key.style.opacity = String(l.opacity);
-      if (l.fixed) return h('span', { class: 'lg' }, key, h('span', { text: l.label }));
+      if (l.fixed) return h('span', { class: 'lg' }, key, h('span', { text: l.label }), l.value ? h('span', { class: 'lg-v', text: l.value }) : null);
       const off = view.iso && view.iso !== l.id;
       return h('button', {
         class: 'lg' + (off ? ' is-off' : ''), type: 'button', 'aria-pressed': String(view.iso === l.id),
@@ -1586,7 +1887,7 @@ const ink = c => (lum(c) > 0.183 ? '#010612' : '#fff');
 // ---------- the figure ----------
 // A figure is one colour: sign, digits and suffix alike. A unit that is a word (bps, pp) is set smaller, in the same
 // tone, so it reads as a unit rather than a second word of the figure; the text is unchanged.
-const FIG = /^(.*?\d)(\u00a0(?:bps|pp))$/;
+const FIG = /^(.*?\d)(\u00a0(?:bps|pp|[A-Z0-9$]{2,12}))$/;
 export function figure(text) {
   const m = FIG.exec(text);
   return m ? [m[1], h('span', { class: 'hl-u is-word', text: m[2] })] : [text];
@@ -1595,6 +1896,19 @@ const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const onScreen = el => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < window.innerHeight && !el.closest('.is-held, [hidden]'); };
 /** A figure ticks from its old value to its new one over --t-slow on the page's curve. Its box keeps the wider of the
  *  two widths while it moves, so nothing beside it shifts until the last frame. */
+// the last value of a time chart's first visible line, to tell whether a live redraw moved it
+function lastPoint(view) {
+  const s = (view.series || []).find(x => !x.hidden && x.mark === 'line');
+  if (!s) return null;
+  for (let i = s.values.length - 1; i >= 0; i--) if (s.values[i] != null) return { i: view.x.length - i, v: s.values[i] };
+  return null;
+}
+
+/** A figure a live event changed fades in once, briefly; not under reduced motion. */
+export function fadeIn(el) {
+  if (calm() || !el || typeof el.animate !== 'function') return;
+  el.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 480, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+}
 export function tick(el, from, to, unit) {
   if (calm() || !onScreen(el)) return;
   const t = theme(), final = el.textContent, round = unit === 'count';
@@ -1632,11 +1946,26 @@ function sparkline(vals, id) {
 }
 
 // A wallet or pool address: shortened, linking to Arbiscan when it is a well-formed address.
-function address(v) {
+// One row's own segmented bar (where a wallet's claim is): the shares of `v` by key, in the colours the entry names, in
+// their order; the title reads each part.
+function split(v, colors, labels) {
+  const parts = Object.keys(colors).map(k => [k, v && Number.isFinite(v[k]) ? v[k] : 0]).filter(([, x]) => x > 0);
+  const said = parts.map(([k, x]) => `${labels[k] || k} ${fmt(x, 'pct')}`).join(', ');
+  const bar = h('span', { class: 'split', role: 'img', 'aria-label': said || 'None', title: said });
+  parts.forEach(([k, x]) => { const c = h('span', { class: 'split-p' }); c.style.flex = `${x} 1 0`; c.style.background = colorOf(colors[k]); bar.append(c); });
+  return bar;
+}
+
+// an address, shortened, linking to the explorer the file names (`explorer` on the column: the token's chain), Arbiscan
+// otherwise; a transaction the same way (`kind`)
+const EXPLORER = /^https:\/\/[a-z0-9.-]+$/;
+function address(v, explorer, kind = 'address') {
   const s = String(v || '');
   const short = s.length > 14 ? `${s.slice(0, 6)}…${s.slice(-4)}` : s;
-  if (!/^0x[0-9a-fA-F]{40}$/.test(s)) return h('span', { class: 'addr', text: short || '—' });
-  return h('a', { class: 'addr', href: `https://arbiscan.io/address/${s}`, target: '_blank', rel: 'noopener noreferrer', title: s, text: short });
+  const ok = kind === 'tx' ? /^0x[0-9a-fA-F]{64}$/.test(s) : /^0x[0-9a-fA-F]{40}$/.test(s);
+  if (!ok) return h('span', { class: 'addr', text: short || '—' });
+  const base = typeof explorer === 'string' && EXPLORER.test(explorer) ? explorer : 'https://arbiscan.io';
+  return h('a', { class: 'addr', href: `${base}/${kind}/${s}`, target: '_blank', rel: 'noopener noreferrer', title: s, text: short });
 }
 
 // The unlock line: a label column (allocation and share) and a track per row over four years, then the axis.
@@ -1770,6 +2099,18 @@ function heatTable(view, caption) {
 }
 
 // ---------- PNG export: title, headline, plot, legend, source ----------
+/** On a phone the image goes to the system share sheet (X, Messages, Photos) where the browser can share files; elsewhere, or
+ *  when the sheet is not available, it downloads as before. A sheet the reader closes is not an error. */
+async function share(name, blob, title) {
+  try {
+    if (window.matchMedia('(max-width: 760px)').matches && typeof File === 'function' && navigator.canShare) {
+      const file = new File([blob], name, { type: 'image/png' });
+      if (navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title }); return; }
+    }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  download(name, blob);
+}
+
 export async function exportPng(card) {
   await drawCharts(); // a menu opened in the first moments may come before the chart library
   const t = theme(), s = 2, pad = 24, v = card.view;
@@ -1860,5 +2201,5 @@ export async function exportPng(card) {
   const src = card.source() || '', when = card.asOf() ? `As of ${card.asOf()}` : '';
   c.fillText(src, pad, y);
   if (when) c.fillText(when, pad + (src ? c.measureText(src).width + 16 : 0), y);
-  cv.toBlob(b => { if (b) download(`variational-monitor_${card.entry.id}_${card.app.G.range}.png`, b); }, 'image/png');
+  cv.toBlob(b => { if (b) share(`variational-monitor_${card.entry.id}_${card.app.G.range}.png`, b, card.title()); }, 'image/png');
 }

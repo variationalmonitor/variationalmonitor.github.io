@@ -17,9 +17,89 @@ export const hasFixture = () => fixtures.size > 0;
 const served = new URL('../', import.meta.url);
 export const ROOT = /^https?:$/.test(served.protocol) ? served.pathname : '/';
 
+// The preview switch. A preview build (preview/build_sites.py) adds <meta name="vm-preview" content="var_live=preview/
+// var-rehearsal.json"> to its own copy of index.html, and the file it names is served in place of that data file: the
+// $VAR page's launch state, rehearsed on a past launch. Only var_live can be swapped, only for a file under preview/.
+// The repository's index.html has no such tag, and the publish job packages site/, where no preview/ folder exists
+// (tests/test_rehearsal_not_shipped.py, the gate). A preview may hold a second start of its rehearsal under
+// preview/<start>/ (`?start=<start>` in the address): every preview file is then read from there.
+const START = (() => {
+  try { const v = new URLSearchParams(location.search).get('start'); return /^[a-z0-9]{1,12}$/.test(v || '') ? v : null; } catch { return null; }
+})();
+const inStart = path => (START && path ? path.replace(/^preview\//, `preview/${START}/`) : path);
+const PREVIEW = (() => {
+  try {
+    const m = document.querySelector('meta[name="vm-preview"]');
+    const [name, file] = String((m && m.content) || '').split('=');
+    return name === 'var_live' && /^preview\/[a-z0-9-]+\.json$/.test(file || '') ? { [name]: inStart(file) } : {};
+  } catch { return {}; }
+})();
+/** Whether a preview build serves its own file in place of this data file. */
+export const previewed = name => !!PREVIEW[name];
+/** The second start of a preview's rehearsal the address names, or null (never outside a preview build). */
+export const previewStart = () => (PREVIEW.var_live ? START : null);
+
+// More preview-only switches, honoured only beside the var_live one and only for paths under preview/: a recorded launch
+// to replay through the page's live code (<meta name="vm-replay" content="preview/var-replay.json">), the recipients
+// file the browser applies transfers with (<meta name="vm-recipients" content="preview/var-recipients.json">) and the
+// rehearsal's wallet lookup files (<meta name="vm-wallets" content="preview/var-wallets/">).
+const metaPath = (name, re) => {
+  try {
+    const m = document.querySelector(`meta[name="${name}"]`), v = String((m && m.content) || '');
+    return PREVIEW.var_live && re.test(v) ? inStart(v) : null;
+  } catch { return null; }
+};
+const REPLAY = metaPath('vm-replay', /^preview\/[a-z0-9-]+\.json$/), WALLETS = metaPath('vm-wallets', /^preview\/[a-z0-9-]+\/$/);
+const RECIPIENTS = metaPath('vm-recipients', /^preview\/[a-z0-9-]+\.json$/);
+// the Protocol Treasury's base, Variational's real one read from Arbitrum (<meta name="vm-treasury" content="preview/var-treasury.json">)
+const TREASURY = metaPath('vm-treasury', /^preview\/[a-z0-9-]+\.json$/);
+const fetchPath = async path => { try { const r = await fetch(`${ROOT}${path}`, { cache: 'no-cache' }); return r.ok ? await r.json() : null; } catch { return null; } };
+/** A preview's replay of a past launch, or null (never outside a preview build). */
+export const loadReplay = () => (REPLAY ? fetchPath(REPLAY) : Promise.resolve(null));
+/** The recipients file beside the base: a preview's, or the one the live file names under data/. */
+export const loadRecipients = live => (RECIPIENTS ? fetchPath(RECIPIENTS)
+  : live && /^var_[a-z0-9_]+$/.test(live.recipients || '') ? fetchPath(`data/${live.recipients}.json`) : Promise.resolve(null));
+/** A preview's own live file read afresh (its treasury base is refreshed while it is served). */
+export const rereadPreviewLive = () => (PREVIEW.var_live ? fetchPath(PREVIEW.var_live) : Promise.resolve(null));
+/** The live file read afresh, for a newer base (tier two); never a preview's, whose replay carries its own. */
+export const rereadLive = () => (PREVIEW.var_live ? Promise.resolve(null) : fetchPath('data/var_live.json'));
+/** Where the wallet lookup files are (one per first two hex characters of an address), or null where there are none. */
+export const walletsAt = () => WALLETS;
+/** Where the page reads the relay (spec 36, relay.js): the site's own origin, `/live/stream` and `/live/state.json`. A
+ *  preview runs its recorded launches through a local relay that a director on this machine starts for it (<meta
+ *  name="vm-relay" content="http://127.0.0.1:<port>/start">, honoured only beside the var_live switch): asked for the
+ *  preview's start, it answers with that relay's two addresses once the relay is ready. */
+export async function relayFor(urlsOf) {
+  try {
+    const m = document.querySelector('meta[name="vm-relay"]'), v = String((m && m.content) || '');
+    if (PREVIEW.var_live && /^http:\/\/127\.0\.0\.1:\d+\/start$/.test(v)) {
+      const r = await fetch(`${v}?start=${encodeURIComponent(START || 'main')}&site=${encodeURIComponent(location.port)}`, { cache: 'no-store' });
+      const d = r.ok ? await r.json() : null;
+      return d && /^ws:\/\/127\.0\.0\.1:\d+\/live\/stream$/.test(d.stream || '') ? { stream: d.stream, state: d.state } : null;
+    }
+    if (PREVIEW.var_live) return null;
+  } catch { return null; }
+  return urlsOf ? urlsOf() : null;
+}
+
+/** The launch file (spec 33, launch.js), read afresh: the time, the venue and what else is known; null where there is
+ *  none. A preview's dry run carries its own inside its replay, so a preview never reads one. */
+export const loadLaunch = () => (PREVIEW.var_live ? Promise.resolve(null) : fetchPath('data/var_launch.json'));
+/** The treasury's base for a page with no base of its own yet: a preview's, or data/var_treasury.json. */
+export const loadTreasury = () => (TREASURY ? fetchPath(TREASURY) : PREVIEW.var_live ? Promise.resolve(null) : fetchPath('data/var_treasury.json'));
+/** A preview's dry run: the first base, which arrives ten market minutes after the token (preview/<start>/var-base.json). */
+export const loadPreviewBase = () => (PREVIEW.var_live && START ? fetchPath(`preview/${START}/var-base.json`) : Promise.resolve(null));
+
+// A file the page made itself (the launch's seed, a base the live page took over) stands in for the one on disk while
+// the page holds it, across a new build's reload of the data (pin), until the page lets it go (unpin).
+const pinned = new Map();
+export const pin = (name, doc) => { pinned.set(name, doc); ready.set(name, doc); cache.set(name, Promise.resolve(doc)); };
+export const unpin = name => { pinned.delete(name); cache.delete(name); ready.delete(name); };
+export const isPinned = name => pinned.has(name);
+
 async function fetchJson(name) {
   try {
-    const res = await fetch(`${ROOT}data/${name}.json`, { cache: 'no-cache' });
+    const res = await fetch(`${ROOT}${PREVIEW[name] || `data/${name}.json`}`, { cache: 'no-cache' });
     if (!res.ok) return null;
     const json = await res.json();
     if (json && json.fixture === true) {
@@ -59,9 +139,13 @@ export function peekScope(name, key) {
   return all === undefined ? undefined : scopeOf(null, all, key);
 }
 
+/** Drop one file from memory, so it is read afresh (a live page's file, which its live sources change in place). */
+export function forget(name) { if (pinned.has(name)) return; cache.delete(name); ready.delete(name); }
+
 export function reset() {
   cache.clear();
   ready.clear();
+  pinned.forEach((doc, name) => { ready.set(name, doc); cache.set(name, Promise.resolve(doc)); });
   fixtures.clear();
   listeners.forEach(fn => fn(false));
 }
@@ -151,7 +235,9 @@ function fixed(dates, get, grain, extra = {}) {
 // slot keeps the snapshot's own stamp. `absent[i]` marks a slot no snapshot fell in, as distinct from a snapshot
 // that holds a null (a closed market): a line may run across the first, never across the second.
 function stamped(ts, get) {
-  const STEP = 30, mins = ts.map(s => Date.parse(s) / 60000);
+  // slots of half an hour; an hourly block (every stamp on the hour: the token's hours) takes slots of an hour, so its
+  // bars stand one to a slot with no empty one between them
+  const mins = ts.map(s => Date.parse(s) / 60000), STEP = mins.length > 1 && mins.every(m => m % 60 === 0) ? 60 : 30;
   const ok = mins.length > 0 && mins.every((m, i) => Number.isFinite(m) && (i === 0 || m >= mins[i - 1]));
   const first = ok ? Math.round(mins[0] / STEP) : 0, n = ok ? Math.round(mins[mins.length - 1] / STEP) - first + 1 : 0;
   if (!ok || n > 4000) return fixed(ts, get, 'i');
@@ -207,6 +293,12 @@ export function windowOf(fr, range, minPoints = 6) {
   const i1 = n - 1;
   const days = rangeDays(range, fr.dates[i1]) ?? 90;
   if (days === Infinity) return { i0: 0, i1, clipped: false, want: null };
+  // the last 24 hours of a stamped series: the points after the latest less 24 hours
+  if (range === '24h' && fr.grain === 'i') {
+    const from = Date.parse(fr.dates[i1]) - 864e5;
+    const i0 = Math.max(0, fr.dates.findIndex(d => Date.parse(d) > from));
+    return { i0, i1, want: null, clipped: Date.parse(fr.dates[0]) > from };
+  }
   const want = isoDay(dayNum(fr.dates[i1]) - days + 1);
   let i0 = fr.dates.findIndex(d => d >= want);
   if (i0 < 0) i0 = i1;

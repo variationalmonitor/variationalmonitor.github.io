@@ -632,3 +632,98 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
   .head-in > .mk-step { margin-right: -14px; }
   .search-in { height: 44px; margin: -8px 0; }
 }
+
+/* ---------- a card with a tape ($VAR, Buyback and burn; Latest claims) ---------- */
+/* the two rates sit at the right end of the headline row; a thin bar of the share burned runs under the whole row */
+.hl-rates { display: inline-flex; align-items: baseline; gap: var(--sp-5); margin-left: auto; }
+.hl-rate { font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); color: var(--text-3); white-space: nowrap; }
+.hl-rate > b { font: var(--fw-figure) var(--fs-15)/var(--lh-12) var(--sans); font-variant-numeric: var(--nums); color: var(--text); }
+.hl-bar { position: relative; flex: 0 0 100%; height: 4px; margin-top: var(--sp-2); border-radius: 2px; background: var(--fill-press); overflow: hidden; }
+.hl-fill { position: absolute; left: 0; top: 0; bottom: 0; min-width: 2px; border-radius: 2px; background: var(--s-blue); }
+/* the tape: beside the plot on a wide card, beneath it on a narrow one; each row is time, amount, transaction */
+.card.has-tape { display: grid; grid-template-columns: minmax(0, 1fr) 296px; grid-template-rows: auto auto minmax(0, 1fr) auto; column-gap: var(--sp-8); }
+.card.has-tape > .card-head, .card.has-tape > .hl { grid-column: 1 / -1; }
+.card.has-tape > .card-body { grid-column: 1; grid-row: 3; }
+.card.has-tape > .legend { grid-column: 1; grid-row: 4; }
+.card.has-tape > .tapes { grid-column: 2; grid-row: 3 / span 2; margin-top: var(--sp-4); }
+.tape { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+/* several tapes in one column (the buyback card: Latest inflows over Latest burns) */
+.tapes { display: flex; flex-direction: column; gap: var(--sp-5); min-width: 0; }
+/* a name with a second line under it (the pair under its exchange) */
+.cell-two { display: inline-flex; flex-direction: column; gap: 2px; line-height: 1.2; }
+.cell-sub { font-size: var(--fs-11); color: var(--text-3); }
+/* a share with its inline bar in a table cell (the volume by exchange table) */
+.cell-share { display: inline-flex; align-items: center; gap: var(--sp-3); justify-content: flex-end; }
+.cell-bar { display: inline-block; width: 64px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.cell-fill { display: block; height: 100%; background: var(--accent); }
+.tape[hidden] { display: none; }
+/* a plot's second clock, top right where an as-of goes (the treasury's figures beside a rehearsal's token figures) */
+.plot-note { position: absolute; top: 0; right: 0; font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); color: var(--text-3); pointer-events: none; }
+.tape-t { margin: 0; font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); color: var(--text-2); }
+.tape-rows { margin: 0; padding: 0; list-style: none; }
+.tape-r { display: grid; grid-template-columns: 118px minmax(0, 1fr) auto; align-items: center; column-gap: var(--sp-3); height: 32px; border-top: 1px solid var(--line); font: var(--fw-text) var(--fs-12)/32px var(--sans); font-variant-numeric: var(--nums); color: var(--text-2); }
+.tape-a { color: var(--text-3); white-space: nowrap; }
+.tape-x { color: var(--text); text-align: right; white-space: nowrap; }
+.tape-r .addr { font: inherit; color: var(--text-3); white-space: nowrap; }
+@media (max-width: 1000px) {
+  .card.has-tape { display: flex; }
+  .card.has-tape > .tapes { margin-top: var(--sp-5); }
+}
+@media (max-width: 760px) {
+  .hl-rates { flex: 0 0 100%; flex-wrap: wrap; margin-left: 0; gap: var(--sp-2) var(--sp-4); }
+}
+@media (max-width: 760px) {
+  .card-title[data-short] > .t-long { display: none; }
+  .card-title[data-short]::after { content: attr(data-short); }
+}
+
+/* ---------- $VAR after launch: figures beside a plot with no headline, a split with its time, a wallet's own bar ---------- */
+.hl-rates.is-alone { margin-left: 0; gap: var(--sp-6); }
+.hl-rate.is-pre > b { margin-left: 2px; }
+.seg-asof { margin-bottom: var(--sp-2); font: var(--fw-text) var(--fs-11)/var(--lh-11) var(--sans); letter-spacing: var(--tr-11); color: var(--text-3); }
+.lg-v { margin-left: var(--sp-1); font-variant-numeric: var(--nums); color: var(--text); }
+.split { display: flex; width: 100%; min-width: 72px; height: 8px; border-radius: 2px; overflow: hidden; background: var(--fill-press); vertical-align: middle; }
+.split-p + .split-p { margin-left: 1px; }
+.tbl .c-split { width: 30%; min-width: 80px; }
+@media (max-width: 760px) {
+  .hl-rates.is-alone { gap: var(--sp-4); }
+  .tbl .c-split { width: 22%; min-width: 56px; }
+  .split { min-width: 48px; }
+}
+@media (max-width: 760px) { .tbl .c-wide { display: none; } }
+
+/* ---------- $VAR alive: the Live time, the claims list in a half card, the wallet field ---------- */
+.asof .asof-gap { display: inline-block; width: var(--sp-4); }
+.asof b.is-live { color: var(--text); }
+/* in a half card the tape sits beneath the plot */
+.card.has-tape.span-6 { display: flex; }
+.card.has-tape.span-6 > .tapes { margin-top: var(--sp-5); }
+.tape-r.is-claim { grid-template-columns: 118px minmax(0, 1fr) auto; }
+a.tape-a { color: var(--text-3); }
+a.tape-a:hover { color: var(--text-2); }
+.tape-r.is-claim .addr { color: var(--text-2); }
+/* the wallet field: in the title row on a wide screen, a row of its own on a phone; it gives way to the as-of time
+   once the header is stuck */
+.wallet-f { grid-column: 2; grid-row: 2; justify-self: end; display: inline-flex; align-items: center; gap: var(--sp-2); }
+.wallet-k { font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); color: var(--text-3); }
+.wallet-in { width: 220px; height: 28px; padding: 0 var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--fill);
+  font: var(--fw-text) var(--fs-12)/1 var(--mono); color: var(--text); outline: none; }
+.wallet-in::placeholder { color: var(--text-3); }
+.wallet-in:focus-visible { border-color: var(--line-strong); }
+.wallet-f.is-bad .wallet-in { border-color: var(--down); }
+.head.is-stuck .wallet-f { display: none; }
+.wallet-row { display: flex; padding: 0 0 var(--sp-3); }
+.wallet-row[hidden] { display: none; }
+.wallet-row .wallet-f { width: 100%; }
+.wallet-row .wallet-in { flex: 1 1 auto; width: auto; min-width: 0; height: 36px; font-size: 16px; }
+.ins-wallet .ins-when .ins-sep { display: inline-block; width: var(--sp-3); }
+.ins-wallet .tr-to .addr { color: var(--text-3); }
+.ins-wallet .segwrap { padding-top: 0; }
+.ins-wallet .legend { margin-top: var(--sp-3); }
+.addr-n { display: inline-flex; align-items: baseline; gap: var(--sp-2); }
+.addr-w { font: var(--fw-text) var(--fs-11)/var(--lh-11) var(--sans); letter-spacing: var(--tr-11); color: var(--text-3); white-space: nowrap; }
+/* the header's live state: a small steady dot before Live */
+.asof .live-dot { display: inline-block; width: 6px; height: 6px; margin-right: var(--sp-2); border-radius: 50%; background: var(--up); vertical-align: 1px; }
+/* a live line's last point, pulsing once when it moves (chart.js pulse) */
+.plot > .pulse { position: absolute; z-index: 3; width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--cyan, #3cc8ee); pointer-events: none; transform: translate(-50%, -50%); opacity: 0; }
+.tape-rows { overflow: hidden; }

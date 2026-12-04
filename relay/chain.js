@@ -1,0 +1,253 @@
+// The chain: public JSON-RPC endpoints, at least two per chain, tried in turn; a reader that follows logs from a block
+// onward; and what its logs become for readers (the token's transfers, the distributor's own logs, the Protocol
+// Treasury's USDC in and out). Nothing here classifies an address: the page applies the transfers to its base.
+
+export const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+export const ZERO = "0x0000000000000000000000000000000000000000";
+export const DEAD = "0x000000000000000000000000000000000000dead";
+
+// Public endpoints only, no key (each answered eth_chainId and a batch on 4 Dec 2026). `confirm`: blocks held back from
+// the head (Ethereum reorganises a block or two; the rollups' sequencers do not). `span`: blocks per eth_getLogs, halved
+// when an endpoint refuses the range. `lookback`: about an hour of blocks, where a token found or set without a
+// starting block is read from. `explorer`: the explorer whose links in Variational's docs name the chain.
+export const CHAINS = {
+  arbitrum: { id: 42161, rpc: ["https://arbitrum.gateway.tenderly.co", "https://arb1.arbitrum.io/rpc", "https://arbitrum-one-rpc.publicnode.com"],
+    confirm: 0, span: 7200, lookback: 14400, explorer: ["arbiscan.io"] },
+  ethereum: { id: 1, rpc: ["https://ethereum-rpc.publicnode.com", "https://mainnet.gateway.tenderly.co", "https://eth.drpc.org"],
+    confirm: 2, span: 500, lookback: 300, explorer: ["etherscan.io"] },
+  base: { id: 8453, rpc: ["https://mainnet.base.org", "https://base-rpc.publicnode.com", "https://base.gateway.tenderly.co"],
+    confirm: 0, span: 2000, lookback: 1800, explorer: ["basescan.org"] },
+  optimism: { id: 10, rpc: ["https://mainnet.optimism.io", "https://optimism-rpc.publicnode.com"],
+    confirm: 0, span: 2000, lookback: 1800, explorer: ["optimistic.etherscan.io"] },
+  bsc: { id: 56, rpc: ["https://bsc-dataseed.bnbchain.org", "https://bsc-rpc.publicnode.com"],
+    confirm: 2, span: 2000, lookback: 4800, explorer: ["bscscan.com"] },
+  hyperevm: { id: 999, rpc: ["https://rpc.hyperliquid.xyz/evm", "https://hyperliquid.drpc.org"],
+    confirm: 0, span: 1000, lookback: 3600, explorer: ["hyperevmscan.io", "purrsec.com"] },
+};
+
+// The Protocol Treasury (Variational's docs) and native USDC on Arbitrum
+export const TREASURY = { chain: "arbitrum", address: "0x5e91b40467fb8902c46a7b6cb90482363188d645", usdc: "0xaf88d065e77c8cc2239327c5edb3a432268e5831", decimals: 6 };
+
+const lc = (a) => String(a || "").toLowerCase();
+const hex = (n) => "0x" + n.toString(16);
+export const pad = (a) => "0x" + "0".repeat(24) + lc(a).slice(2);
+export const addrOf = (topic) => "0x" + String(topic).slice(-40).toLowerCase();
+export const isoS = (ms) => new Date(ms).toISOString().slice(0, 19) + "Z";
+
+export class RangeRefused extends Error {}
+const RANGE = /range|too many|more than|limit exceeded|response size|timed out|10000|query returned/i;
+
+/** JSON-RPC over the endpoints of one chain: the last one that answered first, the next on any failure. */
+export class Rpc {
+  constructor(urls, { fetchImpl = (...a) => fetch(...a), timeoutMs = 8000, ua = "variational-monitor-relay (+https://varmonitor.xyz)" } = {}) {
+    if (!urls || !urls.length) throw new Error("no endpoints");
+    this.urls = urls; this.fetchImpl = fetchImpl; this.timeoutMs = timeoutMs; this.ua = ua; this.at = 0;
+    this.stats = { requests: 0, failures: 0, last_error: null, endpoint: null };
+  }
+
+  /** calls: [[method, params], ...] -> results in order. One HTTP request (a batch) per endpoint tried. A range refused
+   *  by the endpoint throws RangeRefused at once (the caller narrows the range); anything else moves to the next.
+   *  `tolerant`: a call the endpoint answers with an error (a revert) gives null in its place instead. */
+  async batch(calls, { tolerant = false } = {}) {
+    let last = null;
+    for (let k = 0; k < this.urls.length; k++) {
+      const i = (this.at + k) % this.urls.length, url = this.urls[i];
+      this.stats.requests++;
+      try {
+        const body = calls.map(([method, params], id) => ({ jsonrpc: "2.0", id, method, params }));
+        const res = await this.fetchImpl(url, { method: "POST", headers: { "content-type": "application/json", "user-agent": this.ua },
+          body: JSON.stringify(calls.length === 1 ? body[0] : body), signal: AbortSignal.timeout(this.timeoutMs) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        let out = await res.json();
+        if (!Array.isArray(out)) out = [out];
+        const byId = new Map(out.map((r) => [r.id, r]));
+        const results = calls.map((_, id) => byId.get(id));
+        if (results.some((r) => !r)) throw new Error("missing answer");
+        if (tolerant) { this.at = i; this.stats.endpoint = new URL(url).host; return results.map((r) => (r.error ? null : r.result)); }
+        const bad = results.find((r) => r.error);
+        if (bad) {
+          const msg = `${bad.error.code} ${bad.error.message}`;
+          if (RANGE.test(bad.error.message || "")) throw new RangeRefused(msg);
+          throw new Error(msg);
+        }
+        if (results.some((r) => r.result === null || r.result === undefined)) throw new Error("empty result");
+        this.at = i;
+        this.stats.endpoint = new URL(url).host;
+        return results.map((r) => r.result);
+      } catch (e) {
+        if (e instanceof RangeRefused) { this.stats.last_error = e.message.slice(0, 160); throw e; }
+        last = e;
+        this.stats.failures++;
+        this.stats.last_error = `${new URL(url).host}: ${String(e && e.message || e).slice(0, 140)}`;
+      }
+    }
+    throw new Error(`no endpoint answered: ${last && last.message}`);
+  }
+
+  async call(method, params) { return (await this.batch([[method, params]]))[0]; }
+
+  /** An empty eth_getLogs answer asked again of every other endpoint (a throttled endpoint, or one a little behind the
+   *  head, can answer [] where the chain holds logs, and the reader would move past them for good): the first list that
+   *  is not empty, else []. The page builder's treasury readers hold the same rule (4 Dec 2026). */
+  async askOthers(method, params) {
+    for (let k = 1; k < this.urls.length; k++) {
+      const i = (this.at + k) % this.urls.length, url = this.urls[i];
+      this.stats.requests++; this.stats.rechecks = (this.stats.rechecks || 0) + 1;
+      try {
+        const res = await this.fetchImpl(url, { method: "POST", headers: { "content-type": "application/json", "user-agent": this.ua },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 0, method, params }), signal: AbortSignal.timeout(this.timeoutMs) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const out = await res.json();
+        if (out && Array.isArray(out.result) && out.result.length) { this.stats.recovered = (this.stats.recovered || 0) + 1; return out.result; }
+      } catch (e) {
+        this.stats.failures++;
+        this.stats.last_error = `${new URL(url).host}: ${String(e && e.message || e).slice(0, 140)}`;
+      }
+    }
+    return [];
+  }
+
+  /** {n, ts}: the head block's number and time (seconds) */
+  async head() {
+    const b = await this.call("eth_getBlockByNumber", ["latest", false]);
+    return { n: parseInt(b.number, 16), ts: parseInt(b.timestamp, 16) };
+  }
+}
+
+/** Follows eth_getLogs for a set of filters from a block onward, a range at a time, whole blocks only, every log with
+ *  its block's time. `filters`: [{kind, address, topics}]. poll() returns {head, logs: [{kind, log, ts}], to}. */
+export class LogReader {
+  constructor({ rpc, filters, from, confirm = 0, span = 2000, lookback = 0, maxRanges = 4 }) {
+    this.rpc = rpc; this.filters = filters; this.next = Number.isFinite(from) ? from : null; this.start = this.next;
+    this.confirm = confirm; this.span = span; this.maxSpan = span; this.lookback = lookback; this.maxRanges = maxRanges;
+    this.head = null;
+  }
+
+  async poll() {
+    const head = await this.rpc.head();
+    this.head = head;
+    const safe = head.n - this.confirm;
+    if (this.next === null) this.next = this.start = Math.max(0, safe - this.lookback + 1);
+    const logs = [];
+    let ranges = 0;
+    while (this.next <= safe && ranges < this.maxRanges) {
+      const to = Math.min(safe, this.next + this.span - 1);
+      let got;
+      const params = this.filters.map((f) => [{ address: f.address, topics: f.topics, fromBlock: hex(this.next), toBlock: hex(to) }]);
+      try {
+        got = await this.rpc.batch(params.map((p) => ["eth_getLogs", p]));
+      } catch (e) {
+        if (e instanceof RangeRefused && this.span > 1) { this.span = Math.max(1, Math.floor(this.span / 2)); continue; }
+        throw e;
+      }
+      // an empty list is kept only once no other endpoint has any logs for the range
+      for (let j = 0; j < got.length; j++) if (Array.isArray(got[j]) && !got[j].length && this.rpc.urls.length > 1) got[j] = await this.rpc.askOthers("eth_getLogs", params[j]);
+      const batch = [];
+      got.forEach((list, j) => list.forEach((log) => { if (!log.removed) batch.push({ kind: this.filters[j].kind, log }); }));
+      await this.stamp(batch);
+      logs.push(...batch);
+      this.next = to + 1;
+      ranges++;
+      if (this.span < this.maxSpan) this.span = Math.min(this.maxSpan, this.span * 2);
+    }
+    logs.sort((a, b) => parseInt(a.log.blockNumber, 16) - parseInt(b.log.blockNumber, 16) || parseInt(a.log.logIndex, 16) - parseInt(b.log.logIndex, 16));
+    return { head, logs, to: this.next - 1 };
+  }
+
+  // the block's time: on the log where the endpoint puts it (blockTimestamp), else from the block, 100 to a batch
+  async stamp(batch) {
+    const need = [...new Set(batch.filter((x) => !x.log.blockTimestamp).map((x) => x.log.blockNumber))];
+    const times = new Map();
+    for (let i = 0; i < need.length; i += 100) {
+      const part = need.slice(i, i + 100);
+      const blocks = await this.rpc.batch(part.map((b) => ["eth_getBlockByNumber", [b, false]]));
+      part.forEach((b, j) => times.set(b, parseInt(blocks[j].timestamp, 16)));
+    }
+    for (const x of batch) x.ts = x.log.blockTimestamp ? parseInt(x.log.blockTimestamp, 16) : times.get(x.log.blockNumber);
+  }
+}
+
+/** Amount of a Transfer log in whole tokens, as the page computes it (Number(BigInt(data)) / 10^decimals). */
+export const amountOf = (data, decimals) => Number(BigInt(data)) / 10 ** decimals;
+
+/** The token's filters: its Transfer logs, and every log of the distributor (its claim events, whatever their shape;
+ *  `claimTopics` narrows them when the distributor's event is known). */
+export function tokenFilters({ token, distributor, claimTopics }) {
+  const f = [{ kind: "transfer", address: lc(token), topics: [TRANSFER] }];
+  if (distributor) f.push({ kind: "claim", address: lc(distributor), topics: claimTopics && claimTopics.length ? [claimTopics] : [] });
+  return f;
+}
+
+/** Token logs -> reader events: transfer {block, index, ts, from, to, tokens, tx[, burn]} (burn when `to` is the burn
+ *  address or the zero address) and claim {block, index, ts, tx, topics, data}. */
+export function tokenEvents(logs, { decimals = 18, burn = [] }) {
+  const burns = new Set([ZERO, DEAD, ...[].concat(burn || []).map(lc)]);
+  const out = [];
+  for (const { kind, log, ts } of logs) {
+    const base = { block: parseInt(log.blockNumber, 16), index: parseInt(log.logIndex, 16), ts: isoS(ts * 1000) };
+    if (kind === "transfer") {
+      if (!log.topics || log.topics.length < 3 || log.topics[0] !== TRANSFER) continue;     // an ERC-721 or odd log
+      const to = addrOf(log.topics[2]);
+      const e = { ...base, from: addrOf(log.topics[1]), to, tokens: amountOf(log.data, decimals), tx: log.transactionHash };
+      if (burns.has(to)) e.burn = true;
+      out.push(["transfer", e]);
+    } else if (kind === "claim") {
+      out.push(["claim", { ...base, tx: log.transactionHash, topics: log.topics, data: log.data }]);
+    }
+  }
+  return out;
+}
+
+export function treasuryFilters(t = TREASURY) {
+  return [{ kind: "in", address: t.usdc, topics: [TRANSFER, null, pad(t.address)] }, { kind: "out", address: t.usdc, topics: [TRANSFER, pad(t.address)] }];
+}
+
+/** Treasury logs -> reader events. In: one event per transaction, its transfers summed (a settlement transaction
+ *  carries one transfer per pool; the page lists a transaction as a row): tin {block, index, ts, usd, n, tx}. Out: each
+ *  transfer, tout {block, index, ts, usd, tx, to}. */
+export function treasuryEvents(logs, t = TREASURY) {
+  const out = [], byTx = new Map();
+  for (const { kind, log, ts } of logs) {
+    const block = parseInt(log.blockNumber, 16), index = parseInt(log.logIndex, 16), usd = amountOf(log.data, t.decimals);
+    if (kind === "in") {
+      const k = log.transactionHash;
+      if (!byTx.has(k)) { const e = { block, index, ts: isoS(ts * 1000), usd: 0, n: 0, tx: k }; byTx.set(k, e); out.push(["tin", e]); }
+      const e = byTx.get(k);
+      e.usd += usd; e.n++;
+    } else if (kind === "out") {
+      out.push(["tout", { block, index, ts: isoS(ts * 1000), usd, tx: log.transactionHash, to: addrOf(log.topics[2]) }]);
+    }
+  }
+  for (const [, e] of out) if ("n" in e) e.usd = Math.round(e.usd * 1e6) / 1e6;
+  return out;
+}
+
+// ---------- an ERC-20's identity, for the docs watcher ----------
+const SEL = { symbol: "0x95d89b41", decimals: "0x313ce567", name: "0x06fdde03" };
+
+/** A string returned by eth_call: ABI-encoded string, or bytes32 padded with zeros (old tokens). */
+export function abiString(h) {
+  if (typeof h !== "string" || h.length < 66) return null;
+  const b = h.slice(2);
+  try {
+    if (b.length >= 128 && parseInt(b.slice(0, 64), 16) === 32) {
+      const len = parseInt(b.slice(64, 128), 16);
+      if (len > 256) return null;
+      return new TextDecoder().decode(Uint8Array.from(b.slice(128, 128 + len * 2).match(/../g) || [], (x) => parseInt(x, 16)));
+    }
+    return new TextDecoder().decode(Uint8Array.from(b.slice(0, 64).match(/../g), (x) => parseInt(x, 16))).replace(/\0+$/, "");
+  } catch { return null; }
+}
+
+/** {code, symbol, decimals, name} of an address on one chain, in one batch. */
+export async function erc20(rpc, address) {
+  const a = lc(address);
+  const [code, symbol, decimals, name] = await rpc.batch([
+    ["eth_getCode", [a, "latest"]],
+    ["eth_call", [{ to: a, data: SEL.symbol }, "latest"]],
+    ["eth_call", [{ to: a, data: SEL.decimals }, "latest"]],
+    ["eth_call", [{ to: a, data: SEL.name }, "latest"]],
+  ], { tolerant: true });
+  const d = typeof decimals === "string" && decimals.length > 2 ? parseInt(decimals, 16) : NaN;
+  return { code: typeof code === "string" && code.length > 2, symbol: abiString(symbol), decimals: Number.isInteger(d) && d >= 0 && d <= 36 ? d : null, name: abiString(name) };
+}

@@ -295,6 +295,265 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 --persist-to <dir>`, then `/cdn-cgi/handler/scheduled?cron=6,36+*+*+*+*`, and `ci/recorder.py restore --kv-local
 <dir>` reads what it stored. Every named export of `worker.js` must be a function, or workerd will not start it.
 
+## The relay (deployed 4 Dec 2026: `relay2` at `721171c` since 10:15 UTC; branch `relay3` not deployed)
+
+Why: the `$VAR` page is to be live from the token's first minute, with volume summed over every exchange that lists
+it. If each reader's browser read the exchanges and the chain itself, a reader in a country an exchange blocks would
+see a lower total than everyone else, a thousand open pages would ask the free chain endpoints about 35,000 times a
+minute, and the page's CSP would have to open to every venue. One process reads everything once and every reader is
+sent the same numbers; the CSP stays `connect-src 'self'`.
+
+Rule 5 (no job that stays alive, no `schedule:` trigger) is about GitHub jobs: a runner held for hours, a loop that
+restarts itself. The relay is not a job. It is one Cloudflare Durable Object, which Cloudflare keeps in memory while it
+has work and bills by wall time; it holds its outbound sockets to the venues and the readers' sockets in one place, it
+wakes itself with an alarm (no cron trigger, no GitHub schedule), and when it is evicted or restarted it rebuilds from
+its own storage. No runner is held and nothing on GitHub changes.
+
+How it works:
+- A Cloudflare Worker named `variational-monitor-relay` (`relay/worker.js`, `relay/wrangler.toml`), routed at
+  `varmonitor.xyz/live/*` only (a route runs in front of the site's custom domain; no workers.dev, no preview
+  addresses), with one Durable Object class, `Relay` (SQLite-backed, the only kind the Free plan has), one instance
+  named `live`. `GET /live/stream` is a WebSocket (Hibernation API); `GET /live/state.json` is the same snapshot with the
+  last 100 events, `Cache-Control: public, max-age=2`, for the build job and a browser without a socket; anything else
+  is 404. No write path of any kind.
+- Venues (`relay/venues.js`): an adapter per exchange's public spot stream, no key: Bybit, Binance, OKX (candles on its
+  business endpoint, a second socket), Upbit, Bithumb (no candle stream: the minute is built from its trades), Coinbase
+  (trades too; its ticker gives 24-hour volume in the base asset only, so its USD figure is that times its own last
+  price, marked `basis: "base"`), KuCoin (a public connect token from `bullet-public` first), Gate, Bitget, MEXC
+  (protocol buffers, `relay/pb.js`) and Hyperliquid spot (trades and `activeAssetCtx`). Each subscribes to the ticker
+  and the one-minute candle of one symbol, pings on the venue's interval, re-sends its subscription every minute while
+  a symbol not yet trading sends nothing, drops a socket quiet for 90 s, and reconnects after 2 s doubling to 60 s,
+  one socket at a time (Cloudflare counts at most six connections waiting for headers). KRW is converted with the
+  venue's own KRW-USDT trade, never an outside rate; USDT, USDC and the other dollar stablecoins in `PAR` count one for
+  one. `Volume, 24h` is spot only, the sum of every venue heard from in the last ten minutes; the reference venue is the
+  one with the most volume at the moment and its last trade is the price. The one-minute bar is the reference venue's
+  prices with every venue's volume in that minute, closed when the reference venue closes it or the market's clock (the
+  venues' own timestamps) passes its end plus 5 s. Every adapter is tested against a recorded sample of its venue's real
+  messages (`relay/fixtures/venues/`, BTC, 4 Dec 2026).
+- Buys and sells (`relay2`, spec 45): each venue's public trades with the taker's side (Bybit `publicTrade`, OKX
+  `trades`, Upbit and Bithumb `trade`, Coinbase `matches`, KuCoin `/market/match`, Gate `spot.trades`, Bitget `trade`,
+  Hyperliquid `trades`), or the candle's own taker-buy volume where it carries one (Binance's kline `Q`: equal, to the
+  cent, to its trades with `m` false). Each trade's quote volume goes into its minute's buys or sells, once per trade id,
+  converted to USD as the volume is (KRW at the venue's own KRW-USDT). The side was proven per venue against a recorded
+  sample of its own trades (`relay/fixtures/venues/<venue>_trades.jsonl`, `tests/relay-sides.test.mjs`): it agrees with
+  the tick rule on Bybit 83.6% of 336 trades, Binance 86.2% of 1,511 (the `m` flag that defines `Q`), OKX 81.6% of
+  190, Upbit 96.2% of 208, Bithumb 87.6% of 170, Coinbase 92.1% of 278 (its `side` is the maker's; the taker's is the
+  other, and read as sent it agrees on under 20%), KuCoin 98.0% of 295, Gate 85.7% of 217, Bitget 76.7% of 215 and
+  Hyperliquid 82.1% of 168 (on HYPE/USDC: UBTC trades too thinly). MEXC's aggregated deals agree on 44
+  to 58% (BTC, SOL, PEPE) and its plain deals stream answers "Blocked": MEXC reports no sides, is not subscribed to its
+  deals and is not counted in the coverage. A dropped socket loses the trades until it streams again: every minute a
+  venue was down in (and the minute it first joins in) is a gap, its trades kept but the venue not counted for that
+  minute; nothing is filled in.
+- The chain (`relay/chain.js`): public JSON-RPC endpoints, at least two per chain (`CHAINS`: Arbitrum, Ethereum, Base,
+  Optimism, BSC, HyperEVM), the last that answered first, the next on any failure; a range an endpoint refuses is
+  halved; an empty `eth_getLogs` answer is asked again of every other endpoint and kept only if none has logs (`relay2`;
+  the reader as deployed at `ea666df` keeps an empty answer and moves past the range for good, so a throttled endpoint,
+  or one a little behind the head, could cost it a payment until the next hourly base; the page builder's treasury
+  readers hold the same rule since `4e8a3ad`). From a block on: the token's `Transfer` logs (`burn: true` on those to the burn address or zero) and every log
+  of the distributor (`claim_topics` narrows them), every 5 s, Ethereum two blocks behind the head. With no starting
+  block it reads from about an hour back (`lookback`).
+- The Protocol Treasury (`0x5e91…d645` on Arbitrum, USDC in and out), from the moment the relay starts, every 20 s: it
+  is paid about once a minute, a few transactions at a time, each carrying one transfer per pool. The relay sums a
+  transaction's transfers into one `tin` event (usd, n, tx); the page lists a transaction as a row, so its figures are
+  unchanged. A transfer out is a `tout` event with where it went.
+- The launch facts: `at`, `venues` ([{venue, symbol}]), `chain`, `token`, `distributor`, `burn` (and optionally
+  `decimals`, `from_block`, `claim_topics`), the names of the page's launch file. The operator sets them from the
+  owner's Mac in the KV namespace bound as `OPS`, key `launch`, a JSON object; the object reads it once a minute and the
+  operator's facts win over what the docs gave. The venues open ten minutes before `at` (at once when there is no `at`).
+- The operator's reset (`relay2`): a new value in the KV key `reset` (any text, applied once per value and kept across
+  restarts) makes the object drop its ticker, bars, events and venue state, close every reader's socket (code 1012; the
+  page reconnects and gets a snapshot of the new epoch), open the venues afresh and read the token again from the facts'
+  `from_block`; the treasury reader carries on from its block, so nothing old is sent again. `src.reset.at` says when.
+  A rehearsal never needs the Worker deleted again:
+  `wrangler kv key put reset "$(date -u +%FT%TZ) rehearsal over" --binding OPS --remote`. Nothing reachable from the
+  public address writes to the namespace; the Worker answers two paths, both reads.
+- Alerts (`relay3`, spec 47). The relay raises its own alarms, since it is the one awake every few seconds: once the
+  venues are open (the launch facts name them and their ten-minute lead has passed) it sends the owner a line through
+  the watch's `Notify` entrypoint, the service binding it already has, when a venue's feed has been down five minutes
+  ("Bybit's feed has been down for 5 minutes (last error: ...); the 24h volume leaves it out from 10 minutes, and buys
+  and sells skip it", and "Bybit's feed is back after 7 minutes"), when the price's reference exchange changes because
+  the larger one stopped (not when another grows past it), when the treasury reader fails six reads in a row or the
+  token's chain reader twelve (about two minutes and one), and when the docs have gone unread for an hour (each with
+  its "back" line). Rate limits (`alert()`, kept in the object's storage): a kind (venue, reader, docs) starts at most
+  once in 30 minutes; a "back" goes only after its own start went; at most ten messages an hour in all, the eleventh
+  saying the rest are held until the hour is out. A venue that drops and returns every few minutes for six hours sends
+  about a dozen lines, not fifty. `src.alerts` lists the troubles told and the count this hour; `src.ticks.last_at` is
+  the time of the last tick, kept with `src` across a wake.
+- The watch (`watch/worker.js`, `relay3`) is the outside check that the relay is alive at all, and the earlier word on
+  a held build. It runs at :15 and :45 (`15,45 * * * *`): the hourly publish starts at about :01 and its deploy lands at
+  about :06 to :10 (the treasury read for the `$VAR` page takes up to 150 s), so with 12 minutes allowed (`LAND_MS`) a run follows
+  it. (1) It reads `/live/state.json` (three tries, 5 s apart): unreachable, or `src.ticks.last_at` more than five
+  minutes old, is "The live relay has stopped: ...". One message when it stops and one when it is back ("The live relay
+  is back: ... it had stopped about 40 min ago"), remembered under the key `watch` in the relay's KV namespace, which the
+  watch now binds as `OPS` (no secret; it reads and writes nothing else there); without that binding, one message an
+  hour while it lasts. (2) A build missed: at the first run after an hourly build should have landed, when exactly one is
+  missing (`data_as_of` an hour behind), "The 10:00 UTC build has not reached varmonitor.xyz: the data is still as of
+  ... 09:00 UTC, so the gate has probably held it", whether the site itself still answers, and the link to the open
+  `qa-gate` issues (`GATE_ISSUES_URL`), where the gate writes its first failing lines; the watch has no token and reads
+  nothing there. Two builds missed and more are the stale message as before (data older than `stale_after_minutes`),
+  now with the same two lines; an unreadable `meta.json` is told once an hour, on the :15 run.
+- The dress rehearsal on Cloudflare (`relay3`): a second object of the same class, named `rehearsal`, with its own
+  memory and its own OPS keys: `rehearsal_launch` (its launch facts, the same shape as `launch`), `rehearsal_reset`
+  (its reset) and `rehearsal`, the secret. It is reached only at `/live/r/<secret>/stream` and
+  `/live/r/<secret>/state.json` (the snapshot not cached, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy:
+  no-referrer`). Only a value shaped like a secret (24 to 128 of `A-Z a-z 0-9 _ -`) is looked up, and the key is read at
+  most once a minute per isolate; with no secret set, a wrong one or any other shape the answer is the same 404 as any
+  unknown path, so nobody can tell it exists. Without its secret the object closes its venues and readers and stops its
+  clock within a minute; it wakes only on a request, which needs the secret. Everything else is the real object's code
+  path: venues, chain, treasury, docs, buys and sells, alerts (its lines start "(rehearsal)"). The Worker says which
+  object it asks (`X-Relay-Role`); the object also takes its name from the runtime where it gives it.
+- What the page must do to read the rehearsal (the page builder's part; nothing here touches the page): enter rehearsal
+  mode only when the address carries `?rehearsal=<secret>`; keep the secret for the tab in `sessionStorage`, take it out
+  of the address bar (`history.replaceState`) and never write it into a link, a share card, a copied link or a link
+  preview (previews are built per page at build time and must stay so); connect to `/live/r/<secret>/stream` and read
+  `/live/r/<secret>/state.json` in place of `/live/stream` and `/live/state.json`, with the same reader; take every
+  launch fact from that snapshot's `launch` (never `var_launch.json`); show a `Rehearsal` header on every page while in
+  the mode; add `<meta name="robots" content="noindex, nofollow">` and `<meta name="referrer" content="no-referrer">`
+  while in it; and if the rehearsal path answers 404 (the secret wrong or removed) say "Rehearsal not running" and never
+  fall back to the live relay, so a rehearsal never mixes with the real figures.
+- Running it, from the owner's Mac: `S=$(openssl rand -base64 24 | tr '+/' '-_' | tr -d '=')`, then
+  `wrangler kv key put rehearsal "$S" --binding OPS --remote`, `wrangler kv key put rehearsal_launch '<facts>' --binding
+  OPS --remote` (and a new `rehearsal_reset` value for a clean start), then open `https://varmonitor.xyz/token/var?
+  rehearsal=$S` on a phone. Afterwards `wrangler kv key delete rehearsal --binding OPS --remote`: the path is gone within
+  a minute (the cached secret) and the object sleeps. While its venues are open the second object is billed like the
+  first (about 450 GB-s an hour).
+- The stand-in token (proposal, spec 47 item 8): for the venue side HYPE, trading on all eleven (4 Dec 2026): Bybit,
+  Binance, Bitget and MEXC `HYPEUSDT`, OKX and KuCoin `HYPE-USDT`, Gate `HYPE_USDT`, Upbit and Bithumb `KRW-HYPE`,
+  Coinbase `HYPE-USD`, Hyperliquid `@107`. For the chain side ENA on Ethereum (`0x57e114b691db790c35207b2e685d4a43181e6061`,
+  18 decimals) from about an hour back (`from_block` = head less 300): about 280 transfers an hour (4 Dec 2026), read
+  at about 25 requests a minute (the head every 5 s, a range for each block, the re-ask of an empty range, block times
+  where the endpoint gives none), plus the rehearsal object's own treasury reads (3 to 9 a minute). No claim
+  contract both real and active was found: EDGE's distributor (`0x12f2…dffad`) logged nothing in the last 300 blocks,
+  and reading it from its launch on 31 Mar 2026 would be about 1.78 million blocks, about 3,600 range reads plus up to
+  7,100 re-asks of the empty distributor ranges over 75 minutes (some 140 requests a minute across the three public
+  endpoints): not proposed. Without a distributor the claim tiles stay at zero in the rehearsal.
+- Found by itself (`relay/docs.js`): it reads `https://docs.variational.io/llms-full.txt` (the address
+  `pipeline/sources/docs.py` reads, about 1 MB, 170 KB gzipped) every ten minutes; every minute only from 24 hours
+  before `at` until a token is accepted, and for an hour after the sections it watches change (no `at`: ten minutes).
+  Variational's team reads this dashboard and the relay names itself in its User-Agent, so the footprint stays small.
+  It asks conditionally (`If-None-Match`, `If-Modified-Since` from the last copy's `ETag` and `Last-Modified`; a 304
+  changes nothing), but their host sends neither validator and answered `If-Modified-Since` with a full 200 (4 Dec
+  2026), so in practice each read is a whole copy and a SHA-256 of the two watched sections tells a change. It looks
+  for addresses in the `$VAR` section and, in case the token is listed there instead, `Mainnet Contracts`. An address counts only once a chain (the one its
+  explorer link names first) shows an ERC-20 there whose symbol is exactly `VAR`; it is stored with the docs' address,
+  section, line and time, and the owner is told once through the watch Worker's Telegram path: a service binding to
+  its `Notify` entrypoint (`watch/entry.js`), no new secret. A failed message is tried again on the next four docs
+  rounds.
+  Addresses that are not VAR ERC-20s (the four on Mainnet Contracts) are listed as seen and checked again hourly.
+- A second, different VAR address later is never switched to by itself: a docs edit (a mistake, or a takeover of the
+  docs) must not be able to point the live page at another contract. It is kept in `launch.conflicts` with where and
+  when it was seen, the owner is told once, and the page keeps the first until the owner sets `token` in `OPS`.
+
+What readers are sent (`relay/hub.js`; `relay/reader.js` is a reader the page can lift):
+- On connect a snapshot: `{"t":"snap","v":1,"epoch","seq","at","launch","tk","bar","bars","heads","market","src",
+  "cover","gap","events","more"}`, then `more` frames `{"t":"catch","ev"}`. After it, `{"t":"d","seq","ev",...}` frames
+  with only what changed, at most every 500 ms; `{"t":"hb"}` after 30 s of nothing. Readers send nothing.
+- `ev` is `[[seq, kind, data], ...]`: `transfer` {block, index, ts, from, to, tokens, tx[, burn]} (the page's
+  `Ledger.transfer` input), `claim` {block, index, ts, tx, topics, data}, `tin` {block, index, ts, usd, n, tx}
+  (`Ledger.treasuryIn`), `tout` {block, index, ts, usd, tx, to}, `bar` {start, o, h, l, c, v, closed, ref} plus, from
+  `relay2` and when any configured venue reports sides, `buy`, `sell` and `net` (the minute's taker buys and sells in
+  USD across venues, net = buy - sell: `Ledger.netBuy(start, net)`), `sides` (the venues counted, streaming the whole
+  minute) and `gaps` (venues that lost trades in it) (`Ledger.kline`). State: `tk` {price, turnover, ts, ref, venues:
+  {venue: [price, volume_24h_usd]}} (`Ledger.ticker`), from `relay2` with `net_24h`, `buy_24h`, `sell_24h` (the rolling
+  24 hours of minutes: the closed bars held, saved with them across a restart, and the forming one), `net_from` (the
+  first minute counted, ms: later than 24 hours back while less is held), `sides` (the venues reporting sides now, for
+  the tile's coverage label) and `side_gaps_24h` (venue-minutes in the window that lost trades); `bar` (the forming
+  minute, with the same buy, sell, net, sides and gaps), `heads` {chain: {n, ts}, treasury: {n, ts}}
+  (`Ledger.treasuryAt(heads.treasury.ts)`), `market` (every venue's figures, basis, fx, freshness, and `sides`: whether
+  it reports them), `src` (each source's status: a venue's `sides`, `gaps` (reconnects that lost trades) and `rest`;
+  `docs` with the last read's time and status, kept across a wake since `relay2`; `reset`), `launch`.
+- The connect address carries the reader's place: `?chain=<block>[.<log index>]&treasury=<block>[.<index>]&bar=<the
+  start of its last closed minute, ms>` (its base's on first load), plus `epoch` and `seq` on a reconnect. Same epoch
+  and a seq still held: a resume, the missed events in order. Otherwise a snapshot with every chain event after the
+  reader's position (all held, when it gives none: a page without a base starts from the relay's first block), the
+  treasury's after its own (the last 50 transactions without one) and the closed bars after its minute (up to a day's
+  without one); `gap` names a domain whose position is older than what is held.
+- The base the page carries on from is built by the existing hourly publish job, no new job, so the ring must hold at
+  least an hour and a half of launch-day events. EDGE's busiest 90 minutes (31 Mar 2026, to 19:15 UTC, from its
+  transfer logs) had 34,464 transfers and 19,987 claims, each claim also a distributor log: about 54,500 events (plus
+  90 bars and some 180 treasury transactions) of the 150,000 the ring holds, and about 18 MB (276 bytes a transfer, 443
+  a claim log) of its 40 MB. The size cap binds first: at that pace the ring holds about 3.3 hours. Its busiest single
+  hour, to 18:54 UTC, had 22,969 transfers and 16,402 claims. The ring holds 150,000 events (EDGE's first six hours had
+  76,103 transfers). A reader applies an event only past its last position, so nothing is applied twice.
+- Before the venues open (no outbound socket, no timer) the object may hibernate between alarms; its state is saved
+  before each frame goes out, so the epoch and readers' places survive. With venues open it never hibernates and saves
+  every 30 s; after a restart there is a new epoch, readers get a snapshot from their own positions, and the chain is
+  read again from the saved block.
+
+Cost, from Cloudflare's published prices (4 Dec 2026): an object in memory is billed 128 MB of wall time, so one
+always on is 0.125 GB x 86,400 s = 10,800 GB-s a day: the Free plan gives 13,000 a day, the Paid plan 400,000 a month
+(37 such days). Before the venues open it hibernates between 20 s alarms and is billed only while a tick runs: measured
+locally, 0.85 to 0.98 s a tick and 2.5 to 3.7 s for a tick that reads the docs: with the docs every ten minutes about
+4,200 s and 530 GB-s a day. Alarms
+are requests (4,320 a day at 20 s, 17,280 at 5 s) and each `setAlarm` a row written. A page open is one Worker request
+and one Durable Object request (the socket); readers send nothing, outgoing messages are free, and readers add no
+duration. A launch day of 50,000 page opens: about 50,000 Worker requests and 67,000 Durable Object requests (with the
+5 s alarms), inside the Free plan's 100,000 a day each only if reconnects stay under about one per open; on the Paid
+plan nothing beyond the $5 (10 million Worker and 1 million Durable Object requests a month included). Not documented:
+whether the messages the object receives on its own sockets to the venues count as incoming WebSocket messages (20 to
+one request); if they do, BTC on Bybit and Binance alone (290 to 390 messages a minute) would be 21,000 to 28,000
+requests a day, so the Paid plan is for launch week. A page without a socket should read `state.json` at most every 30 s: each read is
+a Worker request even when the cache answers.
+
+Local runs only, never deployed (`wrangler dev --var`): `VENUE_URLS` {"venue": "ws://..."}, `VENUE_REST` {"kucoin":
+"http://.../bullet-public", "coinbase": "http://..."} (a venue's REST address: KuCoin's connect token, so a stub can
+hand back its own socket address; Coinbase's stats base), `CHAIN_RPC` {"chain": ["http://..."]}, `DOCS_URL`, `LAUNCH` (the operator's facts without KV), `TREASURY=off`, and the cadences `TICK_MS`,
+`IDLE_TICK_MS`, `CHAIN_MS`, `TREASURY_MS`, `DOCS_MS` and `DOCS_SLOW_MS` (the docs' fast and slow cadence; the end-to-end
+run sets both to 2000), `FRAME_MS`, `LOOKBACK`. `relay/e2e/stub.mjs` plays the page's EDGE
+replay at sixty times speed as a Bybit stream, a synthetic Upbit (a quarter of the volume, in KRW), a JSON-RPC chain
+(one block per market second, every seventh request a 503) and the docs (the address appears at market minute 2);
+`relay/e2e/readers.mjs` connects two readers, drops one and brings it back, opens a third late, and fails unless all
+three end identical and equal to the recording. A stub that speaks MEXC builds its binary frames with
+`relay/e2e/mexc_pb.mjs` (`mexcTicker`, `mexcKline`: the wrapper and field numbers the adapter reads). Run
+`wrangler dev -c relay/wrangler.toml -c watch/wrangler.toml` so
+the service binding connects (the watch without its secrets only logs the message). Port 8787 on the owner's Mac is
+another dashboard: use another.
+
+Deploying, from the owner's Mac (the reviewer's call; nothing here has been created in any account):
+
+    cd watch && wrangler deploy                                  # the Notify entrypoint first (watch/entry.js)
+    cd relay && wrangler kv namespace create variational-monitor-relay    # once; its id into relay/wrangler.toml
+    cd relay && wrangler deploy
+    curl -s https://varmonitor.xyz/live/state.json               # wakes the object; it sets its own alarm
+    wrangler kv key put launch '{"at":"...","venues":[{"venue":"bybit","symbol":"VARUSDT"}]}' --binding OPS --remote
+
+Before the first deploy the reviewer sets `LOCATION_HINT` (a var in `relay/wrangler.toml`: `apac`, `weur`, ...) to a
+region where the configured venues answer: Binance refuses connections from some countries, and without a hint
+Cloudflare places the object near the first request, which it then keeps. After deploying, read
+`https://varmonitor.xyz/live/state.json` and check `src.venues`: every configured venue `up`, its `messages` rising and
+no `last_error`; a venue refused from the object's region shows there. Every named export of `relay/worker.js` must be
+a function.
+
+Coinbase from Cloudflare (4 Dec 2026, 08:33 to 08:40 UTC): `Failed to subscribe` throughout, its price present (from
+matches) and its 24-hour volume null, so the ticker channel was refused while matches flowed. From the owner's Mac
+every channel subscribes (the recorded sample; the relay's User-Agent, a `CF-Worker` header and a repeated subscription
+all pass too). Coinbase rejects a subscription past ten per product per channel per account (its published limits); an
+unauthenticated connection from a Worker leaves from addresses Cloudflare shares, so BTC-USD's ticker was likely full
+there: an inference, since the error's `reason` was not kept. `relay2` keeps it (`Failed to subscribe: <reason>` in
+`last_error`), subscribes each channel on its own, and reads the 24-hour volume from Coinbase's public REST stats
+(`/products/<id>/stats`, once a minute, the kind of plain HTTPS read the docs and the chain already make from Cloudflare)
+whenever the socket has given none for 90 s; `src.venues.coinbase.rest` shows the last read.
+
+Trades add messages: the trade streams roughly double a busy venue's messages (BTC: Bybit 168 in 20 s, Binance's
+trades would be about 150 a second, which is why Binance's sides come from its candle). If Cloudflare counts the
+object's incoming venue messages as requests (not documented), the Paid plan is for launch week either way.
+
+State: deployed 4 Dec 2026 08:30 UTC from `ea666df` (the watch with `Notify`, the KV namespace as `OPS`,
+`LOCATION_HINT = apac`), then `relay2` (`721171c`) at 10:15 UTC: buys and sells, Coinbase's volume, `src.docs` (it
+filled at the first docs read after the deploy, 10:40:49 UTC: the copy saved before carried no `docs`), the reset,
+`VENUE_REST`, MEXC frames, the chain's empty answers. `relay3` (alerts, the watch's relay check and earlier held-build
+message at :15 and :45, the rehearsal object and path) built and tested locally, not deployed; deploying it needs the
+watch deployed again (its new cron and its `OPS` binding) before the relay. End to end at `bcf4fc1` (`wrangler dev`,
+the EDGE day-one replay, 360 market minutes at 60x, 76,103 transfers, Bybit and the synthetic Upbit): the docs gave the
+address at market minute 2, the watch logged the message (no secrets locally), the chain reader fell over to the second
+endpoint on the stub's 503s; reader B dropped at 120 s and resumed 15 s later from its sequence (2,931 missed events),
+reader C opened at 200 s with no base; A, B and C ended with identical transfers (76,103, 178,829,179.4465 tokens, the
+recording's), 360 closed bars and the same ticker. Live, 4 Dec 2026 02:05 to 02:10 UTC, BTCUSDT on Bybit and Binance and
+the real treasury: Bybit 198 to 299 messages a minute, Binance 90, one connection each for five minutes, 90 to 98 frames
+a minute to a reader, one closed bar a minute, Binance the reference ($7.03B of $9.48B), the treasury two transactions
+a minute (109 to 156 USDC transfers), six requests a minute. Before the venues open the object hibernated between
+alarms (its constructor ran again before each) and the reader's socket and frames carried on.
+
 ## Changes on 24 Nov 2026
 
 - `f16dd38` A market gets its page file from its first half-hourly reading (a new listing had stopped the build).
@@ -815,6 +1074,227 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   field, `build_pages.py` formats them as `format.js` does and keeps the plain sentence when a figure is missing or the
   text would run to 160 characters; `check_pages` recomputes every description from the data files with its own code.
   Execution, Research Library and Data keep their sentences; the $VAR page carries points only, never a valuation figure.
+
+## The $VAR page after launch (preview, branch `tge2` from `panel2`, 3 Dec 2026; not on `main`)
+
+- One page, two states: `token/var` names `state` in the navigation (`file: 'var_live'`, live once its `token` is not
+  null). A card with `state: 'before'` or `'live'` is drawn only in that state. Live, the page keeps its own range (24H,
+  7D, 30D, All, opening at All; one longer than the token's life is disabled; 24H exists only there, `RANGES_LIVE`) and
+  the rail drops `Not Live`.
+- Live, top to bottom (specs 30 and 32, the owner's 4 Dec 2026 calls): five tiles, Price, Volume 24h, `For buyback and
+  burn, 24h` (the Protocol Treasury's USDC inflow over the 24 hours, whole dollars, labelled `Protocol Treasury inflow`),
+  Genesis Distribution claimed, Claimed tokens still held; `$VAR price` (form `price`: the close as a line,
+  volume per interval as bars in a pane beneath, chart.js `pane`; one-minute candles on day one, five-minute while they
+  fit, hourly otherwise; `Candles`; High, Low and Since launch as `rates`, never the price; the file's `events` whose `on`
+  is price as markers: the first trade, the first burn as it arrives); `Buyback and burn` (second, from the first minute
+  so nothing shifts when the first burn lands; the owner's edits of 4 Dec 2026: headline burned to date against supply,
+  0 until the first burn, with `Buyback and burn today` beside it (the owner, 4 Dec 2026: no label on the page begins with "For"); no pace figures, no line over the plot, no list of
+  burns, no "Protocol Treasury" on any face; `Unit` USD: the treasury's inflow per day with buyback and burn spend beside
+  it once buys are on chain, Tokens: burned per day; `Latest inflows` beside the plot); `Buyback and burn, by day` under
+  it (`form: 'days'`: the days its chart draws as Date and Amount, newest first, ten rows and the pager, its own Unit).
+  Today's figure is one value (Ledger `today`): the card's figure, its last bar and the days card's first row; claimed and still held by hour (two rows tall, claiming opened marked,
+  `fileEvents`) beside where claimed tokens are over recipients by allocation size; the largest recipients; `Holders`
+  (hourly, from every transfer since deployment), `Holders, by balance`, `Largest holders` (a contract named only where
+  the chain shows what it is or the project documents it). `$VAR supply unlocks` is on the before-launch page only; the
+  perp DEX card is gone (the owner: "useless after tge").
+- `var_live.json` is written every build as `{as_of, token: null}` (`var.build_live`); `var.check_live` holds the launch
+  shape (`LIVE_KEYS`) with its ties, and refuses any valuation key (market cap, FDV, multiple, Polymarket: the owner,
+  3 Dec 2026). The builder's check and the gate fail a launch state until a launch indexer exists, and the gate fails
+  any file carrying `rehearsal` or an index.html carrying the switch.
+- Still held: in the recipient's own address or in a VestingWallet contract whose `owner()` is the recipient; tokens a
+  recipient received from elsewhere count as moved first.
+- Travel: once live, the page's preview image prints the price and the share claimed (`pages.json` `live`,
+  `build_pages.figures_of`, `qa/og/pages.mjs` named cards); a copied card link on the page carries `v=<meta.code>`; on a
+  phone the camera button opens the share sheet with the image where the browser shares files (`share` in card.js),
+  else downloads.
+- Alive (specs 28 and 31; `site/js/varlive.js`, loaded with the live page): a figure moves only because a real event
+  arrived. Tier one is kept in the browser from the base's block on, exactly as the reader keeps it (`Ledger`; its
+  agreement with the reader's next base is `tests/var-agree.test.mjs`): the venue's ticker moves the Price tile, the
+  price chart's last point and forming bar and Volume 24h (the venue's own 24 hours; the base's figure is the same
+  venue's), its klines the forming bar's volume; every token transfer moves claims (the claimed tile and line, Latest
+  claims, allocation sizes and the median), every recipient's flows (still held, where claimed tokens are, the
+  recipients table's rows) and burns (the buyback and burn card). The browser knows whose transfers count from the
+  recipients file beside the base (`preview/rehearsal.py --recipients`: every address with flows, keyed by its first 12
+  hex characters, with the lists that classify a destination; loaded after the first paint); a recipient's transfer to
+  an address no list names is classified live as the reader would (code, token0/token1, the vesting schedule and owner).
+  Tier two, the holders block, is read again whenever a newer base appears (a minute's timer; in a replay, every ten
+  market minutes). A changed figure fades once (at most once a second), a live line's last point pulses once
+  (`Chart.pulse`), new rows enter Latest claims and Latest burns at the top; the header reads `Live` with a steady dot
+  and the last event's time to the second, `As of` while no source answers. Since spec 36 every live event comes through the relay (see "On the relay" below).
+- The treasury (spec 32): Variational's docs send 20% of spreads to the Protocol Treasury on Arbitrum
+  (`0x5e91b404…d645`) and "intend to use 100% of revenue directed to the treasury to buy and burn the $VAR token". The
+  token file's `treasury` block (address, USDC, endpoints, explorer, `block`, `as_of`, `inflow_24h`, `minutes` [the USD
+  of each minute of the 24 hours], `today`, `day`, `latest` [five transactions, a row a transaction: a settlement
+  transaction carries one transfer per pool], `outs`, `buy_to`) and `treasury_daily` ({dates, inflow[, spend]}) are
+  carried on in the browser by `treasurySource` (every 4 s: the head block and the USDC transfers into the treasury
+  since; transfers out once a minute; a base more than ~7 hours behind is not carried on). Inflow is the rule of the
+  site's own series (aggregate.py step 6; `preview/treasury.py --from-day` checks a day against treasury.json: 2 Dec
+  2026 matched to the cent). Never called a buyback; no estimate of what it would buy. USDC out is a transfer out, and
+  counts as buyback and burn spend only to an address `buy_to` names (empty until the token file names where buys
+  happen). Settlement lands about once a minute (two transactions at about 24 seconds past), so between them the
+  figures hold. In a preview the treasury's figures are Variational's real ones read now (`preview/treasury.py`, put in
+  by `build_sites.py --treasury`, which also adds the base's endpoints to the copy's connect-src; `--treasury-only`
+  refreshes a served copy), named `Protocol Treasury, live` top right of the card's plot and on their own line in the
+  ⓘ, and they never move a rehearsal's own clock or its `Live` dot. Agreement: `tests/var-agree.test.mjs` with
+  `tests/fixtures/var_treasury_agree.json.gz` (two real bases ten minutes apart). Not built: the launch build writing
+  the treasury base (the hourly build would need the minute buckets from the store).
+- The launch switch (spec 33; `site/js/launch.js`, the engine's stages in varlive.js `start`): one launch file,
+  `data/var_launch.json`, written every build from `pipeline/config/var_launch.json` (`var.build_launch`, `check_launch`,
+  the gate): `{}` until the launch is announced, then `at` (UTC) and `venues` [{venue: bybit, symbol}], later `chain`
+  {name, explorer, rpc, decimals} with `token`, `distributor`, `burn`, `from_block` and `from_time` (where the token's
+  history starts), `supply`. The launch watcher (another builder) or a person fills the config; a push publishes it.
+  The page reads it on opening and every 30 s (10 s from ten minutes before `at` to an hour after) and switches itself in
+  the browser, no deploy: before `at` and until the first trade it is the before-launch page with `Not Live`; the first
+  trade is the venue's one-minute candle with turnover above zero from a minute before `at` (a page opened later gets the relay's closed
+  minutes since the first trade). From it the page draws a seed (launch.js `seed`) the engine fills: Price,
+  Volume 24h, the price chart from the first trade with its `First trade` marker, the buyback and burn tile and card from
+  the treasury's base (`data/var_treasury.json`, not built: see the treasury). The token's cards are drawn once `token`
+  is in the file and every transfer since `from_block` has been read (no more than six hours back, `HISTORY_MS`), from
+  zero; otherwise they wait for the first base (`var_live.json` with `token`, read every 60 s), which takes over with the
+  treasury's live state carried across. Every state-'live' card is hidden while it has nothing true to show; a Unit
+  option is offered only with its series. The page's file is pinned in memory (data.js `pin`) while the page holds it;
+  leaving the page lets it go. Dry run: `?start=launch` on the day-one preview (`preview/rehearsal.py --launch`): the file
+  holds the time and venue at 12:28, the token five market minutes after the first trade, the base (12:45) ten minutes
+  after that, at three seconds a market minute. EDGE's claim contract first acted at 01:32, eleven hours before its
+  first trade, so in the dry run the token's cards come with the base. Tests: `tests/var-launch.test.mjs` (each order of
+  arrival), `tests/test_var_launch.py`. Since spec 36 the facts come first from the relay's snapshot.
+- On the relay (spec 36): the page's live tier has one source, the relay's stream on the site's own origin
+  (`/live/stream`, `site/js/relay.js`: R's reader lifted, `relaySource`); the page talks to no venue and no chain
+  endpoint (the direct Bybit adapter, the browser's chain and treasury readers and the REST history are gone), so the CSP
+  is `connect-src 'self' wss://varmonitor.xyz` (the second term for browsers that do not count a same-host wss: address
+  as 'self': Safari before 15.4). Frames map onto the Ledger: `tk` the ticker (the volume's label from the venues it
+  counts: `Bybit spot`, `Spot, 3 exchanges`), `bar` events and the forming `bar` the candles, `transfer` (with the relay's
+  `burn` flag), `tin`/`tout` the treasury, `heads.treasury.ts` the treasury's clock, `launch` the facts. The page
+  connects with its base's place (`placeOf`: `place`, else `chain.block[.index]`, `treasury.block`, the last closed
+  minute), applies only what is past it, resumes with epoch and seq after a drop, and on a `gap` reads its base again
+  (production: `var_live.json` and `var_treasury.json` afresh; a treasury-only gap takes a newer treasury base and keeps
+  the chain's place), quietly. With no socket the header reads `As of`, it tries again with backoff (2 s doubling to a
+  minute) and reads `/live/state.json` at most every 30 s, applying its events only where they join the place. The
+  launch facts come from the relay's snapshot; `var_launch.json` is read only while the relay cannot be reached. With no
+  base the page starts from the relay's events; the token's cards start from zero only when the relay holds the chain
+  from the facts' `from_block` (`cover.chain`), else they wait for a base. A destination none of the recipients file's
+  lists names (exchanges, pools, vesting contracts) counts as elsewhere until a base lists it: the page looks nothing up.
+- `var_treasury.json` (spec 36): the treasury's base, built by the hourly publish job (`pipeline/reports/var_treasury.py`
+  from a small state in the store, `var/treasury_state.json`: the minutes, today, the latest transactions, the days
+  completed after the site's series, the block read to; an hour's new logs a run, 24 hours when the state is missing or
+  a day old; `{}` offline with no state). Not built: the token's own base in the hourly job (the chain indexer that
+  reads every transfer since the launch, lists pools and vesting contracts and builds candles on the relay's basis);
+  until one exists the token's cards rest on the relay's ring (150,000 events, about EDGE's first twelve hours).
+- Previews on the relay: `preview/relay_director.mjs` (port 8796) starts, for each page load, a fresh local relay for
+  that page's start (`preview/relay_local.mjs`: R's `relay/worker.js` under `wrangler dev`, fed by
+  `preview/relay_stub.mjs` from the start's recording with the chain's real blocks, the treasury real from Arbitrum, the
+  docs from the stub), refreshes the treasury base from the relay's first look on, and answers with the relay's
+  addresses (`<meta name="vm-relay">`, `build_sites.py --relay`, honoured only beside the var_live switch). The replay's
+  transfers carry their block and log index (`preview/rehearsal.py`). Agreement across the relay:
+  `preview/agree_relay.mjs` (two bases 30 market minutes apart, the transfers and ten real minutes of treasury inflows
+  through a local relay, every figure at the second base equal to it). The page checks stub the relay
+  (`qa/render.mjs`: `/live/stream` and `/live/state.json` answer with an empty snapshot; the socket is not a request in
+  flight). The residency check takes a card declared as another card's table (`tableOf`: `var.burn_days`, the owner's
+  call of 4 Dec 2026) as that card's copy by design.
+- Launch day, in order: the relay deployed and woken days before (AGENTS.md "The relay"); the time and the venues set in
+  its KV `launch` key once public; the token's facts (`token`, `chain`, `distributor`, `burn`, `decimals`, `from_block`:
+  the block the distributor was funded in, so the relay holds the token's whole history) set there when public, or found
+  by the relay's docs watcher (token and chain only); the same facts may go in `pipeline/config/var_launch.json` for the
+  page's fallback.
+- Sub-pages (spec 37, the owner: "as the token matures so will the token data"): from the switch `$VAR` is a group in
+  the rail like Omni (`group: true` in NAV), four pages sharing one state (`VAR_STATE`) and one live tier: `Price`
+  (`/token/var`, heading `$VAR`: Price and Volume 24h, then `$VAR price`), `Buyback and Burn` (`/token/var/buyback`:
+  `Buyback and burn, 24h` at the top, the card and its days), `Genesis Distribution` (`/token/var/genesis`: the
+  claimed and still held tiles at the top, then claimed and still held, where, allocation sizes, largest recipients;
+  the owner, 4 Dec 2026: the tiles "need to be moved where they belong"), `Holders`
+  (`/token/var/holders`: holders, by balance, largest). The wallet field sits on Price and Holders (`wallet`). Before the
+  switch the rail shows one `$VAR` link with `Not Live`, and a group page's address draws the before-launch page under
+  `$VAR` (`liveOnly`, `groupHome`), becoming its own page at the switch. Moving between the group's pages keeps the
+  relay socket (`sameSection` in app.js). Old `card=` links land on the card's new page (its `tab`). Each page has its
+  own title, description and preview image (`heading` in build_pages.py and the gate's page check; pages.json `live`:
+  Price its price and volume, the others their tiles or headline card). Price repeats no other page's chart (the
+  owner: "keep it lean"; the catalog's residency assertion allows a `pointer` card only on the summary page). The thin
+  pages wait for a researched design: add nothing to them until it comes.
+- The pages filled (spec 42; the owner: "fill in more data for each tab, but i dont want to add useless shit"):
+  Price: `Net buy volume, 24h` (market buys less market sells, the taker's side; label the exchanges counted) beside
+  Price and Volume 24h (summed over every exchange the relay hears, `Spot, N exchanges`); under `$VAR price` the card
+  `Net buy volume` (signed bars, per hour to 7D, per day beyond, the range's total, none at 24H) and `Volume, by
+  exchange` (Exchange, Pair, Price, Volume 24h, Share with its bar; ten rows then Show all; the relay's `market`
+  figures). Buyback and Burn: the 24h tile's change against the 24 hours before (48 hours of minutes in the treasury
+  base) and `Buyback and burn, since launch` (from the first trade; hidden at zero and when it equals the 24h
+  figure, `distinctFrom`). Genesis Distribution: `To exchanges and DEXs, 24h` and `Recipients that exited` (under 0.1%
+  of the claim still held, own vesting counted as held); still held at the end of each allocation band's row (`tail`);
+  a `24h` column on the largest recipients (against the holding the base names for 24 hours before it). Holders:
+  `Holders` (the count; the chart prints none) and `100 largest wallets` (code-less addresses, a delegation-only account
+  counts, exchanges left out). The wallet field on all four pages. What counts as an exchange: (a) an address the
+  exchange publishes itself, `pipeline/config/exchange_addresses.json` (Bybit, KuCoin and MEXC on Ethereum and
+  Arbitrum, Hyperliquid's bridge; each with its source; Binance's superseded list left out), (b) an address that
+  forwarded tokens into one of (a), from that transfer on (Ledger `learnDeposit`, the reader the same; the recipients
+  file carries the learned ones and the transfers still pending). A tile with nothing to count is not drawn (`hideZero`).
+  Rehearsal: Bitget's real candles beside Bybit's (the stub speaks its protocol); net buy volume from Bybit's own public
+  trade archive (`preview/rehearsal.py --trades`, the opening half second left out), fed in a preview beside the relay's
+  bars from the recording, since the relay carries no trades yet. Not built: the perpetuals tab and tiles (dropped,
+  4 Dec 2026: the token's perpetual has its market page under Omni like any other market), `Supply, by holder`.
+- Follow-ups (4 Dec 2026): `Buyback and burn, since launch` is the money from the launch moment on the treasury's own
+  clock (now less the market time run since the first trade: a replay's market clock, a still rehearsal's as-of; in
+  production the first trade), from the hourly base's own figure (`treasury.since`/`since_launch`, var_treasury.py)
+  plus each payment after it, or else from the base's minutes and whole hours (`treasury.hours`; a minute leaving the
+  48 hours joins its hour); never above the by-day rows of the same span (tests, var_treasury.check). The reference
+  exchange's row of `Volume, by exchange` is the tile's price at every moment (each relay ticker carries every venue).
+  The recipients' `24h` is the tokens moved in or out other than the claim. `?start=launch` takes a token-only base at
+  the first trade (`rehearsal.py --token-only`, read ahead). The Holders chart has joined and left bars (per hour at
+  24H, per day beyond, per hour everywhere while seven days old or less) and the range's joined and left as its
+  header; the bars sit in their own band beneath the line on their own scale (`pane`, as the volume under the price);
+  flows never carry into a new hour or day; an hourly block takes hour slots.
+- Net buy volume reads the relay (relay2): each bar's `net` (forming and closed, a minute counted once:
+  `Ledger.netMinute`) moves the chart and the hour and day; the ticker's `net_24h` the tile, with the base's own minutes
+  before the relay's first (`net_from`), labelled by the exchanges in `sides` (MEXC reports none). A preview's recording
+  reaches the local relay as Bybit's publicTrade (preview/relay_stub.mjs, two prints a minute: the minute's buys and
+  sells from the trade archive), so it takes the same path; Bitget streams in the preview with no trades of its own.
+- Dormant until launch (4 Dec 2026): until var_live names a token or var_launch.json names the launch, the three pages
+  that exist once the token trades are the group home's page file (its title, description, address and image, noindex)
+  and in neither sitemap.xml nor the images to draw (build_pages.py; the gate's page-file check knows it). None of the
+  $VAR files can hold the build or the gate (build_reports.py block 3c; the gate's warnings).
+- The dress rehearsal (relay3's door; `site/js/rehearsal.js`, imported first by app.js): `?rehearsal=<secret>` of the
+  relay's shape is kept for the tab (sessionStorage `vm.rh`) and taken out of the address at once; any other value is
+  left as any unknown parameter is. In the mode the page reads `/live/r/<secret>/stream` and `state.json` only, takes the
+  launch facts from that snapshot (no launch file, no base read again, no real base mixed in), carries `robots noindex,
+  nofollow` and `referrer no-referrer`, and the header says `Rehearsal` on every page, `Rehearsal not running` once the
+  path answers 404 (the first snapshot poll comes as soon as the socket has failed twice). Previews ignore it.
+- When the relay's ledger is stopped or off (spec 48; notes for when its wire shape is in, nothing built): it says so
+  with the figures' time. The pages it feeds (Genesis Distribution, Holders, and the token figures elsewhere) then read
+  as they do when the relay cannot be reached: the header's `Live` and its dot give way to `As of` and the figures'
+  time; every figure stays as it was at that time (never blanked, never zero, never an estimate), nothing fades or
+  pulses, `Latest claims` takes no rows, and the wallet panel's row says the same `As of`. Price and Buyback and Burn
+  stay `Live` while their venues and the treasury still stream: the header follows the sources of the page it is on.
+  No new words on any face. While the socket is down the page reads the hourly fallback `var_live.json`, `As of` its
+  time. When the ledger runs again the page is `Live` and the figures move to now once (one fade).
+- `Supply, by holder` (spec 42 item 13) is not built, by decision (4 Dec 2026): it ships only if every segment can be
+  named without a rule change, which for $VAR no one can know before its docs or its mint show the addresses. The
+  edgeX evaluation for whoever picks it up: edgeX's tokenomics page gives every allocation's address, and on 14 Apr
+  2026 each held its documented share (Future Reserve 30%, Team & Investors 25%, Foundation 5%, Ecosystem & Community
+  5%, Liquidity 3.25% of its 5%; LP Lock Contract 0%, edgeX Spot Contract 2.04%); Genesis unclaimed 6.96%, Wallets
+  4.84%, Exchanges 1.45%, DEX pools 0.02%, burned 1.11%; `Other contracts` 15.31%, of which 14.08% in 27 OpenZeppelin
+  VestingWallets each owned by one of the largest Genesis recipients and unlocking 31 Mar 2027 (the page's 12-month
+  lock for liquidity partners), 0.85% in two Safe proxies and 0.37% in 14 other contracts. Two rule changes would name
+  all but 0.37%: a segment for vesting wallets read from the chain's own schedule (as Genesis Distribution's `Locked
+  in vesting` already is), and Safe smart wallets counted as wallets. No label on Buyback and Burn
+  begins with "For" (the tiles, `Buyback and burn today`, the chart's `Buyback and burn`; the unspent series `Spent`).
+- Wallet lookup (`site/js/wallet.js`): a `Wallet` field in the title row of the live page (a row of its own on a phone)
+  and a row of the recipients table open the side panel (`aside.ins.ins-wallet`, the chart panel's parts) for one
+  address: rank, Received and Held (with their value at the latest price), its bar of where its tokens are, its
+  transfers (50 kept a wallet, ten shown, Show all), a share card (1200 x 675; the share sheet on a phone). It reads one
+  file of the lookup folder, by the address's first two hex characters. Typing never writes the address into the page's
+  address; Copy link makes `?wallet=`. Preview: `preview/rehearsal.py --wallets <dir>`; on launch the indexer writes
+  `data/var_wallets/` (not built).
+- Replay (preview only): `preview/rehearsal.py --as-of <start> --replay-until <end>` records a launch: per market minute
+  the venue's candle and rolling 24 hours, and every token transfer with its block's own time and where it went from
+  the sender's side, plus the holders block every ten market minutes. `build_sites.py --replay --recipients --wallets`
+  serves it with `<meta name="vm-replay">`, `<meta name="vm-recipients">` and `<meta name="vm-wallets">`, which data.js
+  honours only beside the var_live switch and under `preview/`; `--start <name>` places a second start under
+  `preview/<name>/`, read with `?start=<name>`. It plays a market minute a second, each transfer at its own second,
+  through varlive.js's own calls.
+- The rehearsal: `preview/rehearsal.py [--as-of <UTC>]` reads edgeX's EDGE launch from Ethereum, Bybit's spot candles
+  (the most spot volume on day one), CoinGecko, Hyperliquid's and Aster's APIs into `preview/var-rehearsal.json`
+  (14 Apr 2026) and `preview/var-rehearsal-day1.json` (31 Mar 2026 18:30 UTC, six hours after Bybit's first trade);
+  `preview/build_sites.py --into <copy> --file <rehearsal>` serves one in place of `data/var_live.json` through
+  `<meta name="vm-preview">` in every page file. The header's as-of line then reads `Rehearsal on EDGE, not $VAR`.
+  `tests/test_rehearsal_not_shipped.py` keeps all of it out of `site/`.
 
 ## Checks before a push
 

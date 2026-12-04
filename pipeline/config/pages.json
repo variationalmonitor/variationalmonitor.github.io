@@ -13,7 +13,10 @@
     "token/var": "$VAR before launch: points distributed, supply at genesis and supply unlocks.",
     "token/rewards": "Referral rewards, loss refunds and weekly points Variational has paid.",
     "research": "Published research on Variational.",
-    "data": "Definitions and sources of every figure on Variational Monitor."
+    "data": "Definitions and sources of every figure on Variational Monitor.",
+    "token/var/buyback": "$VAR buyback and burn: revenue directed to the Protocol Treasury per day and tokens burned.",
+    "token/var/genesis": "$VAR Genesis Distribution: tokens claimed, still held, where they went and the largest recipients.",
+    "token/var/holders": "$VAR holders: the count over time, holders by balance and the largest holders."
   },
   "market": {
     "perp": "Trading volume, open interest and funding for {ticker}, the {name} perpetual, on Variational Omni.",
@@ -21,7 +24,7 @@
     "removed": "Trading volume, open interest and funding history for {ticker}, the {name} perpetual, removed from Variational Omni on {removed}.",
     "removed_swap": "Trading volume, open interest and financing history for {ticker}, {name}, removed from Variational Omni on {removed}."
   },
-  "described_note": "A description that carries the page's own headline figures as of the latest complete UTC day (the day before meta.json's data_as_of), so the page files change once a day as the preview images do: `text` with a {name} per figure and {day}, the day; {listed} as above. Each figure reads the file the page reads: `col` a dated column (`root` the block holding `dates`) on the day, or summed over `days` ending on it (`all` every day through it), times `scale` [a, b] (times a, then divided by b, as the page does); `list` the last entry of a list dated on or before the day (`date` its date field, `end` by default), its `field`; `path` a value of the file as it stands, `of` a second for 'N of M', `dated` the field that dates it, which must be on or before the day. Units as the page formats them (site/js/format.js): usd, count, pct, date, plain. A page whose figure is missing, or whose text runs to 160 characters, keeps its sentence under `pages`. qa/gate.py check_pages ties every figure to its file. Not described with figures: Execution (its headline is a count over the range ending at the latest reading, and execution_compare.json holds no complete-day cut), Research Library and Data (no figures). No valuation figure on the $VAR page.",
+  "described_note": "A description that carries the page's own headline figures as of the latest complete UTC day (the day before meta.json's data_as_of), so the page files change once a day as the preview images do: `text` with a {name} per figure and {day}, the day; {listed} as above. Each figure reads the file the page reads: `col` a dated column (`root` the block holding `dates`) on the day, or summed over `days` ending on it (`all` every day through it), times `scale` [a, b] (times a, then divided by b, as the page does); `list` the last entry of a list dated on or before the day (`date` its date field, `end` by default), its `field`; `path` a value of the file as it stands, `of` a second for 'N of M', `dated` the field that dates it, which must be on or before the day. Units as the page formats them (site/js/format.js): usd, count, pct, date, plain. A page whose figure is missing, or whose text runs to 160 characters, keeps its sentence under `pages`. qa/gate.py check_pages ties every figure to its file. Not described with figures: Execution (its headline is a count over the range ending at the latest reading, and execution_compare.json holds no complete-day cut), Research Library and Data (no figures). No valuation figure on the $VAR page, whose points description holds only while it is dormant (`dormant_only`: no var_live token, no var_launch.json); the $VAR group's other pages keep their sentences.",
   "described": {
     "overview": {
       "text": "Variational Omni traded {volume} on {day}, with {oi} in open interest and {revenue} in gross revenue over 30 days. Updated hourly.",
@@ -175,7 +178,10 @@
           "file": "treasury",
           "col": "inflow",
           "days": 30,
-          "scale": [365, 30],
+          "scale": [
+            365,
+            30
+          ],
           "unit": "usd"
         }
       }
@@ -195,7 +201,8 @@
           "dated": "points.through",
           "unit": "plain"
         }
-      }
+      },
+      "dormant_only": true
     },
     "token/rewards": {
       "text": "Variational has paid {referral} in referral rewards and {refunds} in loss refunds; {accounts} accounts received points in week {week}.",
@@ -261,9 +268,45 @@
       }
     }
   },
-  "bare_note": "Pages whose preview image carries the page's name and no headline figure: the $VAR page's first figures are valuation multiples, which no preview prints.",
+  "bare_note": "Pages whose preview image carries the page's name and no headline figure: the $VAR page's first figures are valuation multiples, which no preview prints. The $VAR group's other pages carry their name alone before the launch too (they open Price until then).",
   "bare": [
-    "token/var"
+    "token/var",
+    "token/var/buyback",
+    "token/var/genesis",
+    "token/var/holders"
   ],
+  "live_note": "A page with a live state (pages of site/js/catalog.js with `state`): once its state file holds a value at its `live` path, its preview image prints the figures of these cards, in this order, and `bare` no longer applies to it. The $VAR group once the token trades: Price its price and 24-hour volume; Buyback and Burn the money for buyback and burn over 24 hours; Genesis Distribution the share claimed and the share still held; Holders its holder count.",
+  "live": {
+    "token/var": {
+      "file": "var_live",
+      "path": "token",
+      "figures": [
+        "var.t_price",
+        "var.t_volume"
+      ]
+    },
+    "token/var/buyback": {
+      "file": "var_live",
+      "path": "token",
+      "figures": [
+        "var.t_burn24"
+      ]
+    },
+    "token/var/genesis": {
+      "file": "var_live",
+      "path": "token",
+      "figures": [
+        "var.t_claimed",
+        "var.t_held"
+      ]
+    },
+    "token/var/holders": {
+      "file": "var_live",
+      "path": "token",
+      "figures": [
+        "var.holders"
+      ]
+    }
+  },
   "fallback": "Independent analytics for Variational, updated hourly. Not affiliated with Variational."
 }

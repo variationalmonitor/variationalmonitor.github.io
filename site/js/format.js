@@ -68,6 +68,10 @@ function plain(a, unit, axis, tight) {
         const s = a.toFixed(Math.min(12, 3 - Math.floor(Math.log10(a))));
         return '$' + (axis ? trim(s) : s);
       }
+    case 'tokens':
+      // a token amount: compact from 10,000 like a dollar figure, without the sign (11.1M, 858K)
+      if (a >= 9999.5 || (tight && a >= 1000)) return compact(a, axis);
+      return group(Number.isInteger(a) || a >= 100 ? a.toFixed(0) : trim(a.toFixed(1)));
     case 'mark':
       // a market's mark price as a price, never a magnitude: whole dollars from $1,000 ($89,192), cents from $1
       // ($151.02), four significant digits below it ($0.01523)
@@ -103,22 +107,24 @@ function plain(a, unit, axis, tight) {
 
 /**
  * fmt(value, unit, opts)
- *   unit: usd | price | mark | count | bps | pct | rate | pp | times | mult | ratio
+ *   unit: usd | price | mark | tokens | count | bps | pct | rate | pp | times | mult | ratio
  *   opts.axis: round tick style (trailing zeros dropped)
  *   opts.compact: with axis, abbreviate from 1,000 (an axis that reaches 10,000 uses one style)
  *   opts.sign: always print the sign (deltas)
+ *   opts.whole: USD in whole dollars, grouped, at any size (a live figure that moves by tens of dollars)
  */
 export function fmt(v, unit = 'count', opts = {}) {
   if (v === null || v === undefined || Number.isNaN(v)) return '—';
   const a = Math.abs(v);
-  const body = plain(a, unit, !!opts.axis, !!opts.compact);
+  // `whole`: dollars in full, grouped ($182,984), for a live figure that moves with every transfer (the treasury's inflow)
+  const body = opts.whole && unit === 'usd' && !opts.axis ? '$' + group(a.toFixed(0)) : plain(a, unit, !!opts.axis, !!opts.compact);
   const zero = !/[1-9]/.test(body);
   if (zero) return body;
   return (v < 0 ? MINUS : opts.sign ? '+' : '') + body;
 }
 
-export const RANGE_LABEL = { '7d': '7D', '30d': '30D', '90d': '90D', '180d': '180D', ytd: 'YTD', '1y': '1Y', all: 'All-time' };
-export const RANGE_DAYS = { '7d': 7, '30d': 30, '90d': 90, '180d': 180, ytd: null, '1y': 365, all: Infinity };
+export const RANGE_LABEL = { '24h': '24H', '7d': '7D', '30d': '30D', '90d': '90D', '180d': '180D', ytd: 'YTD', '1y': '1Y', all: 'All-time' };
+export const RANGE_DAYS = { '24h': 1, '7d': 7, '30d': 30, '90d': 90, '180d': 180, ytd: null, '1y': 365, all: Infinity };
 /** The days a range spans up to `last` (an ISO day): YTD runs from 1 Jan of that day's year, the latest day being in
  *  the current UTC year (the pipeline's common.span_of counts it the same way); the others are fixed. */
 export function rangeDays(range, last) {

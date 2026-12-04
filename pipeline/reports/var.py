@@ -14,6 +14,11 @@ Built every run from files already built in this run and from the store:
   history       the last two per day of the Polymarket FDV history, each day against the revenue and inflow known then
   calc          what the calculator offers: Polymarket's strikes as other FDVs, the Genesis Distribution share
   unlock        the $VAR docs' unlock terms, as far as they are fixed
+
+var_live.json, the page's launch state: the page draws its live cards when `token` is not null. Until the launch indexer
+is built it is {as_of, token: null} (build_live). The shape that indexer will write is LIVE_KEYS, held by check_live;
+preview/rehearsal.py writes that shape from a past launch for a preview build only. No valuation of any kind is in it:
+no market cap, no FDV, no multiple, no Polymarket figure (VALUATION_KEYS; the owner, 3 Dec 2026).
 """
 from __future__ import annotations
 
@@ -21,7 +26,7 @@ import re
 
 from sources import docs
 
-from .util import iso_z, parse_time
+from .util import iso_z, parse_time, utc_now
 
 # Announced distributions that are not in the weekly posts token.json reads. Each is read from the store's posts,
 # word for word; a post that cannot be found stops the build rather than leave the total short without saying so.
@@ -169,4 +174,208 @@ def check(var: dict, token: dict) -> list[str]:
         errors.append("var: history fdv differs from token.json")
     if abs(sum(r["pct"] for r in var["unlock"]["rows"]) - 1) > 1e-9:
         errors.append("var: unlock rows do not sum to 1")
+    return errors
+
+
+# ------------------------------------------------------------------ launch state (var_live.json)
+
+LIVE_KEYS = ["as_of", "token", "market", "candles", "events", "claims_latest", "chain", "genesis", "burn", "did", "bands", "top",
+             "hourly", "daily", "holders"]
+VALUATION_KEYS = {"market_cap", "fdv", "polymarket", "valuation", "multiple", "mcap", "implied"}
+WHERE = ["held", "locked", "exchange", "pool", "elsewhere"]
+_STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z")
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+# ------------------------------------------------------------------ the launch file (var_launch.json, spec 33)
+
+LAUNCH_VENUES = {"bybit", "binance", "okx", "upbit", "bithumb", "coinbase", "kucoin", "gate", "bitget", "mexc", "hyperliquid"}   # the relay's (relay/venues.js)
+_LAUNCH_AT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z")
+_ADDR = re.compile(r"0x[0-9a-fA-F]{40}")
+
+
+def build_launch(cfg: dict | None) -> dict:
+    """The launch file the page switches itself on from (site/js/launch.js), from pipeline/config/var_launch.json, which
+    the launch watcher or a person fills: `at` (UTC), `venues` [{venue, symbol}], and when known `chain` {name,
+    explorer, rpc, decimals}, `token`, `distributor`, `burn`, `from_block` (where the token's history starts), `from_time`
+    (that block's time), `supply`. Empty ({}) until the launch is announced: the page is the before-launch page."""
+    if not cfg:
+        return {}
+    out = {"at": cfg["at"], "venues": [{"venue": v["venue"], "symbol": v["symbol"]} for v in cfg.get("venues", [])]}
+    for k in ("chain", "token", "distributor", "burn", "from_block", "from_time", "supply"):
+        if cfg.get(k) is not None:
+            out[k] = cfg[k].lower() if k in ("token", "distributor", "burn") else cfg[k]
+    return out
+
+
+def check_launch(doc) -> list[str]:
+    """The launch file's contract (empty = pass): what the page reads, well formed, and never a valuation."""
+    if not isinstance(doc, dict):
+        return ["var_launch: not an object"]
+    if not doc:
+        return []
+    errors = []
+    banned = sorted(_keys(doc, set()) & VALUATION_KEYS)
+    if banned:
+        errors.append("var_launch: carries a valuation (%s)" % ", ".join(banned))
+    unknown = sorted(set(doc) - {"at", "venues", "chain", "token", "distributor", "burn", "from_block", "from_time", "supply"})
+    if unknown:
+        errors.append("var_launch: unknown keys %s" % ", ".join(unknown))
+    if not isinstance(doc.get("at"), str) or not _LAUNCH_AT.fullmatch(doc["at"]):
+        errors.append("var_launch: `at` is not a UTC time (2026-12-10T12:00Z)")
+    venues = doc.get("venues")
+    if not isinstance(venues, list) or not venues or any(not isinstance(v, dict) or v.get("venue") not in LAUNCH_VENUES
+                                                         or not re.fullmatch(r"[A-Z0-9_-]{2,24}", str(v.get("symbol", ""))) for v in venues):
+        errors.append("var_launch: `venues` must name a venue the page reads (%s) and its symbol" % ", ".join(sorted(LAUNCH_VENUES)))
+    for k in ("token", "distributor", "burn"):
+        if k in doc and not (isinstance(doc[k], str) and _ADDR.fullmatch(doc[k])):
+            errors.append("var_launch: `%s` is not an address" % k)
+    if ("token" in doc) != ("chain" in doc):
+        errors.append("var_launch: `token` and `chain` come together")
+    c = doc.get("chain")
+    if c is not None and (not isinstance(c, dict) or not isinstance(c.get("name"), str)
+                          or not all(isinstance(u, str) and u.startswith("https://") for u in c.get("rpc", []))):
+        errors.append("var_launch: `chain` needs a name and https endpoints")
+    if "from_block" in doc and not (isinstance(doc["from_block"], int) and doc["from_block"] > 0):
+        errors.append("var_launch: `from_block` is not a block number")
+    if "from_time" in doc and not (isinstance(doc["from_time"], str) and _LAUNCH_AT.fullmatch(doc["from_time"])):
+        errors.append("var_launch: `from_time` is not a UTC time")
+    return errors
+
+
+def build_live(now=None) -> dict:
+    """The launch state before launch: the page stays in its before-launch state."""
+    return {"as_of": iso_z(now or utc_now()), "token": None}
+
+
+def _keys(node, out):
+    if isinstance(node, dict):
+        for k, v in node.items():
+            out.add(str(k).lower())
+            _keys(v, out)
+    elif isinstance(node, list):
+        for v in node:
+            _keys(v, out)
+    return out
+
+
+def _close(a, b, tol):
+    return a is not None and b is not None and abs(a - b) <= tol * max(1.0, abs(b))
+
+
+def check_live(live: dict) -> list[str]:
+    """The launch state's contract, for the pipeline's file and the preview's rehearsal file alike (empty = pass)."""
+    if not isinstance(live, dict):
+        return ["var_live: not an object"]
+    banned = sorted(_keys(live, set()) & VALUATION_KEYS)
+    if banned:
+        return ["var_live: carries a valuation (%s)" % ", ".join(banned)]
+    if live.get("token") is None:
+        return [] if sorted(live) == ["as_of", "token"] else ["var_live: before launch it holds only as_of and token"]
+    lacking = [k for k in LIVE_KEYS if k not in live]
+    if lacking:
+        return ["var_live: lacks %s" % ", ".join(lacking)]
+    errors = []
+    tok, m, g, b, did, hr, dy = (live[k] for k in ("token", "market", "genesis", "burn", "did", "hourly", "daily"))
+    supply = tok.get("supply")
+    ts = hr.get("ts") or []
+    if not ts or ts != sorted(set(ts)) or not all(_STAMP.fullmatch(t or "") for t in ts):
+        errors.append("var_live: hourly.ts is not ascending UTC hours")
+    for k in ("claimed_share", "held_share", "holders"):
+        if len(hr.get(k) or []) != len(ts):
+            errors.append("var_live: hourly.%s has %d values for %d hours" % (k, len(hr.get(k) or []), len(ts)))
+    dates = dy.get("dates") or []
+    if not dates or not all(_DAY.fullmatch(d or "") for d in dates) or dates != sorted(set(dates)):
+        errors.append("var_live: daily.dates is not ascending UTC days")
+    for k in ("burned", "burned_usd"):
+        if len(dy.get(k) or []) != len(dates):
+            errors.append("var_live: daily.%s has %d values for %d days" % (k, len(dy.get(k) or []), len(dates)))
+    for name, c in (live["candles"] or {}).items():
+        n = len(c.get("ts") or [])
+        if any(len(c.get(k) or []) != n for k in "ohlcv") or c.get("ts") != sorted(set(c.get("ts") or [])):
+            errors.append("var_live: candles.%s is not aligned ascending candles" % name)
+        elif any(not (c["l"][i] <= min(c["o"][i], c["c"][i]) <= max(c["o"][i], c["c"][i]) <= c["h"][i]) for i in range(n)):
+            errors.append("var_live: candles.%s has a candle whose high and low do not hold its open and close" % name)
+    if errors:
+        return errors
+    share = hr["claimed_share"]
+    if any(y < x - 1e-9 for x, y in zip(share, share[1:])):
+        errors.append("var_live: hourly.claimed_share is cumulative but falls")
+    if any(h > c + 1e-6 for h, c in zip(hr["held_share"], share)):
+        errors.append("var_live: hourly.held_share exceeds the share claimed")
+    if not g.get("tokens") or not _close(g["claimed"] / g["tokens"], g["share"], 1e-4):
+        errors.append("var_live: genesis.share is not claimed / tokens")
+    if share and not _close(share[-1], g["share"], 1e-4):
+        errors.append("var_live: hourly.claimed_share does not end at genesis.share")
+    if g["claimed"] and not _close(g["held"] / g["claimed"], g["held_share"], 1e-4):
+        errors.append("var_live: genesis.held_share is not held / claimed")
+    if hr["held_share"] and not _close(hr["held_share"][-1], g["held"] / g["tokens"], 1e-4):
+        errors.append("var_live: hourly.held_share does not end at genesis.held / tokens")
+    if not _close(sum(dy["burned"]), b["tokens"], 1e-6):
+        errors.append("var_live: burn.tokens is not the sum of daily.burned")
+    if not _close(sum(dy["burned_usd"]), b["usd"], 1e-6):
+        errors.append("var_live: burn.usd is not the sum of daily.burned_usd")
+    if not supply or not _close(b["tokens"] / supply, b["share"], 1e-4):
+        errors.append("var_live: burn.share is not burn.tokens / token.supply")
+    burns = b.get("list") or []
+    if not _close(sum(x["tokens"] for x in burns), b["tokens"], 1e-6):
+        errors.append("var_live: burn.list does not add up to burn.tokens")
+    if [x["ts"] for x in burns] != sorted((x["ts"] for x in burns), reverse=True):
+        errors.append("var_live: burn.list is not newest first")
+    end = parse_time(live["as_of"])
+    in_last = lambda days: sum(x["tokens"] for x in burns if (end - parse_time(x["ts"])).total_seconds() <= days * 86400)
+    if not _close(in_last(1), b["last_24h"], 1e-6):
+        errors.append("var_live: burn.last_24h is not the burns of the 24 hours to as_of")
+    if not _close(in_last(1) / 24, b["per_hour"], 1e-6):
+        errors.append("var_live: burn.per_hour is not the last 24 hours / 24")
+    if not _close(in_last(7) / 7, b["per_day"], 1e-6):
+        errors.append("var_live: burn.per_day is not the last 7 days / 7")
+    rows = did.get("rows") or []
+    if [r.get("key") for r in rows] != WHERE:
+        errors.append("var_live: did rows are not %s" % ", ".join(WHERE))
+    elif abs(sum(r["share"] for r in rows) - 1) > 1e-3 or not _close(sum(r["tokens"] for r in rows), g["claimed"], 1e-4):
+        errors.append("var_live: did rows do not add up to the tokens claimed")
+    elif not _close(rows[0]["tokens"] + rows[1]["tokens"], g["held"], 1e-4):
+        errors.append("var_live: held and locked do not add up to genesis.held")
+    bands = live["bands"]
+    if sum(x["recipients"] for x in bands["rows"]) != g["recipients"] or not _close(sum(x["tokens"] for x in bands["rows"]), g["claimed"], 1e-4):
+        errors.append("var_live: the allocation bands do not add up to the recipients and the tokens claimed")
+    if bands.get("median") != g.get("median"):
+        errors.append("var_live: bands.median is not genesis.median")
+    top = live["top"]
+    if [r["tokens"] for r in top] != sorted((r["tokens"] for r in top), reverse=True):
+        errors.append("var_live: top is not ranked by tokens received")
+    for r in top:
+        if r["held"] > r["tokens"] + 1e-6 or not _close(r["tokens"] / g["tokens"], r["share"], 1e-3):
+            errors.append("var_live: a top row holds more than it received, or its share is not tokens / genesis.tokens")
+            break
+        w = r.get("where") or {}
+        if sorted(w) != sorted(WHERE) or (r["tokens"] > 0 and abs(sum(w.values()) - 1) > 2e-3):
+            errors.append("var_live: a top row's where does not split its claim")
+            break
+    c = live["candles"]
+    last = max((x for x in (("m1", 60), ("m5", 300), ("h1", 3600)) if c.get(x[0], {}).get("ts")),
+               key=lambda x: parse_time(c[x[0]]["ts"][-1]).timestamp() + x[1], default=None)
+    if last is None or not _close(c[last[0]]["c"][-1], m["price"], 1e-9):
+        errors.append("var_live: market.price is not the last closed candle's close")
+    if c.get("m5", {}).get("c") and not _close(m["launch_price"], c["m5"]["c"][0], 1e-9):
+        errors.append("var_live: market.launch_price is not the first five-minute close")
+    if not _close(m["price"] / m["launch_price"] - 1, m["since_launch"], 1e-4):
+        errors.append("var_live: market.since_launch is not price / launch_price - 1")
+    if m["low"] is not None and m["high"] is not None and not m["low"] <= m["high"]:
+        errors.append("var_live: market.low is above market.high")
+    cl = live["claims_latest"]
+    if [x["ts"] for x in cl] != sorted((x["ts"] for x in cl), reverse=True) or len(cl) > 5:
+        errors.append("var_live: claims_latest is not the latest claims, newest first")
+    if not isinstance(live["chain"].get("block"), int):
+        errors.append("var_live: chain.block, the block live events are counted from, is not a block number")
+    hd = live["holders"]
+    if hd["count"] != hr["holders"][-1] or sum(x["holders"] for x in hd["bands"]) != hd["count"]:
+        errors.append("var_live: holders.count is not the last hourly count, or the balance bands do not add up to it")
+    if [x["balance"] for x in hd["top"]] != sorted((x["balance"] for x in hd["top"]), reverse=True):
+        errors.append("var_live: holders.top is not ranked by balance")
+    if supply and any(not _close(x["balance"] / supply, x["share"], 1e-3) for x in hd["top"]):
+        errors.append("var_live: a largest holder's share is not its balance / token.supply")
+    if any(not {"ts", "label", "on"} <= set(e) or e["on"] not in ("price", "claimed") for e in live["events"]):
+        errors.append("var_live: an event lacks its time, label or chart")
     return errors

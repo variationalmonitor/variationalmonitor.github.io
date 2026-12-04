@@ -30,7 +30,8 @@ const WIDE = 1062, MID = 900, PHONE = 276;
 
 test('the cards that draw bars over days are the ones that may carry the control', () => {
   const bars = CATALOG.filter(e => e.mark === 'bar' && !/^(periods|monthly|points|ends:)/.test(e.shape || '')).map(e => e.id);
-  assert.deepEqual(bars.sort(), ['ac.new', 'dp.flows', 'fin.daily', 'mk.oi', 'mk.volume', 'ov.revenue', 'ov.volume', 'rw.paid', 'tf.classes', 'tr.inflow']);
+  // the $VAR page's buyback and burn bars (the money per day, Operating Results' own series) and their table of days
+  assert.deepEqual(bars.sort(), ['ac.new', 'dp.flows', 'fin.daily', 'mk.oi', 'mk.volume', 'ov.revenue', 'ov.volume', 'rw.paid', 'tf.classes', 'tr.inflow', 'var.burn', 'var.burn_days']);
   // a market's page: its volume panel
   assert.deepEqual(byId('mk.market').panels.filter(p => p.mark === 'bar').map(p => p.key), ['volume']);
   assert.deepEqual(INTERVAL.options.map(o => [o.v, o.label]), [['d', 'Daily'], ['w', 'Weekly'], ['m', 'Monthly']]);

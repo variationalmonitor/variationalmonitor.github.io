@@ -4,8 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <!-- Strict CSP: this origin, and Cloudflare's Web Analytics script, which Cloudflare adds to the page and which
-       reports to this origin. Inline style attributes are allowed because ECharts positions its canvas with them. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+       reports to this origin. Inline style attributes are allowed because ECharts positions its canvas with them.
+       connect-src names wss://varmonitor.xyz beside 'self' for the $VAR page's relay socket (/live/stream, the same
+       origin): CSP Level 3 counts a wss: address on the page's own host as 'self', but Safari before 15.4 and other
+       Level 2 browsers do not, and would block the socket. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' wss://varmonitor.xyz; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#010612">

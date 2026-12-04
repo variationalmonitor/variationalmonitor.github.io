@@ -74,8 +74,10 @@ def pages_of(text):
                 section = m.group(1) or m.group(2)
                 continue
             props = dict(re.findall(r"(\w+):\s*'([^']*)'", m.group(5) or ""))
+            # `liveOnly: true` (a page of the $VAR group that exists once the token trades), anywhere in its entry
+            entry = part[m.end():part.find("}", m.end())]
             out.append({"id": m.group(3), "label": m.group(4), "section": section if src and out else None,
-                        "sub": props.get("sub")})
+                        "sub": props.get("sub"), "heading": props.get("heading"), "live_only": bool(re.search(r"\bliveOnly:\s*true", entry))})
     ids = [p["id"] for p in out]
     if not out or len(set(ids)) != len(ids):
         raise ValueError("catalog.js: no pages, or a page twice, in NAV and FOOT")
@@ -83,8 +85,9 @@ def pages_of(text):
 
 
 def page_title(page, home):
-    """The title the page sets itself (site/js/app.js build): the label, then the site's name; the front page its name."""
-    return SITE_NAME if page["id"] == home else "%s, %s" % (page["label"], SITE_NAME)
+    """The title the page sets itself (site/js/app.js build): its heading (the $VAR group's Price page is `$VAR`) or its
+    label, then the site's name; the front page its name."""
+    return SITE_NAME if page["id"] == home else "%s, %s" % (page.get("heading") or page["label"], SITE_NAME)
 
 
 def fmt_date(day):
@@ -274,6 +277,23 @@ def head_block(title, desc, url, image, alt, noindex=False):
     return "\n".join(lines)
 
 
+def figures_of(cfg, page, data):
+    """What a page's preview image prints: the figures of the cards pages.json names once the page is live (`live`: its
+    state file holds a value at its path), else none for a `bare` page, else the first two headline figures (True)."""
+    live = (cfg.get("live") or {}).get(page)
+    if live:
+        try:
+            doc = read_json(os.path.join(data, live["file"] + ".json"))
+        except (OSError, ValueError):
+            doc = None
+        node = doc
+        for k in live["path"].split("."):
+            node = node.get(k) if isinstance(node, dict) else None
+        if node is not None:
+            return list(live["figures"])
+    return page not in cfg.get("bare", [])
+
+
 def build(data=SITE_DATA):
     """{relative path: text} of every file this builder writes, and the manifest of images."""
     with open(TEMPLATE, encoding="utf-8") as fh:
@@ -310,13 +330,33 @@ def build(data=SITE_DATA):
                 cache[name] = None
         return cache[name]
     day = latest_day(as_of)
+    # Dormant until launch: before the $VAR page's launch facts name anything (var_live's token, var_launch.json), a
+    # page that exists only once the token trades (`liveOnly`) is its group's home to a reader and a crawler: the home's
+    # title, description, address and image, marked noindex, and in neither the sitemap nor the images to draw
+    def doc_of(name):
+        try:
+            d = read_json(os.path.join(data, name + ".json"))
+            return d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+    dormant = doc_of("var_live").get("token") is None and not doc_of("var_launch")
+    by_id = {p["id"]: p for p in pages}
+    asleep = {p["id"] for p in pages if p.get("live_only") and dormant}
+    # a description written for the dormant state (`dormant_only`: the $VAR page's points before the launch) is not used
+    # once the token trades
+    for_now = lambda entry: entry if entry and not (entry.get("dormant_only") and not dormant) else None
     for p in pages:
+        if p["id"] in asleep:
+            g = by_id.get(p["id"].rsplit("/", 1)[0]) or by_id[home]
+            gt = page_title(g, home)
+            files[p["id"] + "/index.html"] = shell(head_block(gt, cfg["pages"][g["id"]].format(listed=len(latest)), "%s/%s" % (origin, g["id"]), image_of(g["id"]), gt, noindex=True))
+            continue
         title = page_title(p, home)
-        desc = (described((cfg.get("described") or {}).get(p["id"]), read, day, {"listed": len(latest)})
+        desc = (described(for_now((cfg.get("described") or {}).get(p["id"])), read, day, {"listed": len(latest)})
                 or cfg["pages"][p["id"]].format(listed=len(latest)))
         files[p["id"] + "/index.html"] = shell(head_block(title, desc, "%s/%s" % (origin, p["id"]), image_of(p["id"]), title))
         images.append({"file": "og/%s.png" % p["id"], "path": "/" + p["id"], "title": title, "name": p["label"],
-                       "section": p["section"], "figures": p["id"] not in cfg.get("bare", [])})
+                       "section": p["section"], "figures": figures_of(cfg, p["id"], data)})
 
     if markets_page:
         rows = {r["ticker"]: r for r in latest}
@@ -341,7 +381,7 @@ def build(data=SITE_DATA):
             cache.pop("market/" + t, None)      # 700 market files: keep none of them once its page is written
 
     files["404.html"] = shell(head_block(SITE_NAME, cfg["fallback"], None, origin + "/og.png", SITE_NAME, noindex=True))
-    paths = [p["id"] for p in pages] + (["%s/%s" % (markets_page["id"], t) for t in tickers if TICKER.match(t)] if markets_page else [])
+    paths = [p["id"] for p in pages if p["id"] not in asleep] + (["%s/%s" % (markets_page["id"], t) for t in tickers if TICKER.match(t)] if markets_page else [])
     stamp = as_of if re.match(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$", as_of) else None
     files["sitemap.xml"] = "".join(
         ['<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n']
