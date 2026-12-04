@@ -17,36 +17,6 @@ const base = () => ({
 const rec = (published = []) => ({ prefix: 12, rows: {}, distributor: DIST, burn: '0x000000000000000000000000000000000000dead', exclude: [], exchange: [], pools: [POOL], vesting: {}, published });
 const T = s => `2026-03-31T${s}Z`;
 
-test('recipients that exited, still held per band, and what went to exchanges and DEX pools in 24 hours', () => {
-  const f = base(), L = new Ledger(f, rec([EX]));
-  L.transfer({ ts: T('12:36:00'), from: DIST, to: A(1), tokens: 50 });
-  L.transfer({ ts: T('12:36:00'), from: DIST, to: A(2), tokens: 500 });
-  L.transfer({ ts: T('12:37:00'), from: A(1), to: EX, tokens: 50 });       // all of it to an exchange's own address
-  L.transfer({ ts: T('12:38:00'), from: A(2), to: POOL, tokens: 100 });    // a fifth into a pool
-  assert.equal(f.genesis.exited, 1);
-  assert.equal(f.genesis.exited_share, 0.5);
-  assert.equal(f.genesis.to_venues_24h, 150);
-  assert.ok(Math.abs(f.genesis.to_venues_share - 150 / 550) < 1e-12);
-  assert.equal(f.bands.rows[0].held_share, 0, 'under 100: its one recipient left');
-  assert.ok(Math.abs(f.bands.rows[1].held_share - 0.8) < 1e-12, '100 to 1K: 400 of 500 still held');
-  assert.equal(f.did.rows.find(r => r.key === 'exchange').tokens, 50);
-});
-
-test('rule (b): an address that forwards to an exchange\'s own address is its deposit address from then on', () => {
-  const f = base(), L = new Ledger(f, rec([EX])), DEP = A(9);
-  L.transfer({ ts: T('12:36:00'), from: DIST, to: A(3), tokens: 300 });
-  L.transfer({ ts: T('12:37:00'), from: A(3), to: DEP, tokens: 300 });
-  assert.equal(f.did.rows.find(r => r.key === 'elsewhere').tokens, 300, 'not known yet: moved elsewhere');
-  assert.equal(f.genesis.to_venues_24h || 0, 0);
-  const ids = L.transfer({ ts: T('12:40:00'), from: DEP, to: EX, tokens: 300 });
-  assert.ok(ids.includes('var.where'), 'a reclassification is an event like any other');
-  assert.equal(f.did.rows.find(r => r.key === 'exchange').tokens, 300);
-  assert.equal(f.did.rows.find(r => r.key === 'elsewhere').tokens, 0);
-  L.transfer({ ts: T('12:41:00'), from: DIST, to: A(4), tokens: 10 });
-  L.transfer({ ts: T('12:42:00'), from: A(4), to: DEP, tokens: 10 });
-  assert.equal(f.did.rows.find(r => r.key === 'exchange').tokens, 310, 'from then on it counts as the exchange');
-});
-
 test('net buy volume: its 24 hours, its hour and its day, signed', () => {
   const f = base(), L = new Ledger(f, null);
   L.netBuy(Date.parse(T('12:40:00')), 1000);
@@ -170,18 +140,6 @@ test('the Holders chart: joined and left bars per hour at 24H, per day beyond, a
   assert.equal(s(buildTime(entry, young, { share: false, cum: false }, { G: { range: 'all', f: {} } }), 'joined').values.length, 30);
 });
 
-test('tier two brings joined and left per hour, and each day\'s from its hours', () => {
-  const f = base();
-  f.hourly = { ts: ['2026-03-31T22:00Z', '2026-03-31T23:00Z', '2026-04-01T00:00Z'], claimed_share: [0, 0, 0], held_share: [0, 0, 0], holders: [10, 12, 13], joined: [null, null, null], left: [null, null, null] };
-  f.daily = { dates: ['2026-03-31', '2026-04-01'], burned: [0, 0], burned_usd: [0, 0], net_buy: [0, 0], holders: [null, null], joined: [null, null], left: [null, null] };
-  const L = new Ledger(f, null);
-  L.tier2({ holders: { count: 14 }, hourly: { '2026-04-01T00:00Z': 14 }, joined: { '2026-03-31T22:00Z': 3, '2026-03-31T23:00Z': 4, '2026-04-01T00:00Z': 2 }, left: { '2026-03-31T22:00Z': 1, '2026-03-31T23:00Z': 2, '2026-04-01T00:00Z': 1 } });
-  assert.deepEqual(f.hourly.joined, [3, 4, 2]);
-  assert.deepEqual(f.daily.joined, [7, 2]);
-  assert.deepEqual(f.daily.left, [3, 1]);
-  assert.deepEqual(f.daily.holders, [12, 14]);
-});
-
 // The coordinator (4 Dec 2026): a rehearsal found `Buyback and burn, since launch` missing on a based page. The page's
 // first paint comes before the live engine starts; since launch, computed at the start, must be drawn then, not wait
 // for the next payment or bar.
@@ -201,13 +159,3 @@ test('since launch is drawn as soon as the engine starts on a based page', async
   assert.ok(drawn.includes('var.t_burn_all'), 'the tile is drawn again with it');
 });
 
-// Found watching the day-one preview (4 Dec 2026): `Recipients that exited` moved in the file but its tile was never
-// drawn again. A recipient leaving redraws it, and each band's still held with it.
-test('a recipient that exits redraws the exited tile and the bands', () => {
-  const f = base(), L = new Ledger(f, rec([EX]));
-  L.transfer({ ts: T('12:36:00'), from: DIST, to: A(1), tokens: 50 });
-  const ids = L.transfer({ ts: T('12:37:00'), from: A(1), to: EX, tokens: 50 });
-  assert.equal(f.genesis.exited, 1);
-  assert.ok(ids.includes('var.t_exited'), 'the tile is drawn again');
-  assert.ok(ids.includes('var.bands'));
-});

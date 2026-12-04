@@ -2,7 +2,7 @@
 // as-of, as the reader computes them. No live source is called: a stub file, recorded messages and a small replay.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Ledger, playMinute, contrib } from '../site/js/varlive.js';
+import { Ledger } from '../site/js/varlive.js';
 import { CATALOG } from '../site/js/catalog.js';
 
 const A = n => '0x' + String(n).repeat(40).slice(0, 40);
@@ -30,15 +30,6 @@ const recipients = () => ({ prefix: 12, block: 100, distributor: DIST, exclude: 
   vesting: { [VEST]: A('1') }, rows: { [A('1').slice(2, 14)]: [40], [A('2').slice(2, 14)]: [30, 5, 15, 0, 15] } });
 const minute = (hh, mm, o, h, l, c, v) => ({ start: Date.parse(`2026-03-31T${hh}:${mm}:00Z`), o, h, l, c, v, closed: true });
 
-test('what of a claim is where, as the reader computes it', () => {
-  assert.deepEqual(contrib([40]), [40, 0, 0, 0, 0]);
-  // 15 sent, 5 of it from elsewhere first: 10 of the claim moved, all to the exchange
-  assert.deepEqual(contrib([30, 5, 15, 0, 15]), [20, 0, 10, 0, 0]);
-  // half the sends locked in a vesting contract it owns, a quarter to a pool, the rest elsewhere
-  assert.deepEqual(contrib([100, 0, 40, 20, 0, 10]), [60, 20, 0, 10, 10]);
-  assert.deepEqual(contrib([0, 5, 5]), [0, 0, 0, 0, 0]);
-});
-
 test('a minute of trading moves the price and forms the bar it falls in; the file keeps its closed bars', () => {
   const f = base(), L = new Ledger(f);
   assert.deepEqual(L.kline(minute('12', '35', 0.63, 0.65, 0.62, 0.64, 100)), ['var.t_price', 'var.price']);
@@ -61,70 +52,6 @@ test("the venue's ticker moves the price on every push, the 24-hour volume and t
   assert.equal(f.live_at, '2026-03-31T12:36:30Z', 'the time of the last event, to the second');
 });
 
-test('every transfer moves the recipients\' figures as the reader does', () => {
-  const f = base(), L = new Ledger(f, recipients());
-  assert.equal(L.count, 2);
-  assert.deepEqual(L.tot, [60, 0, 10, 0, 0]);
-  // a new recipient claims 200: claimed, recipients, the bands, the median and Latest claims move
-  let ids = L.transfer({ ts: '2026-03-31T12:40:10Z', from: DIST, to: A('4'), tokens: 200, tx: '0x' + 'b'.repeat(64) });
-  for (const id of ['var.t_claimed', 'var.t_held', 'var.claimed', 'var.where', 'var.bands']) assert.ok(ids.includes(id), id);
-  assert.equal(f.genesis.claimed, 270);
-  assert.equal(f.genesis.recipients, 3);
-  assert.equal(f.bands.rows[1].recipients, 1);
-  assert.equal(f.bands.median, 40);
-  assert.equal(f.claims_latest[0].wallet, A('4'));
-  assert.ok(ids.includes('var.top') && f.top[0].address === A('4'), 'a claim larger than the table\'s smallest enters it');
-  // recipient 1 locks 10 in the vesting contract it owns: still held does not move, where it is does
-  L.transfer({ ts: '2026-03-31T12:41:00Z', from: A('1'), to: VEST, tokens: 10 });
-  assert.equal(f.genesis.held, 260);
-  assert.deepEqual(f.did.rows.map(r => r.tokens), [250, 10, 10, 0, 0]);
-  // recipient 4 sells 50 into a pool: 50 leaves still held
-  ids = L.transfer({ ts: '2026-03-31T12:42:00Z', from: A('4'), to: POOL, tokens: 50 });
-  assert.ok(ids.includes('var.t_held') && ids.includes('var.top'));
-  assert.equal(f.genesis.held, 210);
-  assert.deepEqual(f.did.rows.map(r => r.tokens), [200, 10, 10, 50, 0]);
-  assert.equal(f.top.find(r => r.address === A('4')).held, 150);
-  assert.ok(Math.abs(f.hourly.held_share[f.hourly.held_share.length - 1] - 2.1) < 1e-9);
-  // a transfer between two addresses that are not recipients changes nothing a reader sees
-  assert.deepEqual(L.transfer({ ts: '2026-03-31T12:43:00Z', from: A('8'), to: A('6'), tokens: 5 }), []);
-});
-
-test('a burn moves the buyback and burn card, and the first one is marked on the price chart', () => {
-  const f = base(), L = new Ledger(f, recipients());
-  f.market.price = 2;
-  const ids = L.transfer({ ts: '2026-04-01T12:00:00Z', from: A('3'), to: BURN, tokens: 10, tx: '0x' + 'd'.repeat(64) });
-  assert.deepEqual(ids.sort(), ['var.burn', 'var.burn_days', 'var.price']);
-  assert.equal(f.burn.tokens, 10);
-  assert.equal(f.burn.usd, 20);
-  assert.equal(f.burn.last_24h, 10);
-  assert.deepEqual(f.daily.dates, ['2026-03-31', '2026-04-01']);
-  assert.deepEqual(f.events, [{ ts: '2026-04-01T12:00Z', label: 'First burn', on: 'price' }]);
-});
-
-test('without the recipients file claims still move the claimed figures', () => {
-  const f = base(), L = new Ledger(f);
-  const ids = L.transfer({ ts: '2026-03-31T13:01:00Z', from: DIST, to: A('2'), tokens: 5, tx: '0x' + 'c'.repeat(64) });
-  assert.deepEqual(ids, ['var.t_claimed', 'var.claimed']);
-  assert.equal(f.genesis.claimed, 75);
-  assert.deepEqual(f.hourly.claimed_share, [0.7, 0.75]);
-  assert.deepEqual(f.hourly.held_share, [0.6, 0.6], 'still held carries its last value into the new hour');
-});
-
-test("a replayed minute takes the live sources' path: the ticker, the candle, then each transfer at its second", () => {
-  const doc = { speed: 60, fields: ['minute', 'open', 'high', 'low', 'close', 'volume', 'volume_24h', 'transfers'], addrs: [DIST, A('4'), A('2'), POOL], minutes: [
-    ['2026-03-31T12:35Z', 0.63, 0.65, 0.62, 0.64, 100, 9999, [[12, 0, 1, 7, 0, '0x' + 'e'.repeat(64)], [40, 2, 3, 3, 3]]],
-  ] };
-  const f = base(), L = new Ledger(f, recipients()), got = [], at = [];
-  const sink = { ticker: t => got.push('ticker', ...L.ticker(t)), kline: k => got.push('kline', ...L.kline(k)), transfer: e => got.push('transfer', ...L.transfer(e)) };
-  playMinute(doc, doc.minutes[0], sink, (ms, fn) => { at.push(ms); fn(); });
-  assert.deepEqual(got.filter(x => ['ticker', 'kline', 'transfer'].includes(x)), ['transfer', 'transfer', 'ticker', 'kline']);
-  assert.deepEqual(at, [200, 40000 / 60, 59000 / 60], 'each transfer at its own second, a sixtieth as long, then the close');
-  assert.equal(f.market.volume_24h, 9999);
-  assert.equal(f.genesis.claimed, 77);
-  assert.equal(f.claims_latest[0].ts, '2026-03-31T12:35:12Z');
-  // the recorded class, a pool: of the 13 tokens of its claim recipient 2 has moved, 3 of 18 sent went to a pool
-  assert.equal(f.did.rows[3].tokens, 2.17, 'the recorded class: a pool');
-});
 
 // The treasury (spec 32): Variational's Protocol Treasury on Arbitrum, the money for buyback and burn, live from the first
 // minute. A transfer in moves the third tile and the card; a transaction is one row however many transfers it carries;

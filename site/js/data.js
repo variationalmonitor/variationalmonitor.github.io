@@ -39,32 +39,16 @@ export const previewed = name => !!PREVIEW[name];
 /** The second start of a preview's rehearsal the address names, or null (never outside a preview build). */
 export const previewStart = () => (PREVIEW.var_live ? START : null);
 
-// More preview-only switches, honoured only beside the var_live one and only for paths under preview/: a recorded launch
-// to replay through the page's live code (<meta name="vm-replay" content="preview/var-replay.json">), the recipients
-// file the browser applies transfers with (<meta name="vm-recipients" content="preview/var-recipients.json">) and the
-// rehearsal's wallet lookup files (<meta name="vm-wallets" content="preview/var-wallets/">).
+// One more preview-only switch, honoured only beside the var_live one and only for a path under preview/: the Protocol
+// Treasury's base, Variational's real one read from Arbitrum (<meta name="vm-treasury" content="preview/var-treasury.json">)
 const metaPath = (name, re) => {
   try {
     const m = document.querySelector(`meta[name="${name}"]`), v = String((m && m.content) || '');
     return PREVIEW.var_live && re.test(v) ? inStart(v) : null;
   } catch { return null; }
 };
-const REPLAY = metaPath('vm-replay', /^preview\/[a-z0-9-]+\.json$/), WALLETS = metaPath('vm-wallets', /^preview\/[a-z0-9-]+\/$/);
-const RECIPIENTS = metaPath('vm-recipients', /^preview\/[a-z0-9-]+\.json$/);
-// the Protocol Treasury's base, Variational's real one read from Arbitrum (<meta name="vm-treasury" content="preview/var-treasury.json">)
 const TREASURY = metaPath('vm-treasury', /^preview\/[a-z0-9-]+\.json$/);
 const fetchPath = async path => { try { const r = await fetch(`${ROOT}${path}`, { cache: 'no-cache' }); return r.ok ? await r.json() : null; } catch { return null; } };
-/** A preview's replay of a past launch, or null (never outside a preview build). */
-export const loadReplay = () => (REPLAY ? fetchPath(REPLAY) : Promise.resolve(null));
-/** The recipients file beside the base: a preview's, or the one the live file names under data/. */
-export const loadRecipients = live => (RECIPIENTS ? fetchPath(RECIPIENTS)
-  : live && /^var_[a-z0-9_]+$/.test(live.recipients || '') ? fetchPath(`data/${live.recipients}.json`) : Promise.resolve(null));
-/** A preview's own live file read afresh (its treasury base is refreshed while it is served). */
-export const rereadPreviewLive = () => (PREVIEW.var_live ? fetchPath(PREVIEW.var_live) : Promise.resolve(null));
-/** The live file read afresh, for a newer base (tier two); never a preview's, whose replay carries its own. */
-export const rereadLive = () => (PREVIEW.var_live ? Promise.resolve(null) : fetchPath('data/var_live.json'));
-/** Where the wallet lookup files are (one per first two hex characters of an address), or null where there are none. */
-export const walletsAt = () => WALLETS;
 /** Where the page reads the relay (spec 36, relay.js): the site's own origin, `/live/stream` and `/live/state.json`. A
  *  preview runs its recorded launches through a local relay that a director on this machine starts for it (<meta
  *  name="vm-relay" content="http://127.0.0.1:<port>/start">, honoured only beside the var_live switch): asked for the
@@ -87,8 +71,6 @@ export async function relayFor(urlsOf) {
 export const loadLaunch = () => (PREVIEW.var_live ? Promise.resolve(null) : fetchPath('data/var_launch.json'));
 /** The treasury's base for a page with no base of its own yet: a preview's, or data/var_treasury.json. */
 export const loadTreasury = () => (TREASURY ? fetchPath(TREASURY) : PREVIEW.var_live ? Promise.resolve(null) : fetchPath('data/var_treasury.json'));
-/** A preview's dry run: the first base, which arrives ten market minutes after the token (preview/<start>/var-base.json). */
-export const loadPreviewBase = () => (PREVIEW.var_live && START ? fetchPath(`preview/${START}/var-base.json`) : Promise.resolve(null));
 
 // A file the page made itself (the launch's seed, a base the live page took over) stands in for the one on disk while
 // the page holds it, across a new build's reload of the data (pin), until the page lets it go (unpin).

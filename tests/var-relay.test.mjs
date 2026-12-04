@@ -62,7 +62,7 @@ test('a drop and a resume: the page carries on from its place, and every transfe
   const ws1 = FakeWS.last();
   assert.match(ws1.url, /\?chain=100&bar=\d+$/);
   ws1.push(snap({ seq: 1, events: [tr(1, 101, 0, DIST, A(5), 10)] }));
-  assert.equal(f.genesis.claimed, 10);
+  assert.deepEqual(f.claims_latest.map(r => r.wallet), [A(5)], 'a claim reaches Latest claims (the figures are the relay ledger\'s)');
   assert.ok(s.on, 'Live once the relay greets');
   ws1.close();
   assert.ok(!s.on, 'As of while the socket is down');
@@ -72,26 +72,7 @@ test('a drop and a resume: the page carries on from its place, and every transfe
   assert.match(ws2.url, /epoch=e1&seq=1&chain=101\.0/);
   ws2.push({ t: 'resume', epoch: 'e1', from: 1, seq: 3 });
   ws2.push({ t: 'd', seq: 3, ev: [tr(1, 101, 0, DIST, A(5), 10), tr(2, 102, 0, DIST, A(6), 20), tr(3, 102, 1, DIST, A(7), 30)] });
-  assert.equal(f.genesis.claimed, 60);
-  assert.equal(f.genesis.recipients, 3);
-  s.stop();
-});
-
-test('a gap: the base is read again, a newer one takes over, and the stream starts again from its place', async () => {
-  FakeWS.all = [];
-  const f = base(), newer = { ...base(), as_of: '2026-03-31T13:35:00Z', chain: { ...base().chain, block: 500 }, genesis: { ...base().genesis, claimed: 400, share: 0.4, recipients: 40 } };
-  let reads = 0;
-  // no recipients file: the claims alone move the claimed figures, so the bases' own totals carry
-  const s = start({ file: f, recipients: null, relay: { stream: 'ws://r/live/stream', state: 'http://r/s' }, rereadBase: async () => { reads++; return structuredClone(newer); },
-    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false }), first: 200, quiet: 400, polls: 50, previewRecipients: true }, redraw: () => {}, status: () => {} });
-  await sleep(5);
-  FakeWS.last().push(snap({ seq: 9, cover: { chain: 300, treasury: null }, gap: { chain: 300 }, events: [tr(9, 450, 0, DIST, A(8), 5)] }));
-  await sleep(20);
-  assert.equal(reads, 1);
-  assert.equal(s.file.genesis.claimed, 400, 'the newer base');
-  assert.match(FakeWS.last().url, /\?chain=500&/, 'a fresh snapshot from the new base\'s place, no epoch');
-  FakeWS.last().push(snap({ seq: 12, cover: { chain: 300 }, events: [tr(9, 450, 0, DIST, A(8), 5), tr(11, 501, 0, DIST, A(9), 7)] }));
-  assert.equal(s.file.genesis.claimed, 407, 'only what is past the new base');
+  assert.deepEqual(f.claims_latest.map(r => r.wallet), [A(7), A(6), A(5)], 'every claim once, the resumed one not twice');
   s.stop();
 });
 
@@ -106,7 +87,7 @@ test('a relay that never answers: the files stay with As of, it is tried again q
   assert.ok(!s.on, 'never Live without a socket');
   assert.ok(asks.length >= 1 && asks.every(u => u === 'http://r/live/state.json'));
   assert.equal(f.market.price, 0.61, 'the snapshot over HTTP moves the price');
-  assert.equal(f.genesis.claimed, 9, 'and its events past the place, where they join it');
+  assert.deepEqual(f.claims_latest.map(r => r.wallet), [A(3)], 'and its events past the place, where they join it');
   s.stop();
 });
 
@@ -129,7 +110,7 @@ test('a launch fact arriving mid-session switches the page on with no push: time
   assert.equal(s.file.market.volume_label, 'Spot, 2 exchanges');
   ws.push({ t: 'd', seq: 2, ev: [], launch: { at: '2026-12-10T12:00Z', venues: [{ venue: 'bybit', symbol: 'VARUSDT' }], chain: 'ethereum', token: TOKEN, burn: [] } });
   assert.equal(s.file.token.contract, TOKEN, 'the token named from the relay\'s facts');
-  assert.equal(s.file.genesis, undefined, 'its history not held from its start: the token cards wait for a base');
+  assert.equal(s.file.genesis, undefined, 'no token figure until the relay\'s ledger sends one');
   s.stop();
 });
 

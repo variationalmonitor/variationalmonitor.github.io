@@ -955,33 +955,6 @@ def flow(flows, frm, to, amt, cls):
 PREFIX = 12                        # hex characters of an address that key the recipients file
 
 
-def write_recipients(extra, path: Path):
-    """What the browser needs to apply transfers exactly as the reader does, beside the base: every address with flows
-    by then, keyed by its first PREFIX hex characters (48 bits; a false match among a few hundred thousand addresses is
-    about one in ten thousand million), with its flows [claimed, in, sent, to locked, to an exchange, to a pool] (zeros
-    at the end left out), and the lists that classify a destination: the exchange's deposit contract, the DEX pools and
-    the vesting contracts with their owners."""
-    rows = {}
-    for a, f in extra["flows"].items():
-        if not any(abs(v) > 1e-9 for v in f) or a in ("0x0000000000000000000000000000000000000000",):
-            continue
-        k = a[2:2 + PREFIX]
-        if k in rows:
-            raise SystemExit("two addresses share the prefix %s: lengthen PREFIX" % k)
-        v = [round(x, 4) for x in f]
-        while v and v[-1] == 0:
-            v.pop()
-        rows[k] = v
-    kind, locks, owners = extra["kind"], extra["locks"], extra["owners"]
-    doc = {"as_of": extra["as_of"], "block": extra["block"], "prefix": PREFIX, "distributor": DISTRIBUTOR, "exclude": [SPOT],
-           "burn": BURN, "exchange": [SPOT] + extra.get("deposit", []), "published": extra.get("published", []), "pending": extra.get("pending", {}),
-           "pools": sorted([a for a, k in kind.items() if k == "pool"] + [POOL_MANAGER]),
-           "vesting": {a: owners.get(a) for a, v in locks.items() if v},
-           "fields": ["claimed", "in", "sent", "locked", "exchange", "pool"], "rows": rows}
-    path.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
-    say("recipients file: %d addresses, %.1f MB" % (len(rows), path.stat().st_size / 1e6))
-
-
 def dest_kind(r, d, kind, locks, owners):
     """Where a recipient's tokens went: an exchange's documented deposit contract, a vesting contract it owns, a DEX pool,
     a wallet (no code) or another contract."""
@@ -1005,36 +978,6 @@ def block_time(b, edges, start, end_block, end):
 
 WALLET_TRANSFERS = 50              # a wallet's movements kept in its lookup row, newest first
 KIND_CODE = {"claim": 0, "exchange": 1, "pool": 2, "wallet": 3, "contract": 4, "locked": 5}
-
-
-def write_wallets(extra, live, folder: Path):
-    """Every recipient, in files by the first two hex characters of its address (folder/<xx>.json): address -> [rank,
-    received, held (in its address or a vesting contract it owns), where its claim is in thousandths (held, locked,
-    exchange, pool, elsewhere), its movements in all, its latest WALLET_TRANSFERS movements [unix time, tokens, kind code,
-    to], its balance now]; and every other holder as [null, 0, 0, null, 0, [], its balance]. Chain data only; no label on
-    any wallet."""
-    per, moves, when = extra["per"], extra["moves"], extra["when"]
-    ranked = sorted(per.items(), key=lambda kv: (-kv[1][0], kv[0]))
-    files = defaultdict(dict)
-    for rank, (a, (got, row)) in enumerate(ranked, 1):
-        mv = sorted(moves.get(a, []), key=lambda m: m[0], reverse=True)
-        split = [round(1000 * row[k] / got) if got else 0 for k in CATS]
-        files[a[2:4]][a[2:]] = [rank, round(got, 2), round(row["held"] + row["locked"], 2), split, len(mv),
-                                [[when(m[0]), round(m[1], 2), KIND_CODE[m[2]], m[3][2:]] for m in mv[:WALLET_TRANSFERS]],
-                                round(extra["balances"].get(a, 0.0), 2)]
-    # an address with no allocation that holds the token: its balance only
-    for a, v in extra["balances"].items():
-        if a not in per:
-            files[a[2:4]][a[2:]] = [None, 0, 0, None, 0, [], round(v, 2)]
-    folder.mkdir(parents=True, exist_ok=True)
-    for old in folder.glob("*.json"):
-        old.unlink()
-    head = {"as_of": extra["as_of"], "symbol": SYMBOL, "recipients": len(per), "explorer": EXPLORER,
-            "cats": CATS, "kinds": list(KIND_CODE), "transfers_kept": WALLET_TRANSFERS}
-    for prefix, rows in files.items():
-        (folder / ("%s.json" % prefix)).write_text(json.dumps(dict(head, rows=rows), separators=(",", ":")), encoding="utf-8")
-    sizes = [f.stat().st_size for f in folder.glob("*.json")]
-    say("wallets: %d files, %.1f MB in all, largest %.0f KB" % (len(sizes), sum(sizes) / 1e6, max(sizes) / 1e3))
 
 
 def block_stamps(blocks, cache: Path):
@@ -1192,9 +1135,7 @@ def main():
     ap.add_argument("--cache", required=True, help="scratch folder for raw logs (outside the repository)")
     ap.add_argument("--as-of", help="UTC time to rebuild the page at, e.g. 2026-03-31T18:30Z (default: 14 days in, 00:00 UTC)")
     ap.add_argument("--out", default=str(HERE / "var-rehearsal.json"))
-    ap.add_argument("--wallets", help="also write every recipient's lookup row into this folder (<xx>.json by address prefix)")
     ap.add_argument("--replay-until", help="write the replay from --as-of to this UTC time to --out, instead of a page file")
-    ap.add_argument("--recipients", help="also write the recipients file the browser applies transfers with, beside the base")
     ap.add_argument("--history", help="write the token's transfers from the funding to --as-of into this file (the local relay's stub)")
     ap.add_argument("--token-only", action="store_true", help="a base of the token's own blocks at --as-of, no market (a dry run's first base)")
     ap.add_argument("--trades", help="Bybit's public archive of EDGE/USDT spot trades (a folder of EDGEUSDT_<day>.csv.gz): net buy volume")
@@ -1218,10 +1159,6 @@ def main():
         say("replay file %.1f MB" % (Path(args.out).stat().st_size / 1e6))
         return
     live, extra = build(cache, as_of)
-    if args.wallets:
-        write_wallets(extra, live, Path(args.wallets))
-    if args.recipients:
-        write_recipients(extra, Path(args.recipients))
     Path(args.out).write_text(json.dumps(live, separators=(",", ":")) + "\n", encoding="utf-8")
     if TOKEN_ONLY:
         say("wrote %s as of %s (token only): genesis %.1f%% claimed by %d recipients; holders %d" % (

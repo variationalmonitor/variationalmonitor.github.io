@@ -16,8 +16,6 @@
 // show (state-'live' cards are hidden while empty, card.js). How a trade is told: the venue's one-minute candle with
 // turnover above zero, starting no earlier than a minute before the file's time (a listing's pre-trading ticker, or a
 // symbol that does not exist yet, sends none). Pure functions here; site/js/varlive.js runs them on live events.
-
-export const HISTORY_MS = 6 * 3600000;      // a token history older than this is left to the base (a phone's download)
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
 const iso = ms => new Date(ms).toISOString().slice(0, 16) + 'Z';
 const lc = a => String(a || '').toLowerCase();
@@ -99,43 +97,13 @@ export function trade(doc, k, launch) {
 
 /** The token named: the seed learns the address, and (`zero`) the token cards' blocks start at zero, to be filled from
  *  every transfer since the token's history began. Returns the recipients index the ledger starts from, or null. */
-export function named(doc, launch, zero) {
+export function named(doc, launch) {
   if (!launch.token || !doc.token) return null;
   Object.assign(doc.token, { contract: launch.token, distributor: launch.distributor || null, chain: launch.chain ? launch.chain.name : null,
     explorer: launch.chain && launch.chain.explorer, supply: launch.supply || doc.token.supply || null });
   doc.live = { venue: launch.venues[0].venue, symbol: launch.venues[0].symbol, rpc: (launch.chain && launch.chain.rpc) || [], token: launch.token, distributor: launch.distributor || null };
   // the token is known: nothing burned yet is a known zero (the approved day-one preview: 0, 0.0% of supply)
   if (!doc.burn) doc.burn = { tokens: 0, usd: 0, share: 0, list: [], transfers: 0, last_24h: 0, per_day: 0, per_hour: 0 };
-  if (!zero || !launch.distributor || !launch.from_block) return null;
-  const edges = [0, 100, 1000, 10000, 100000, 1000000];
-  const label = i => (i === edges.length - 1 ? `${fmtK(edges[i])} and over` : i === 0 ? `Under ${fmtK(edges[1])}` : `${fmtK(edges[i])} to ${fmtK(edges[i + 1])}`);
-  doc.chain = { block: launch.from_block - 1, decimals: (launch.chain && launch.chain.decimals) || 18, burn: launch.burn || null, exclude: [] };
-  doc.genesis = { tokens: 0, claimed: 0, share: 0, recipients: 0, held: 0, held_share: null, median: null, counting: true };
-  doc.did = { at: doc.as_of, rows: [['held', 'Held by recipient'], ['locked', 'Locked in vesting'], ['exchange', 'Sent to an exchange'], ['pool', 'Into DEX pools'], ['elsewhere', 'Moved elsewhere']]
-    .map(([key, l]) => ({ key, label: l, tokens: 0, share: 0 })) };
-  doc.bands = { rows: edges.map((_, i) => ({ label: label(i), recipients: 0, tokens: 0, share: 0 })), median: null, edges };
-  doc.top = []; doc.claims_latest = [];
-  doc.hourly = { ts: [], claimed_share: [], held_share: [] };
-  return { prefix: 12, rows: {}, distributor: launch.distributor, burn: launch.burn || null, exclude: [], exchange: [], pools: [], vesting: {} };
+  return null;
 }
 const fmtK = n => (n >= 1e6 ? `${n / 1e6}M` : n >= 1e3 ? `${n / 1e3}K` : String(n));
-
-/** Whether the token's history is near enough to read in the browser: it began no more than HISTORY_MS before now. */
-export const nearHistory = (launch, fromMs, now) => !!launch.from_block && Number.isFinite(fromMs) && now - fromMs <= HISTORY_MS;
-
-/** The first base takes over: the treasury's live state and a preview's label carry across. */
-export function adopt(base, doc) {
-  if (!base.treasury && doc && doc.treasury) { base.treasury = doc.treasury; base.treasury_daily = doc.treasury_daily; }
-  // a base of the token's own blocks (a dry run's at the first trade: `token_only`) keeps the market the page has
-  if (base.token_only && doc) {
-    for (const k of ['market', 'candles', 'live_at']) if (doc[k] !== undefined) base[k] = doc[k];
-    base.events = (doc.events || []).concat((base.events || []).filter(e => e.on !== 'price'));
-    if (doc.daily && base.daily) base.daily.net_buy = base.daily.net_buy || doc.daily.net_buy;
-    if (doc.hourly && base.hourly && doc.hourly.net_buy && !base.hourly.net_buy) base.hourly.net_buy = base.hourly.ts.map(() => null);
-  }
-  if (doc && doc.rehearsal && !base.rehearsal) base.rehearsal = doc.rehearsal;
-  return base;
-}
-
-/** The launch steps of a preview's replay due by market time t, in order. */
-export const dueSteps = (steps, t) => (steps || []).filter(s => Date.parse(s.at) <= t);
