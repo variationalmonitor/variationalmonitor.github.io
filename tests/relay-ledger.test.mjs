@@ -225,11 +225,11 @@ test("the lists: a recipient's change since the hour a day back began (its claim
   assert.equal(L.listsExact((H + 30) * 3600).recipients[0].change_24h, -40);
 });
 
-/** Every figure of the ledger at `base` against the reader's: [] when they agree. Counts and addresses exactly; tokens to
- *  a thousandth of a token; shares to 1e-12 (the hourly series' to 1e-6, as the reader's base already rounds them). The
- *  largest holders' `what` is left to the classification test (it needs each address's code). */
+/** Every figure of the ledger at `base` against the reader's: [] when they agree. Counts, addresses and labels exactly;
+ *  tokens to a thousandth of a token; shares to 1e-12 (the hourly series' to 1e-6, as the reader's base already rounds
+ *  them). */
 export function disagreements(L, base, st) {
-  const now = base.as_of_ts, x = L.exact(now), R = base, bad = [];
+  const now = base.as_of_ts, lists = L.listsExact(now), x = L.exact(now), R = base, bad = [];
   const near = (a, b, what) => { if (!(Math.abs(a - b) <= 0.001 + 1e-12 * Math.abs(b))) bad.push(`${what}: relay ${a}, reader ${b}`); };
   const same = (a, b, what) => { if (a !== b) bad.push(`${what}: relay ${a}, reader ${b}`); };
   const ratio = (a, b, what, tol = 1e-12) => { if (!(a === b || Math.abs(a - b) <= tol)) bad.push(`${what}: relay ${a}, reader ${b}`); };
@@ -250,8 +250,12 @@ export function disagreements(L, base, st) {
   });
   for (const k of ["tokens", "last_24h", "per_hour", "per_day"]) near(x.burn[k], R.burn[k], `burn.${k}`);
   same(x.burn.transfers, R.burn.transfers, "burns"); same(JSON.stringify(x.burn.from), JSON.stringify(R.burn.from), "burners");
+  // the 100 largest wallets' share of supply, and its change over seven days once the series is that long
+  ratio(x.holders.wallets_top.share, R.holders.wallets_top.share, "wallets_top.share");
+  if (R.holders.wallets_top.change_7d === null) same(x.holders.wallets_top.change_7d, null, "wallets_top.change_7d");
+  else ratio(x.holders.wallets_top.change_7d, R.holders.wallets_top.change_7d, "wallets_top.change_7d");
   // the largest recipients: the same addresses at each claim size, and each one's figures
-  const lists = L.listsExact(now), top = new Map(R.top.map((r) => [r.address, r]));
+  const top = new Map(R.top.map((r) => [r.address, r]));
   same(lists.recipients.length, R.top.length, "largest recipients");
   lists.recipients.forEach((r, j) => {
     near(r.tokens, R.top[j].tokens, `largest recipient ${j + 1}'s claim`);
@@ -270,6 +274,7 @@ export function disagreements(L, base, st) {
     if (!b) return bad.push(`largest holder ${j + 1}: ${r.address} is not in the reader's list`);
     near(r.change_7d, b.change_7d, `${r.address} change_7d`);
     ratio(r.share, b.share, `${r.address} share`);
+    same(r.what, b.what, `${r.address} what`);
   });
   // the hourly series
   const ser = L.seriesWire(now);
@@ -284,7 +289,18 @@ export function disagreements(L, base, st) {
 
 export function edgeConfig(I) {
   return { key: "edge", decimals: I.decimals, distributor: I.distributor, exclude: I.exclude, exchange: I.exchange, published: I.published,
-    pools: I.pools, vesting: I.vesting, burn: I.burn, flows_from: I.flows_from, supply: I.supply };
+    pools: I.pools, vesting: I.vesting, burn: I.burn, flows_from: I.flows_from, supply: I.supply,
+    // edgeX's own names for its two contracts (its tokenomics page), as the reader gives them
+    names: { [I.distributor]: "Airdrop Contract", [I.exchange[0]]: "edgeX Spot Contract" } };
+}
+
+/** What the reader knew each address to be, as the chain lookups would have told the ledger: the largest-wallets
+ *  candidates' code (no code or a delegation: a wallet) and the largest holders' kinds. */
+export function edgeKinds(I) {
+  const k = {};
+  for (const [a, w] of Object.entries(I.wallet)) k[a] = { kind: w ? "wallet" : "contract" };
+  for (const [a, kind] of Object.entries(I.kind)) k[a] = { kind };
+  return k;
 }
 
 test("agreement: EDGE's first day, relay against the rehearsal reader (unrounded), every figure", { timeout: 120000 }, () => {
@@ -292,6 +308,7 @@ test("agreement: EDGE's first day, relay against the rehearsal reader (unrounded
   const base = fx.bases.find((b) => b.as_of === "2026-04-01T00:00Z"), cfg = edgeConfig(fx.inputs);
   const st = sqlStorage();
   let L = new Ledger(st, cfg), n = 0, restarted = false;
+  L.setKinds(edgeKinds(fx.inputs));
   const half = fx.list[Math.floor(fx.list.findIndex((t) => t.block > base.block) / 2)].block;
   for (const r of ranges(fx.list, 0, base.block, 3000, fx.list[0].block)) {
     L.apply(r); n++;

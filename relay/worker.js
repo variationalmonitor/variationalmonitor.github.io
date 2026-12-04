@@ -38,12 +38,14 @@ import { Hub } from "./hub.js";
 import { Market, VenueLink, ADAPTERS } from "./venues.js";
 import { CHAINS, TREASURY, Rpc, LogReader, tokenFilters, tokenEvents, treasuryFilters, treasuryEvents, erc20, ledgerTransfers } from "./chain.js";
 import { Ledger } from "./ledger.js";
+import { kindsOf, publishedOn, POOL_MANAGER } from "./classify.js";
+import EXCHANGES from "../pipeline/config/exchange_addresses.json" with { type: "json" };
 import { DOCS_URL, SECTIONS, sectionOf, candidates, order, isVar, decide } from "./docs.js";
 
 const UA = "variational-monitor-relay (+https://varmonitor.xyz)";
 const DEFAULTS = { TICK_MS: 5000, IDLE_TICK_MS: 20000, CHAIN_MS: 5000, TREASURY_MS: 20000, DOCS_MS: 60000, DOCS_SLOW_MS: 600000,
   DOCS_LEAD_MS: 86400000, DOCS_HOT_MS: 3600000, OPS_MS: 60000, FRAME_MS: 500,
-  HB_MS: 30000, SAVE_MS: 30000, STATUS_MS: 10000, VENUE_LEAD_MS: 600000, LIST_MS: 30000,
+  HB_MS: 30000, SAVE_MS: 30000, STATUS_MS: 10000, VENUE_LEAD_MS: 600000, LIST_MS: 30000, CODE_MS: 3600000, LEDGER_QUEUE: 360,
   // alerts: a venue down this long; this many failed reads in a row (the treasury every 20 s, the chain every 5 s); the
   // docs unread this long; one message of a kind per cooldown; at most ALERT_CAP messages an hour
   ALERT_VENUE_MS: 300000, ALERT_TREASURY_FAILS: 6, ALERT_CHAIN_FAILS: 12, ALERT_DOCS_MS: 3600000, ALERT_COOLDOWN_MS: 1800000, ALERT_CAP: 10 };
@@ -96,6 +98,13 @@ export function factsOf(operator, found, extra = {}) {
     // supply in whole tokens (the burn's and the balance bands' shares)
     exclude: Array.isArray(op.exclude) ? op.exclude.map(lc) : [],
     supply: Number.isFinite(op.supply) && op.supply > 0 ? op.supply : null,
+    // what the chain cannot tell the ledger: an exchange's own contracts (counted as sent to an exchange, like edgeX's
+    // spot contract), DEX pools that answer no token0() (another chain's Uniswap v4 pool contract), vesting contracts
+    // of another shape ({contract: beneficiary}), and names for the largest holders' `what` ({address: label})
+    exchange: Array.isArray(op.exchange) ? op.exchange.map(lc) : [],
+    pools: Array.isArray(op.pools) ? op.pools.map(lc) : [],
+    vesting: op.vesting && typeof op.vesting === "object" ? Object.fromEntries(Object.entries(op.vesting).map(([c, o]) => [lc(c), lc(o)])) : {},
+    names: op.names && typeof op.names === "object" ? Object.fromEntries(Object.entries(op.names).map(([a, n]) => [lc(a), String(n).slice(0, 60)])) : {},
     source: { token: op.token ? "operator" : f.token ? "docs" : null },
     found: f.token ? f : null,
     ...extra,
@@ -131,7 +140,7 @@ export class Relay {
     // the last copy of the docs: its validators, if the host sends any, and a hash of the sections watched
     this.docsMeta = { read_at: 0, etag: null, last_modified: null, hash: null, changed_at: 0 };
     this.ticks = { n: 0, last_ms: 0, max_ms: 0, total_ms: 0, last_at: 0 };    // wall time per tick: what an object that hibernates between alarms is billed for
-    this.token = null; this.treasury = null; this.ledger = null;
+    this.token = null; this.treasury = null; this.ledger = null; this.lgQueue = [];
     this.ready = ctx.blockConcurrencyWhile(() => this.load());
   }
 
@@ -246,6 +255,7 @@ export class Relay {
     await this.arrange(facts, now);
     if (this.treasury && this.due("treasury", this.cfg.TREASURY_MS, now)) await this.pollTreasury();
     if (this.token && this.due("chain", this.cfg.CHAIN_MS, now)) await this.pollChain();
+    if (this.token && this.ledger && this.ledger.cursor !== null && this.due("code", this.cfg.CODE_MS, now)) await this.recheckWallets();
     for (const link of this.links.values()) await link.ensure(Date.now());
     await this.checkAlerts(now);
     const ms = Date.now() - now, t = this.ticks;
@@ -359,7 +369,7 @@ export class Relay {
     this.treasury = null; this.token = null; this.cursors.chain = null;
     // the ledger starts again from the facts' block with the chain reader
     if (this.ctx.storage.sql) { try { Ledger.erase(this.ctx.storage); } catch (e) { console.log(`ledger not erased: ${short(e)}`); } }
-    this.ledger = null;
+    this.ledger = null; this.lgQueue = [];
     this.resetDone = value; this.resetAt = iso(now);
     for (const ws of this.ctx.getWebSockets()) { try { ws.close(1012, "reset"); } catch { /* gone */ } }
     await this.save(now);
@@ -549,7 +559,7 @@ export class Relay {
     const key = facts.token && facts.chain && this.cfg.chains[facts.chain] ? `${facts.chain}:${facts.token}:${facts.distributor || ""}` : null;
     if ((this.token && this.token.key) !== key) {
       if (this.token) console.log(`chain reader for ${this.token.key} stopped`);
-      this.token = null; this.ledger = null;
+      this.token = null; this.ledger = null; this.lgQueue = [];
       if (key) {
         const c = this.cfg.chains[facts.chain], rpc = this.rpcFor(facts.chain);
         const saved = this.cursors.chain && this.cursors.chain.key === key ? this.cursors.chain.next : null;
@@ -620,7 +630,7 @@ export class Relay {
       for (const [kind, e] of tokenEvents(logs, { decimals: t.decimals, burn: t.burn })) this.hub.event(kind, e);
       this.hub.set("heads", { ...this.hub.heads, chain: { chain: t.key.split(":")[0], n: head.n, ts: head.ts } });
       t.ok = true; t.fails = 0;
-      if (this.ledger && to >= (from0 ?? t.reader.start)) this.toLedger(from0 ?? t.reader.start, to, head, logs);
+      if (this.ledger && to >= (from0 ?? t.reader.start)) await this.toLedger(from0 ?? t.reader.start, to, head, logs);
     } catch (e) {
       t.ok = false; t.fails = (t.fails || 0) + 1; t.err = short(e);
       console.log(`chain: ${short(e)}`);
@@ -633,8 +643,11 @@ export class Relay {
   openLedger(facts, key, decimals) {
     if (!this.ctx.storage.sql) return null;
     try {
+      const chain = key.split(":")[0];
       const l = new Ledger(this.ctx.storage, { key, decimals, distributor: facts.distributor, exclude: facts.exclude, burn: facts.burn,
-        flows_from: Number.isInteger(facts.from_block) ? facts.from_block : 0, supply: facts.supply });
+        flows_from: Number.isInteger(facts.from_block) ? facts.from_block : 0, supply: facts.supply, exchange: facts.exchange,
+        published: publishedOn(EXCHANGES, chain), pools: [...(POOL_MANAGER[chain] ? [POOL_MANAGER[chain]] : []), ...(facts.pools || [])],
+        vesting: facts.vesting, names: facts.names });
       this.ledgerErr = null;
       this.toHubLedger(l, true);
       return l;
@@ -645,22 +658,54 @@ export class Relay {
     }
   }
 
-  /** One range the chain reader read, applied to the ledger; its figures into the hub as `lg`. The range ends at block
-   *  `to`, whose time is its last log's where it has one there, else the head's less a slot a block. */
-  toLedger(from, to, head, logs) {
+  /** One range the chain reader read, for the ledger: queued, then every queued range applied in order once the kind
+   *  of each new destination is known from the chain (relay/classify.js). A lookup that fails holds the queue for the
+   *  next poll; the queue keeps at most LEDGER_QUEUE ranges. The range ends at block `to`, whose time is its last log's
+   *  where it has one there, else the head's less a slot a block. */
+  async toLedger(from, to, head, logs) {
     const transfers = ledgerTransfers(logs);
     let ts = head.ts - Math.round(this.token.slot * (head.n - to));
     const last = logs.length ? logs[logs.length - 1] : null;
     if (last && Number.isFinite(last.ts)) ts = parseInt(last.log.blockNumber, 16) === to ? last.ts : Math.max(ts, last.ts);
     const tk = this.market.ticker(Date.now());
-    try {
-      this.ledger.apply({ from, to, ts, transfers, price: tk ? tk.price : null });
-      this.ledgerErr = null;
-    } catch (e) {
-      this.ledgerErr = short(e);
-      console.log(`ledger: ${this.ledgerErr}`);
+    this.lgQueue.push({ from, to, ts, transfers, price: tk ? tk.price : null });
+    if (this.lgQueue.length > this.cfg.LEDGER_QUEUE) this.lgQueue.shift();
+    await this.feedLedger();
+  }
+
+  async feedLedger() {
+    const l = this.ledger, token = this.token.key.split(":")[1];
+    while (this.lgQueue.length && this.ledger === l) {
+      const r = this.lgQueue[0];
+      if (l.cursor !== null && r.to <= l.cursor) { this.lgQueue.shift(); continue; }
+      try {
+        const need = l.needKinds(r.transfers);
+        const kinds = need.length ? await kindsOf(this.token.rpc, token, need) : null;
+        if (this.ledger !== l) return;
+        l.apply({ ...r, kinds });
+        this.lgQueue.shift();
+        this.ledgerErr = null;
+      } catch (e) {
+        this.ledgerErr = short(e);
+        console.log(`ledger: ${this.ledgerErr}`);
+        break;
+      }
     }
-    this.toHubLedger(this.ledger);
+    if (this.ledger === l) this.toHubLedger(l);
+  }
+
+  /** Once an hour, the code of the largest wallets read again: an address that had none when it first received tokens
+   *  (a smart wallet deployed later) is a contract from then on, as the reader, which reads code at the latest block,
+   *  counts it. */
+  async recheckWallets() {
+    const l = this.ledger, token = this.token.key.split(":")[1];
+    try {
+      const cand = l.walletTop(true), kinds = await kindsOf(this.token.rpc, token, cand), changed = {};
+      for (const [a, k] of Object.entries(kinds)) if (k.kind !== "wallet") changed[a] = k;
+      if (Object.keys(changed).length && this.ledger === l) { l.setKinds(changed); console.log(`ledger: ${Object.keys(changed).length} of the largest wallets now have code`); }
+    } catch (e) {
+      console.log(`ledger: the largest wallets' code could not be read: ${short(e)}`);
+    }
   }
 
   /** The ledger's figures and hourly series into the hub on every range; its two lists at most every LIST_MS (each is a

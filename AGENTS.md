@@ -488,8 +488,32 @@ How it works:
   days back began: exact at a whole hour, the reader's as-of times; in between they reach back to that hour's start.
   Holders' `change_24h`, `since_launch` and `at_launch` come from the series. Agreement: every row of both lists (the
   same addresses at every claim size and balance, each figure) and every hour of the series agree with the reader at
-  day one (in the test) and day fourteen (by hand). A holder's `what` needs each address's code (step 4); until then
-  only names the launch facts give (`names`: {address: label}), the pools and the vesting contracts.
+  day one (in the test) and day fourteen (by hand).
+- What an address is (step 4, `relay/classify.js`), as the reader decides it: before a range is applied, every
+  destination whose kind the ledger does not know yet (zero and the burn addresses aside) is looked up on the chain, 100
+  calls to a batch at the latest block: no code, or only an EIP-7702 delegation (`0xef0100` and an address), is a
+  wallet; a contract whose `token0()` or `token1()` is the token is a DEX pool; one whose `start()`, `duration()` and
+  `end()` answer and agree (OpenZeppelin's VestingWallet) is a vesting contract, with its `owner()` and its end; any
+  other is a contract. The kind is written with the address's row (no extra row). A lookup that fails leaves the range
+  queued and the next poll tries again, in order (at most `LEDGER_QUEUE`, 360 ranges, half an hour). Every destination
+  is looked up, not only recipients', because an address that sends before it claims needs its flows filed right too:
+  on EDGE's day one about 96,000 addresses, about 1,000 batched requests over the day, two a minute in its busiest hour.
+  Uniswap v4's one pool contract on Ethereum (`0x0000…4444…8a90`, the reader's) is a pool; another chain's, and anything
+  else the chain cannot say, are launch facts: `exchange` (an exchange's own contracts, like edgeX's spot contract),
+  `pools`, `vesting` ({contract: beneficiary}) and `names` ({address: label}, a largest holder's `what`). A vesting
+  contract locks only until its end (the reader counts it only while its end is after the as-of time): when the end
+  passes, what its owner sent it moves from locked to the owner's other places and the contract is a plain contract.
+  The published exchange addresses (spec 42 rule (a)) are `pipeline/config/exchange_addresses.json`'s for the token's
+  chain, bundled into the Worker (the reader's 196 for Ethereum: `publishedOn()`), so a new list reaches the relay with
+  its next deploy. A largest holder's `what`: a name from the facts, else "DEX pool", "Vesting contract", "Contract" or
+  nothing for a wallet (an EIP-7702 account is a wallet here, where the reader's older kinds cache, read before
+  delegations, could say "Contract"). The 100 largest wallets' share (`lg.holders.wallets_top`): of the 400 largest
+  holders that are not an exchange's (its contracts, its published addresses, the deposit addresses learned), those that
+  are wallets, as the reader's `largest_wallets()` ranks them, re-ranked with the lists every 30 s; its holding is kept at
+  each hour's end in the series, so `change_7d` is exact once the series is longer than seven days. Once an hour the
+  candidates' code is read again: a smart wallet deployed after it first received tokens is a contract from then on, as
+  the reader, which reads code when it runs, counts it. Agreement: the holders' `what` and the wallets tile agree with
+  the reader at day one (in the test) and at day fourteen (by hand, `change_7d` -0.0033416829577115476 both).
 
 What readers are sent (`relay/hub.js`; `relay/reader.js` is a reader the page can lift):
 - On connect a snapshot: `{"t":"snap","v":1,"epoch","seq","at","launch","tk","bar","bars","heads","market","src","lg",

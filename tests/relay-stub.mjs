@@ -22,7 +22,8 @@ export function recordedChain({ logs, head, headTs, times = {}, refuseOver = Inf
       if (parseInt(f.toBlock, 16) - parseInt(f.fromBlock, 16) + 1 > refuseOver) return { id, error: { code: -32005, message: "block range is too large" } };
       return { id, result: logs.filter((l) => match(l, f)) };
     }
-    if (method === "eth_getCode") return { id, result: code[params[0]] ? "0x6080" : "0x" };
+    // an address in `code` has code ("0x6080", or its own `code`: an EIP-7702 delegation, say) and answers the calls it lists
+    if (method === "eth_getCode") { const c = code[params[0]]; return { id, result: !c ? "0x" : typeof c.code === "string" ? c.code : "0x6080" }; }
     if (method === "eth_call") {
       const c = code[params[0].to];
       if (!c) return { id, error: { code: 3, message: "execution reverted" } };
