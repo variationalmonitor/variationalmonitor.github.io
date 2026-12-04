@@ -173,6 +173,46 @@ class Gate(unittest.TestCase):
         self.assertIn("could not be judged: SyntaxError", details[0])
 
 
+def check(diff, reported=6360000.0):
+    """revenue_check.json whose latest closed period's daily sum differs from the reported figure by `diff`."""
+    return {"as_of": "2026-12-04T00:00:00Z", "columns": ["start", "end", "reported", "daily_sum", "difference"],
+            "rows": [["2026-10-30", "2026-11-13", 4908930, 4930000.0, 0.0043],
+                     ["2026-11-13", "2026-11-27", reported, round(reported * (1 + diff), 2), diff]]}
+
+
+class Reconcile(unittest.TestCase):
+    """Overview's Gross revenue is the daily figure (4 Dec 2026): its sum over the latest closed period against the
+    reported figure warns in the gate past 5% and opens the report-alert issue past 10%; it never blocks."""
+
+    def gate_rows(self, doc):
+        rep = gate.Report()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(gate, "STORE", tmp), patch.object(gate, "ONCHAIN_DATA", os.path.join(tmp, "none")):
+            gate.check_freshness(rep, {"revenue_check": doc} if doc is not None else {}, at("2026-11-30T00:00:00Z"))
+        return [(r[2], r[3]) for r in rep.rows if r[1].startswith("gross revenue, daily")]
+
+    def test_within_five_percent_nothing(self):
+        self.assertEqual(ra.reconcile(check(0.0074), ra.RECONCILE_WARN), [])
+        self.assertEqual(ra.alerts(today(), at("2026-11-24T12:00:00Z"), check(0.0074)), [])
+        self.assertEqual(self.gate_rows(check(0.0074)), [("pass", ["2026-11-13 to 2026-11-27: +0.74% (2 periods)"])])
+
+    def test_past_five_percent_the_gate_warns_and_no_issue(self):
+        line = ("Daily gross revenue: the period 2026-11-13 to 2026-11-27 adds up to 6,741,600.00 against 6,360,000.00 "
+                "reported (+6.00%), past 5%.")
+        self.assertEqual(ra.reconcile(check(0.06), ra.RECONCILE_WARN), [line])
+        self.assertEqual(ra.alerts(today(), at("2026-11-24T12:00:00Z"), check(0.06)), [])
+        self.assertEqual(self.gate_rows(check(0.06)), [("warn", [line])])
+
+    def test_past_ten_percent_the_issue_too(self):
+        lines = ra.alerts(today(), at("2026-11-24T12:00:00Z"), check(-0.12))
+        self.assertEqual(lines, ["Daily gross revenue: the period 2026-11-13 to 2026-11-27 adds up to 5,596,800.00 against "
+                                 "6,360,000.00 reported (-12.00%), past 10%."])
+        self.assertEqual([st for st, _ in self.gate_rows(check(-0.12))], ["warn"])
+
+    def test_a_missing_file_is_only_a_warning(self):
+        self.assertEqual(self.gate_rows(None), [("warn", ["revenue_check.json is missing or has no closed period"])])
+        self.assertEqual(ra.alerts(today(), at("2026-11-24T12:00:00Z"), None), [])
+
+
 GH_STUB = r'''#!/usr/bin/python3
 import json, os, sys
 d = os.environ["GH_STUB_DIR"]

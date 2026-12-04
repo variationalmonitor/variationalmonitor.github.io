@@ -185,13 +185,16 @@ export const CATALOG = [
     headline: { rule: 'last', col: 'total', label: 'Latest', delta: 'pct' },
   },
   {
-    id: 'ov.revenue', tab: 'overview', span: 6, title: 'Gross revenue', pointer: 'fin.waterfall',
-    info: "Spread paid by traders in each two-week reporting period, which Variational reports as spreads paid. Company-reported and unaudited.",
-    source: 'Variational reports', file: 'financials', shape: 'periods',
-    drill: [{ k: 'period', chart: true, parts: [['volume', 'Volume', 'usd'], ['spreads_bps', 'Gross revenue per dollar of volume', 'bps']] }],
+    id: 'ov.revenue', tab: 'overview', span: 6, title: 'Gross revenue', pointer: 'fin.daily',
+    // the owner's exception to the "Implied" title rule (4 Dec 2026, AGENTS.md): the daily figure fin.daily draws,
+    // titled as he asked; the info text says what the title does not
+    info: "Spread paid by traders per UTC day, which Variational reports as spreads paid. Derived from on-chain data: the USDC the Protocol Treasury collects, divided by its share of each spread (20% since 25 Mar 2026). Each two-week total is checked against Variational's biweekly update.",
+    source: 'Arbitrum, Variational reports', file: 'spreads_daily',
     unit: 'usd', agg: 'sum', mark: 'bar',
-    series: [S('spreads_paid', 'Gross revenue', 'blue')],
-    headline: { rule: 'last', col: 'spreads_paid', label: 'Latest two weeks', delta: 'pct' },
+    series: [S('implied', 'Gross revenue', 'blue')],
+    // at All the range's total would be close to the cumulative tile's figure, so the headline is the daily average
+    // there, as Trading volume has it
+    headline: { rule: 'sum', col: 'implied', label: '{range} total', delta: 'pct', at: { all: { rule: 'mean', label: '{range} daily average' } } },
   },
   {
     id: 'ov.profit', tab: 'overview', span: 6, title: 'Net profit', pointer: 'fin.waterfall',

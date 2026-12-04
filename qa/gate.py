@@ -3238,10 +3238,24 @@ def check_freshness(rep, docs, now):
     else:
         try:
             ra = load_report_alert()
-            lines = ra.alerts(reports, now)
+            lines = ra.alerts(reports, now, docs.get("revenue_check"))
             rep.check("freshness", name, lines, None if lines else ra.status_note(reports, now), warn=True)
         except Exception as exc:
             rep.check("freshness", name, ["could not be judged: %s: %s" % (type(exc).__name__, str(exc)[:200])], warn=True)
+
+    # Overview's Gross revenue is the daily figure (the owner, 4 Dec 2026): its sum over the latest closed period against
+    # the reported gross revenue (revenue_check.json, ci/report_alert.py). A warning past 5%, never blocking
+    try:
+        ra = load_report_alert()
+        chk = docs.get("revenue_check")
+        rows = (chk or {}).get("rows") or []
+        lines = ra.reconcile(chk, ra.RECONCILE_WARN) if rows else ["revenue_check.json is missing or has no closed period"]
+        last = rows[-1] if rows else None
+        rep.check("freshness", "gross revenue, daily: the latest closed period adds up within %d%% of the reported figure" % round(ra.RECONCILE_WARN * 100),
+                  lines, None if lines else "%s to %s: %+.2f%% (%d periods)" % (last[0], last[1], last[4] * 100, len(rows)), warn=True)
+    except Exception as exc:
+        rep.check("freshness", "gross revenue, daily: the latest closed period adds up within 5% of the reported figure",
+                  ["could not be judged: %s: %s" % (type(exc).__name__, str(exc)[:200])], warn=True)
 
     soft = []
     src = (docs.get("meta") or {}).get("sources") or {}

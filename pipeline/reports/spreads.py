@@ -138,6 +138,17 @@ def validation(doc: dict, fin: dict) -> list[tuple]:
     return rows
 
 
+CHECK_COLUMNS = ["start", "end", "reported", "daily_sum", "difference"]
+
+
+def reconciliation(doc: dict, fin: dict) -> dict:
+    """revenue_check.json, a file the page does not read: for every closed report period whose days the daily series
+    covers, the daily figures added up from the day after the previous report's end (its start + 1) through its end,
+    against the gross revenue it reports. Overview's Gross revenue draws the daily figure (the owner, 4 Dec 2026); this
+    is how the backend verifies it, period by period (ci/report_alert.py warns and alerts on it, never blocking)."""
+    return {"as_of": doc["as_of"], "columns": CHECK_COLUMNS, "rows": [list(r) for r in validation(doc, fin)]}
+
+
 def check(doc: dict, fin: dict, site_data: Path) -> list[str]:
     errors = []
     if not isinstance(doc, dict) or list(doc.keys()) != ["as_of", "dates", "implied", "share"]:

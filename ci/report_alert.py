@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Notice a biweekly operating update that the site did not take up. Python standard library only.
 
-    /usr/bin/python3 ci/report_alert.py check [--store DIR] [--now 2026-11-30T00:00:00Z]
+    /usr/bin/python3 ci/report_alert.py check [--store DIR] [--site-data DIR] [--now 2026-11-30T00:00:00Z]
         print the alert, or that there is nothing to report
         exit 0 nothing to report, 1 an alert holds, 2 the store is unreadable
     /usr/bin/python3 ci/report_alert.py issue [--store DIR] [--now ...]
@@ -15,7 +15,10 @@ results page, so two things leave that page on an old period without any other c
               dropped): the alert names the post's date and URL, the missing core lines and its warnings
   overdue     more than OVERDUE_DAYS since the newest full report's published_at (an update never read, for
               example one never mirrored to Telegram)
-This file is the one definition of both. qa/gate.py loads it and shows alerts() as a WARNING in its freshness
+  revenue     the daily gross revenue (Overview's Gross revenue, spreads_daily.json) added up over the latest closed
+              period differs from the reported figure by more than RECONCILE_ALERT (site/data/revenue_check.json): a
+              changed treasury share or a broken reader looks like that. Past RECONCILE_WARN the gate warns.
+This file is the one definition of all three. qa/gate.py loads it and shows alerts() as a WARNING in its freshness
 group; it never blocks a deploy. The issue body is the alert text, which only changes when a record
 changes or the overdue day count rises, so a run with nothing new makes no call beyond the listing.
 
@@ -33,6 +36,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
 OVERDUE_DAYS = 16          # full reports have come 13.0 to 14.9 days apart (Mar to Nov 2026)
+# the daily figure's sum over a closed period against the reported gross revenue: 17 periods from 25 Mar to 27 Nov 2026
+# came within 4.53% (mean absolute 1.72%, the last four within 0.6%)
+RECONCILE_WARN = 0.05      # the gate warns (qa/gate.py)
+RECONCILE_ALERT = 0.10     # the report-alert issue
+CHECK_FILE = "revenue_check.json"
 LABEL = "report-alert"
 LABEL_COLOR = "FBCA04"
 LABEL_DESCRIPTION = "A biweekly operating update is overdue or was not fully read; the site keeps publishing"
@@ -79,8 +87,31 @@ def newest_full(records):
     return max(full, key=lambda r: r["published_at"]) if full else None
 
 
-def alerts(records, now):
-    """One line per condition that holds (an empty list: nothing to report). `now` is UTC."""
+def reconcile(check, limit):
+    """The latest closed period of revenue_check.json when its daily sum differs from the reported gross revenue by
+    more than `limit` (a fraction): one line, or none."""
+    rows = (check or {}).get("rows") or []
+    if not rows:
+        return []
+    start, end, reported, total, diff = rows[-1][:5]
+    if abs(diff) <= limit:
+        return []
+    return ["Daily gross revenue: the period %s to %s adds up to %s against %s reported (%+.2f%%), past %d%%."
+            % (start, end, "{:,.2f}".format(total), "{:,.2f}".format(reported), diff * 100, round(limit * 100))]
+
+
+def load_check(site_data):
+    """<site data>/revenue_check.json, or None when it is not there."""
+    try:
+        with open(os.path.join(site_data, CHECK_FILE), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def alerts(records, now, check=None):
+    """One line per condition that holds (an empty list: nothing to report). `now` is UTC; `check` is
+    revenue_check.json, whose latest closed period alerts past RECONCILE_ALERT."""
     now = _naive_utc(now)
     last = newest_full(records)
     if last is None:
@@ -98,7 +129,7 @@ def alerts(records, now):
     if age > dt.timedelta(days=OVERDUE_DAYS):
         out.append("Overdue: %d days since the newest full report, posted %s (%s); the limit is %d days."
                    % (age.days, _stamp(last["published_at"]), last.get("source_url"), OVERDUE_DAYS))
-    return out
+    return out + reconcile(check, RECONCILE_ALERT)
 
 
 def status_note(records, now):
@@ -151,8 +182,9 @@ def sync_issue(lines, now):
     status = 0
     for issue in issues:
         res = _gh(["issue", "close", str(issue["number"]), "--comment",
-                   "No report alert at %s UTC: the newest report post is full and the newest full report is at most %d days old."
-                   % (_naive_utc(now).strftime("%Y-%m-%d %H:%M"), OVERDUE_DAYS)])
+                   "No report alert at %s UTC: the newest report post is full, the newest full report is at most %d days old, "
+                   "and the daily gross revenue is within %d%% of the latest reported period."
+                   % (_naive_utc(now).strftime("%Y-%m-%d %H:%M"), OVERDUE_DAYS, round(RECONCILE_ALERT * 100))])
         print("closed issue #%d" % issue["number"] if res.returncode == 0 else "gh failed: %s" % res.stderr.strip()[:300])
         status = status or (0 if res.returncode == 0 else 1)
     return status
@@ -162,12 +194,13 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["check", "issue"])
     ap.add_argument("--store", default=os.environ.get("VM_STORE") or os.path.join(ROOT, ".cache", "store"))
+    ap.add_argument("--site-data", default=os.environ.get("VM_SITE_DATA") or os.path.join(ROOT, "site", "data"))
     ap.add_argument("--now", help="UTC time to judge against, e.g. 2026-11-30T00:00:00Z (testing)")
     args = ap.parse_args(argv)
     now = parse_time(args.now) if args.now else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None, microsecond=0)
     try:
         records = load_records(args.store)
-        lines = alerts(records, now)
+        lines = alerts(records, now, load_check(args.site_data))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print("the report store is unreadable (%s): %s" % (args.store, str(exc)[:200]))
         return 2

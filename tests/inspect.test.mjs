@@ -35,7 +35,7 @@ test('a panel only where a point has something inside it we publish: the third p
   const want = {
     markets: ['ov.volume', 'mk.volume'], markets_oi: ['ov.oi', 'mk.oi'], ls: ['mk.ls'], top10: ['mk.concentration'], tradfi_share: ['tf.share'],
     tradfi_class: ['tf.classes'], flow: ['mk.flow'], venues: ['mk.peers', 'sh.vol_ex', 'sh.vol_dex', 'sh.oi_ex', 'sh.oi_dex'],
-    period: ['ov.revenue', 'ov.profit', 'ov.olp', 'olp.period'], deposits: ['dp.flows'], month: ['ac.volper', 'ac.rev_per'],
+    period: ['ov.profit', 'ov.olp', 'olp.period'], deposits: ['dp.flows'], month: ['ac.volper', 'ac.rev_per'],
   };
   for (const [k, ids] of Object.entries(want)) for (const id of ids) assert.deepEqual(I.drillsOf(byId(id)).map(d => d[0]), [k], id);
   // nothing we publish inside their points: accounts, levels, a market's own page, the parts a tooltip gives already;
@@ -43,15 +43,19 @@ test('a panel only where a point has something inside it we publish: the third p
   // daily chart again (Operating Results, the cumulative OLP PnL)
   const none = ['ov.tvl', 'ov.traded', 'ac.traded', 'ac.new', 'ac.states', 'ov.treasury', 'tr.holdings', 'tr.inflow', 'ov.vault', 'olp.vault', 'dp.balances',
     'fin.daily', 'rw.paid', 'ac.rev_top', 'ac.rev_age', 'var.fdv', 'var.launch', 'var.multiples', 'rw.points', 'olp.offset', 'ac.cohorts',
-    'mk.turnover', 'fin.waterfall', 'fin.cumulative', 'fin.statement', 'fin.margins', 'fin.perdollar', 'olp.cum'];
+    'mk.turnover', 'fin.waterfall', 'fin.cumulative', 'fin.statement', 'fin.margins', 'fin.perdollar', 'olp.cum',
+    // Overview's Gross revenue is the daily figure since 4 Dec 2026: a day of revenue has nothing inside we publish
+    'ov.revenue'];
   for (const id of none) assert.equal(I.drillsOf(byId(id)).length, 0, `${id} has no panel`);
   assert.ok(byId('mk.market').panels.every(p => !p.drill));
-  assert.equal(CATALOG.filter(c => I.drillsOf(c).length).length, 21);
+  assert.equal(CATALOG.filter(c => I.drillsOf(c).length).length, 20);
   // no drill draws a card's own parts again: segments, classes, a stack's parts, two sides
   for (const k of ['segments', 'classes', 'class_parts', 'parts', 'part_tiles', 'sides', 'traded', 'funded', 'treasury', 'vault', 'implied', 'market', 'flows', 'flow_split', 'turnover']) assert.equal(I.DRILLS[k], undefined, k);
   // the four period panels that stay each name their own parts; ac.rev_per both of its ratio's
-  assert.deepEqual(I.drillsOf(byId('ov.revenue'))[0][1].parts.map(p => p[1]), ['Volume', 'Gross revenue per dollar of volume']);
-  assert.ok(I.drillsOf(byId('ov.revenue'))[0][1].chart);
+  // Overview's Gross revenue keeps its title and draws the daily figure Operating Results' daily card draws, its home
+  const rev = byId('ov.revenue'), daily = byId('fin.daily');
+  assert.deepEqual([rev.title, rev.file, rev.pointer, rev.series[0].col], ['Gross revenue', daily.file, 'fin.daily', daily.series[0].col]);
+  assert.deepEqual([rev.headline.rule, rev.headline.label, rev.headline.at.all.rule], ['sum', '{range} total', 'mean']);
   assert.deepEqual(I.drillsOf(byId('ov.profit'))[0][1].parts.map(p => p[1]), ['Gross revenue', 'Market-making costs', 'Rewards']);
   for (const id of ['ov.olp', 'olp.period']) assert.deepEqual(I.drillsOf(byId(id))[0][1].parts.map(p => p[1]), ['Net profit', 'Protocol Treasury inflow']);
   assert.deepEqual(I.drillsOf(byId('olp.period'))[0][1].views.unit.bps.map(p => p[1]), ['OLP PnL', 'Volume']);
@@ -409,7 +413,7 @@ test('a card model reads one date of its file as it is: the split total, the par
   assert.deepEqual(buildTime(byId('ov.tvl'), tvl, { share: false, cum: false }, app).at('2026-11-22'), { parts: [{ col: 'total', label: 'TVL', color: 'blue', value: 3 }], total: null });
   // a report period's frame is keyed by its end date
   const fin = { periods: [{ start: '2026-10-30', end: '2026-11-13', spreads_paid: 5 }, { start: '2026-11-13', end: '2026-11-27', spreads_paid: 6 }] };
-  assert.equal(buildTime({ ...byId('ov.revenue'), shape: 'periods' }, fin, { share: false, cum: false }, { G: { range: 'all', f: {} } }).at('2026-11-27').parts[0].value, 6);
+  assert.equal(buildTime({ ...byId('ov.profit'), shape: 'periods' }, { periods: fin.periods.map(p => ({ ...p, net_profit: p.spreads_paid })) }, { share: false, cum: false }, { G: { range: 'all', f: {} } }).at('2026-11-27').parts[0].value, 6);
 });
 
 test('the inspector loads only on first use and its hooks stay in place', async () => {

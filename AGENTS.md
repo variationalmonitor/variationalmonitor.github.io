@@ -82,7 +82,11 @@ description of the site; this file is for whoever changes the code.
 - A figure backed out from another through an assumed relationship says "Implied" in its title, not only in the
   popover: gross revenue from the Protocol Treasury's collections (its share of each spread), FDV from Polymarket
   prices. Plain arithmetic on reported or observed figures (a ratio, a sum, an average, an annualised figure) does
-  not.
+  not. One exception, the owner's decision on 4 Dec 2026: Overview's `Gross revenue` (`ov.revenue`) draws the daily
+  figure implied from the treasury's collections and keeps the title `Gross revenue` ("the chart title should be kept
+  gross revenue and you verify it with the biweekly reports in the backend, cuz 1) i want daily updates on revenue
+  and 2) its basically very accurate"). Its info text says what the title does not; every other card keeps
+  "Implied" (`fin.daily`, the three per-account cards).
 - Navigation names in Title Case, card titles in sentence case. Figures in one colour: the currency sign and the
   magnitude suffix are never toned differently from the digits.
 - No icons beside navigation items, no countdown to the next update, no video, no sentence under a card title. The
@@ -692,9 +696,9 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   short (twice the long open interest less the whole, the largest imbalances first); `tf.share` its own seven days,
   each market's volume over the seven days ending on the point against those ending on the comparison day; the four
   cards against venues, each venue's own change in percent (`mk.peers`, a share of a sum, in dollars) and the levels;
-  the four period cards their own parts as tiles with their change on the period before (`ov.revenue` after its days
-  of implied revenue: volume and revenue per dollar; `ov.profit`: gross revenue, market-making costs, rewards; OLP
-  PnL: net profit and Protocol Treasury inflow, or OLP PnL and volume per dollar); deposits the accounts that
+  the three period cards their own parts as tiles with their change on the period before (`ov.profit`: gross revenue,
+  market-making costs, rewards; OLP PnL: net profit and Protocol Treasury inflow, or OLP PnL and volume per dollar;
+  `ov.revenue` has no panel since it draws the daily figure); deposits the accounts that
   deposited and withdrew; the monthly account cards both parts of their ratio.
 - Price (specs 25 and 29): every markets table of a volume panel (`ov.volume`, `mk.volume`, `mk.concentration`,
   `tf.classes`, whose class sits under the ticker, `tf.share`) ends with one `Price` column wherever its span has
@@ -731,6 +735,16 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   chance match between two different measures only warns while a true repeat still blocks". The check now compares
   the unrounded values behind the printed text (see the rule under "Rules for anything a reader sees"); the pair is a
   warning, and its waiver is gone.
+- Overview's `Gross revenue` is the daily figure (the owner: "i want daily updates on revenue", and the implied figure
+  is "basically very accurate"): the series `fin.daily` draws, the range's total as its headline (the daily average
+  at All, as Trading volume), pointing to `fin.daily`, no panel; the title rule's one exception (above). The backend
+  verifies it: the reports builder writes `revenue_check.json`, which no page reads, with every closed period's daily
+  sum from the day after the previous report's end through its end against the reported gross revenue (17 periods
+  from 25 Mar 2026 within 4.53%, mean absolute 1.72%); the gate warns when the latest differs by more than 5% and
+  `ci/report_alert.py` keeps the `report-alert` issue past 10%, never blocking. The older rule in
+  `pipeline/reports/spreads.py` (`TOLERANCE`, 5% on every period) still fails the reports build and so holds a
+  deploy; it is left as it was. The card names its home (`pointer`), so the catalog residency check counts it as
+  `fin.daily`'s copy on Overview, which may repeat a page's chart.
 
 ## Checks before a push
 
