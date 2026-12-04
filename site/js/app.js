@@ -44,8 +44,8 @@ const app = { G, meta: null, events: [], link, onState, open, pageOf, scopeKey, 
 let tab = null, sub = '', cards = [], focus = null, search = null;
 
 // ---------- the inspector: a click on a chart (`vm:pick`, chart.js) opens the next level beside the page. Its code and
-// stylesheet (inspect.js) load on the first click; the panel's place in the address (`at`, `by`, `vs`, with the card it
-// is on as `card`; `seg`, of the second version, is still read off an old link and dropped) is written here ----------
+// stylesheet (inspect.js) load on the first click; the panel's place in the address (`at`, `by`, with the card it is
+// on as `card`; `vs` and `seg`, of earlier versions, are still read off an old link and dropped) is written here ----------
 let inspecting = null;
 const inspector = () => inspecting || (inspecting = import('./inspect.js').then(m => m.start(app)));
 document.addEventListener('vm:pick', e => { const { detail, target } = e; inspector().then(p => p.pick(detail, target)); });
@@ -650,7 +650,8 @@ async function loadMeta() {
 // showed a band it did not know by its raw key.
 async function refresh() {
   try {
-    // from the site's root: a page path (/token/var) would otherwise ask for /token/data/meta.json
+    // from the site's root: a page path (/omni/markets) would otherwise ask for /omni/data/meta.json, a 404 every
+    // five minutes (builder T's fix on tge2, 4447076)
     const res = await fetch(`${ROOT}data/meta.json`, { cache: 'no-cache' });
     if (res.ok) {
       const meta = await res.json();

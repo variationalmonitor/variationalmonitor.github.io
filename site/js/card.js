@@ -1146,7 +1146,9 @@ export class Card {
     this.view = view;
     // a click on the chart opens the drill-down panel only where the card says what it shows (`drill`, inspect-core.js),
     // and never on half-hourly readings (7D), which hold nothing we publish beneath them
-    if (view) (view.type === 'multiples' ? view.panels.map(p => p.model) : [view]).forEach(m => { m.pick = !!(cfg.drill && cfg.drill.length) && !(m.x && m.x.some(x => /T/.test(x.key))); });
+    // A panel of days only (`dayOnly`, Deposits) answers no click on a week or a month.
+    const dayOnly = (cfg.drill || []).some(d => d && d.dayOnly);
+    if (view) (view.type === 'multiples' ? view.panels.map(p => p.model) : [view]).forEach(m => { m.pick = !!(cfg.drill && cfg.drill.length) && !(m.x && m.x.some(x => /T/.test(x.key))) && !(dayOnly && m.x && m.x.some(x => x.from !== x.to)); });
     // sampled days are drawn as they are (buildTime), so the file's running total does not stand in for them either
     if (view && view.scattered) this.cumLock = false;
     this.renderControls(cfg, res.shown, view);

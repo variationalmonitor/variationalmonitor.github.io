@@ -4,13 +4,14 @@
 // say what was clicked. A point with nothing inside it that we publish has no panel (inspect-core.js DRILLS).
 //
 // It is made of the dashboard's own parts, drawn by the code and classes the pages use (inspect.css only places them):
-// a card for its header (the card title, the figure with its change against what the point is put against, the
-// Versus control for a day, the date, the day's listings), then cards of the forms the pages draw. A section is plain
-// data, one of:
+// a card for its header (the card title, the figure with its change and, beside it, what the point is put against by
+// its date, the card's one comparison; the date, the day's listings), then cards of the forms the pages draw. A section
+// is plain data, one of:
 //   bars       the horizontal-bar form (chart.js hbar), diverging from zero for a change: { rows, unit, name, sign }
 //   table      the markets table's rows (table.js, tbl-mk), sortable: { cols, rows, sort, open(row), more }
 //   tiles      stat tiles, two to a row: { tiles: [{ k, title, value, unit, text, label, delta }] }
 //   chart      the time chart at the smallest card height (card.js buildTime): { model }
+//   map        the Markets page's market map of the point (treemap.js, as mk.map): { rows, size, span }
 // It reads what is already on the site: the day files (data/day/<date>.json, every market of the day) and the month
 // files (data/month/<YYYY-MM>.json, a whole month's markets added up), the card's own
 // file and model (card.js `at`), financials.json and the files a drill names. It loads on the first click, with its
@@ -18,17 +19,16 @@
 // the address.
 
 import { load, peek, frame } from './data.js';
-import { fmt, fmtDate, fmtSpan, fmtMonth, dayNum, isoDay } from './format.js';
+import { fmt, fmtDate, fmtDay, fmtSpan, fmtMonth, dayNum, isoDay } from './format.js';
 import { byId, PAGES, CLASSES } from './catalog.js';
 import { change, figure, buildTime, tick } from './card.js';
 import { Chart, markAt, colorOf } from './chart.js';
 import { renderTable } from './table.js';
-import { h, icon, toast, copyText, menu } from './ui.js';
+import { h, icon, toast, copyText } from './ui.js';
 import { stylesheet, pathTo, current } from './route.js';
 import {
-  dayName, cardLabel, drillSections, drillNeeds, drillHead, drillsOf, drillSegs, drillDays, listingsOf, nextIndex, bucketSpan, bucketBefore, daysOf, periodOf,
-  rangeFor, deltaKind, addressOf, wanted, same, dayMarkets, monthMarkets, pointMarkets, historyTiles, buckets, weekOf, versusDefault,
-  versusOptions, versusDay, VERSUS,
+  dayName, cardLabel, drillSections, drillNeeds, drillHead, drillsOf, drillSegs, drillDays, drillDayOnly, listingsOf, nextIndex, bucketSpan, bucketBefore, daysOf, periodOf,
+  rangeFor, deltaKind, addressOf, wanted, same, dayMarkets, monthMarkets, pointMarkets, comparisonOf, versusDay,
 } from './inspect-core.js';
 
 // trusted markup, as ui.js's icons: the close cross and the link
@@ -46,6 +46,7 @@ let back = null;              // where focus goes back to when the panel closes
 let seq = 0, more = false;
 const sorts = new Map();      // each table's sort while the panel is open on its card
 let roomy = null;             // the full-width card whose plot is kept clear of the panel
+let TREE = null;              // treemap.js's model builder (the market map), loaded with the first map a panel draws
 const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const phone = () => window.matchMedia('(max-width: 760px)').matches;
 const top = () => stack[stack.length - 1] || null;
@@ -65,14 +66,14 @@ export function start(app) {
 function address() {
   if (quiet) return null;
   const lv = top();
-  if (lv && lv.page === pathOf(current())) return { card: lv.card && byId(lv.card) ? lv.card : null, params: addressOf({ ...lv, vs: vsOf(lv) }) };
+  if (lv && lv.page === pathOf(current())) return { card: lv.card && byId(lv.card) ? lv.card : null, params: addressOf(lv) };
   // a page on its way in (a link, Back) that the panel has not caught up with: the address keeps what it names until
   // the page is drawn and the panel follows it (sync)
   return held();
 }
 function held() {
   const w = wanted(new URLSearchParams(location.search));
-  return w ? { card: w.card, params: addressOf({ v: w.by ? 'bucket' : 'day', key: w.at, by: w.by, vs: w.vs }) } : null;
+  return w ? { card: w.card, params: addressOf({ v: w.by ? 'bucket' : 'day', key: w.at, by: w.by }) } : null;
 }
 let quiet = false;   // true while closing writes an address without the panel
 
@@ -98,7 +99,7 @@ const colAt = (fr, col, key) => { const a = fr && fr.col(col), i = fr ? fr.dates
 const dayIndex = () => peek('day/index') || null;
 const lastDay = () => { const ix = dayIndex(); return (ix && ix.last) || ((A.meta && A.meta.data_as_of) || new Date().toISOString()).slice(0, 10); };
 const aggOf = c => (c && c.cfg && c.cfg.agg) || 'last';
-const vsOf = lv => (lv && lv.v === 'day' ? lv.vs || versusDefault(byId(lv.card)) : null);
+const vsOf = lv => (lv && lv.v === 'day' ? comparisonOf(byId(lv.card)) : null);
 
 // The figure a card gives for one date (or period) of its file: none for a card drawn as shares of a whole (each part is
 // the figure there); the headline's own part where the card plots it (a stack whose headline is one of its parts); the
@@ -125,7 +126,7 @@ function figureAt(c, m, key, period) {
 }
 
 // ---------- each level: what it is about, the keys it steps through, its figure ----------
-// A level is plain data (it rides in the history entry): { v, card, panel, key, from, to, by, vs, page, href }.
+// A level is plain data (it rides in the history entry): { v, card, panel, key, from, to, by, page, href }.
 //   day     one UTC day of a daily card        bucket  a week or a month of a daily card
 //   period  one report period                  point   one value of a monthly or weekly file
 function sourceOf(lv) {
@@ -187,8 +188,9 @@ function neighbour(lv, dir) {
 const shiftDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 const shiftMonth = (d, n) => { const t = new Date(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1 + n, 1)); return t.toISOString().slice(0, 10); };
 
-// What a level is put against: a day, the day its Versus names (a week earlier, or the day before); a week or a month,
-// the one before it; a period or a month of a monthly file, the one before it in the file.
+// What a level is put against, the card's one comparison: a day, the same weekday a week earlier or the day before
+// (inspect-core comparisonOf); a week or a month, the one before it; a period or a month of a monthly file, the one
+// before it in the file.
 function compareOf(lv) {
   if (lv.v === 'day') return { ...lv, key: versusDay(lv.key, vsOf(lv)) };
   if (lv.v === 'bucket') return { ...lv, ...bucketBefore(lv.key, lv.by) };
@@ -204,23 +206,6 @@ function colOf(lv, name) {
   if (lv.v !== 'bucket') return colAt(fr, name, lv.key);
   const vs = daysOf(lv.from, lv.to).map(d => colAt(fr, name, d)).filter(v => v != null);
   return !vs.length ? null : aggOf(c) === 'sum' ? vs.reduce((a, v) => a + v, 0) : vs[vs.length - 1];
-}
-
-// The point in its own history (inspect-core historyTiles): every day's figure, or every week's, month's or period's,
-// read once per card model.
-const histories = new WeakMap();
-function historyOf(lv, c, m, fig) {
-  if (!fig || !m) return null;
-  let memo = histories.get(m);
-  if (!memo) histories.set(m, memo = new Map());
-  const grain = lv.v === 'day' ? 'd' : lv.v === 'bucket' ? lv.by : lv.v === 'period' ? 'p' : (frameOf(c.file, c.cfg && c.cfg.shape) || {}).grain === 'wk' ? 'w' : 'm';
-  const k = `${lv.v}:${grain}`;
-  if (!memo.has(k)) {
-    const src = sourceOf(lv.v === 'bucket' ? { ...lv, v: 'day' } : lv), vals = src.keys.map(x => { const f = src.fig(x); return f ? f.value : null; });
-    memo.set(k, lv.v === 'bucket' ? buckets(src.keys, vals, lv.by, aggOf(c) === 'sum') : { keys: src.keys, values: vals });
-  }
-  const s = memo.get(k), key = lv.v === 'bucket' ? (lv.by === 'w' ? weekOf(lv.key) : lv.key.slice(0, 8) + '01') : lv.key;
-  return historyTiles(s.values, s.keys.indexOf(key), grain, fig.unit);
 }
 
 // The markets of a level and of what it is put against (inspect-core pointMarkets), and the files they need: a day's
@@ -264,8 +249,33 @@ function pointName(lv) {
   const m = viewOf(lv, cardOf(lv.card)), x = m && m.x ? m.x.find(p => p.key === lv.key) : null;
   return x ? x.label : fmtDate(lv.key);
 }
-const AGO = { bucket: lv => (lv.by === 'w' ? 'the week before' : 'the month before'), period: () => 'the period before', point: () => 'the one before',
-  day: lv => (vsOf(lv) === 'd' ? 'the day before' : 'the same day a week earlier') };
+// The span a point's prices cover: its first day, and how the Price column names it (24h on a day, 7d over seven days or
+// a whole week, the month in the header's words, another span by its dates)
+function priceSpanOf(lv, c) {
+  const days = c ? drillDays(c.entry) : null;
+  if (lv.v === 'day') return days ? { from: isoDay(dayNum(lv.key) - days + 1), name: `${days}d` } : { from: lv.key, name: '24h' };
+  if (lv.v !== 'bucket') return { from: null, name: null };
+  const end = lv.to < lastDay() ? lv.to : lastDay(), n = dayNum(end) - dayNum(lv.from) + 1;
+  if (lv.by === 'w' && n === 7) return { from: lv.from, name: '7d' };
+  if (lv.by === 'm' && lv.from === lv.key && end === bucketSpan(lv.key, 'm')[1]) return { from: lv.from, name: fmtMonth(lv.key) };
+  return { from: lv.from, name: noYear(fmtSpan(lv.from, end)) };
+}
+
+// What a point is put against, by its date: in the header beside the change (`Mon 23 Nov`, `7 days to 23 Nov`,
+// `16–22 Nov`, `Oct 2026`, `30 Oct – 13 Nov`) and, shorter, as the Change column's sub-label (`23 Nov`)
+const noYear = t => t.replace(/ \d{4}$/, '');
+function cmpNames(lv, cmp, c) {
+  if (!cmp) return { name: null, short: null };
+  const days = c ? drillDays(c.entry) : null;
+  // a seven-day figure: the header says the whole of it; the column says the day its span ends, as a day's column does
+  // (the long form widened the table past its card once the Price column joined it)
+  if (lv.v === 'day' && days) return { name: `${days} days to ${fmtDay(cmp.key)}`, short: fmtDay(cmp.key) };
+  if (lv.v === 'day') return { name: dayName(cmp.key, true), short: fmtDay(cmp.key) };
+  if (lv.v === 'bucket') { const t = cmp.by === 'm' ? fmtMonth(cmp.key) : noYear(fmtSpan(cmp.from, cmp.to)); return { name: t, short: t }; }
+  if (lv.v === 'period') { const t = noYear(periodSpan(cmp.key)); return { name: t, short: t }; }
+  const t = pointName(cmp);
+  return { name: t, short: t };
+}
 
 // ---------- the parts a section is drawn with ----------
 // a market's cell, as the Markets table draws it: its ticker, and the class beneath it on a TradFi card
@@ -283,6 +293,9 @@ const CELL = {
   market: (v, r) => mkt(String(v), r.sub), label: v => mkt(String(v)), class: v => CLASS_LABEL[v] || String(v || '—'), day: v => (v ? fmtDate(v) : '—'),
   long: longCell, usd: v => fmt(v, 'usd'), pct: v => fmt(v, 'pct'), times: v => fmt(v, 'times'), count: v => fmt(v, 'count'),
   chg: v => (v == null ? '—' : fmt(v, 'usd', { sign: true })),
+  // a day's price: the close, and beneath it in the class line's muted style the day's change in percent
+  price: (v, r) => (r.pxClose == null ? '—' : h('div', { class: 'mkt px' }, h('span', { text: fmt(r.pxClose, 'mark') }), r.pxChg == null ? null : h('span', { class: 'mkt-n', text: fmt(r.pxChg, 'pct', { sign: true }) }))),
+  mark: v => (v == null ? '—' : fmt(v, 'mark')), pctchg: v => (v == null ? '—' : fmt(v, 'pct', { sign: true })),
 };
 const TEXT = { class: 'c-txt' };
 // the change a tile carries ([its figure, the figure it is put against]), put as the headlines put it
@@ -294,14 +307,7 @@ function deltaOf(cur, prev, kind, unit) {
 // a drill's section as the panel draws it: a table's sorted rows, its cells and what its rows open; a tile's change
 function drawn(s, c) {
   if (s.kind === 'tiles') {
-    const hd = s.k === 'hist' && c ? c.entry.headline : null;
-    return {
-      ...s, tiles: s.tiles.map(t => {
-        // the point against an average: the difference is the figure (as the headlines put a change), the average beneath
-        if (t.vs) { const d = deltaOf(t.vs[0], t.vs[1], deltaKind(hd, t.unit), t.unit); return { ...t, text: d ? fmt(d.v, d.unit, { sign: true }) : '\u2014', label: fmt(t.vs[1], t.unit), delta: null }; }
-        return { ...t, delta: t.chg ? deltaOf(t.chg[0], t.chg[1], deltaKind(hd, t.unit), t.unit) : null };
-      }).filter(t => !t.vs || t.text !== '\u2014'),
-    };
+    return { ...s, tiles: s.tiles.map(t => ({ ...t, delta: t.chg ? deltaOf(t.chg[0], t.chg[1], deltaKind(null, t.unit), t.unit) : null })) };
   }
   if (s.kind !== 'table') return s;
   const id = `${top().card}:${s.k}`, so = sorts.get(id) || s.sort;
@@ -353,9 +359,9 @@ function shownOf(lv, m) {
 const among = (v, xs) => xs.some(x => Math.abs(x - v) <= Math.max(1e-9, Math.abs(v) * 1e-7));
 
 // A period: what its figure is made of (the card's `parts`, or a view's: OLP PnL per dollar of volume), each with its
-// change on the period before, after its days of implied gross revenue where the card asks (`chart`), then the period
-// in its history. Its report is linked under the date (paint).
-function periodSections(lv, c, history) {
+// change on the period before, after its days of implied gross revenue where the card asks (`chart`). Its report is
+// linked under the date (paint).
+function periodSections(lv, c) {
   const F = peek('financials'), P = (F && F.periods) || [], i = P.findIndex(p => p.end === lv.key), p = P[i], q = P[i - 1];
   if (!p) return [];
   const [, a] = drillsOf(c && c.entry).find(([k]) => k === 'period') || [null, {}];
@@ -370,7 +376,6 @@ function periodSections(lv, c, history) {
   const parts = (view || a.parts || []).filter(([f]) => p[f] != null)
     .map(([f, title, unit]) => ({ k: f, title, value: p[f], unit, chg: q && q[f] != null ? [p[f], q[f]] : null }));
   if (parts.length) out.push({ k: 'parts', kind: 'tiles', tiles: parts });
-  if (history) out.push(history);
   return out;
 }
 const reportOf = end => { const p = ((peek('financials') || {}).periods || []).find(x => x.end === end); return p && typeof p.source_url === 'string' && /^https:\/\//.test(p.source_url) ? p.source_url : null; };
@@ -378,21 +383,19 @@ const reportOf = end => { const p = ((peek('financials') || {}).periods || []).f
 // The header and the sections of the level on screen, from what is in memory now; `needs` names the files still to come.
 function viewModel() {
   const lv = top(), c = cardOf(lv.card), m = viewOf(lv, c);
-  const vm = { title: titleOf(c, lv), when: '', fig: null, delta: null, ago: AGO[lv.v](lv), vs: null, listed: null, sections: [], needs: [], mark: lv.v === 'bucket' ? lv.from : lv.key };
+  const vm = { title: titleOf(c, lv), when: '', fig: null, delta: null, vs: null, listed: null, sections: [], needs: [], mark: lv.v === 'bucket' ? lv.from : lv.key };
   // the card's own headline as it prints it: its figure and its change
   const hl = c && c.el && c.el.querySelector('.hl');
   vm.own = hl ? { v: ((hl.querySelector('.hl-v') || {}).textContent || '').replace(/\s/g, ''), d: ((hl.querySelector('.hl-d') || {}).textContent || '').replace(/\s/g, '') } : null;
-  const cmp = compareOf(lv);
+  const cmp = compareOf(lv), names = cmpNames(lv, cmp, c);
+  vm.vs = names.name;
   vm.fig = figOf(lv);
   vm.delta = vm.fig ? deltaOf(vm.fig.value, (figOf(cmp) || {}).value, deltaKind(c && c.entry.headline, vm.fig.unit), vm.fig.unit) : null;
   const name = lv.v === 'day' ? dayName(lv.key) : lv.v === 'bucket' ? bucketName(lv) : lv.v === 'period' ? periodSpan(lv.key) : pointName(lv);
   vm.when = withLabel(c, name, vm.fig);
-  // the Versus control, on a day
-  if (lv.v === 'day' && c) vm.vs = { cur: vsOf(lv), options: versusOptions(c.entry) };
-  const history = historyOf(lv, c, m, vm.fig);
   if (lv.v === 'period') {
     vm.needs = ['financials', 'spreads_daily'];
-    vm.sections = unshown(periodSections(lv, c, history), lv, m).map(x => drawn(x, c));
+    vm.sections = unshown(periodSections(lv, c), lv, m).map(x => drawn(x, c));
     vm.report = reportOf(lv.key);
     return vm;
   }
@@ -405,9 +408,9 @@ function viewModel() {
   if (lv.v === 'day' && needs.includes('day')) vm.listed = listingsOf(peek(`day/${lv.key}`), scope, drillSegs(c.entry));
   const colors = Object.fromEntries(((c.cfg && c.cfg.series) || []).map(s => [String(s.col).split('.').pop(), s.color]));
   const ctx = {
-    kind: lv.v, key: lv.key, cmpKey: cmp && cmp.key, cur: mk.cur, cmp: mk.cmp, history, scope, days: drillDays(c.entry),
-    // what the point is put against, by name, for a change chart to say under its title
-    cmpName: !cmp ? null : lv.v === 'day' ? dayName(cmp.key) : lv.v === 'bucket' ? bucketName(cmp) : null,
+    kind: lv.v, key: lv.key, cmpKey: cmp && cmp.key, cur: mk.cur, cmp: mk.cmp, scope, days: drillDays(c.entry),
+    // what the point is put against, by its date: under a change chart's title and as the Change column's sub-label
+    cmpName: names.name, cmpShort: names.short, spanFrom: priceSpanOf(lv, c).from, priceSpan: priceSpanOf(lv, c).name,
     col: n => colOf(lv, n), cmpCol: n => colOf(cmp, n), file: n => peek(n), colors, view: c.st || {},
   };
   vm.sections = unshown(drillSections(c.entry, ctx), lv, m).map(s => drawn(s, c));
@@ -416,7 +419,7 @@ function viewModel() {
 // a figure the card prints for the point is left out of the tiles (the header keeps its own)
 function unshown(sections, lv, m) {
   const shown = shownOf(lv, m);
-  return sections.map(s => (s.kind === 'tiles' && s.k !== 'hist' ? { ...s, tiles: s.tiles.filter(t => t.value == null || !among(t.value, shown)) } : s))
+  return sections.map(s => (s.kind === 'tiles' ? { ...s, tiles: s.tiles.filter(t => t.value == null || !among(t.value, shown)) } : s))
     .filter(s => s.kind !== 'tiles' || s.tiles.length);
 }
 
@@ -452,20 +455,6 @@ function build() {
   drag(grip, head.el);
 }
 
-// the Versus control, in the cards' control style: what a day is put against
-function versusCtl(vs) {
-  const cur = VERSUS.find(v => v[0] === vs.cur);
-  const b = h('button', { class: 'ctl ins-vs', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': `Versus: ${cur[1]}` },
-    h('span', { class: 'ctl-k', text: 'Versus' }), ' ', h('span', { class: 'ctl-v', text: cur[1] }), icon('chev'));
-  b.addEventListener('click', () => menu(b, vs.options.map(([v, label]) => ({ label, value: v, kind: 'radio', checked: v === vs.cur })), it => {
-    const lv = top();
-    if (!lv || it.value === vsOf(lv)) return;
-    lv.vs = it.value;
-    show('fill', false);
-  }, { align: 'right' }));
-  return b;
-}
-
 function paint(vm, how) {
   head.title.textContent = vm.title;
   // the figure in the headline style, its change in the headlines' delta style; a step ticks it to its new value
@@ -479,17 +468,15 @@ function paint(vm, how) {
     const bare = t => String(t).replace(/\s/g, '');
     if (d && !(own && own.v === bare(fmt(f.value, f.unit)) && own.d === bare(fmt(d.v, d.unit, { sign: true })))) {
       const txt = fmt(d.v, d.unit, { sign: true }), dir = /[1-9]/.test(txt) ? (d.v > 0 ? 'up' : 'down') : 'flat';
-      kids.push(h('span', { class: `hl-d ${dir}`, title: `Change against ${vm.ago}` }, dir === 'flat' ? null : icon(dir), h('span', { text: txt })));
+      kids.push(h('span', { class: `hl-d ${dir}` }, dir === 'flat' ? null : icon(dir), h('span', { text: txt })));
+      // what it is put against, by its date, in the label style, as a card's headline names its range
+      if (vm.vs) kids.push(h('span', { class: 'hl-l', text: `vs ${vm.vs}` }));
     }
   }
-  // the Versus control ends the figure's line; a header without a figure keeps it on the date's line, with no empty
-  // band between its title and its date
-  const vs = vm.vs ? versusCtl(vm.vs) : null;
-  head.hl.replaceChildren(...(kids.length ? [' ', ...kids] : []), ...(vs && kids.length ? [vs] : []));
+  head.hl.replaceChildren(...(kids.length ? [' ', ...kids] : []));
   head.hl.hidden = !kids.length;
   if (how === 'step' && was && head.shown && was.unit === head.shown.unit && was.value !== head.shown.value) tick(kids[0], was.value, head.shown.value, f.unit);
-  head.when.replaceChildren(h('span', { text: vm.when }), ...(vs && !kids.length ? [vs] : []));
-  head.when.classList.toggle('has-ctl', !!(vs && !kids.length));
+  head.when.textContent = vm.when;
   head.when.hidden = !vm.when;
   // the day's listings and removals, tickers only, each opening its market's page
   const l = vm.listed, line = [];
@@ -533,10 +520,11 @@ function clear() { [...body.children].forEach(drop); body.replaceChildren(); }
 function make(s) {
   if (s.kind === 'tiles') return h('div', { class: 'ins-tiles', 'data-k': s.k, 'data-kind': s.kind });
   const el = h('section', { class: 'card is-fit' + (s.kind === 'chart' ? ' is-sm' : ''), 'data-k': s.k, 'data-kind': s.kind },
-    h('header', { class: 'card-head' }, h('div', { class: 'card-t' }, h('h3', { class: 'card-title' }))), h('div', { class: 'card-body' }));
-  if (s.kind === 'bars' || s.kind === 'chart') {
+    h('header', { class: 'card-head' }, h('div', { class: 'card-t' }, h('h3', { class: 'card-title' }))), h('div', { class: 'card-body' }),
+    s.kind === 'map' ? h('div', { class: 'legend' }) : null);
+  if (s.kind === 'bars' || s.kind === 'chart' || s.kind === 'map') {
     const plot = h('div', { class: 'plot' });
-    el.lastChild.append(plot);
+    el.querySelector('.card-body').append(plot);
     el.__chart = new Chart(plot, { label: `${s.title}. Use the arrow keys to read values.` });
     el.__chart.bare = true;   // no date marker inside the panel; the watermark follows chart.js's rule (220 px of plot)
   }
@@ -547,7 +535,7 @@ function fill(el, s, how) {
   const instant = how !== 'step' || calm();
   if (s.kind === 'tiles') { fillTiles(el, s, how); return; }
   el.querySelector('.card-title').textContent = s.title;
-  const bodyEl = el.lastChild;
+  const bodyEl = el.querySelector(':scope > .card-body');
   if (s.kind === 'bars') {
     // the horizontal-bar form, its plot as tall as its rows (card.js buildHbar); a change diverges from a zero line
     const n = s.rows.length, plotH = n * (n > 7 ? 30 : 40) + 12, st = bodyEl.firstChild.style, hh = plotH + (s.unitLabel ? 14 : 0);
@@ -558,6 +546,18 @@ function fill(el, s, how) {
     }, instant);
   } else if (s.kind === 'chart') {
     el.__chart.render(s.model, instant);
+  } else if (s.kind === 'map') {
+    // the Markets page's map of the point (treemap.js, loaded with the first map): its colours, labels, tooltip,
+    // watermark and legend; its box is held at its height while the code comes, so nothing moves when it arrives
+    const plotH = phone() ? 260 : 300, st = bodyEl.firstChild.style;
+    st.minHeight = st.height = `${plotH}px`; st.flex = '0 0 auto';
+    if (!TREE) { import('./treemap.js').then(m => { TREE = m.buildTreemap; if (el.isConnected) fill(el, s, 'fill'); }); return; }
+    const model = TREE({ size: s.size }, { rows: s.rows }, {}, A);
+    if (!model) return;
+    const vol = s.span ? `Volume, ${s.span}` : 'Volume';
+    Object.assign(model, { plotH, onPick: it => toMarket(it.ticker), tip: it => [[fmt(it.vol, 'usd'), vol], [fmt(it.oi, 'usd'), 'Open interest'], [fmt(it.long, 'pct'), 'Long share']] });
+    el.__chart.render(model, instant);
+    el.querySelector('.legend').replaceChildren(...model.legend.map(l => { const key = h('span', { class: `lg-key ${l.key}` }); key.style.background = colorOf(l.color); return h('span', { class: 'lg' }, key, h('span', { text: l.label })); }));
   } else if (s.kind === 'table') {
     const opens = s.open && s.rows.some(r => s.open(r));
     const t = renderTable({ cols: s.cols, rows: s.rows, sort: s.sort, onSort: s.onSort, caption: s.title, rowClass: s.rowClass || null, onRow: opens ? r => { const go = s.open(r); if (go) go(); } : null });
@@ -589,7 +589,7 @@ function fillTiles(el, s, how) {
 
 // ---------- showing a level ----------
 /** Paint the level on screen. `how`: 'open', 'swap' (another point), 'step' (the next bar), 'fill' (more files, another
- *  sort or Versus). `push`: true writes a new history entry, false replaces the current one, undefined leaves the
+ *  sort). `push`: true writes a new history entry, false replaces the current one, undefined leaves the
  *  address alone (it was read from it). */
 async function show(how, push) {
   const s = ++seq;
@@ -701,6 +701,8 @@ function pick(d, target) {
   const chart = d && d.chart, m = chart && chart.model, el = target && target.closest && target.closest('[data-card]'), c = el && el.__card;
   if (!m || !c || !drillsOf(c.entry).length) return;
   const id = el.dataset.card, k = c.charts && c.charts.length ? c.charts.indexOf(chart) : -1, panel = k >= 0 ? k : null;
+  // a panel of days only (Deposits) opens on no week or month
+  if (drillDayOnly(c.entry) && m.x && m.x[d.index] && m.x[d.index].from !== m.x[d.index].to) return;
   let lv;
   if (m.type === 'waterfall') lv = { v: 'period', card: id, key: m.period };
   else {
@@ -713,8 +715,6 @@ function pick(d, target) {
     else lv = { v: 'point', card: id, panel, key: x.key };
   }
   const cur = top();
-  // a day keeps the Versus it was read against while the panel moves along the same card
-  if (lv.v === 'day' && cur && cur.card === lv.card && cur.vs) lv.vs = cur.vs;
   if (isOpen() && cur.v === lv.v && cur.card === lv.card && cur.key === lv.key && cur.panel === lv.panel) return;
   const opening = !isOpen();
   stack = [lv];
@@ -755,11 +755,12 @@ function sync() {
   // a link to a card that has no panel (any more), or to a market's page: the page, at the card, without a panel
   if (!next) { if (isOpen()) close({ write: false }); clean(); return; }
   const here = current(), page = pathOf(here);
-  next.forEach(x => { if (!x.page) { x.page = page; x.href = here; } if (x.v === 'day' && w.vs) x.vs = w.vs; });
+  next.forEach(x => { if (!x.page) { x.page = page; x.href = here; } delete x.vs; });
   const opening = !isOpen(), cur = top(), nt = next[0];
   const how = opening ? 'open' : cur && cur.v === nt.v && cur.card === nt.card ? 'step' : 'swap';
   stack = next;
-  show(how);
+  // an old link's Versus or segment is ignored, and the address drops it so a copied link no longer carries it
+  show(how, q.has('vs') || q.has('seg') ? false : undefined);
 }
 // the address without a level the panel does not open (a card without a drill, a half-hourly reading, a market's day)
 function clean() { quiet = true; A.write(history.state, false); quiet = false; }
@@ -777,6 +778,7 @@ function derive(w) {
   }
   if (shape === 'monthly' || e.file === 'flow') return [{ v: 'point', card: w.card, key: w.at }];
   if (w.by === 'w' || w.by === 'm') {
+    if (drillDayOnly(e)) return null;
     const x = m && m.x ? m.x.find(p => p.key === w.at) : null, [from, to] = x ? [x.from, x.to] : bucketSpan(w.at, w.by);
     return [{ v: 'bucket', card: w.card, key: w.at, from, to, by: w.by }];
   }
@@ -860,7 +862,7 @@ function reveal(plot) {
 // for QA scripts: what the panel shows
 window.__vm = Object.assign(window.__vm || {}, {
   inspect: () => (isOpen() ? {
-    levels: stack.map(x => ({ ...x })), title: head.title.textContent, when: (head.when.firstChild || head.when).textContent, listed: head.listed.hidden ? '' : head.listed.textContent,
-    versus: top().v === 'day' ? vsOf(top()) : null, sections: [...body.children].map(e => e.dataset.k),
+    levels: stack.map(x => ({ ...x })), title: head.title.textContent, when: head.when.textContent, listed: head.listed.hidden ? '' : head.listed.textContent,
+    versus: head.hl.querySelector('.hl-l') ? head.hl.querySelector('.hl-l').textContent : null, sections: [...body.children].map(e => e.dataset.k),
   } : null),
 });

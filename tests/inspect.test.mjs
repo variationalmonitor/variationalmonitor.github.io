@@ -1,6 +1,6 @@
 // The inspector (specs 03, 22 and 23): which cards' clicks open a panel and what it shows (what moved the point and what
-// is inside it, never the tooltip again), what it reads from the day files and the card's own file, a point's history
-// and Versus, its address, the slot a date falls in on a time axis (the marker), and the card model's own date
+// is inside it, never the tooltip again), what it reads from the day files and the card's own file, its one comparison
+// named by its date, its address, the slot a date falls in on a time axis (the marker), and the card model's own date
 // accessor (`at`) it reads its figures from.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,7 +19,7 @@ const DAY = { date: '2026-11-23', volume: { total: 2.9e9 }, markets: MK, listed:
 const WEEK = { date: '2026-11-16', markets: [['US100-SWAP', 'swap', 'index', 900000000, 70000000, 0.5, 35000000], ['BTC-PERP', 'crypto', 'crypto', 500000000, 100000000, 0.6, 60000000],
   ['XAU-PERP', 'tradfi_perp', 'commodity', 20000000, 4000000, 0.5, 2000000], ['OLD-PERP', 'crypto', 'crypto', 3000000, 1000000, 0.5, 500000]] };
 // what a drill reads for a point, as inspect.js gives it
-const ctx = (over = {}) => ({ kind: 'day', key: '2026-11-23', cmpKey: '2026-11-16', cur: I.dayMarkets(DAY), cmp: I.dayMarkets(WEEK), history: null, scope: null,
+const ctx = (over = {}) => ({ kind: 'day', key: '2026-11-23', cmpKey: '2026-11-16', cur: I.dayMarkets(DAY), cmp: I.dayMarkets(WEEK), scope: null,
   col: () => null, cmpCol: () => null, file: () => null, colors: {}, view: {}, ...over });
 const run = (id, over) => I.drillSections(byId(id), ctx(over));
 
@@ -60,7 +60,7 @@ test('a panel only where a point has something inside it we publish: the third p
 
 test('a day\'s markets, a week\'s added up, a level\'s last day, and each market\'s change', () => {
   const rows = I.dayMarkets(DAY);
-  assert.deepEqual(rows[1], { k: 'BTC-PERP', seg: 'crypto', cls: 'crypto', v: 372000000, oi: 119000000, long: 0.5612, lms: 14565600 });
+  assert.deepEqual(rows[1], { k: 'BTC-PERP', seg: 'crypto', cls: 'crypto', v: 372000000, oi: 119000000, long: 0.5612, lms: 14565600, pxOpen: null, pxClose: null, pxChg: null });
   assert.equal(I.dayMarkets({ date: 'x' }), null);
   assert.deepEqual(I.scoped(rows, 'tradfi.perp').map(r => r.k), ['NVDA-PERP', 'XAU-PERP']);
   assert.deepEqual(I.scoped(rows, null, ['swap']).map(r => r.k), ['US100-SWAP']);
@@ -86,16 +86,19 @@ test('a day\'s markets, a week\'s added up, a level\'s last day, and each market
   assert.equal(I.largest([{ k: 'a', value: 0 }]).length, 0);
 });
 
-test('trading volume: the day in its history, every market with its share and change, and no chart of the changes', () => {
-  const history = I.historyTiles([1, 2, 3, 4, 5, 6, 7, 8], 7, 'd', 'usd');
-  const secs = run('ov.volume', { history, cmpName: 'Mon 16 Nov 2026' });
-  // the owner: the changes by market are the table's Change column, so no chart repeats them
-  assert.deepEqual(secs.map(s => s.kind), ['tiles', 'table']);
-  const [hist, mk] = secs;
+test('trading volume: every market with its share and change, then the day\'s map; no chart of the changes, no history tiles', () => {
+  const secs = run('ov.volume', { cmpName: 'Mon 16 Nov', cmpShort: '16 Nov' });
+  // the owner: the changes by market are the table's Change column, so no chart repeats them; the day's market map
+  // comes last (the whole day at once, not a re-cut of the table's first rows); one comparison, so no tiles of the day
+  // against its averages and no rank (4 Dec 2026)
+  assert.deepEqual(secs.map(s => s.kind), ['table', 'map']);
+  const [mk] = secs;
   // a market gone since the comparison moved too, though it is not inside the day
   assert.ok(I.largest([...I.changesOf(I.dayMarkets(DAY), I.dayMarkets(WEEK), 'v')].map(([k, value]) => ({ k, value })), 20).some(r => r.k === 'OLD-PERP'));
-  assert.equal(hist, history);
   assert.deepEqual([mk.kind, mk.title, mk.cols.map(c => c.label), mk.cap, mk.sort], ['table', 'Markets', ['Market', 'Volume', 'Share', 'Change'], 10, { key: 'v', dir: -1, abs: false }]);
+  // the Change column names what it is against by its date, as Price carries 24h
+  assert.equal(mk.cols[3].sub, 'vs 16 Nov');
+  assert.equal(run('ov.volume').find(s => s.k === 'mk').cols[3].sub, null);
   assert.equal(mk.cols[1].sub, null);   // no 24h: the header gives the day
   assert.equal(mk.rows.length, 16);
   const total = MK.reduce((a, m) => a + m[3], 0);
@@ -108,14 +111,15 @@ test('trading volume: the day in its history, every market with its share and ch
   const tf = run('mk.volume', { scope: 'tradfi.perp' });
   assert.deepEqual(tf.find(s => s.k === 'mk').rows.map(r => r.k), ['NVDA-PERP', 'XAU-PERP']);
   const none = run('ov.volume', { cmp: null });
-  assert.deepEqual(none.map(s => s.k), ['mk']);
+  assert.deepEqual(none.map(s => s.k), ['mk', 'map']);
   assert.equal(none[0].rows[0].chg, null);
   // a span of days (TradFi share's seven) says so
   assert.equal(run('ov.volume', { days: 7 }).find(s => s.k === 'mk').cols[1].sub, '7 days');
 });
 
 test('open interest: changes in open interest, the Markets table\'s long share; long/short: its own, in long minus short', () => {
-  const [mk] = run('ov.oi', { cmpName: 'Sun 22 Nov 2026' });
+  const [mk] = run('ov.oi', { cmpName: 'Sun 22 Nov', cmpShort: '22 Nov' });
+  assert.equal(mk.cols[3].sub, 'vs 22 Nov');
   assert.deepEqual(mk.cols.map(c => c.label), ['Market', 'Open interest', 'Long share', 'Change']);
   assert.equal(mk.rows[0].long, 0.5612);
   assert.notDeepEqual(I.drillsOf(byId('mk.ls')), I.drillsOf(byId('mk.oi')));
@@ -131,10 +135,12 @@ test('open interest: changes in open interest, the Markets table\'s long share; 
 
 test('TradFi share and TradFi volume by class: the share\'s two parts with their own change, the TradFi markets only', () => {
   const col = k => ({ 'volume_7d.tradfi': 1.4e10, 'volume_7d.all': 2.1e10 })[k], cmpCol = k => ({ 'volume_7d.tradfi': 1.0e10, 'volume_7d.all': 2.0e10 })[k];
-  const [basis, mk] = run('tf.share', { col, cmpCol, days: 7, cmpName: 'Mon 16 Nov 2026' });
-  assert.equal(I.versusLabel({ cmpName: 'Mon 16 Nov 2026' }, 7), '7 days, versus 7 days to Mon 16 Nov 2026');
-  assert.equal(I.versusLabel({ cmpName: 'Mon 16 Nov 2026' }), 'Versus Mon 16 Nov 2026');
+  const [basis, mk] = run('tf.share', { col, cmpCol, days: 7, cmpName: '7 days to 16 Nov', cmpShort: '16 Nov' });
+  assert.equal(I.versusLabel({ cmpName: '7 days to 16 Nov' }), 'vs 7 days to 16 Nov');
+  assert.equal(I.versusLabel({ cmpName: 'Mon 16 Nov' }), 'vs Mon 16 Nov');
   assert.equal(I.versusLabel({}), null);
+  // the header says the whole comparison; the column says the day its span ends, so the table fits its card
+  assert.equal(mk.cols.find(c => c.label === 'Change').sub, 'vs 16 Nov');
   assert.equal(I.drillDays(byId('tf.share')), 7);
   assert.equal(I.drillDays(byId('ov.volume')), null);
   assert.equal(mk.cols[1].sub, '7 days');
@@ -143,7 +149,8 @@ test('TradFi share and TradFi volume by class: the share\'s two parts with their
   assert.equal(mk.rows[1].share, 66000000 / (976000000 + 66000000 + 20000000));
   assert.deepEqual(I.drillHead(byId('tf.share')), { col: 'share_volume_7d', unit: 'pct' });
   const cls = run('tf.classes');
-  assert.deepEqual(cls.find(s => s.k === 'mk').cols.map(c => c.label), ['Market', 'Class', 'Volume', 'Change']);
+  assert.deepEqual(cls.find(s => s.k === 'mk').cols.map(c => c.label), ['Market', 'Volume', 'Change']);
+  assert.equal(cls.find(s => s.k === 'mk').rows[0].sub, 'Indices');   // the class beneath the ticker
   assert.equal(I.drillHead(byId('tf.classes')), 'parts');
   assert.deepEqual(I.drillSegs(byId('tf.classes')), ['tradfi_perp', 'swap']);
   assert.equal(I.drillSegs(byId('ov.volume')), null);
@@ -160,8 +167,8 @@ test('ten largest and the month\'s listings each show what is inside', () => {
 
 test('Market Share: how far Omni and each venue moved, in percent against each venue, the levels without a change', () => {
   const levels = { volume_7d: { dates: ['2026-11-22', '2026-11-23'], omni: [1.6e10, 2.0e10], venues: [{ key: 'binance', name: 'Binance', values: [5.0e11, 4.0e11], pct: [1, 0.05] }, { key: 'hyperliquid', name: 'Hyperliquid', values: [1, 5e10], pct: [1, 0.4] }] } };
-  const [chg, t] = run('sh.vol_ex', { cmpKey: '2026-11-22', cmpName: 'Sun 22 Nov 2026', file: n => (n === 'share_levels' ? levels : null), colors: { binance: 'amber' } });
-  assert.deepEqual([chg.title, chg.unit, chg.unitLabel], ['Volume change, by venue', 'pct', '7 days, versus 7 days to Sun 22 Nov 2026']);
+  const [chg, t] = run('sh.vol_ex', { cmpKey: '2026-11-22', cmpName: '7 days to 22 Nov', file: n => (n === 'share_levels' ? levels : null), colors: { binance: 'amber' } });
+  assert.deepEqual([chg.title, chg.unit, chg.unitLabel], ['Volume change, by venue', 'pct', 'vs 7 days to 22 Nov']);
   assert.deepEqual(chg.rows.map(r => [r.label, r.value, r.color]), [['Omni', 0.25, 'blue'], ['Binance', -0.19999999999999996, 'amber']]);
   assert.deepEqual([t.title, t.cols.map(c => c.label), t.rows.map(r => [r.label, r.value])], ['Venues', ['Venue', 'Volume'], [['Omni', 2.0e10], ['Binance', 4.0e11]]]);
   assert.ok(t.rows[0].self);
@@ -176,7 +183,7 @@ test('Market Share: how far Omni and each venue moved, in percent against each v
   assert.deepEqual(run('mk.peers', { file: () => null }), []);
 });
 
-test('deposits: the accounts behind a day, the net in its history, new and returning unless the card draws them', () => {
+test('deposits: the accounts behind a day, new and returning unless the card draws them', () => {
   const col = k => ({ depositors: 1020, withdrawers: 763, net_new: 4e5, net_returning: -1.8e6 })[k], cmpCol = k => ({ depositors: 1700, withdrawers: 970 })[k];
   const [acct, split] = run('dp.flows', { col, cmpCol });
   assert.deepEqual(acct.tiles.map(t => [t.title, t.value, t.chg]), [['Accounts that deposited', 1020, [1020, 1700]], ['Accounts that withdrew', 763, [763, 970]]]);
@@ -190,31 +197,75 @@ test('deposits: the accounts behind a day, the net in its history, new and retur
   assert.deepEqual(run('ac.rev_per', { kind: 'point', col: () => 29197, cmpCol: () => 34387 })[0].tiles.map(t => t.title), ['Implied gross revenue', 'Paying accounts']);
 });
 
-test('a point in its own history: the point against the averages before it, its rank among all', () => {
-  const v = [10, 20, 30, 40, 50, 60, 70, 80, 90];
-  const t = I.historyTiles(v, 8, 'd', 'usd');
-  assert.deepEqual(t.tiles.map(x => [x.title, x.value, x.text || null, x.label || null]), [['Versus 7-day average', 50, null, null], ['Rank', 1, '1 of 9', 'All days']]);
-  assert.deepEqual(t.tiles[0].vs, [90, 50]);
-  const long = Array.from({ length: 40 }, (_, i) => i);
-  assert.deepEqual(I.historyTiles(long, 35, 'd', 'usd').tiles.map(x => x.title), ['Versus 7-day average', 'Versus 30-day average', 'Rank']);
-  assert.equal(I.historyTiles(long, 35, 'd', 'usd').tiles[2].text, '5 of 40');
-  assert.deepEqual(I.historyTiles(long, 35, 'p', 'usd').tiles.map(x => [x.title, x.label || null]), [['Versus 6-period average', null], ['Rank', 'All periods']]);
-  assert.deepEqual(I.historyTiles(long, 35, 'w', 'usd').tiles.map(x => x.title), ['Versus 6-week average', 'Rank']);
-  assert.equal(I.historyTiles(long, 35, 'm', 'usd').tiles[1].label, 'All months');
-  // a window with a gap is left out; a point without a figure has none
-  assert.deepEqual(I.historyTiles([1, null, 3, 4, 5, 6, 7, 8], 7, 'd', 'usd').tiles.map(x => x.title), ['Rank']);
-  assert.equal(I.historyTiles([1, null], 1, 'd', 'usd'), null);
-  // weeks and months of a daily series: a flow's days added up, a level's last day
-  const keys = ['2026-11-15', '2026-11-16', '2026-11-17', '2026-11-30'];
-  assert.deepEqual(I.buckets(keys, [1, 2, 3, 4], 'w', true), { keys: ['2026-11-09', '2026-11-16', '2026-11-30'], values: [1, 5, 4] });
-  assert.deepEqual(I.buckets(keys, [1, 2, 3, 4], 'm', false), { keys: ['2026-11-01'], values: [4] });
+test('price: Omni\'s own close and its change over the point, on every volume table, wherever the span has prices', async () => {
+  // from 17 Oct 2026 a row ends with the open and the close
+  const P = { date: '2026-11-30', markets: MK.map((m, i) => m.concat(i === 2 ? [null, 151.02] : [100, 101.5])) };
+  const rows = I.dayMarkets(P);
+  assert.deepEqual([rows[0].pxOpen, rows[0].pxClose], [100, 101.5]);
+  assert.ok(Math.abs(rows[0].pxChg - 0.015) < 1e-12);
+  assert.deepEqual([rows[2].pxOpen, rows[2].pxClose, rows[2].pxChg], [null, 151.02, null]);   // listed in the day: no open
+  const priced = over => I.drillSections(byId(over.id), ctx({ cur: rows, spanFrom: '2026-11-30', priceSpan: '24h', ...over })).find(s => s.k === 'mk');
+  // one column, last, sorting by the change; on a day, 24h
+  for (const id of ['ov.volume', 'mk.volume', 'mk.concentration', 'tf.classes', 'tf.share']) {
+    const t = priced({ id });
+    assert.deepEqual(t.cols[t.cols.length - 1], { label: 'Price', sub: '24h', num: true, type: 'price', key: 'pxChg', sortable: true }, id);
+  }
+  // seven days, a week, a month: the span's own words; a span starting before 17 Oct 2026 has no column
+  assert.equal(priced({ id: 'tf.share', days: 7, priceSpan: '7d', spanFrom: '2026-11-24' }).cols.at(-1).sub, '7d');
+  assert.equal(priced({ id: 'ov.volume', kind: 'bucket', priceSpan: 'Nov 2026', spanFrom: '2026-11-01' }).cols.at(-1).sub, 'Nov 2026');
+  assert.ok(!priced({ id: 'ov.volume', kind: 'bucket', spanFrom: '2026-10-12' }).cols.some(c => c.type === 'price'));
+  assert.equal(I.PRICES_FROM, '2026-10-17');
+  // not on open interest or long/short, not on a day without prices
+  for (const id of ['ov.oi', 'mk.oi', 'mk.ls']) assert.ok(!priced({ id }).cols.some(c => c.type === 'price'), id);
+  assert.ok(!run('ov.volume', { spanFrom: '2026-11-23' }).find(s => s.k === 'mk').cols.some(c => c.type === 'price'));
+  // a span's price: the open of its first day to the close of its last; a market missing from either has none
+  const day = (d, o, c) => ({ date: d, markets: [['BTC-PERP', 'crypto', 'crypto', 10, 5, 0.5, 3, o, c], ['NEW-PERP', 'crypto', 'crypto', 1, 1, 0.5, 1, d === '2026-11-24' ? null : 5, 6]] });
+  const wk = I.pointMarkets([day('2026-11-24', 100, 102), day('2026-11-25', 102, 99), day('2026-11-26', 99, 110)], true);
+  const btc = wk.find(r => r.k === 'BTC-PERP');
+  assert.deepEqual([btc.v, btc.pxOpen, btc.pxClose], [30, 100, 110]);
+  assert.ok(Math.abs(btc.pxChg - 0.1) < 1e-12);
+  assert.equal(wk.find(r => r.k === 'NEW-PERP').pxChg, null);
+  // a whole month's file carries its own open and close
+  const mo = I.monthMarkets({ markets: [['BTC-PERP', 'crypto', 'crypto', 300, 100, 120], ['OLD-PERP', 'crypto', 'crypto', 5]] });
+  assert.ok(Math.abs(mo[0].pxChg - 0.2) < 1e-12);
+  assert.equal(mo[1].pxClose, null);
+  // a price reads as a price: no magnitude
+  const { fmt } = await import('../site/js/format.js');
+  assert.deepEqual([89192.123, 151.02, 0.0152301, 1.5, 0.6512].map(v => fmt(v, 'mark')), ['$89,192', '$151.02', '$0.01523', '$1.50', '$0.6512']);
 });
 
-test('Versus: every day against the same weekday a week earlier, open interest against the day before', () => {
-  for (const id of ['ov.volume', 'mk.volume', 'tf.share', 'tf.classes', 'mk.concentration', 'dp.flows', 'sh.vol_ex', 'sh.vol_dex']) assert.equal(I.versusDefault(byId(id)), 'w', id);
-  for (const id of ['ov.oi', 'mk.oi', 'mk.ls', 'sh.oi_ex', 'sh.oi_dex', 'mk.peers']) assert.equal(I.versusDefault(byId(id)), 'd', id);
-  assert.deepEqual(I.versusOptions(byId('tf.share')).map(o => o[1]), ['Week earlier', 'Previous day']);
-  assert.deepEqual(I.versusOptions(byId('ov.oi')).map(o => o[1]), ['Previous day', 'Week earlier']);
+test('Deposits opens a panel on days only', async () => {
+  assert.ok(I.drillDayOnly(byId('dp.flows')));
+  for (const id of ['ov.volume', 'tf.share', 'ov.oi', 'ac.volper']) assert.ok(!I.drillDayOnly(byId(id)), id);
+  const card = await readFile(new URL('../site/js/card.js', import.meta.url), 'utf8');
+  assert.match(card, /!\(dayOnly && m\.x && m\.x\.some\(x => x\.from !== x\.to\)\)/);
+});
+
+test('the market map of the point under its table: the volume and open interest panels, sized by their figure', () => {
+  const want = { 'ov.volume': 'vol', 'mk.volume': 'vol', 'tf.classes': 'vol', 'tf.share': 'vol', 'mk.concentration': 'vol', 'ov.oi': 'oi', 'mk.oi': 'oi' };
+  for (const [id, size] of Object.entries(want)) assert.equal(I.drillMap(byId(id)), size, id);
+  // not on long/short, the venue panels or anything without a markets table
+  for (const id of ['mk.ls', 'mk.peers', 'sh.vol_ex', 'sh.oi_dex', 'ov.revenue', 'dp.flows', 'ac.volper', 'mk.flow']) assert.equal(I.drillMap(byId(id)), null, id);
+  assert.ok(!run('mk.ls').some(s => s.kind === 'map'));
+  // the last section, every market of the point in the card's scope, in the page map's row shape
+  const secs = run('ov.volume'), map = secs[secs.length - 1];
+  assert.deepEqual([map.kind, map.title, map.size, map.span, map.rows.length], ['map', 'Market map', 'vol', '24h', MK.length]);
+  assert.deepEqual(map.rows[1], { ticker: 'BTC-PERP', cls: 'crypto', type: 'perp', vol24h: 372000000, oi: 119000000, long_share: 0.5612 });
+  assert.equal(map.rows[0].type, 'swap');
+  const oi = run('ov.oi').find(s => s.kind === 'map');
+  assert.equal(oi.size, 'oi');
+  // a scope's markets, the TradFi cards' TradFi markets, TradFi share's seven days, a week's own
+  assert.deepEqual(run('mk.volume', { scope: 'tradfi.perp' }).find(s => s.kind === 'map').rows.map(r => r.ticker), ['NVDA-PERP', 'XAU-PERP']);
+  assert.deepEqual(run('tf.classes').find(s => s.kind === 'map').rows.map(r => r.ticker), ['US100-SWAP', 'NVDA-PERP', 'XAU-PERP']);
+  assert.equal(run('tf.share', { days: 7 }).find(s => s.kind === 'map').span, '7 days');
+  assert.equal(run('ov.volume', { kind: 'bucket' }).find(s => s.kind === 'map').span, null);
+});
+
+test('one comparison per panel: volume and seven-day figures against a week earlier, open interest against the day before', () => {
+  for (const id of ['ov.volume', 'mk.volume', 'tf.share', 'tf.classes', 'mk.concentration', 'dp.flows', 'sh.vol_ex', 'sh.vol_dex']) assert.equal(I.comparisonOf(byId(id)), 'w', id);
+  for (const id of ['ov.oi', 'mk.oi', 'mk.ls', 'sh.oi_ex', 'sh.oi_dex', 'mk.peers']) assert.equal(I.comparisonOf(byId(id)), 'd', id);
+  // no choice is left, and what built one is gone with the history tiles
+  for (const k of ['VERSUS', 'versusDefault', 'versusOptions', 'historyTiles', 'buckets', 'weekOf']) assert.ok(!(k in I), k);
   assert.equal(I.versusDay('2026-11-30', 'w'), '2026-11-23');
   assert.equal(I.versusDay('2026-11-30', 'd'), '2026-11-29');
   assert.deepEqual(I.bucketBefore('2026-11-16', 'w'), { key: '2026-11-09', from: '2026-11-09', to: '2026-11-15' });
@@ -286,18 +337,19 @@ test('a change is put as the headlines put it', () => {
 
 test('the address names a level and nothing malformed', () => {
   const q = s => new URLSearchParams(s);
-  assert.deepEqual(I.wanted(q('card=ov.volume&at=2026-11-23')), { card: 'ov.volume', at: '2026-11-23', by: null, vs: null });
-  assert.deepEqual(I.wanted(q('card=ov.volume&at=2026-11-23&vs=d')), { card: 'ov.volume', at: '2026-11-23', by: null, vs: 'd' });
-  assert.deepEqual(I.wanted(q('card=mk.volume&at=2026-11-01&by=m')), { card: 'mk.volume', at: '2026-11-01', by: 'm', vs: null });
+  assert.deepEqual(I.wanted(q('card=ov.volume&at=2026-11-23')), { card: 'ov.volume', at: '2026-11-23', by: null });
+  // an old link's Versus opens the panel and is ignored
+  assert.deepEqual(I.wanted(q('card=ov.volume&at=2026-11-23&vs=d')), { card: 'ov.volume', at: '2026-11-23', by: null });
+  assert.deepEqual(I.wanted(q('card=mk.volume&at=2026-11-01&by=m')), { card: 'mk.volume', at: '2026-11-01', by: 'm' });
   // a half-hourly reading holds nothing we publish: it names no level, nor does the strip's old stage
   assert.equal(I.wanted(q('at=2026-12-02T14%3A30Z')), null);
   assert.equal(I.wanted(q('stage=gross_revenue')), null);
   for (const bad of ['at=23-11-2026', 'at=2026-11-23T14:30', 'stage=nope', 'card=x', '']) assert.equal(I.wanted(q(bad)), null, bad);
   // a second version's segment, a stray grain or Versus, a malformed card: dropped
-  assert.deepEqual(I.wanted(q('at=2026-11-23&by=x&vs=y&seg=swap&card=a"b')), { card: null, at: '2026-11-23', by: null, vs: null });
-  const lv = { v: 'day', card: 'ov.volume', key: '2026-11-26', vs: 'd' };
-  assert.deepEqual(I.addressOf(lv), [['at', '2026-11-26'], ['vs', 'd']]);
-  assert.deepEqual(I.addressOf({ v: 'bucket', key: '2026-11-01', by: 'm', vs: 'd' }), [['at', '2026-11-01'], ['by', 'm']]);
+  assert.deepEqual(I.wanted(q('at=2026-11-23&by=x&vs=y&seg=swap&card=a"b')), { card: null, at: '2026-11-23', by: null });
+  const lv = { v: 'day', card: 'ov.volume', key: '2026-11-26' };
+  assert.deepEqual(I.addressOf(lv), [['at', '2026-11-26']]);
+  assert.deepEqual(I.addressOf({ v: 'bucket', key: '2026-11-01', by: 'm' }), [['at', '2026-11-01'], ['by', 'm']]);
   const w = I.wanted(q('card=ov.volume&at=2026-11-26&vs=w'));
   assert.ok(I.same(lv, w, 'ov.volume'));
   assert.ok(!I.same(lv, w, 'ov.oi'));
@@ -391,7 +443,9 @@ test('the panel is made of the dashboard\'s own parts: inspect.css places them a
   }
   // the parts: card, tile, the markets table, the statement, the hbar and time charts, all from the pages' own code
   const js = await read('js/inspect.js');
-  for (const part of ["class: 'card is-fit'", "'card is-stat'", "t.classList.add('tbl-mk')", "type: 'hbar'", 'buildTime(', "class: 'hl-v'", 'new Chart(', "class: 'ctl ins-vs'", 'renderTable({ cols: s.cols, rows: s.rows, sort: s.sort, onSort: s.onSort']) assert.ok(js.includes(part), part);
+  for (const part of ["class: 'card is-fit'", "'card is-stat'", "t.classList.add('tbl-mk')", "type: 'hbar'", 'buildTime(', "class: 'hl-v'", 'new Chart(', 'renderTable({ cols: s.cols, rows: s.rows, sort: s.sort, onSort: s.onSort']) assert.ok(js.includes(part), part);
+  // no Versus control (spec 27): one comparison, named by its date beside the change in the label style
+  assert.ok(!js.includes('ins-vs') && js.includes("h('span', { class: 'hl-l', text: `vs ${vm.vs}` })"));
   // no statement table in any panel (spec 24): the page carries the statement by period
   assert.ok(!js.includes("class: 'tbl st'"));
   // every bars chart of a panel carries the watermark, diverging ones too

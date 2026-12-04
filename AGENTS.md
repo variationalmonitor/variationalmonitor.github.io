@@ -667,22 +667,21 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   OLP PnL (the statement by period and the daily chart again), and half-hourly readings (7D). An old link to one
   opens the page at the card without a panel.
 - It is made of the site's parts, drawn by their code and classes (`site/js/inspect.js`): a card for its header (card
-  title, the figure in the headline style, its change, a `Versus` control in the cards' control style, at the end of
-  the date's line when there is no figure, the date, the day's listings within the card's scope or a period's
-  `Biweekly update` link in the label style), then the pages' forms: on a venue panel the change chart (chart.js
-  `hbar` diverging from zero, signed labels, the watermark; titled by what it shows, `Volume change, by venue`, with
-  what the point is put against named under it, `Versus Sun 29 Nov 2026`, `7 days, versus 7 days to Mon 23 Nov 2026`:
-  the owner asked what its first title, "Largest changes", meant), and no such chart above a markets table (the owner:
-  "its shown in the markets table below", the `Change` column), stat tiles, the
-  table of what is inside (every market of the point, `Share` where they add up, `Change`; ten rows, `Show all`,
-  sortable as the Markets table; no `24h` sub-label, the header gives the day). History tiles read `Versus 7-day
-  average` (30-day; 6-week, 6-month, 6-period): the point's difference from the average as the figure, the average
-  beneath, no arrow; `Rank` "5 of 647". `site/css/inspect.css` only places them; `tests/inspect.test.mjs` fails it on
-  a type size, colour or radius of its own.
-- `Versus`: a day is put against the same weekday a week earlier by default (Monday against Sunday is trivia for
-  anything built on volume, TradFi being shut at weekends); open interest panels (`ov.oi`, `mk.oi`, `mk.ls`,
-  `sh.oi_ex`, `sh.oi_dex`, `mk.peers`) against the day before, positions staying open over a weekend. A week, a month
-  or a period is put against the one before. It stays while stepping and is in the address (`vs`).
+  title, the figure in the headline style, its change and beside it in the label style what it is put against, by
+  its date: `vs Mon 23 Nov`, `vs 7 days to 23 Nov`, `vs 16–22 Nov`, `vs Oct 2026`; the date, the day's listings within
+  the card's scope or a period's `Biweekly update` link), then the pages' forms: on a venue panel the change chart
+  (chart.js `hbar` diverging from zero, signed labels, the watermark; titled `Volume change, by venue`, the comparison
+  under the title in the same words), and no such chart above a markets table (the owner: "its shown in the markets
+  table below", the `Change` column, whose sub-label names the comparison, `vs 23 Nov`); tiles that are content (the
+  two parts of a ratio, a period's parts, the deposit panel's accounts); the table of what is inside (every market of
+  the point, `Share` where they add up, `Change`; ten rows, `Show all`, sortable as the Markets table). No tiles of the
+  point against its averages and no rank (the owner, 4 Dec 2026: four yardsticks for one figure; the chart already
+  shows a day among its neighbours). `site/css/inspect.css` only places them; `tests/inspect.test.mjs` fails it on a
+  type size, colour or radius of its own.
+- One comparison per panel, no control (spec 27): a day of volume or anything built on it, and a seven-day figure,
+  against a week earlier (TradFi is shut at weekends); open interest panels (`ov.oi`, `mk.oi`, `mk.ls`, `sh.oi_ex`,
+  `sh.oi_dex`, `mk.peers`) against the day before, positions staying open over a weekend (`comparisonOf`, a drill's
+  `vs: 'd'`). A week, a month or a period against the one before. An old link's `vs` is ignored.
 - Per card: volume and open interest, what moved market by market and every market; `mk.ls` its own, in long minus
   short (twice the long open interest less the whole, the largest imbalances first); `tf.share` its own seven days,
   each market's volume over the seven days ending on the point against those ending on the comparison day; the four
@@ -691,9 +690,24 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   of implied revenue: volume and revenue per dollar; `ov.profit`: gross revenue, market-making costs, rewards; OLP
   PnL: net profit and Protocol Treasury inflow, or OLP PnL and volume per dollar); deposits the accounts that
   deposited and withdrew; the monthly account cards both parts of their ratio.
+- Price (specs 25 and 29): every markets table of a volume panel (`ov.volume`, `mk.volume`, `mk.concentration`,
+  `tf.classes`, whose class sits under the ticker, `tf.share`) ends with one `Price` column wherever its span has
+  prices: the close of the point's last day as a price (`$89,192`, `$151.02`, `$0.01523`, the format unit `mark`, never
+  a magnitude) and beneath it the change over the point, the open of its first day to the close of its last, sub-label
+  `24h` on a day, `7d` over seven days or a week, the month in the header's words (`Nov 2026`); a month file carries
+  its first open and last close from November 2026. A span that starts before 17 Oct 2026 has none. Not on the open
+  interest tables (their long-share bar leaves about 20 px, the column needs 88). The owner's other form, `Open`,
+  `Close`, `24h`, is `PRICE` in `inspect-core.js` and wants a panel of about 580 px. The price is never a headline, a
+  tile or a chart. On a phone the table scrolls sideways with `Market` pinned. Deposits opens a panel on days only.
+- Market map (3 Dec 2026, the owner: "market map of that day"): the last section of the volume panels (sized by
+  volume; TradFi share over its seven days) and `ov.oi`, `mk.oi` (by open interest): the point's markets in the card's
+  scope drawn by the Markets page's own treemap (`treemap.js`), a tile opening its market, the legend under it; 300 px
+  high (260 on a phone). The whole point at once, never bars by market.
 - What the panel reads beyond the files the pages load, each with a builder check and a gate tie: every market of each
   day in the day files (`markets`: ticker, segment, class, volume, open interest, long share, long open interest,
-  whole dollars; `volume.market_total` their sum per segment, `check_days`, every market against the market files on
+  whole dollars; from 17 Oct 2026 also open and close, Omni's own mark price at the readings that open the day and the
+  next, from the store's sealed days and the raw readings they name, eight significant digits, a day's close the next
+  day's open, every priced day tied to the readings in `check_days`; `volume.market_total` their sum per segment, `check_days`, every market against the market files on
   a sample of days); `data/month/<YYYY-MM>.json`, a whole month's markets added up, so a month of a flow reads two
   files and not sixty (`check_days`, exactly the sum of its days); `accounts.json` `depositors` and `withdrawers`, the
   on-chain aggregates' `unique_depositors` and `unique_withdrawers` (`check_depositors`; the largest deposit and

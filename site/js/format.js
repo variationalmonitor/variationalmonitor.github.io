@@ -72,6 +72,13 @@ function plain(a, unit, axis, tight) {
       // a token amount: compact from 10,000 like a dollar figure, without the sign (11.1M, 858K)
       if (a >= 9999.5 || (tight && a >= 1000)) return compact(a, axis);
       return group(Number.isInteger(a) || a >= 100 ? a.toFixed(0) : trim(a.toFixed(1)));
+    case 'mark':
+      // a market's mark price as a price, never a magnitude: whole dollars from $1,000 ($89,192), cents from $1
+      // ($151.02), four significant digits below it ($0.01523)
+      if (a >= 999.5) return '$' + group(a.toFixed(0));
+      if (a >= 1) return '$' + group(a.toFixed(2));
+      if (a === 0) return '$0';
+      return '$' + a.toFixed(Math.min(12, 3 - Math.floor(Math.log10(a))));
     case 'count':
       if (axis && (a >= 9999.5 || (tight && a >= 1000))) return compact(a, true);
       return group(Number.isInteger(a) || a >= 100 ? a.toFixed(0) : trim(a.toFixed(1)));
@@ -100,7 +107,7 @@ function plain(a, unit, axis, tight) {
 
 /**
  * fmt(value, unit, opts)
- *   unit: usd | price | tokens | count | bps | pct | rate | pp | times | mult | ratio
+ *   unit: usd | price | mark | tokens | count | bps | pct | rate | pp | times | mult | ratio
  *   opts.axis: round tick style (trailing zeros dropped)
  *   opts.compact: with axis, abbreviate from 1,000 (an axis that reaches 10,000 uses one style)
  *   opts.sign: always print the sign (deltas)

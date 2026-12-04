@@ -647,7 +647,7 @@ export const CATALOG = [
     id: 'dp.flows', tab: 'omni/deposits', span: 12, title: 'Deposits and withdrawals',
     info: "USDC deposited to and withdrawn from settlement pools by users, per UTC day, excluding settlement with OLP. New accounts are those first funded that day.",
     source: 'Arbitrum', file: 'accounts',
-    drill: ['deposits'],
+    drill: [{ k: 'deposits', dayOnly: true }],
     unit: 'usd', agg: 'sum', mark: 'bar', mirror: true,
     series: [S('deposits', 'Deposits', 'blue'), S('withdrawals', 'Withdrawals', 'amber', { neg: true })],
     net: { plus: 'deposits', minus: 'withdrawals', label: 'Net deposits' },

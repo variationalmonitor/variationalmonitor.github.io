@@ -41,23 +41,27 @@ export const SCOPE_SEGMENTS = {
   'tradfi.all': ['tradfi_perp', 'swap'], 'tradfi.perp': ['tradfi_perp'], 'tradfi.swap': ['swap'],
 };
 
-/** A day file's markets: [{ k, seg, cls, v, oi, long, lms }] in whole dollars (null where the market file has none
- *  that day), or null for a day without them. `lms` is long minus short: the open interest is long plus short, so it is
- *  twice the long less the whole. */
+/** A day file's markets: [{ k, seg, cls, v, oi, long, lms, pxOpen, pxClose, pxChg }] in whole dollars (null where the
+ *  market file has none that day), or null for a day without them. `lms` is long minus short: the open interest is
+ *  long plus short, so it is twice the long less the whole. From 17 Oct 2026 a row also carries the market's open and
+ *  close, Omni's own mark price at the readings that open the day and the next; `pxChg` is the close over the open. */
 export function dayMarkets(day) {
   if (!day || !Array.isArray(day.markets)) return null;
-  return day.markets.filter(m => Array.isArray(m) && m.length >= 6).map(m => ({
-    k: String(m[0]), seg: m[1], cls: m[2], v: m[3], oi: m[4], long: m[5], lms: m[6] != null && m[4] != null ? 2 * m[6] - m[4] : null,
-  }));
+  return day.markets.filter(m => Array.isArray(m) && m.length >= 6).map(m => {
+    const o = m[7] ?? null, cl = m[8] ?? null;
+    return { k: String(m[0]), seg: m[1], cls: m[2], v: m[3], oi: m[4], long: m[5], lms: m[6] != null && m[4] != null ? 2 * m[6] - m[4] : null,
+      pxOpen: o, pxClose: cl, pxChg: o > 0 && cl != null ? cl / o - 1 : null };
+  });
 }
 
 /** The markets of a week or a month as its bar draws it: a flow's days added up (each market's volume over the days,
- *  its open interest and long share from the last), a level's last day; null unless every day it adds has markets. */
+ *  its open interest and long share from the last), a level's last day; null unless every day it adds has markets.
+ *  A span's price is the open of its first day and the close of its last (a market missing from either has none). */
 export function pointMarkets(days, sum) {
   const lists = days.map(dayMarkets);
   if (!lists.length || (sum ? lists.some(l => !l) : !lists[lists.length - 1])) return null;
   if (!sum) return lists[lists.length - 1];
-  const by = new Map();
+  const by = new Map(), first = new Map(lists[0].map(r => [r.k, r.pxOpen])), last = new Map(lists[lists.length - 1].map(r => [r.k, r.pxClose]));
   for (const list of lists) {
     for (const r of list) {
       const o = by.get(r.k) || { ...r, v: null };
@@ -66,14 +70,17 @@ export function pointMarkets(days, sum) {
       by.set(r.k, o);
     }
   }
-  return [...by.values()].sort((a, b) => (b.v || 0) - (a.v || 0) || (a.k < b.k ? -1 : 1));
+  return [...by.values()].map(o => withPrice(o, first.get(o.k) ?? null, last.get(o.k) ?? null))
+    .sort((a, b) => (b.v || 0) - (a.v || 0) || (a.k < b.k ? -1 : 1));
 }
+const withPrice = (o, open, close) => ({ ...o, pxOpen: open, pxClose: close, pxChg: open > 0 && close != null ? close / open - 1 : null });
 
-/** A month file's markets (data/month/<YYYY-MM>.json: each market's volume over the month's days) as a point's rows,
- *  or null. */
+/** A month file's markets (data/month/<YYYY-MM>.json: each market's volume over the month's days, and from November
+ *  2026 the open of its first day and the close of its last) as a point's rows, or null. */
 export function monthMarkets(doc) {
   if (!doc || !Array.isArray(doc.markets)) return null;
-  return doc.markets.filter(m => Array.isArray(m) && m.length >= 4).map(m => ({ k: String(m[0]), seg: m[1], cls: m[2], v: m[3], oi: null, long: null, lms: null }));
+  return doc.markets.filter(m => Array.isArray(m) && m.length >= 4)
+    .map(m => withPrice({ k: String(m[0]), seg: m[1], cls: m[2], v: m[3], oi: null, long: null, lms: null }, m[4] ?? null, m[5] ?? null));
 }
 
 /** The markets within a card's scope (and within `segs`, a TradFi card's two segments). */
@@ -110,45 +117,6 @@ export function largest(rows, n = 8) {
     .sort((a, b) => b.value - a.value);
 }
 
-// ---------- a point in its own history ----------
-const GRAIN = { d: ['7-day average', '30-day average', 'All days'], w: ['6-week average', null, 'All weeks'], m: ['6-month average', null, 'All months'], p: ['6-period average', null, 'All periods'] };
-/** The tiles that place the point at index i of `values` in the card's own history: the point against the average of
- *  the points before it (seven and thirty days; six weeks, months or periods), titled `Versus 7-day average`, and its
- *  rank among every point with a figure, the largest first ("5 of 647"). A versus tile's figure is the point's
- *  difference from the average and its label the average (inspect.js puts both, as the headlines put a change): it
- *  carries `vs`: [the point's figure, the average]. A tile without its whole window is left out. */
-export function historyTiles(values, i, grain, unit) {
-  const g = GRAIN[grain];
-  const v = i >= 0 ? values[i] : null;
-  if (!g || !has(v)) return null;
-  const avg = n => {
-    if (i < n) return null;
-    const xs = values.slice(i - n, i);
-    return xs.every(has) ? xs.reduce((a, x) => a + x, 0) / n : null;
-  };
-  const [n1, n2] = grain === 'd' ? [7, 30] : [6, null];
-  const all = values.filter(has), rank = 1 + all.filter(x => x > v).length;
-  const versus = (k, title, a) => (has(a) ? { k, title: `Versus ${title}`, value: a, unit, vs: [v, a] } : null);
-  return tiles('hist', [
-    versus('a1', g[0], avg(n1)),
-    n2 ? versus('a2', g[1], avg(n2)) : null,
-    all.length > 1 ? { k: 'rank', title: 'Rank', value: rank, text: `${rank.toLocaleString('en-US')} of ${all.length.toLocaleString('en-US')}`, label: g[2] } : null,
-  ]);
-}
-
-/** The keys of a daily series' weeks (by Monday) or months (by first day) and each one's figure, as the card's bars add
- *  them up (a flow) or read their last day (a level). */
-export function buckets(keys, values, by, sum) {
-  const out = new Map();
-  keys.forEach((d, i) => {
-    if (!has(values[i])) return;
-    const k = by === 'w' ? weekOf(d) : d.slice(0, 8) + '01';
-    out.set(k, sum ? (out.get(k) || 0) + values[i] : values[i]);
-  });
-  return { keys: [...out.keys()], values: [...out.values()] };
-}
-export const weekOf = d => isoDay(dayNum(d) - ((new Date(dayNum(d) * 864e5).getUTCDay() + 6) % 7));
-
 // ---------- the drills: what a click on a card's chart opens (the catalog's `drill`) ----------
 // A click asks what the chart cannot answer: what moved the point and what is inside it. A card names in its catalog
 // entry the drill its panel shows (`drill: ['markets']`, or `{ k: 'venues', of: 'volume_7d', ... }`); a card with none
@@ -157,11 +125,14 @@ export const weekOf = d => isoDay(dayNum(d) - ((new Date(dayNum(d) * 864e5).getU
 //   cur, cmp  the markets of the point and of what it is compared with (pointMarkets), or null
 //   col(name), cmpCol(name)   a column of the card's file at the point and at the comparison (a bucket's days added
 //             up for a flow, its last day for a level)
-//   history   the point's history tiles (historyTiles), or null
+//   spanFrom, priceSpan  the point's first day, and what its price change covers (`24h`, `7d`, `Nov 2026`)
+//   cmpName, cmpShort   what the point is put against, by its date (`Mon 23 Nov`, `7 days to 23 Nov`, `16–22 Nov`,
+//             `Oct 2026`), and as a table column's sub-label says it (`23 Nov`)
 //   scope, file(name), colors {key: colour}, view (the card's own controls), key, cmpKey
 // and returns sections as plain data for inspect.js to draw with the site's own parts:
 //   bars    { k, kind: 'bars', title, unit, name, sign, rows: [{ k, label, value, color }] }
 //   table   { k, kind: 'table', title, cols: [{ label, sub, num, type, key }], rows: [{ k, ...cells, open }], cap, sort }
+//   map     { k, kind: 'map', title, size, span, rows: [markets_latest-shaped rows] }: the Markets page's map (treemap.js)
 //   tiles   { k, kind: 'tiles', tiles: [{ k, title, value, unit, text, label, chg }] }
 // `open` names what a row opens: { market }. Nothing in a panel is a figure the card's tooltip or headline gives for
 // the point: no segment or class bars, no tile of the card's own series.
@@ -177,13 +148,27 @@ const COLS = {
   long: () => ({ label: 'Long share', num: true, type: 'long', key: 'long', sortable: true }),
   share: () => ({ label: 'Share', num: true, type: 'pct', key: 'share', sortable: true }),
   lms: () => ({ label: 'Long minus short', num: true, type: 'chg', key: 'lms', sortable: true }),
-  chg: () => ({ label: 'Change', num: true, type: 'chg', key: 'chg', sortable: true }),
+  chg: c => ({ label: 'Change', sub: c.cmpShort ? `vs ${c.cmpShort}` : null, num: true, type: 'chg', key: 'chg', sortable: true }),
+  // a market's price, Omni's own mark price: the close of the point's last day with its change over the point beneath
+  // it (24h on a day, 7d over seven days or a week, the month's over a month), sorting by the change
+  price: c => ({ label: 'Price', sub: c.priceSpan || '24h', num: true, type: 'price', key: 'pxChg', sortable: true }),
+  // the same as three columns, the owner's other form (PRICE below)
+  pxOpen: () => ({ label: 'Open', num: true, type: 'mark', key: 'pxOpen', sortable: true }),
+  pxClose: () => ({ label: 'Close', num: true, type: 'mark', key: 'pxClose', sortable: true }),
+  pxChg: () => ({ label: '24h', num: true, type: 'pctchg', key: 'pxChg', sortable: true }),
 };
+// the price columns of a volume table on a day that has prices: one column, `Price`; the three-column form would be
+// ['pxOpen', 'pxClose', 'pxChg'] (a panel of about 560 px)
+const PRICE = ['price'];
+// a price wherever the point's span has prices: from 17 Oct 2026 (a span that starts before it has none), and where its
+// markets carry one
+export const PRICES_FROM = '2026-10-17';
+const priced = (c, rows) => !!c.spanFrom && c.spanFrom >= PRICES_FROM && rows.some(r => r.pxClose != null);
 
 // What a change chart says under its title: what the point is put against, by name (the day, the week or the month
 // before); for a figure over a trailing span, that span ending on the comparison day. The owner asked what "Largest
 // changes" meant (3 Dec 2026): the title now names the figure and what it is split by, this line what it is against.
-export const versusLabel = (c, days) => (!c.cmpName ? null : days ? `${days} days, versus ${days} days to ${c.cmpName}` : `Versus ${c.cmpName}`);
+export const versusLabel = c => (c.cmpName ? `vs ${c.cmpName}` : null);
 const CHANGE_OF = { v: 'Volume', oi: 'Open interest', lms: 'Long minus short' };
 
 // the largest changes by market in figure f, each in the colour the card gives its market: its segment's, or its
@@ -198,12 +183,13 @@ function marketChanges(c, f, opt = {}) {
     const r = meta.get(k);
     return { k, label: k, value: v, color: byClass ? classOf(r.cls)[2] : segColor(r.seg) };
   }));
-  return rows.length ? { k: 'chg', kind: 'bars', title: `${CHANGE_OF[f]} change, by market`, unit: 'usd', name: 'Change', sign: true, rows, unitLabel: versusLabel(c, c.days) } : null;
+  return rows.length ? { k: 'chg', kind: 'bars', title: `${CHANGE_OF[f]} change, by market`, unit: 'usd', name: 'Change', sign: true, rows, unitLabel: versusLabel(c) } : null;
 }
 // every market of the point in the card's scope: its figures, its share of the point's markets where they add up (of
 // their volume), its change in figure f against the comparison; a market's row opens its page
 function marketTable(c, cols, f, opt = {}) {
   const rows = scoped(c.cur, c.scope, opt.segs), ch = changesOf(rows, c.cmp && scoped(c.cmp, c.scope, opt.segs), f);
+  if (opt.price && priced(c, rows)) cols = cols.concat(PRICE);
   const den = rows.reduce((a, r) => a + (r.v || 0), 0), sk = cols.find(k => k !== 'cls');
   const size = x => (x == null ? -Infinity : opt.abs ? Math.abs(x) : x);
   const out = rows.map(r => ({ ...r, share: den ? (r.v || 0) / den : null, chg: ch ? ch.get(r.k) : null, open: { market: r.k }, sub: opt.classLine ? classOf(r.cls)[1] : null }))
@@ -213,36 +199,48 @@ function marketTable(c, cols, f, opt = {}) {
     { cap: opt.top ? null : 10, sort: { key: sk, dir: -1, abs: !!opt.abs } });
 }
 
+// the point's markets within the card's scope as the Markets page's map draws them (treemap.js, as mk.map), sized by
+// volume or by one-sided open interest: the whole point at once, every market, under its table. `span` names what a
+// market's volume covers, for the map's tooltip: 24h on a day, the seven days of TradFi share, none for a week or month
+function marketMap(c, size, opt = {}) {
+  const rows = scoped(c.cur, c.scope, opt.segs)
+    .map(r => ({ ticker: r.k, cls: r.cls, type: r.seg === 'swap' ? 'swap' : 'perp', vol24h: r.v, oi: r.oi, long_share: r.long }))
+    .filter(r => (size === 'oi' ? r.oi : r.vol24h) > 0);
+  return rows.length ? { k: 'map', kind: 'map', title: 'Market map', size, rows, span: c.days ? `${c.days} days` : c.kind === 'day' ? '24h' : null } : null;
+}
+
 // No chart of the changes by market above a markets table (the owner, 3 Dec 2026: "its shown in the markets table
 // below"): the table's Change column is that chart. `marketChanges` stays for a chart the owner may ask back.
 export const DRILLS = {
-  // trading volume, every scope and page: what moved the day (or the week, the month) market by market, the point in its
-  // history, every market with its volume, its share and its change
-  markets: { needs: ['day'], build: c => [c.history, marketTable(c, ['v', 'share', 'chg'], 'v')] },
+  // trading volume, every scope and page: every market of the day (or the week, the month) with its volume, its share,
+  // its change and, on a day, its price; then the day's market map
+  markets: { needs: ['day'], map: 'vol', build: c => [marketTable(c, ['v', 'share', 'chg'], 'v', { price: true }), marketMap(c, 'vol')] },
   // open interest: the same in open interest, with the Markets table's long share; positions stay open over a weekend,
   // so a day is put against the day before
-  markets_oi: { needs: ['day'], vs: 'd', build: c => [c.history, marketTable(c, ['oi', 'long', 'chg'], 'oi')] },
+  markets_oi: { needs: ['day'], vs: 'd', map: 'oi', build: c => [marketTable(c, ['oi', 'long', 'chg'], 'oi'), marketMap(c, 'oi')] },
   // the long/short ratio: what moved it market by market in long minus short (the card's tooltip names the scope's),
   // every market by the size of its imbalance, either way
   ls: {
     needs: ['day'], vs: 'd',
-    build: c => [c.history, marketTable(c, ['lms', 'long', 'chg'], 'lms', { abs: true })],
+    build: c => [marketTable(c, ['lms', 'long', 'chg'], 'lms', { abs: true })],
   },
   // the ten largest markets of the scope: the ten with their volume, share and change
-  top10: { needs: ['day'], build: c => [c.history, marketTable(c, ['v', 'share', 'chg'], 'v', { top: 10, title: 'Ten largest markets' })] },
+  top10: { needs: ['day'], map: 'vol', build: c => [marketTable(c, ['v', 'share', 'chg'], 'v', { top: 10, title: 'Ten largest markets', price: true }), marketMap(c, 'vol')] },
   // TradFi share, a trailing seven-day share: its own seven days (each market's volume over them) against the seven days
   // ending on the comparison day, so the markets, the two volumes the share divides and the header describe one span
   tradfi_share: {
-    needs: ['day'], segs: TRADFI, days: 7, head: { col: 'share_volume_7d', unit: 'pct' },
+    needs: ['day'], segs: TRADFI, days: 7, map: 'vol', head: { col: 'share_volume_7d', unit: 'pct' },
     build: c => [
       tiles('basis', [['volume_7d.tradfi', 'TradFi volume'], ['volume_7d.all', 'All volume']].map(([k, title]) => ({ k, title, value: c.col(k), unit: 'usd', label: '7 days', chg: [c.col(k), c.cmpCol(k)] }))),
-      marketTable(c, ['v', 'share', 'chg'], 'v', { segs: TRADFI, classLine: true, title: 'TradFi markets' }),
+      marketTable(c, ['v', 'share', 'chg'], 'v', { segs: TRADFI, classLine: true, title: 'TradFi markets', price: true }),
+      marketMap(c, 'vol', { segs: TRADFI }),
     ],
   },
-  // TradFi volume by asset class: the header is the TradFi volume the classes divide; the TradFi markets by class
+  // TradFi volume by asset class: the header is the TradFi volume the classes divide; the TradFi markets, each with its
+  // class beneath its ticker (as TradFi share has it), so the price fits the row
   tradfi_class: {
-    needs: ['day'], segs: TRADFI, head: 'parts',
-    build: c => [c.history, marketTable(c, ['cls', 'v', 'chg'], 'v', { segs: TRADFI, title: 'TradFi markets' })],
+    needs: ['day'], segs: TRADFI, head: 'parts', map: 'vol',
+    build: c => [marketTable(c, ['v', 'chg'], 'v', { segs: TRADFI, title: 'TradFi markets', classLine: true, price: true }), marketMap(c, 'vol', { segs: TRADFI })],
   },
   // markets listed and removed: the month's markets (flow.json), each opening its page
   flow: {
@@ -277,31 +275,30 @@ export const DRILLS = {
       const moved = rows.filter(r => has(r.chg)).map(r => ({ k: r.k, label: r.label, value: r.chg, color: r.color })).sort((x, y) => y.value - x.value);
       const levels = !(a.of === 'peers' && c.view && c.view.venues);
       return [
-        moved.length ? { k: 'chg', kind: 'bars', title: `${a.name} change, by venue`, unit: a.pct ? 'pct' : 'usd', name: 'Change', sign: true, rows: moved, unitLabel: versusLabel(c, a.of === 'volume_7d' ? 7 : null) } : null,
+        moved.length ? { k: 'chg', kind: 'bars', title: `${a.name} change, by venue`, unit: a.pct ? 'pct' : 'usd', name: 'Change', sign: true, rows: moved, unitLabel: versusLabel(c) } : null,
         levels ? table('venues', 'Venues', [{ label: 'Venue', type: 'label', key: 'label' }, { label: a.name, sub: a.sub, num: true, type: 'usd', key: 'value' }], rows, { cap: null }) : null,
       ];
     },
   },
   // a two-week reported period: what its figure is made of, each part with its change on the period before (a view of
-  // the card may name other parts, `views`), then the period in its history; the days of implied gross revenue first
+  // the card may name other parts, `views`); the days of implied gross revenue first
   // where the card asks (`chart`). Drawn by inspect.js (periodSections: it needs the time chart)
   period: { needs: ['financials', 'spreads_daily'], build: () => null },
   // Deposits and withdrawals: the accounts behind the day (the on-chain state's distinct depositing and withdrawing
-  // pools; not for a week or a month, whose days' counts do not add up), the net in its history, and the net from new
+  // pools; not for a week or a month, whose days' counts do not add up), and the net from new
   // and from returning accounts unless the card is drawing those two already (its New and returning split)
   deposits: {
+    dayOnly: true,
     build: c => [
       c.kind === 'day' ? tiles('acct', [['depositors', 'Accounts that deposited'], ['withdrawers', 'Accounts that withdrew']]
         .map(([k, title]) => ({ k, title, value: c.col(k), unit: 'count', chg: [c.col(k), c.cmpCol(k)] }))) : null,
-      c.history,
       c.view && c.view.split === 'cohort' ? null : bars('split', 'Net deposits by account', [{ k: 'net_new', label: 'New accounts', value: c.col('net_new'), color: 'teal' },
         { k: 'net_returning', label: 'Returning accounts', value: c.col('net_returning'), color: 'blue' }], 'usd', 'Net deposits'),
     ],
   },
-  // the monthly account charts: the two parts of the month's ratio, each with its change on the month before, then the
-  // month in its history
+  // the monthly account charts: the two parts of the month's ratio, each with its change on the month before
   month: {
-    build: (c, a) => [tiles('parts', (a.cols || []).map(([k, title, unit]) => ({ k, title, value: c.col(k), unit, chg: [c.col(k), c.cmpCol(k)] }))), c.history],
+    build: (c, a) => [tiles('parts', (a.cols || []).map(([k, title, unit]) => ({ k, title, value: c.col(k), unit, chg: [c.col(k), c.cmpCol(k)] })))],
   },
 };
 function bars(k, title, rows, unit, name) { const r = rows.filter(x => has(x.value)); return r.length ? { k, kind: 'bars', title, unit, name: name || title, rows: r } : null; }
@@ -310,6 +307,10 @@ function bars(k, title, rows, unit, name) { const r = rows.filter(x => has(x.val
 export const drillsOf = entry => ((entry && entry.drill) || []).map(d => (typeof d === 'string' ? [d, {}] : [d.k, d])).filter(([k]) => DRILLS[k]);
 /** The files a card's drills read besides the card's own (`day` is the day files of the point and its comparison). */
 export const drillNeeds = entry => [...new Set(drillsOf(entry).flatMap(([k]) => DRILLS[k].needs || []))];
+/** What a card's market map is sized by ('vol' or 'oi'), or null for a panel without one. */
+export const drillMap = entry => (drillsOf(entry).map(([k]) => DRILLS[k].map).find(Boolean) || null);
+/** Whether a card's panel opens on a day only (Deposits: a week or a month is a header and one small chart). */
+export const drillDayOnly = entry => drillsOf(entry).some(([k, a]) => DRILLS[k].dayOnly || a.dayOnly);
 /** The days a card's drills add up to one point (TradFi share's seven), or null for the point's own. */
 export const drillDays = entry => (drillsOf(entry).map(([k]) => DRILLS[k].days).find(Boolean) || null);
 /** The segments a card's drills are about (the TradFi cards'), or null for the card's scope. */
@@ -329,14 +330,12 @@ export function drillSections(entry, ctx) {
   return drillsOf(entry).flatMap(([k, a]) => [].concat(DRILLS[k].build(ctx, a) || [])).filter(Boolean);
 }
 
-// ---------- what a point is put against (the header's Versus) ----------
-/** The Versus choices for a day: against the same weekday a week earlier by default, since more than half of Omni's
- *  volume is TradFi, shut at weekends, and Monday against Sunday is trivia for anything built on volume; open interest
- *  (a drill's `vs: 'd'`) against the day before, as positions stay open over a weekend. A week, a month or a period
- *  is put against the one before it, with no choice. */
-export const VERSUS = [['w', 'Week earlier'], ['d', 'Previous day']];
-export const versusDefault = entry => (drillsOf(entry).some(([k, a]) => (typeof DRILLS[k].vs === 'function' ? DRILLS[k].vs(a) : DRILLS[k].vs) === 'd') ? 'd' : 'w');
-export const versusOptions = entry => (versusDefault(entry) === 'w' ? VERSUS : [VERSUS[1], VERSUS[0]]);
+// ---------- what a point is put against ----------
+/** The one comparison of a card's day (the owner, 4 Dec 2026: one yardstick, no choice): the same weekday a week earlier
+ *  ('w') for volume and anything built on it, since TradFi is shut at weekends, and for a seven-day figure, whose seven
+ *  days before its own end a week earlier; the day before ('d') for open interest (a drill's `vs: 'd'`), as positions
+ *  stay open over a weekend. A week, a month or a period is put against the one before it. */
+export const comparisonOf = entry => (drillsOf(entry).some(([k, a]) => (typeof DRILLS[k].vs === 'function' ? DRILLS[k].vs(a) : DRILLS[k].vs) === 'd') ? 'd' : 'w');
 /** The day a day is put against. */
 export const versusDay = (day, vs) => isoDay(dayNum(day) - (vs === 'd' ? 1 : 7));
 
@@ -389,21 +388,21 @@ export function deltaKind(headline, unit) {
 export const spanName = p => fmtSpan(p.start || p.end, p.end);
 
 // ---------- the address ----------
-/** A level's own parameters in the address (app.js adds the card it is on): its point, a bucket's grain, a day's Versus. */
+/** A level's own parameters in the address (app.js adds the card it is on): its point and a bucket's grain. */
 export function addressOf(lv) {
   if (!lv) return [];
-  return [['at', lv.key]].concat(lv.by ? [['by', lv.by]] : [], lv.v === 'day' && lv.vs ? [['vs', lv.vs]] : []);
+  return [['at', lv.key]].concat(lv.by ? [['by', lv.by]] : []);
 }
-/** What an address asks the panel for: { card, at, by, vs }, or null when it names no day. Anything malformed is
- *  dropped; a half-hourly reading, which has nothing inside it we publish, names nothing. */
+/** What an address asks the panel for: { card, at, by }, or null when it names no day. Anything malformed is dropped,
+ *  and an old link's `vs` (the Versus control, gone) is ignored; a half-hourly reading, which has nothing inside it we
+ *  publish, names nothing. */
 export function wanted(params) {
   const g = k => params.get(k);
   const at = g('at');
   if (!isDay(at)) return null;
   const by = ['w', 'm', 'p'].includes(g('by')) ? g('by') : null;
-  const vs = VERSUS.some(v => v[0] === g('vs')) ? g('vs') : null;
   const card = /^[a-z0-9_.]{1,40}$/i.test(g('card') || '') ? g('card') : null;
-  return { card, at, by, vs };
+  return { card, at, by };
 }
-/** Whether a level is the one an address asks for (its Versus aside, which the address sets on it). */
+/** Whether a level is the one an address asks for. */
 export const same = (lv, w, card) => !!lv && !!w && lv.key === w.at && (lv.by || null) === (w.by || null) && (card || null) === (w.card || null);
