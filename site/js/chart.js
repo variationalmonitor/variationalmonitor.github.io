@@ -120,9 +120,9 @@ function catTicks(x, plotW, bars, ends) {
 // The same day, on 12%: "it needs to be more apparent - i like blockworks watermark touch" (their mark sits large in
 // the plot's lower right, a grey that reads over bars and background alike): a 28th of the plot's width, 18 to 30 px,
 // medium weight, 24%, further down and right. On that: "bit smaller and weaker. id tune down strength to around 19%":
-// a 31st of the width, 16 to 26 px, 19%.
+// a 31st of the width, 16 to 26 px, 19%. Then: "strength dial down to 16%".
 const SITE = 'varmonitor.xyz';
-const WM = { opacity: 0.19, at: [0.86, 0.82], size: [16, 26], per: 31, weight: 500 };
+const WM = { opacity: 0.16, at: [0.86, 0.82], size: [16, 26], per: 31, weight: 500 };
 const stamps = new Map();
 function stamp(size) {
   const dpr = window.devicePixelRatio || 1, key = `${size}@${dpr}`;
