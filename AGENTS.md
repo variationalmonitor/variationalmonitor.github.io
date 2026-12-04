@@ -923,6 +923,16 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   implied from treasury inflow`): with the Interval control its bars may be weeks or months, and the owner's call on
   4 Dec 2026 was "drop daily". Its id (`fin.daily`), file and info text are unchanged.
 
+- The owner, 4 Dec 2026, on the last rule that could freeze the site over a report: "warning". A reporting period
+  whose daily figures differ from its reported gross revenue no longer fails the reports builder's check
+  (`pipeline/reports/spreads.py` had stopped the build past 5%): `ci/report_alert.py` warns past 5% and opens a
+  `report-alert` issue past 10%, from `revenue_check.json`, and never blocks. The gate's own tie of the same figures
+  (`spreads_daily: within 5% of reported spreads paid per period and 1.5% overall`) is a warning too; the structural
+  half (implied equals treasury inflow over the share in force) still blocks. The on-chain treasury inflow's tie to
+  the reported inflow (5% a period, 1% overall) still blocks: the owner has not been asked about that one.
+- The credit `by Ponyo` in the foot links to the owner's X profile (his call, 4 Dec 2026): the same words, a link
+  that looks as the text did and underlines on hover and focus, opening in a new tab.
+
 ## The $VAR page after launch (preview, branch `tge2` from `panel2`, 3 Dec 2026; not on `main`)
 
 - One page, two states: `token/var` names `state` in the navigation (`file: 'var_live'`, live once its `token` is not

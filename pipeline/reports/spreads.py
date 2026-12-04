@@ -41,7 +41,6 @@ from .util import money, parse_date, read_json_or_none
 SERIES_START = "2026-02-21"
 # a change of treasury share inside a report period: date -> source (see above)
 SHARE_CHANGES = {"2026-03-25": "https://t.me/variational_io/293"}
-TOLERANCE = 0.05            # implied daily sum against reported spreads paid, per period
 
 
 def load_treasury(site_data: Path):
@@ -169,10 +168,9 @@ def check(doc: dict, fin: dict, site_data: Path) -> list[str]:
     rows = validation(doc, fin)
     if not rows:
         errors.append("spreads_daily: no report period is covered, nothing validates the series")
-    for start, end, reported, total, diff in rows:
-        if abs(diff) > TOLERANCE:
-            errors.append("spreads_daily: %s to %s implied %s against reported %s (%+.2f%%, tolerance %.0f%%)"
-                          % (start, end, total, reported, diff * 100, TOLERANCE * 100))
+    # A period whose daily sum differs from the reported figure is no longer an error here (the owner, 4 Dec 2026:
+    # "warning"): it must not stop the build and freeze the site. ci/report_alert.py warns past 5% and opens a
+    # report-alert issue past 10% from revenue_check.json, which this builder writes.
     return errors
 
 
