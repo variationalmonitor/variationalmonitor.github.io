@@ -277,3 +277,41 @@ test("B09: a ledger that cannot be opened for LEDGER_BEHIND_MS is told once, and
   assert.ok(o.r.ledger);
   assert.ok(o.sent.some((s) => /ledger is open/.test(s)));
 });
+
+// ---------- B15: an accepted rebuild survives a restart ----------
+test("B15: a rebuild read from OPS and saved, then an eviction before the ledger's step: the new object rebuilds", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, R(1), 100), tr(40, 0, R(1), R(2), 10)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  o.kv.ledger = "rebuild 2026-12-05T12:00Z";
+  await o.r.readOperator(Date.now());                       // accepted: the switch saved at once
+  const o2 = o.again();                                     // evicted before the tick reached the ledger
+  await o2.start();
+  await o2.step();
+  assert.ok(o2.sent.some((s) => /being rebuilt from block 10/.test(s)), `rebuilt (${o2.sent.join(" | ")})`);
+  await until(o2, () => o2.r.ledger.cursor === w.head && o2.r.lgc.status === "live");
+  assert.equal(o2.r.hub.lg.holders.count, 2);
+  // done once: a third object does not rebuild again
+  const o3 = o2.again();
+  await o3.start();
+  await o3.step();
+  assert.ok(!o3.sent.some((s) => /being rebuilt/.test(s)), "not again");
+});
+
+test("B15: a rebuild accepted while the token is not followed yet waits for it instead of being dropped", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, R(1), 100)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  o.kv.ledger = "rebuild 2026-12-05T12:00Z";
+  const tok = o.r.token;
+  o.r.token = null;                                         // (decimals not read yet after a restart, say)
+  await o.r.readOperator(Date.now());
+  await o.r.rebuildLedger(o.facts(), Date.now());
+  o.r.token = tok;
+  await o.step();
+  assert.ok(o.sent.some((s) => /being rebuilt/.test(s)), "rebuilt once the token is followed");
+});

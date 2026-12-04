@@ -404,7 +404,7 @@ export class Relay {
     const facts = factsOf(this.operator, this.found, { conflicts: this.conflicts.slice(-10), seen: this.seen.slice(-10) });
     this.hub.set("launch", facts);
     await this.arrange(facts, now);
-    if (this.lgRebuild) await this.rebuildLedger(facts, now);
+    if (this.lgc.rebuild) await this.rebuildLedger(facts, now);
     await this.ledgerFacts(facts, now);
     if (this.treasury && this.due("treasury", this.cfg.TREASURY_MS, now)) await this.pollTreasury();
     if (this.token && this.due("chain", this.cfg.CHAIN_MS, now)) await this.pollChain();
@@ -523,10 +523,11 @@ export class Relay {
         const today = iso(now).slice(0, 10), rebuild = typeof v === "string" && v.startsWith("rebuild");
         if (v !== "off" && v !== null && !rebuild && this.lgc.seen && this.lgc.status === "stopped" && this.lgc.rows_stop === today) this.lgc.rows_lift = today;
         // "rebuild ..." (a new value): the ledger emptied and read again from its first block (a removal from a list, a
-        // replaced block)
-        if (this.lgc.seen && typeof v === "string" && v.startsWith("rebuild")) this.lgRebuild = true;
+        // replaced block). The intent is kept with the switch in the same save (B15): an eviction between reading it and
+        // starting it does not lose it; it is cleared once the rebuild has started (rebuildLedger())
+        if (this.lgc.seen && typeof v === "string" && v.startsWith("rebuild")) this.lgc.rebuild = v;
         this.lgc.switch = v;
-        // kept at once: an eviction right after a "rebuild" must not start it over
+        // kept at once: an eviction right after a "rebuild" must not start it over, nor lose it
         if (this.lgc.seen) { try { await this.save(now); } catch (e) { console.log(`state not saved: ${short(e)}`); } }
       }
       this.lgc.seen = true;
@@ -929,11 +930,15 @@ export class Relay {
    *  commits with each range, and the chain reader's queued ranges are applied once it reaches them. Its figures read
    *  as of the block it has reached (`lg.ts`, `lg.status` "behind") until it catches up. One line to the owner. */
   async rebuildLedger(facts, now) {
-    this.lgRebuild = false;
+    // (the intent stays until the rebuild has started: no token followed yet, or storage refusing the erase, leaves it
+    // for a later tick: B15)
     if (!this.token || !this.ctx.storage.sql) return;
     this.carryRows(now);
     try { Ledger.erase(this.ctx.storage); } catch (e) { console.log(`ledger not erased for the rebuild: ${short(e)}`); return; }
-    this.lgc = { ...this.lgc, status: "behind", since: now, reason: "rebuilding on the operator's word", retry_at: 0, told: false, behind_since: now, stopped_at: null };
+    this.lgc = { ...this.lgc, status: "behind", since: now, reason: "rebuilding on the operator's word", retry_at: 0, told: false, behind_since: now, stopped_at: null, rebuild: null };
+    // started: the tables are empty, so the intent is spent; saved at once (an eviction before this save erases again,
+    // which is harmless: nothing was read since)
+    try { await this.save(now); } catch (e) { console.log(`state not saved: ${short(e)}`); }
     this.ledger = this.openLedger(facts, this.token.key, this.token.decimals);
     this.lgSpan = null;
     const from = this.ledger && Number.isInteger(this.ledger.start) ? this.ledger.start : "the chain reader's next range";

@@ -80,7 +80,7 @@ export function object(w, { launch = {}, kv = {}, env = {}, st = sqlStorage(), s
       const f = o.facts();
       r.hub.set("launch", f);
       await r.arrange(f, now);
-      if (r.lgRebuild || (r.lgc && r.lgc.rebuild)) await r.rebuildLedger(f, now);
+      if (r.lgc && r.lgc.rebuild) await r.rebuildLedger(f, now);
       await r.ledgerFacts(f, now);
       if (r.token) await r.pollChain();
       return r;
