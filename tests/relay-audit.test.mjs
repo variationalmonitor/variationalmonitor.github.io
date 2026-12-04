@@ -332,3 +332,18 @@ test("B18: an address that forwarded to a published exchange before any recipien
   assert.equal(x.did.find((r) => r.key === "elsewhere").tokens, 0);
   assert.equal(st.db.prepare("SELECT dep FROM lg_addr WHERE a = ?").get(DEP).dep, 1);
 });
+
+// ---------- B19: a learned deposit address is an exchange's in every ranking ----------
+test("B19: the largest wallets leave out a learned deposit address: 1 of 1,000 is 0.1%, not 9.9% with its 98", async () => {
+  const { Ledger } = await import("../relay/ledger.js");
+  const { sqlStorage } = await import("./relay-sql.mjs");
+  const PUB = A(0xbbb), DEP = A(0xdd1), W = R(5), Rc = R(1), st = sqlStorage();
+  const L = new Ledger(st, { key: "t", decimals: 18, distributor: DIST, flows_from: 20, supply: 1000, published: [PUB], exclude: [], exchange: [], pools: [], vesting: {}, burn: [] });
+  L.setKinds({ [DEP]: { kind: "wallet" }, [W]: { kind: "wallet" }, [Rc]: { kind: "wallet" }, [DIST]: { kind: "contract" }, [PUB]: { kind: "wallet" } });
+  const T = (b, f, to, n) => ({ block: b, index: 0, ts: 1774900000 + b * 12, from: f, to, amount: BigInt(n) * ONE, tx: null });
+  L.apply({ from: 10, to: 10, transfers: [T(10, ZERO, DIST, 900), T(10, ZERO, W, 1), T(10, ZERO, Rc, 99)] });
+  L.apply({ from: 11, to: 30, transfers: [T(25, Rc, DEP, 99), T(26, DEP, PUB, 1)] });                   // DEP learned, holding 98
+  assert.equal(st.db.prepare("SELECT dep FROM lg_addr WHERE a = ?").get(DEP).dep, 1);
+  L.listsExact(L.s.ts);
+  assert.equal(L.walletsNow.share, 0.001);
+});

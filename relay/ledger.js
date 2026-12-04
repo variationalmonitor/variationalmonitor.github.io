@@ -607,9 +607,10 @@ export class Ledger {
     const cand = [];
     let off = 0;
     while (cand.length < TOP * 4) {
-      const rows = this.rows(`SELECT a, bal, kind FROM lg_addr WHERE bal > '${ZPAD}' ORDER BY bal DESC LIMIT 500 OFFSET ${off}`);
+      // (with the learned deposit flag: B19, a deposit address learned is an exchange's and no wallet)
+      const rows = this.rows(`SELECT a, bal, kind, dep FROM lg_addr WHERE bal > '${ZPAD}' ORDER BY bal DESC LIMIT 500 OFFSET ${off}`);
       for (const r of rows) {
-        const x = { a: r.a, bal: dec(r.bal), kind: r.kind };
+        const x = { a: r.a, bal: dec(r.bal), kind: r.kind, dep: r.dep || 0 };
         if (this.skip.has(x.a) || !this.isHolder(x.bal) || this.isExchange(x)) continue;
         if (cand.length < TOP * 4) cand.push(x);
       }
