@@ -683,3 +683,22 @@ test("E03: a ring that evicts for a long time (past several compactions) still r
   assert.deepEqual([saved.ring.length, saved.ring[0][0], saved.cover.chain], [1000, 39001, 39000]);
   assert.ok(h.buf.length - h.head === 5000 && h.buf.length < 2 * 5000 + 4096, `the array given back (${h.buf.length})`);
 });
+
+// ---------- E05: a late exclusion removes its pending rows by key ----------
+test("E05: an address named in `exclude` late leaves exactly the pending rows a run with it from the first block has", () => {
+  const PUB = A(0xbbb), X = A(0x5eeb), D1 = A(0xd01), D2 = A(0xd02);
+  const run = (exclude) => {
+    const { L, st } = ledgerR2({ published: [PUB], exclude });
+    L.setKinds({ [D1]: { kind: "wallet" }, [D2]: { kind: "wallet" }, [X]: { kind: "wallet" }, [R(1)]: { kind: "wallet" } });
+    L.apply({ from: 1, to: 19, ts: TS0R2, transfers: [TT(1, ZERO, DIST, 1000)] });
+    L.apply({ from: 20, to: 40, ts: TS0R2 + 480, transfers: [TT(21, DIST, X, 50), TT(22, DIST, R(1), 30), TT(23, X, D1, 10), TT(24, X, D2, 5), TT(25, R(1), D1, 7), TT(26, X, D1, 1, 1)] });
+    return { L, st };
+  };
+  const late = run([]);
+  late.L.setLists({ exclude: [X], exchange: [], pools: [], vesting: {}, burn: [] });
+  const early = run([X]);
+  const rows = (st) => st.db.prepare("SELECT dest, sender, amount FROM lg_pending ORDER BY dest, sender, amount").all().map((r) => ({ ...r }));
+  assert.deepEqual(rows(late.st), rows(early.st));
+  assert.deepEqual(rows(late.st).map((r) => r.sender), [R(1)]);
+  assert.deepEqual(late.L.exact(), early.L.exact());
+});

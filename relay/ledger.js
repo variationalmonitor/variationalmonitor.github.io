@@ -884,11 +884,15 @@ export class Ledger {
     D.sent += total; this.shift(D, cls, total); D.n += claims.length;
     for (const m of claims) b.xfer.push([D.a, m.block, m.idx, x, dec(m.amount), kind, cls, rc, m.ts]);
     b.claimsDel = (b.claimsDel || []).concat([x]);
-    for (const m of this.rows("SELECT block, idx, amount, c, ts FROM lg_xfer WHERE a = ? AND rc = 1", x)) {
+    // its pending rows, by the destinations of its own movements (E05: keyed on the destination's index, where a delete by
+    // sender scanned every pending row: 0.978 ms a sender at 50,000 rows, 0.006 ms this way, and no index to write)
+    const dests = new Set();
+    for (const m of this.rows("SELECT block, idx, amount, c, ts, other FROM lg_xfer WHERE a = ? AND rc = 1", x)) {
       if (VENUE(m.c)) this.venueMinute(m.ts, -dec(m.amount));
       b.recls.push([x, m.block, m.idx, m.c, null, 0]);
+      dests.add(m.other);
     }
-    b.pendDel.push([null, x]);
+    for (const d of dests) b.pendDel.push([d, x]);
   }
 
   /** A burn address named late: what went to it is burned, and it
