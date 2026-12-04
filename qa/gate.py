@@ -2217,7 +2217,7 @@ def check_v31(rep, docs):
             bad.append("%s: implied %r, treasury inflow over the share gives %r" % (d, implied[i] if i < len(implied) else None,
                                                                                    round(inflow[d] / want_share, 2) if d in inflow else None))
     by_day = dict(zip(dates, implied))
-    n, sum_rep, sum_imp = 0, 0.0, 0.0
+    n, sum_rep, sum_imp, far = 0, 0.0, 0.0, []
     for p in periods:
         days = period_days(p["start"], p["end"])
         if not days or days[0] < SPREADS_START or any(d not in by_day for d in days) or not p.get("spreads_paid"):
@@ -2227,16 +2227,20 @@ def check_v31(rep, docs):
         sum_rep += p["spreads_paid"]
         sum_imp += total
         if abs(total / p["spreads_paid"] - 1) > SPREADS_TOLERANCE:
-            bad.append("%s to %s: implied %.2f is %+.2f%% from the reported spreads paid %s (tolerance %.0f%%)"
+            far.append("%s to %s: implied %.2f is %+.2f%% from the reported spreads paid %s (tolerance %.0f%%)"
                        % (p["start"], p["end"], total, 100 * (total / p["spreads_paid"] - 1), p["spreads_paid"], 100 * SPREADS_TOLERANCE))
     if not n:
         bad.append("no report period since %s is covered: nothing validates the series" % SPREADS_START)
     elif abs(sum_imp / sum_rep - 1) > SPREADS_TOLERANCE_TOTAL:
-        bad.append("all covered periods: implied %.2f is %+.2f%% from the reported %.0f (tolerance %.1f%%)"
+        far.append("all covered periods: implied %.2f is %+.2f%% from the reported %.0f (tolerance %.1f%%)"
                    % (sum_imp, 100 * (sum_imp / sum_rep - 1), sum_rep, 100 * SPREADS_TOLERANCE_TOTAL))
-    rep.check("ties", "spreads_daily: treasury inflow over the share in force; within %.0f%% of reported spreads paid per period and %.1f%% overall"
-              % (100 * SPREADS_TOLERANCE, 100 * SPREADS_TOLERANCE_TOTAL), bad[:40],
-              "%d days, %d periods, implied %+.2f%% overall" % (len(dates), n, 100 * (sum_imp / sum_rep - 1)) if n else None)
+    rep.check("ties", "spreads_daily: treasury inflow over the share in force", bad[:40],
+              "%d days, %d periods" % (len(dates), n) if n else None)
+    # How far the daily figures sit from a report is a warning, never a block (the owner, 4 Dec 2026: "warning"): a
+    # report that disagrees must not freeze the site. ci/report_alert.py opens a report-alert issue past 10%.
+    rep.check("ties", "spreads_daily: within %.0f%% of reported spreads paid per period and %.1f%% overall"
+              % (100 * SPREADS_TOLERANCE, 100 * SPREADS_TOLERANCE_TOTAL), far[:40],
+              "%d periods, implied %+.2f%% overall" % (n, 100 * (sum_imp / sum_rep - 1)) if n else None, warn=True)
 
 
 # ---- intraday: the trailing seven days of half-hourly points must really be seven days
