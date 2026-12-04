@@ -38,6 +38,19 @@ class Fallback(unittest.TestCase):
             self.assertEqual(fb["fallback"][k], STATE.get(k), k)
         self.assertEqual(var.check_live(fb), [])
 
+    def test_the_first_trade_is_kept_where_the_relay_sends_it(self):
+        # relay5's `first` (audit B06) goes into the file as sent; a relay4 state has none and the file then names none, so
+        # the page reads a relay4-era file as it always has
+        self.assertNotIn("first", var.fallback_from_state(STATE)["fallback"], "relay4: no first")
+        s = copy.deepcopy(STATE)
+        s["first"] = {"trade": "2026-03-31T12:30Z", "launch_price": 0.7143, "launch_price_at": "2026-03-31T12:35:00Z"}
+        fb = var.fallback_from_state(s)
+        self.assertEqual(fb["fallback"]["first"], s["first"])
+        self.assertEqual(var.check_live(fb), [])
+        s["first"] = None
+        self.assertIn("first", var.fallback_from_state(s)["fallback"], "relay5 before the first trade: null, kept as null")
+        self.assertIsNone(var.fallback_from_state(s)["fallback"]["first"])
+
     def test_nothing_without_a_token_or_ledger_figures(self):
         s = copy.deepcopy(STATE)
         s["launch"]["token"] = None

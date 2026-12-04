@@ -274,8 +274,8 @@ RELAY_STATE = "https://varmonitor.xyz/live/state.json"
 def fallback_from_state(state) -> dict | None:
     """var_live.json once the token trades (spec 48): the relay's current figures as the hourly publish job saves them, for
     a reader whose socket and snapshot both fail: the time they are of, the token's facts, and under `fallback` the
-    relay's own parts (lg, lgl, lgs, tk, market, launch) exactly as the relay sends them. None when the relay names no
-    token or its ledger has given nothing yet (then nothing is saved)."""
+    relay's own parts (lg, lgl, lgs, tk, market, launch, and `first` where it sends one) exactly as the relay sends them.
+    None when the relay names no token or its ledger has given nothing yet (then nothing is saved)."""
     if not isinstance(state, dict):
         return None
     launch, lg = state.get("launch") or {}, state.get("lg")
@@ -283,8 +283,11 @@ def fallback_from_state(state) -> dict | None:
         return None
     at = state.get("at")
     at_iso = iso_z(datetime.fromtimestamp(at / 1000, timezone.utc)) if isinstance(at, (int, float)) else lg["ts"]
+    # relay5's `first` (the first trade and the launch price, audit B06) is kept where the relay sends it; a relay4 state
+    # has none, and the file then names none, so the page reads it as it always has
+    first = {"first": state["first"]} if "first" in state else {}
     return {"as_of": lg["ts"], "token": {"contract": launch["token"], "chain": launch.get("chain"), "distributor": launch.get("distributor")},
-            "fallback": {"at": at_iso, **{k: state.get(k) for k in ("lg", "lgl", "lgs", "tk", "market", "launch")}}}
+            "fallback": {"at": at_iso, **{k: state.get(k) for k in ("lg", "lgl", "lgs", "tk", "market", "launch")}, **first}}
 
 
 def read_relay_state(url=RELAY_STATE, timeout=10):
