@@ -42,6 +42,8 @@
 //   fixture     the FIXTURE DATA bar is never shown
 //   links       old #/ links (shared before the site had paths) land on their path with their parameters, drawn, and
 //               without a history entry of their own
+//   chart-free  Research Library and Data, loaded cold, download no chart library, and a link followed from them to the
+//               front page draws its charts (audit E06)
 //   controls    no two options of one card control draw the same figures: at the first width, on every route and range
 //               the sweep visits, each card's own controls, its Interval and its toggles are tried in the page by the
 //               card's own code (card.js probe and figuresOf: the numbers, rows and buckets a choice would draw and its
@@ -410,6 +412,38 @@ async function legacySweep(browser, base, cases, home) {
     if (wrong.length) problems.push(`${c.link}: ${wrong.join('; ')}`);
   }
   return { problems, note: `${cases.length} old links (${cases.map(c => c.link).join(', ')})` };
+}
+
+// ---------------------------------------------------------------- pages without a chart
+
+// Research Library and Data make no chart: loaded cold, as a reader following a link does, they must not download the
+// chart library (audit E06; chart.js chartsWhenNeeded), and a link followed from them to a page with charts draws them
+async function chartFreeSweep(browser, base, routes, chartRoute) {
+  const problems = [];
+  for (const route of routes) {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
+    const page = await context.newPage();
+    const asked = [];
+    page.on('request', r => { if (/\/vendor\/echarts/.test(r.url())) asked.push(r.url()); });
+    const traffic = { open: 0 };
+    page.on('request', r => { if (counted(r)) traffic.open++; });
+    const done = r => { if (counted(r)) traffic.open = Math.max(0, traffic.open - 1); };
+    page.on('requestfinished', done);
+    page.on('requestfailed', done);
+    try {
+      await page.goto(`${base}${route}`, { waitUntil: 'load' });
+      await settle(page, traffic);
+      await page.waitForTimeout(500);
+      if (asked.length) problems.push(`/${route}: the chart library was downloaded on a page without a chart`);
+      if (chartRoute) {
+        await page.evaluate(h => { history.pushState(null, '', h); dispatchEvent(new PopStateEvent('popstate', { state: null })); }, `/${chartRoute}`);
+        await settle(page, traffic);
+        const n = await page.waitForFunction(() => window.echarts && [...document.querySelectorAll('.plot-canvas, .plot')].some(p => window.echarts.getInstanceByDom(p)), null, { timeout: 15000 }).then(() => 1, () => 0);
+        if (!n) problems.push(`/${route}: a link followed to /${chartRoute} drew no chart`);
+      }
+    } finally { await context.close(); }
+  }
+  return { problems, note: `${routes.length} pages (${routes.map(r => '/' + r).join(', ')}) loaded cold at 390 px, then a link to /${chartRoute}` };
 }
 
 // ---------------------------------------------------------------- one page state
@@ -886,6 +920,7 @@ async function main() {
     await context.close();
   }
   const links = await legacySweep(browser, base, legacy, home);
+  const chartFree = await chartFreeSweep(browser, base, routes.filter(r => isSummary(r) && !notRoutes.has(r)), home);
   // the $VAR launch states: on a push and a run by hand, never on an hourly data publish (--no-shift), as the layout shift
   const launchRes = argv.includes('--no-shift')
     ? { problems: [], note: 'not run on this publish (--no-shift): it runs on every push and every run by hand' }
@@ -910,6 +945,7 @@ async function main() {
   check('page: no horizontal page scroll', collapse(found.scroll));
   check('page: the fixture bar is never shown', collapse(found.fixture));
   check('page: old #/ links land on their path with their parameters, in one history entry', links.problems, { note: links.note });
+  check('page: Research Library and Data download no chart library; a link from them still draws charts', chartFree.problems, { note: chartFree.note });
   check('page: no layout shift over the budget on any route, at a phone and a desktop width', shift.problems, { note: shift.note });
   check('page: the $VAR launch states draw every page in a fresh tab, Live over cards, As of on a stale feed', launchRes.problems, { note: launchRes.note });
   // an hourly data publish (--no-shift) only warns: a control that changes nothing is a display fault, and the owner has

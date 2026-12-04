@@ -1232,7 +1232,9 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   first screen is painted, so a chart draws into a box already its size, and only on a page that makes a chart
   (`chartsWhenNeeded`, 5 Dec 2026, audit E06): Research Library and Data make none and no longer download it (on an
   iPhone 13 profile, 1,684,452 bytes before and 652,494 after for Research Library, about 602 KB and 267 KB gzipped;
-  Data the same less 296 bytes); a link followed from them to a page with charts loads it with its first chart. Keep any new card's size final when its
+  Data the same less 296 bytes); a link followed from them to a page with charts loads it with its first chart. The page
+  checks hold it (`qa/render.mjs` chart-free: both loaded cold at 390 px, no request for the library, then a link to the
+  front page draws its charts; fails on `main` at `939e807`). Keep any new card's size final when its
   data arrives, or hold it the same way.
 - `qa/render.mjs` blocks on layout shift: every route, cold, in installed Chrome with scrollbars, at 390 and 1440 px,
   as served and with files held back; budgets in `SHIFT_BUDGET`. It runs on a push and on a run by hand. Hourly
