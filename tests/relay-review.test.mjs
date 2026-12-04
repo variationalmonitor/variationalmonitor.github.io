@@ -236,7 +236,8 @@ test("smaller: the ledger's calls wait no longer than its share of the tick, how
   r.token.reader.next = d.to + 1;
   const t0 = Date.now();
   await r.feedLedger(Date.now());
-  assert.ok(Date.now() - t0 < 1500, `the ledger gave up its share after ${Date.now() - t0} ms`);
+  // (twice its share and a request's stopping, for a loaded machine whose timers fire late; an unbounded call is 8 s)
+  assert.ok(Date.now() - t0 < 2 * (400 + 350), `the ledger gave up its share after ${Date.now() - t0} ms`);
   assert.equal(r.hub.lg.status, "behind");
 });
 
