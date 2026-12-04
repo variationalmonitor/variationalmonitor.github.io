@@ -104,7 +104,12 @@ export class LedgerGap extends Error {}
 
 function fresh(key) {
   const z = () => 0n;
-  return { v: 1, key, cursor: null, ts: null, transfers: 0, funded: 0n, claimed: 0n, recipients: 0, claims: 0, did: CATS.map(z), exited: 0,
+  // `first`: the first block the ledger applied (what it covers runs from there to the cursor), `flows`: the block its
+  // flows and claims counted from when it applied them (both saved with the cursor: B01), `dist_pre`: the distributor's
+  // net receipts before `flows` (its balance as the claims window opened: B02), `hash`: the hash of the cursor's block
+  // as applied, committed with it (B03)
+  return { v: 1, key, cursor: null, ts: null, first: null, flows: null, hash: null, transfers: 0, funded: 0n, dist_pre: 0n, claimed: 0n, recipients: 0,
+    claims: 0, did: CATS.map(z), exited: 0,
     bands: BANDS.map(() => ({ n: 0, tokens: 0n, held: 0n })), holders: 0, hbands: HOLDER_BANDS.map(() => ({ n: 0, tokens: 0n })),
     burned: 0n, burns: 0, first_claim: null, hour: null, joined: 0, left: 0, vesting: {}, lists: noLists() };
 }
@@ -140,10 +145,6 @@ export class Ledger {
     this.names = new Map(Object.entries(cfg.names || {}).map(([a, n]) => [lc(a), String(n)]));
     this.bandEdges = BANDS.map((x) => BigInt(x) * this.one);
     this.holderEdges = HOLDER_BANDS.map((x) => BigInt(x) * this.one);
-    this.flowsFrom = Number.isFinite(cfg.flows_from) ? cfg.flows_from : 0;
-    // claims need the distributor and the block they count from (before the distributor's first payment): without either
-    // a claim figure would be a confident part of the truth
-    this.claimsFrom = !!this.dist && Number.isFinite(cfg.flows_from) && cfg.flows_from > 0;
     this.stats = { rows_read: 0, rows_written: 0, statements: 0, rt_read: 0, rt_written: 0, schema: null };
     // the schema on every wake: what it costs, counted by the runtime
     const sc = this.sql.exec(SCHEMA);
@@ -152,6 +153,55 @@ export class Ledger {
     this.load();
     this.notePublished();
     this.setLists(cfg);
+  }
+
+  /** The launch facts' origins as they stand now (B01): `flows_from` (where claims and flows count from) and `token_block`
+   *  (the token's first block, from which the balances, so the holders, are whole). Before anything is applied they set
+   *  where the ledger starts and what it counts from; once it has applied a range, what it counted from is its own saved
+   *  state (`s.first`, `s.flows`) and the facts only say whether that covers them (`covered()`): a fact that arrives
+   *  later, or names a block earlier than the ledger read, leaves the figures that rest on it null until a rebuild. */
+  origins(cfg) {
+    // (a configuration that does not name one leaves it as it was: the lists alone, say)
+    if ("flows_from" in cfg) this.cfg.flows_from = Number.isFinite(cfg.flows_from) ? cfg.flows_from : null;
+    if ("token_block" in cfg) this.cfg.token_block = Number.isFinite(cfg.token_block) ? cfg.token_block : null;
+    // the block flows count from: the one the ledger applied with once it has applied anything, else the facts'
+    this.flowsFrom = this.applied() ? this.s.flows || 0 : Number.isFinite(this.cfg.flows_from) ? this.cfg.flows_from : 0;
+    // claims need the distributor and the block they count from (before the distributor's first payment): without either
+    // a claim figure would be a confident part of the truth
+    this.claimsFrom = !!this.dist && Number.isFinite(this.cfg.flows_from) && this.cfg.flows_from > 0;
+  }
+
+  /** What the ledger's own coverage allows (B01): `holders`, the balances read from the token's first block (no
+   *  `token_block` given: the caller vouches, as a direct use of the ledger does; the relay gives it or says holders are
+   *  unknown); `claims`, the claims and flows counted from the facts' `flows_from` and every block from there read. Each
+   *  uncovered origin in `gaps`, in words for the operator. Nothing applied yet: covered (the figures are null anyway). */
+  applied() { return this.s.first !== null && this.s.first !== undefined; }
+
+  covered() {
+    const s = this.s, c = this.cfg, gaps = [];
+    if (s.cursor === null) return { holders: true, claims: true, gaps };
+    // a ledger saved before its first block was kept (none was ever deployed with a token): nothing it rests on is known
+    if (!this.applied()) return { holders: false, claims: false, gaps: [{ fact: "first block", value: null, first: null, figures: "every figure but the transfers: a rebuild reads them" }] };
+    let holders = true, claims = true;
+    if (Number.isFinite(c.token_block) && s.first > c.token_block) {
+      holders = false;
+      gaps.push({ fact: "token_block", value: c.token_block, first: s.first, figures: "holders, their bands and change, the largest holders and wallets, the burn, the genesis total and every share of it" });
+    }
+    if (Number.isFinite(c.flows_from) && c.flows_from > 0 && !(s.first <= c.flows_from && Math.max(s.flows || 0, s.first) === c.flows_from)) {
+      claims = false;
+      gaps.push({ fact: "from_block", value: c.flows_from, first: s.first, flows: s.flows || null, figures: "every claim figure (genesis, where claimed tokens are, the bands, the largest recipients, the series' shares, a wallet's claim)" });
+    }
+    return { holders, claims, gaps };
+  }
+
+  /** The distribution's size, the denominator of every share of it (B02): what the distributor held as the claims window
+   *  opened (its net receipts before `flows_from`, known only while the balances run from the token's first block) and
+   *  what it received after. null while unknown; an observed zero is 0, and a share of it is null like a share of an
+   *  unknown total (no share of nothing). */
+  distribution() {
+    if (!this.parts.holders) return null;
+    const pre = this.s.dist_pre || 0n;
+    return this.s.funded + (pre > 0n ? pre : 0n);
   }
 
   /** The exchanges' published addresses are bundled, so they change only with a deploy (a new archive snapshot). The
@@ -183,6 +233,7 @@ export class Ledger {
    *  hourly series and the history included, so the figures equal a run that had it from the first block. A list once
    *  given stays given; an address taken off a list stays in force (`dropped` says so) until a rebuild. */
   setLists(cfg) {
+    this.origins(cfg);
     const cur = this.s.lists || noLists(), next = listsOf(cfg), add = { exclude: [], exchange: [], pools: [], burn: [], vesting: {} };
     const dropped = [];
     for (const k of LISTS) {
@@ -342,6 +393,8 @@ export class Ledger {
     try {
       this.storage.transactionSync(() => {
         this.batch = { rows: new Map(), pend: [], learned: [], vmin: new Set(), burns: [], hist: [], hours: new Set(), xfer: [] };
+        // the first range: where the ledger's coverage starts and the block its flows count from, kept with the cursor (B01)
+        if (c === null) { this.s.first = from; this.s.flows = this.flowsFrom; }
         this.prefetch(todo);
         if (kinds) for (const [a, k] of Object.entries(kinds)) this.know(this.get(lc(a)), k);
         for (const t of todo) { this.expire(t.ts); this.transfer(t); }
@@ -476,7 +529,9 @@ export class Ledger {
     this.hour(hr);
     this.remember(F, hr); if (T !== F) this.remember(T, hr);
     if (e.block < this.flowsFrom) {
-      // before the window: balances (and so holders) only
+      // before the window: balances (and so holders) only, and what the distributor held as the window opened (B02)
+      if (to === this.dist) s.dist_pre = (s.dist_pre || 0n) + N;
+      if (from === this.dist) s.dist_pre = (s.dist_pre || 0n) - N;
       this.balance(F, -N); this.balance(T, N);
       return;
     }
@@ -887,18 +942,19 @@ export class Ledger {
   /** The figures as numbers, nothing rounded: what the agreement test compares and what `lg` is built from. `now`: the
    *  as-of time (seconds), by default the cursor block's. */
   exact(now = this.s.ts) {
-    const s = this.s, t = (x) => this.tokens(x), claimed = t(s.claimed), funded = t(s.funded);
+    const s = this.s, t = (x) => this.tokens(x), claimed = t(s.claimed), D = this.distribution(), funded = D === null ? null : t(D);
     const did = s.did.map(t), held = t(s.did[0] + s.did[1]), venues = t(this.venues24(now || 0));
     const supply = this.cfg.supply || null;
     const since = (days) => this.burnList.filter((b) => now - b.ts <= days * 86400).reduce((a, b) => a + b.amount, 0n);
     const burners = [...new Set(this.burnList.map((b) => b.from))].sort();
     return {
       block: s.cursor, ts: s.ts, transfers: s.transfers,
-      genesis: { tokens: funded, claimed, share: funded ? claimed / funded : 0, recipients: s.recipients, held, held_share: claimed ? held / claimed : null,
+      // the distribution's size and every share of it null while it is unknown (B02): never 0% of nothing
+      genesis: { tokens: funded, claimed, share: funded ? claimed / funded : null, recipients: s.recipients, held, held_share: claimed ? held / claimed : null,
         median: this.median(), exited: s.exited, exited_share: s.recipients ? s.exited / s.recipients : 0, to_venues_24h: venues,
         to_venues_share: claimed ? venues / claimed : 0 },
       did: CATS.map((k, i) => ({ key: k, label: CAT_LABEL[k], tokens: did[i], share: claimed ? did[i] / claimed : 0 })),
-      bands: s.bands.map((b, i) => ({ label: BAND_LABELS[i], recipients: b.n, tokens: t(b.tokens), share: funded ? t(b.tokens) / funded : 0,
+      bands: s.bands.map((b, i) => ({ label: BAND_LABELS[i], recipients: b.n, tokens: t(b.tokens), share: funded ? t(b.tokens) / funded : null,
         held_share: b.tokens > 0n ? t(b.held) / t(b.tokens) : null })),
       holders: { count: s.holders, ...this.holderChange(now), wallets_top: this.walletsNow, bands: s.hbands.map((b, i) => ({ label: HOLDER_LABELS[i], holders: b.n, tokens: t(b.tokens), share: supply ? t(b.tokens) / supply : null })) },
       burn: { tokens: t(s.burned), share: supply ? t(s.burned) / supply : null, transfers: s.burns, last_24h: t(since(1)),
@@ -919,10 +975,12 @@ export class Ledger {
    *  - `burn`: the burn. `holders` (the balances from the token's first block): holders, their bands, the largest holders,
    *    the largest wallets, the series' holders, joined and left, a wallet's balance. `supply`: every share of supply. */
   get parts() {
-    const k = this.known;
-    const c = k.exclude && this.claimsFrom;
+    const k = this.known, cov = this.covered();
+    // and each only as far as the ledger's own coverage reaches (B01): holders (and the burn, a total since the token's
+    // first block) need the balances read from that block, claims every block from the facts' `flows_from`
+    const c = k.exclude && this.claimsFrom && cov.claims, h = k.holders && cov.holders;
     return { claims: c, held: c && k.vesting, where: c && k.vesting && k.exchange && k.pools, venues: c && k.exchange && k.pools,
-      holders: k.holders, what: k.pools && k.vesting, wallets: k.holders && k.exchange && !!this.cfg.supply, burn: k.burn };
+      holders: h, what: k.pools && k.vesting, wallets: h && k.exchange && !!this.cfg.supply, burn: k.burn && h };
   }
 
   /** `lg`, what readers are sent: the figures in the shapes of the page's base file (genesis, did, bands, holders, burn,
@@ -1014,8 +1072,9 @@ export class Ledger {
   seriesWire(now = this.s.ts) {
     const hs = this.hours(now), P = this.parts;
     if (!hs.length) return null;
-    const f = this.tokens(this.s.funded), sh = (x) => (f ? r6(this.tokens(x) / f) : null);
-    return { ts: hs.map((x) => isoH(x.h)), claimed_share: P.claims ? hs.map((x) => sh(x.claimed)) : null, held_share: P.held ? hs.map((x) => sh(x.kept)) : null,
+    // shares of the distribution: null while its size is unknown (B02)
+    const D = this.distribution(), f = D === null ? null : this.tokens(D), sh = (x) => r6(this.tokens(x) / f);
+    return { ts: hs.map((x) => isoH(x.h)), claimed_share: P.claims && f ? hs.map((x) => sh(x.claimed)) : null, held_share: P.held && f ? hs.map((x) => sh(x.kept)) : null,
       holders: P.holders ? hs.map((x) => x.holders) : null, joined: P.holders ? hs.map((x) => x.joined) : null, left: P.holders ? hs.map((x) => x.left) : null };
   }
 
@@ -1056,12 +1115,12 @@ export class Ledger {
    *  (never zero or a burn address) with their change since the hour seven days back began. Each change is exact at a
    *  whole hour (the reader's as-of times); between, it reaches back to that hour's start. */
   listsExact(now = this.s.ts) {
-    const t = (x) => this.tokens(x), funded = t(this.s.funded), supply = this.cfg.supply || null;
+    const t = (x) => this.tokens(x), D = this.distribution(), funded = D === null ? null : t(D), supply = this.cfg.supply || null;
     const h24 = Math.floor((now - 86400) / 3600), h7 = Math.floor((now - 7 * 86400) / 3600);
     const recipients = this.rows(`SELECT * FROM lg_addr WHERE claimed > '${ZPAD}' ORDER BY claimed DESC LIMIT ${TOP + 20}`).map((r) => this.row(r))
       .sort((a, b) => (a.claimed === b.claimed ? (a.a < b.a ? -1 : 1) : a.claimed > b.claimed ? -1 : 1)).slice(0, TOP).map((r) => {
         const sp = split(r), still = sp[0] + sp[1], p = this.pastOf(r, h24), got = t(r.claimed);
-        return { address: r.a, tokens: got, held: t(still), share: funded ? got / funded : 0, held_24h: t(p.kept), claimed_24h: t(p.claimed),
+        return { address: r.a, tokens: got, held: t(still), share: funded ? got / funded : null, held_24h: t(p.kept), claimed_24h: t(p.claimed),
           change_24h: t(still - p.kept - (r.claimed - p.claimed)), exited: sp[5],
           where: Object.fromEntries(CATS.map((k, i) => [k, got ? t(sp[i]) / got : 0])) };
       });

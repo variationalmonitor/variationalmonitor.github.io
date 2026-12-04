@@ -480,7 +480,8 @@ export class Relay {
     const lg = this.ledger && { block: this.ledger.cursor, at: this.ledger.s.ts ? iso(this.ledger.s.ts * 1000) : null, transfers: this.ledger.s.transfers,
       status: this.lgc.status, since: this.lgc.since ? iso(this.lgc.since) : null, queue: this.lgQueue.length, switch: this.lgSwitch,
       tick_ms: this.lgMs || 0, tick_max_ms: this.lgMaxMs || 0, rows: { written: this.ledger.stats.rt_written, read: this.ledger.stats.rt_read },
-      dropped: this.ledger.dropped && this.ledger.dropped.length ? this.ledger.dropped : null,
+      dropped: this.ledger.dropped && this.ledger.dropped.length ? this.ledger.dropped : null, uncovered: this.lgUncovered || null,
+      first: this.ledger.s.first ?? null,
       rows_written: this.ledger.stats.rows_written, rows_read: this.ledger.stats.rows_read, audit: this.lgAudit || null, error: this.ledgerErr || null };
     return { venues, chain: rs(this.token), treasury: rs(this.treasury), ledger: lg || null, docs: this.docs, reset: this.resetAt ? { at: this.resetAt } : null,
       readers: { connected: this.readerCount(), frame_ms: this.frameMs(), refused: this.refused || 0, send_ms: this.sendMs || 0, send_max_ms: this.sendMax || 0 }, keyed: this.cfg.keyed,
@@ -887,10 +888,9 @@ export class Relay {
     if (!this.ctx.storage.sql) return null;
     try {
       const chain = key.split(":")[0];
-      const l = new Ledger(this.ctx.storage, { key, decimals, distributor: facts.distributor, flows_from: Number.isInteger(facts.from_block) ? facts.from_block : null,
-        supply: facts.supply, published: publishedOn(EXCHANGES, chain), names: facts.names, ...this.ledgerLists(facts, chain) });
-      // the first block it reads: the token's own first block (its balances from there: the holders), else the facts' block
-      l.start = Number.isInteger(facts.token_block) ? Math.min(facts.token_block, facts.from_block ?? Infinity) : facts.from_block;
+      const l = new Ledger(this.ctx.storage, { key, decimals, distributor: facts.distributor, supply: facts.supply, published: publishedOn(EXCHANGES, chain),
+        names: facts.names, ...this.ledgerLists(facts, chain) });
+      l.start = startOf(facts);
       this.ledgerErr = null;
       this.toHubLedger(l, true);
       return l;
@@ -923,7 +923,9 @@ export class Relay {
   ledgerLists(facts, chain) {
     const L = facts.lists || {};
     return { exclude: L.exclude, exchange: L.exchange, vesting: L.vesting, burn: L.burn,
-      pools: L.pools ? [...(POOL_MANAGER[chain] ? [POOL_MANAGER[chain]] : []), ...L.pools] : null, holders: Number.isInteger(facts.token_block) };
+      pools: L.pools ? [...(POOL_MANAGER[chain] ? [POOL_MANAGER[chain]] : []), ...L.pools] : null, holders: Number.isInteger(facts.token_block),
+      // the origins as the facts give them now: the ledger compares them with what it covered (B01)
+      flows_from: Number.isInteger(facts.from_block) ? facts.from_block : null, token_block: Number.isInteger(facts.token_block) ? facts.token_block : null };
   }
 
   /** The launch facts' lists, read every tick: an address new to one is re-filed by the ledger (in its own step: a
@@ -943,9 +945,28 @@ export class Relay {
       if (r.dropped.length && r.dropped.join() !== (this.lgDropped || "")) console.log(`ledger: taken off the launch facts' lists, still in force until a rebuild: ${r.dropped.join(", ")}`);
       this.lgDropped = r.dropped.join();
       this.ledger.cfg.supply = facts.supply;
+      // before it has applied anything the facts say where it starts; after, they can only find it short (B01)
+      if (this.ledger.cursor === null) this.ledger.start = startOf(facts);
     } catch (e) {
       await this.stopLedger(now, `re-filing the launch facts' new addresses failed: ${short(e)}`);
     }
+    await this.tellUncovered(now);
+  }
+
+  /** A launch fact the ledger's coverage does not reach (B01: a `token_block` or `from_block` given late, or earlier than
+   *  the first block it read): the figures that rest on it are null (`Ledger.parts`) until a rebuild reads from it, and
+   *  the operator is told once per fact and value which figures and why (`src.ledger.uncovered` lists them). */
+  async tellUncovered(now) {
+    const l = this.ledger;
+    if (!l || typeof l.covered !== "function") return;
+    const gaps = l.covered().gaps, key = gaps.map((g) => `${g.fact}=${g.value}`).join(",");
+    this.lgUncovered = gaps.length ? gaps : null;
+    if (!gaps.length || key === this.lgc.uncovered_told) { if (!gaps.length) this.lgc.uncovered_told = null; return; }
+    const say = (g) => g.fact === "token_block"
+      ? `the token's first block is given as ${g.value}, but the ledger read from block ${g.first}, so the balances before it are missing: ${g.figures} stay null`
+      : g.fact === "from_block" ? `the claims are to count from block ${g.value}, but the ledger read from block ${g.first} and counted flows from ${g.flows ?? "its first block"}: ${g.figures} stay null`
+        : `the ledger's first block is not known: ${g.figures} stay null`;
+    if (await this.alert(`ledger:uncovered:${key}`, `The token's ledger does not cover the launch facts: ${gaps.map(say).join("; ")}, until a rebuild reads from there (the OPS key \`${this.keys.ledger}\` set to "rebuild" and the time, AGENTS.md).`, now)) this.lgc.uncovered_told = key;
   }
 
   /** One range the chain reader read, for the ledger: queued (at most LEDGER_QUEUE), then fed. The range ends at block
@@ -1237,6 +1258,12 @@ function knownPart(r, unknown) {
   while (j > 0 && tr[j - 1].block === tr[j].block) j--;
   if (j === 0) return null;
   return { from: r.from, to: tr[j].block - 1, ts: tr[j - 1].ts, transfers: tr.slice(0, j), agreed: true };
+}
+
+/** The first block the ledger reads: the token's own first block (its balances from there: the holders), else the
+ *  facts' `from_block` (else the chain reader's first range). */
+function startOf(facts) {
+  return Number.isInteger(facts.token_block) ? Math.min(facts.token_block, facts.from_block ?? Infinity) : Number.isInteger(facts.from_block) ? facts.from_block : null;
 }
 
 function relayOf(env, name = "live") {
