@@ -123,9 +123,8 @@ def base(rows, outs, head, head_t, site, start_day):
         by_day[dayof(r[2])] = by_day.get(dayof(r[2]), 0.0) + r[3]
     # the site's days, then the days after them the transfers cover whole, then today so far
     dates, inflow = [d for d in site["dates"] if d < today], [v for d, v in zip(site["dates"], site["inflow"]) if d < today]
-    d = datetime.strptime(max(dates[-1:] + [start_day]) if dates else start_day, "%Y-%m-%d")
-    if dates:
-        d += timedelta(days=1)
+    # the day after the site's last (the reader starts no later than it), or the first day the transfers cover whole
+    d = datetime.strptime(dates[-1], "%Y-%m-%d") + timedelta(days=1) if dates else datetime.strptime(start_day, "%Y-%m-%d")
     while d.strftime("%Y-%m-%d") < today:
         k = d.strftime("%Y-%m-%d")
         if k >= start_day:

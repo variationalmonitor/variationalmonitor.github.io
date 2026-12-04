@@ -977,11 +977,12 @@ export const CATALOG = [
     // on the page from the first minute: 0 until the first burn; its label is what the buyback cost where the buyer's
     // purchases are known, the unit otherwise
     // the money for buyback and burn, live from the first minute: the Protocol Treasury's inflow on Arbitrum, moving
-    // with every settlement transaction into it (varlive.js); never called a buyback, and nothing estimates what it buys
+    // with every settlement transaction into it (varlive.js). The face says only `For buyback and burn` (the owner,
+    // 4 Dec 2026): never inflow, never that a buyback happened; the source and meaning are in the info text
     id: 'var.t_burn24', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'For buyback and burn, 24h', titleShort: 'For buyback, 24h',
-    info: 'USDC received by the Protocol Treasury on Arbitrum in the 24 hours to the time stated, from every transfer into its address. Variational\'s docs: "We intend to use 100% of revenue directed to the treasury to buy and burn the $VAR token."',
+    info: "Revenue directed to Variational's Protocol Treasury on Arbitrum in the 24 hours to the time stated, read from every USDC transfer into its address. Variational states it intends to use 100% of it to buy and burn $VAR.",
     source: 'Arbitrum', file: 'var_live', asOfPath: 'treasury.as_of',
-    figure: { path: 'treasury.inflow_24h', unit: 'usd', whole: true, label: 'Protocol Treasury inflow' },
+    figure: { path: 'treasury.inflow_24h', unit: 'usd', whole: true },
   },
   {
     id: 'var.t_claimed', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Genesis Distribution claimed', titleShort: 'Claimed',
@@ -1007,27 +1008,24 @@ export const CATALOG = [
   },
   {
     // buyback and burn, second on the page under the price from the first minute, so nothing shifts when the first burn
-    // lands: burned to date against supply with its pace, the treasury's inflow today beside it (live), per day the
-    // treasury's inflow in USD with its buyback and burn spend once buys are on chain (`spend`: USDC sent where the token
-    // file's `treasury.buy_to` names), or burned tokens; the latest inflows and burns, each a transaction
+    // lands. The owner's edits (4 Dec 2026): burned to date against supply, today's money for buyback and burn beside it
+    // (live), no pace figures, no line over the plot, no list of burns; per day in USD (the treasury's inflow, with spend
+    // beside it once buys are on chain: `spend`, USDC sent where the token file's `treasury.buy_to` names) or tokens
+    // burned, and beside the plot the same days as a table (`dayTable`), today's row moving live
     id: 'var.burn', tab: 'token/var', span: 12, state: 'live', title: 'Buyback and burn',
-    info: 'Tokens sent to the burn address to date, against total supply, averaged per day over 7 days and per hour over 24 hours. USD: USDC received by the Protocol Treasury per UTC day, and USDC it spent buying the token once purchases are on chain.',
+    info: 'Tokens sent to the burn address to date, against total supply. USD: revenue directed to the Protocol Treasury per UTC day, which Variational states it intends to use in full to buy and burn $VAR. Tokens: tokens burned per day, once burns occur.',
     source: 'On-chain, Arbitrum, Bybit', file: 'var_live', asOfAlso: { path: 'treasury.as_of', label: 'Protocol Treasury' },
-    mark: 'bar', agg: 'sum', dailyUpTo: 90, toggles: ['cum'], plotNote: 'treasury.note', siteEvents: false,
+    mark: 'bar', agg: 'sum', dailyUpTo: 90, toggles: ['cum'], unitLabel: false, siteEvents: false, dayTable: true,
     controls: [{
       // not keyed `unit`: a control's key takes the chosen value, which would stand in for the unit
       key: 'measure', label: 'Unit', default: 'usd', options: [
-        { v: 'usd', label: 'USD', set: { shape: 'sub:treasury_daily', unit: 'usd', nameInUnit: true, series: [S('inflow', 'Protocol Treasury inflow', 'blue'), S('spend', 'Buyback and burn', 'teal')] } },
-        { v: 'tokens', label: 'Tokens', set: { shape: 'sub:daily', unit: 'tokens', unitWord: 'Tokens', plotNote: null, series: [S('burned', 'Burned', 'blue')] } },
+        { v: 'usd', label: 'USD', set: { shape: 'sub:treasury_daily', unit: 'usd', series: [S('inflow', 'For buyback and burn', 'blue'), S('spend', 'Buyback and burn', 'teal')] } },
+        { v: 'tokens', label: 'Tokens', set: { shape: 'sub:daily', unit: 'tokens', series: [S('burned', 'Burned', 'blue')] } },
       ],
     }],
     headline: { rule: 'value', path: 'burn.tokens', unit: 'tokens', label: '{n} of supply', n: 'burn.share', nUnit: 'pct' },
     progress: 'burn.share',
-    // the pace only from the first burn (`when`): before it the headline's 0 and 0.0% of supply are the fact
-    rates: [{ path: 'burn.per_day', unit: 'tokens', label: 'per day', when: 'burn.list.0' }, { path: 'burn.per_hour', unit: 'tokens', label: 'per hour', when: 'burn.list.0' },
-      { path: 'treasury.today', unit: 'usd', whole: true, label: 'Protocol Treasury inflow today' }],
-    tape: [{ list: 'treasury.latest', n: 4, title: 'Latest inflows', field: 'usd', unit: 'usd', explorer: 'treasury.explorer' },
-      { list: 'burn.list', n: 4, title: 'Latest burns' }],
+    rates: [{ path: 'treasury.today', unit: 'usd', whole: true, label: 'For buyback and burn today' }],
   },
   {
     // lines from the first hours on (`thin: false`): a launch's first day has fewer than 14 hours

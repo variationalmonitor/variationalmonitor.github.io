@@ -191,14 +191,16 @@ test('the buyback and burn card is on the page from the first minute, and nothin
   const c = CATALOG.find(x => x.id === 'var.burn'), t = CATALOG.find(x => x.id === 'var.t_burn24');
   assert.ok(!c.hideEmpty && !c.needs, 'drawn before the first burn');
   assert.equal(t.title, 'For buyback and burn, 24h');
-  assert.equal(t.figure.label, 'Protocol Treasury inflow');
-  assert.deepEqual([].concat(c.tape).map(x => x.title), ['Latest inflows', 'Latest burns']);
-  // the bars are the treasury's inflow: with one series drawn the unit label names it
-  assert.equal(c.controls[0].options.find(o => o.v === 'usd').set.nameInUnit, true);
-  // nothing prints a dash: no pace before the first burn (and an empty tape is not drawn, card.js fillTape)
-  assert.ok(c.rates.filter(r => r.path.startsWith('burn.')).every(r => r.when === 'burn.list.0'));
+  // the owner's edits (4 Dec 2026): no pace, no lists, no line over the plot, a table of days; the face never says
+  // inflow or Protocol Treasury (the info text carries the source and meaning)
+  assert.equal(c.tape, undefined);
+  assert.equal(c.dayTable, true);
+  assert.equal(c.unitLabel, false);
+  assert.deepEqual(c.rates.map(r => r.label), ['For buyback and burn today']);
+  // what a reader sees: titles and labels (file paths and column names are not on the face)
+  const face = JSON.stringify([t.title, t.titleShort, t.figure, c.title, c.rates, c.controls, c.headline], (k, v) => (['path', 'col', 'shape', 'n'].includes(k) ? undefined : v));
+  assert.ok(!/inflow|protocol treasury/i.test(face), face);
+  assert.equal(t.figure.label, undefined);
   const words = JSON.stringify([c, t]).toLowerCase();
   for (const w of ['would buy', 'projected', 'estimate', 'implied', 'market cap', 'fdv']) assert.ok(!words.includes(w), w);
-  // inflow is never called a buyback: no label of the treasury's money says bought or buyback
-  assert.ok(!/buyback|bought/i.test(t.figure.label));
 });

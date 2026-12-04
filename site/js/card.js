@@ -342,6 +342,8 @@ export function buildTime(cfg, file, st, app) {
       values: d.times ? v.map(x => (x == null ? null : x * d.times)) : v,
     };
   });
+  // each bucket's own amount, kept before a Cumulative view replaces the values (the buyback card's table of days)
+  series.forEach(s => { s.raw = s.values; });
   // a part with no value in view has no segment and no legend entry
   if (stackOn) series = series.filter(s => s.values.some(v => v != null));
   if (!series.length) return null;
@@ -475,9 +477,8 @@ export function buildTime(cfg, file, st, app) {
   let unitLabel = cfg.unitLabel === false ? null : hasBars ? unitLabelOf(cfg.unit, gran, { share: shareAxis, flow: agg === 'sum' || fr.grain !== 'd', cum: cumBars, unitWord: cfg.unitWord }) : cfg.unitLabel || null;
   // a category axis of sampled dates says how many it holds: `USD per day, 13 sampled days`
   if (sampled) unitLabel = [unitLabel, `${sampled} sampled day${sampled === 1 ? '' : 's'}`].filter(Boolean).join(', ');
-  // `nameInUnit`: one series drawn, and no legend to name it, the label does (`Protocol Treasury inflow, USD per day`:
-  // bars under the title `Buyback and burn` are never read as buybacks); with two the legend names both
-  if (cfg.nameInUnit && series.length === 1 && unitLabel) unitLabel = `${series[0].label}, ${unitLabel}`;
+  // `unitLabel: false`: no line over the plot at all, the sampled-days note included (the buyback card: the owner, 4 Dec 2026)
+  if (cfg.unitLabel === false) unitLabel = null;
   // ticks name the day, with its year when the dates run across calendar years; a tooltip names the full date,
   // and a day whose day-end reading was not taken at midnight says so
   const years = sampled && bks[0].key.slice(0, 4) !== bks[bks.length - 1].key.slice(0, 4);
@@ -1163,6 +1164,7 @@ export class Card {
     this.renderNote(cfg, file, view);
     this.renderLegend(view);
     this.renderTape(file);
+    this.renderDays(cfg, view);
   }
 
   /** `plotNote`: a second clock, named top right of the plot where an as-of goes, while the file carries the text (the
@@ -1173,6 +1175,32 @@ export class Card {
     if (!this.noteEl) { this.noteEl = h('div', { class: 'plot-note' }); this.bodyEl.style.position = 'relative'; }
     this.noteEl.textContent = text;
     if (this.noteEl.parentNode !== this.bodyEl) this.bodyEl.append(this.noteEl);
+  }
+
+  /** `dayTable`: beside the plot, the amount of each period the chart draws, newest first, ten rows a page with the
+   *  site's pager: Date and Amount in the card's unit (whole dollars in USD, so today's row moves with each transfer). */
+  renderDays(cfg, view) {
+    if (!this.entry.dayTable) return;
+    const s = view && view.type === 'time' && !this.st.table ? view.series[0] : null;
+    if (!this.daysEl) {
+      this.daysEl = h('div', { class: 'tapes days' });
+      this.el.classList.add('has-tape');
+      this.el.append(this.daysEl);
+    }
+    this.daysEl.hidden = !s;
+    if (!s) return;
+    const rows = view.x.map((b, i) => ({ key: b.key, label: view.grain === 'd' ? fmtDate(b.key) : b.label, v: (s.raw || s.values)[i] }))
+      .filter(r => r.v != null).reverse();
+    const size = 10, pages = Math.max(1, Math.ceil(rows.length / size));
+    this.dayPage = Math.min(this.dayPage || 0, pages - 1);
+    const from = this.dayPage * size, unit = view.unit;
+    const cols = [{ key: 'date', label: 'Date', cell: r => r.row.label }, { key: 'amount', label: 'Amount', num: true, cell: r => fmt(r.row.v, unit, { whole: true }) }];
+    const table = renderTable({ cols, rows: rows.slice(from, from + size).map(row => ({ row })), caption: `${this.title()}, by day` });
+    const pager = rows.length > size ? h('div', { class: 'pager' },
+      h('span', { class: 'pager-t', text: `${fmt(from + 1, 'count')}–${fmt(Math.min(rows.length, from + size), 'count')} of ${fmt(rows.length, 'count')}` }),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Previous page', disabled: this.dayPage === 0, onclick: () => { this.dayPage--; this.renderDays(cfg, this.view); } }, icon('prev')),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Next page', disabled: this.dayPage >= pages - 1, onclick: () => { this.dayPage++; this.renderDays(cfg, this.view); } }, icon('next'))) : null;
+    this.daysEl.replaceChildren(...[h('div', { class: 'tscroll' }, table), pager].filter(Boolean));
   }
 
   /** Tapes beside the plot (`tape`: one, or a list of them, each the latest entries of a list, newest first): time,
