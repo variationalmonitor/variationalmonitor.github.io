@@ -60,6 +60,8 @@ export class Ledger {
     // net buy volume, 24h (relay2): the relay's rolling 24 hours of taker buys less sells, and before its first minute
     // (`net_from`, later than 24 hours back while it holds less) the base's own minutes; labelled by the exchanges whose
     // side is proven and streaming now (`sides`: MEXC reports none)
+    // relay5 sends null until a minute is counted (an observed 0 stays 0; relay4 sent 0): unknown is not drawn as zero
+    if (t.net_24h === null) { this.netTk = true; m.net_buy_24h = null; }
     if (Number.isFinite(t.net_24h)) {
       this.netTk = true;
       const from = Number.isFinite(t.net_from) ? t.net_from / 1000 : Infinity, cut = (Number.isFinite(t.ts) ? t.ts : Date.now()) / 1000 - 1440 * 60;
@@ -178,13 +180,16 @@ export class Ledger {
     Object.entries(f.candles || {}).forEach(([name, b]) => this.bar(name, b, k, first));
     // a launch drawn from nothing (launch.js): the launch price once the first five minutes of trading have closed
     const m5 = f.candles && f.candles.m5;
-    if (f.seed && !Number.isFinite(m.launch_price) && m5 && m5.ts.length && k.closed && k.start + MIN >= Date.parse(m5.ts[0]) + 5 * MIN) {
+    // (relay5 names it itself, `first.launch_price`: then no candle decides it, audit B06)
+    if (f.seed && !this.relayFirst && !Number.isFinite(m.launch_price) && m5 && m5.ts.length && k.closed && k.start + MIN >= Date.parse(m5.ts[0]) + 5 * MIN) {
       m.launch_price = m5.c[0];
       this.change(k.start + MIN);
     }
     // a closed minute is as of its end; one still forming as of when it was pushed
     this.stamp(k.closed ? k.start + MIN : (k.ts || k.start));
-    return ['var.t_price', 'var.price'].concat(moved ? ['var.venues'] : []);
+    // the net buy card draws the price card's own bars: a new bar is its too (a page switched on by the relay's `first`
+    // draws it before any minute has arrived)
+    return ['var.t_price', 'var.price', 'var.net'].concat(moved ? ['var.venues'] : []);
   }
 
   bar(name, b, k, first) {
@@ -230,6 +235,8 @@ export class Ledger {
     const from = lc(e.from), to = lc(e.to), amt = +e.tokens, f = this.f;
     if (!(amt > 0)) return [];
     this.stamp(Date.parse(e.ts));
+    // relay5 files the latest claims itself (`lgl.claims`, audit B17): the page's own rule over transfers is dropped
+    if (this.claimsFromLedger) return [];
     const dist = lc((f.token && f.token.distributor) || (f.live && f.live.distributor)), ex = new Set(((f.chain && f.chain.exclude) || []).map(lc));
     if (!dist || from !== dist || ex.has(to)) return [];
     f.claims_latest = [{ ts: e.ts, tokens: r2(amt), wallet: to, tx: e.tx || null }].concat(f.claims_latest || []).slice(0, 5);
@@ -277,6 +284,13 @@ export class Ledger {
     this.lglLast = lgl;
     const ids = [], has = k => (parts ? parts.includes(k) : k in lgl);
     if (has('recipients')) { f.top = lgl.recipients ? lgl.recipients.map(r => JSON.parse(JSON.stringify(r))) : null; ids.push('var.top'); }
+    // the latest claims as the ledger files them (relay5, audit B17): a payment to an excluded address is none, a late
+    // distributor counts; null while claims are unknown (the list is then not drawn). relay4 sends none: transfers decide
+    if (has('claims')) {
+      this.claimsFromLedger = true;
+      f.claims_latest = Array.isArray(lgl.claims) ? lgl.claims.slice(0, 5).map(c => ({ ts: c.ts, tokens: r2(+c.tokens), wallet: lc(c.address), tx: c.tx || null })) : null;
+      ids.push('var.claimed');
+    }
     if (has('holders')) {
       if (lgl.holders) f.holders = { ...(f.holders || {}), top: lgl.holders.map(r => ({ ...r })) };
       else if (f.holders) f.holders.top = null;
@@ -385,7 +399,9 @@ export class Ledger {
    *  each day the list holds whole (every burn when it holds them all, else the days after its oldest) is its sum. */
   burnDays() {
     const f = this.f, b = f.burn, d = f.daily, list = b.list || [];
+    if (d && Array.isArray(d.dates) && b.days && Array.isArray(b.days.tokens) && /^\d{4}-\d{2}-\d{2}$/.test(b.days.from || '')) this.burnByDay(b.days);
     if (!d || !Array.isArray(d.dates) || !list.length) return;
+    if (b.days) { this.firstBurn(); return; }
     const whole = !(b.transfers > list.length), oldest = list[list.length - 1].ts.slice(0, 10), sums = new Map();
     for (const r of list) sums.set(r.ts.slice(0, 10), (sums.get(r.ts.slice(0, 10)) || 0) + r.tokens);
     for (const day of sums.keys()) if (!d.dates.includes(day)) {
@@ -396,8 +412,29 @@ export class Ledger {
     if (order.some(([, i], k) => i !== k)) Object.keys(d).forEach(k => { if (Array.isArray(d[k])) d[k] = order.map(([, i]) => d[k][i]); });
     if (!Array.isArray(d.burned)) d.burned = d.dates.map(() => 0);
     d.dates.forEach((day, i) => { if (whole || day > oldest) d.burned[i] = r2(sums.get(day) || 0); });
-    const ev = f.events || (f.events = []);
-    if (whole && !ev.some(e => e.label === 'First burn')) ev.push({ ts: list[list.length - 1].ts.slice(0, 16) + 'Z', label: 'First burn', on: 'price' });
+    this.firstBurn();
+  }
+
+  /** The price chart's `First burn` marker: the oldest burn, once the list holds every burn. */
+  firstBurn() {
+    const f = this.f, b = f.burn, list = b.list || [], ev = f.events || (f.events = []);
+    if (list.length && !(b.transfers > list.length) && !ev.some(e => e.label === 'First burn')) ev.push({ ts: list[list.length - 1].ts.slice(0, 16) + 'Z', label: 'First burn', on: 'price' });
+  }
+
+  /** Each UTC day's burned tokens as the ledger counts them (relay5 `lg.burn.days` {from, tokens}, audit B20): from its
+   *  first day to the day in progress; a day before `from` is unknown (null), a 0 inside is 0. Never summed from the
+   *  latest burns the list holds. */
+  burnByDay(days) {
+    const d = this.f.daily, D = 864e5, t0 = Date.parse(days.from + 'T00:00:00Z');
+    const want = new Map(days.tokens.map((v, i) => [new Date(t0 + i * D).toISOString().slice(0, 10), v == null ? null : r2(+v)]));
+    for (const day of want.keys()) if (!d.dates.includes(day)) {
+      d.dates.push(day);
+      Object.keys(d).forEach(k => { if (k !== 'dates' && Array.isArray(d[k])) d[k].push(FLOWS.has(k) ? null : d[k][d[k].length - 1] ?? null); });
+    }
+    const order = d.dates.map((x, i) => [x, i]).sort((a, z) => (a[0] < z[0] ? -1 : 1));
+    if (order.some(([, i], k) => i !== k)) Object.keys(d).forEach(k => { if (Array.isArray(d[k]) && d[k].length === order.length) d[k] = order.map(([, i]) => d[k][i]); });
+    this.dixFor = null;
+    d.burned = d.dates.map(day => (want.has(day) ? want.get(day) : null));
   }
 
   /** A transfer of USDC into the Protocol Treasury: { ts, usd, tx, block }. It adds to its minute of the 24-hour figure,
@@ -522,6 +559,9 @@ export class Ledger {
   stamp(ms) { if (Number.isFinite(ms) && (!this.at || ms > Date.parse(this.at))) { this.at = isoS(ms); this.f.live_at = this.at; } }
 }
 
+/** Whether ledger figures `a` are newer than `b`: a later block, or the same block at a later time (audit B08). */
+export const newerLg = (a, b) => (Number.isFinite(a.block) && Number.isFinite(b.block) && a.block !== b.block ? a.block > b.block : String(a.ts || '') > String(b.ts || ''));
+
 /** Each exchange's figures as the volume by exchange table reads them: [{exchange, pair, price, volume_24h, share}],
  *  the venues heard from with a volume, largest first. */
 // a venue's pair: the token's symbol over the venue's quote (`HYPE/KRW` at Upbit, `HYPE/USDC` at Hyperliquid's `@107`)
@@ -601,6 +641,11 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
   const state = { on: false, at: null, stage: based ? 'base' : 'before', file: doc, stop() {} };
   const sources = [];
   let pending = new Set(), timer = 0, last = 0, clock = null, lastTicker = null, lastMarket = null, lastLg = null, lastLgl = null, lastLgs = null, src = null, fallback = null;
+  // relay5 names the first trade itself (`first`, audit B06): once it has said anything (null too), no candle decides it,
+  // and the minutes seen before it are held for the moment it names the trade
+  let relayFirst = false, held = [], heldForming = null;
+  // the newest ticker and exchanges' figures applied from the relay (the hourly file never replaces them, audit B08)
+  let seenTk = null, seenMarket = null;
   const flush = () => { timer = 0; last = performance.now(); const ids = [...pending]; pending = new Set(); state.at = ledger.at; redraw(ids); status(); };
   const mark = ids => {
     if (state.stage === 'before') return;
@@ -624,6 +669,83 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
     if (lastLgl) mark(ledger.applyLgl(lastLgl));
     if (lastLgs) mark(ledger.applyLgs(lastLgs));
   };
+  // the first trade from the relay's `first` {trade, launch_price, launch_price_at} (relay5, audit B06): the switch, the
+  // `First trade` marker and the launch price come from it, never from the first candle this tab happens to see (a page
+  // opened twenty minutes after the first trade used to date it then). null: none yet. The minutes held before it from
+  // its own minute on are drawn with it.
+  const takeFirst = v => {
+    relayFirst = true; ledger.relayFirst = true;
+    state.first = v || null;
+    const t = v ? Date.parse(v.trade || '') : NaN, lp = v && Number.isFinite(v.launch_price) ? v.launch_price : null;
+    if (!Number.isFinite(t)) return;
+    const start = Math.floor(t / MIN) * MIN;
+    if (state.stage === 'before') {
+      if (doc.unarmed || !L) return;              // taken again when the launch facts come (sink.launch)
+      trade(doc, { start }, L);
+      if (lp != null) doc.market.launch_price = lp;
+      for (const k of held.filter(x => x.start >= start).sort((a, z) => a.start - z.start)) ledger.kline(k);
+      if (heldForming && heldForming.start >= start) ledger.kline(heldForming);
+      held = []; heldForming = null;
+      if (lastTicker && !(lastTicker.ts < start)) ledger.ticker(lastTicker);
+      if (lastMarket) ledger.venues(lastMarket);
+      go('trading');
+      learnToken();
+      ledgerParts();
+      return;
+    }
+    // trading already (a base, or the launch price arriving later): the relay's figures win over the tab's own
+    const m = doc.market || (doc.market = {});
+    if (!based || !m.first_trade) {
+      m.first_trade = iso(start);
+      doc.events = [{ ts: iso(start), label: 'First trade', on: 'price' }].concat((doc.events || []).filter(e => e.label !== 'First trade'));
+    }
+    if (lp != null && (!based || !Number.isFinite(m.launch_price))) m.launch_price = lp;
+    if (Number.isFinite(m.price)) ledger.change(Date.parse(ledger.at || '') || Date.now());
+    mark(['var.t_price', 'var.price']);
+  };
+  // the ledger's figures gone (a part sent as null, or a reset's new epoch): what the relay's ledger gave is cleared, never
+  // left standing as if it were current (audit B08); nothing a base file brought is touched
+  const clearLedger = which => {
+    const f = ledger.f, ids = new Set();
+    if (which.has('lg') && ledger.lgLast) {
+      ledger.lgLast = null; ledger.lgOn = false; lastLg = null; state.ledger = null;
+      for (const k of ['genesis', 'did', 'bands', 'burn']) f[k] = null;
+      f.holders = f.holders && f.holders.top ? { top: f.holders.top } : null;
+      if (f.daily && Array.isArray(f.daily.burned)) f.daily.burned = f.daily.burned.map(() => null);
+      ['var.t_claimed', 'var.t_held', 'var.t_venues', 'var.t_exited', 'var.claimed', 'var.bands', 'var.where', 'var.t_holders', 'var.t_wallets', 'var.holder_bands', 'var.holders_top', 'var.burn', 'var.burn_days', 'var.price'].forEach(x => ids.add(x));
+    }
+    if (which.has('lgl') && ledger.lglLast) {
+      ledger.lglLast = null; lastLgl = null; f.top = null;
+      if (f.holders) f.holders.top = null;
+      if (ledger.claimsFromLedger) f.claims_latest = null;
+      ['var.top', 'var.holders_top', 'var.claimed'].forEach(x => ids.add(x));
+    }
+    if (which.has('lgs') && ledger.lgsLast) {
+      ledger.lgsLast = null; lastLgs = null;
+      const hr = f.hourly, d = f.daily;
+      if (hr) for (const k of ['claimed_share', 'held_share', 'holders', 'joined', 'left']) if (Array.isArray(hr[k])) hr[k] = hr[k].map(() => null);
+      if (d) for (const k of ['holders', 'joined', 'left']) if (Array.isArray(d[k])) d[k] = d[k].map(() => null);
+      ['var.claimed', 'var.holders'].forEach(x => ids.add(x));
+    }
+    if (f.holders && !f.holders.top && Object.keys(f.holders).every(k => k === 'top')) f.holders = null;
+    if (ids.size) { mark([...ids]); status(); }
+  };
+  // the operator's reset (a snapshot of a new epoch, audit B08): everything the tab holds from the relay goes and the
+  // new epoch is drawn as a fresh tab would draw it; the treasury carries on (the relay does not reset its reader)
+  const renew = () => {
+    lastTicker = lastMarket = null; held = []; heldForming = null; seenTk = seenMarket = null;
+    relayFirst = false; state.first = undefined;
+    if (based) { clearLedger(new Set(['lg', 'lgl', 'lgs'])); return; }
+    const T = doc.treasury, TD = doc.treasury_daily, rh = doc.rehearsal || null;
+    for (const k of Object.keys(doc)) delete doc[k];
+    Object.assign(doc, seedDoc(L || { at: '2000-01-01T00:00Z', venues: [{ venue: 'bybit', symbol: 'VARUSDT' }] }, { treasury: T, treasury_daily: TD }, rh));
+    if (!L) doc.unarmed = true;
+    lastLg = lastLgl = lastLgs = null; state.ledger = null;
+    Object.assign(ledger, { lgLast: null, lglLast: null, lgsLast: null, lgOn: false, claimsFromLedger: false, relayFirst: false, nmin: null, nForm: null, netTk: false, hixFor: null, dixFor: null });
+    ledger.reset(doc);
+    state.at = null;
+    if (state.stage !== 'before') go('before'); else status();
+  };
   const sink = {
     clock: t => { clock = t; if (state.stage === 'before') { state.at = new Date(t).toISOString().slice(0, 19) + 'Z'; status(); } },
     launchAt: () => (L ? Date.parse(L.at) : NaN),
@@ -634,6 +756,8 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
       if (Number.isFinite(k.start) && relayOpts.market) { clock = Math.max(clock || 0, k.start + (k.closed ? 60000 : 0)); if (state.stage === 'before') sink.clock(clock); }
       since();
       if (state.stage === 'before') {
+        // relay5 names the first trade (`first`): the minute is held until it does
+        if (relayFirst) { if (k.closed) { held.push(k); if (held.length > 1500) held.shift(); } else heldForming = k; return; }
         if (doc.unarmed || !isFirstTrade(k, L)) return;
         trade(doc, k, L);
         ledger.kline(k);
@@ -658,6 +782,7 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
       L = next;
       if (doc.unarmed && !based) { delete doc.unarmed; const fresh = seedDoc(L, { treasury: doc.treasury, treasury_daily: doc.treasury_daily }, doc.rehearsal || null); Object.assign(doc, fresh, { treasury: doc.treasury, treasury_daily: doc.treasury_daily }); }
       if (!was || was.token !== L.token) learnToken();
+      if (state.stage === 'before' && state.first) takeFirst(state.first);
     },
     up: name => { const was = !!up.size; up.add(name); if (!was) { state.on = true; status(); } },
     down: name => { up.delete(name); if (!up.size && state.on) { state.on = false; status(); } },
@@ -680,13 +805,23 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
     // that moves only the ledger's time redraws no card and steps the header's time alone (audit E04)
     const moved = ids => { if (ids.length) mark(ids); else if (ledger.at !== state.at) { state.at = ledger.at; status(); } };
     const st = (f, v, delta) => {
-      if (f === 'tk' && v && Number.isFinite(v.price)) sink.ticker({ price: v.price, turnover: v.turnover, ts: v.ts, venues: v.venues, ref: v.ref || null,
-        net_24h: v.net_24h, net_from: v.net_from, sides: v.sides });
+      if (f === 'tk' && v && Number.isFinite(v.price)) { seenTk = v; sink.ticker({ price: v.price, turnover: v.turnover, ts: v.ts, venues: v.venues, ref: v.ref || null,
+        net_24h: v.net_24h, net_from: v.net_from, sides: v.sides }); }
       else if (f === 'bar' && v && !v.closed) { sink.kline({ start: v.start, o: v.o, h: v.h, l: v.l, c: v.c, v: v.v, closed: false }); if (Number.isFinite(v.net)) sink.netMinute(v.start, v.net, false); }
-      else if (f === 'heads' && v && v.treasury && Number.isFinite(v.treasury.ts) && v.treasury.ts * 1000 >= SANE) sink.treasuryAt(v.treasury.ts);
+      else if (f === 'heads' && v && v.treasury && Number.isFinite(v.treasury.ts) && v.treasury.ts * 1000 >= SANE) {
+        // the treasury's own clock: its cards are dated by it, and read As of once it stands still (audit B08, app.js)
+        const was = state.treasuryTs;
+        state.treasuryTs = v.treasury.ts * 1000;
+        sink.treasuryAt(v.treasury.ts);
+        if (was !== state.treasuryTs) status();
+      }
+      else if (f === 'src' && v) { const up = v.treasury && typeof v.treasury.up === 'boolean' ? v.treasury.up : null; if (up !== state.treasuryUp) { state.treasuryUp = up; status(); } }
+      else if (f === 'first') takeFirst(v);
       else if (f === 'launch' && !based) { const l = relayLaunch(v); if (l) sink.launch(l); }
       // the exchanges' figures; before the switch the latest is kept and drawn with the first trade
-      else if (f === 'market' && v) { if (state.stage !== 'before') mark(ledger.venues(v)); else lastMarket = v; }
+      else if (f === 'market' && v) { seenMarket = v; if (state.stage !== 'before') mark(ledger.venues(v)); else lastMarket = v; }
+      // a ledger part gone (null): its figures are cleared, never left standing (audit B08)
+      else if ((f === 'lg' || f === 'lgl' || f === 'lgs') && v === null) { if (f === 'lg') lastLg = null; else if (f === 'lgl') lastLgl = null; else lastLgs = null; if (state.stage !== 'before') clearLedger(new Set([f])); }
       // the relay's ledger (spec 48): its figures, lists and series, merged by the reader; before the switch the latest
       // are kept for it. Its own state and time (live, behind, stopped, off; a rebuild is behind) lead the header
       else if (f === 'lg' && v) {
@@ -709,6 +844,8 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
     src = relaySource(relay, placeOf(doc), {
       event: ev, state: st,
       snapshot: m => { if (src) src.reader.cover = m.cover || {}; },
+      // a new epoch (the operator's reset): everything the tab holds is replaced (audit B08)
+      epoch: () => renew(),
       // the relay's copy does not show the claims this page held join its own: Latest claims starts again from the copy's
       chainFrom: () => { const f = ledger.f; if (f.claims_latest && f.claims_latest.length) { f.claims_latest = []; mark(['var.claimed']); } },
       // the treasury's place is older than the relay holds: a newer treasury base takes over its figures (the token's
@@ -738,18 +875,37 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
   // lists and series, and the header As of their time (never Live); the relay's own figures replace them when it answers
   function useFallback() {
     if (!fb || state.fallbackAt || state.on) return;
-    state.fallbackAt = file.as_of;
+    // never older figures over newer ones (audit B08): the file's ledger figures only where the tab holds none newer (its
+    // block, then its time), its ticker and exchanges only where none later came from the relay; the header As of the
+    // newest figures shown
+    const held = ledger.lgLast, keep = !!(held && fb.lg && newerLg(held, fb.lg));
+    const tkOk = fb.tk && Number.isFinite(fb.tk.price) && !(seenTk && !(fb.tk.ts > seenTk.ts));
+    const mkOk = fb.market && !(seenMarket && !(fb.market.ts > seenMarket.ts));
+    state.fallbackAt = (keep || !tkOk) && ledger.at && ledger.at > file.as_of ? ledger.at : file.as_of;
     if (state.stage === 'before' && L) {
-      const t = Date.parse(L.at);
-      trade(doc, { start: Number.isFinite(t) ? Math.floor(t / 60000) * 60000 : Date.now(), o: null, h: null, l: null, c: null, v: 0 }, L);
-      learnToken();
-      go('trading');
+      // the first trade the file keeps (relay5's `first`, copied by the publish job); a relay4-era file has none: as before
+      const f1 = 'first' in fb ? fb.first : undefined, t1 = f1 ? Date.parse(f1.trade || '') : NaN;
+      if (f1 !== undefined) {
+        relayFirst = true; ledger.relayFirst = true; state.first = f1 || null;
+        if (Number.isFinite(t1)) {
+          trade(doc, { start: Math.floor(t1 / MIN) * MIN, o: null, h: null, l: null, c: null, v: 0 }, L);
+          if (Number.isFinite(f1.launch_price)) doc.market.launch_price = f1.launch_price;
+          learnToken();
+          go('trading');
+        }
+      } else {
+        const t = Date.parse(L.at);
+        trade(doc, { start: Number.isFinite(t) ? Math.floor(t / 60000) * 60000 : Date.now(), o: null, h: null, l: null, c: null, v: 0 }, L);
+        learnToken();
+        go('trading');
+      }
     }
-    if (fb.tk && Number.isFinite(fb.tk.price)) ledger.ticker({ price: fb.tk.price, turnover: fb.tk.turnover, ts: fb.tk.ts, venues: fb.tk.venues, ref: fb.tk.ref || null, net_24h: fb.tk.net_24h, net_from: fb.tk.net_from, sides: fb.tk.sides });
-    if (fb.market) ledger.venues(fb.market);
-    if (fb.lg) { ledger.applyLg(fb.lg); state.ledger = { status: 'fallback', ts: fb.lg.ts || file.as_of, note: null }; }
-    if (fb.lgl) ledger.applyLgl(fb.lgl);
-    if (fb.lgs) ledger.applyLgs(fb.lgs);
+    if (tkOk) ledger.ticker({ price: fb.tk.price, turnover: fb.tk.turnover, ts: fb.tk.ts, venues: fb.tk.venues, ref: fb.tk.ref || null, net_24h: fb.tk.net_24h, net_from: fb.tk.net_from, sides: fb.tk.sides });
+    if (mkOk) ledger.venues(fb.market);
+    if (fb.lg && !keep) { ledger.applyLg(fb.lg); state.ledger = { status: 'fallback', ts: fb.lg.ts || file.as_of, note: null }; }
+    else if (keep) state.ledger = { status: 'fallback', ts: held.ts || null, note: null };
+    if (fb.lgl && !keep) ledger.applyLgl(fb.lgl);
+    if (fb.lgs && !keep) ledger.applyLgs(fb.lgs);
     clearTimeout(timer); timer = 0; pending = new Set(); redraw(null); status();
   }
   state.ledger = state.ledger || null;

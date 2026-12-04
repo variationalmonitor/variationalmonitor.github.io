@@ -212,6 +212,11 @@ function setRange(v) {
 
 // the pages whose figures the relay's ledger keeps (the header follows its state there)
 const LEDGER_PAGES = new Set(['token/var/genesis', 'token/var/holders']);
+// the page whose figures are the Protocol Treasury's (the header follows the treasury's own clock there: audit B08)
+const TREASURY_PAGES = new Set(['token/var/buyback']);
+// the treasury's clock goes stale after two of the relay's polls (20 s each) without a new head
+const TREASURY_STALE_MS = 40000;
+let treasuryTimer = 0;
 
 // The dress rehearsal on the relay (rehearsal.js): outside a preview build only
 const rehearsing = () => !!REHEARSAL && !previewed('var_live');
@@ -237,13 +242,19 @@ function drawAsOf() {
   const pg = tab && !sub ? pageOf(tab) : null, isLive = !!(pg && pg.state && liveOf(pg));
   // a page the relay's ledger feeds (spec 48): while the ledger is not live (behind, a rebuild, stopped, off) the header
   // reads As of the figures' own time, as when the relay cannot be reached; nothing on it looks live
-  const lgd = app.live && app.live.ledger && LEDGER_PAGES.has(tab) && !sub ? app.live.ledger : null;
+  // (a page drawn as its group's home, waiting for its own figures, follows the home's sources)
+  const lgd = app.live && app.live.ledger && LEDGER_PAGES.has(tab) && !sub && !builtHome ? app.live.ledger : null;
+  // the treasury's page (audit B08): dated by the treasury's own clock (`heads.treasury.ts`), Live only while its reader
+  // is up and that clock moved in the last 40 s, else As of it; before any head, As of the treasury base's time
+  const tr = app.live && TREASURY_PAGES.has(tab) && !sub && !builtHome ? treasuryClock() : null;
   // the hourly copy of the relay's figures, used while neither the socket nor the snapshot answers: As of its time on
   // every page of the group
   const fbAt = app.live && app.live.fallbackAt && pg && pg.state ? app.live.fallbackAt : null;
   // `Live` only over something: a page whose every card is hidden (nothing true to show yet) reads As of (audit B07)
   const shows = cards.some(c => c.el && !c.el.hidden);
-  const rh = rehearsalLine(), lv = fbAt ? { at: fbAt, on: false } : lgd && lgd.status !== 'live' && lgd.ts ? { at: lgd.ts, on: false }
+  // on the ledger's pages Live only while its state is live and the socket up, else As of the ledger's time (entry 5)
+  const rh = rehearsalLine(), lv = fbAt ? { at: fbAt, on: false } : lgd && lgd.ts && (lgd.status !== 'live' || !app.live.on) ? { at: lgd.ts, on: false }
+    : tr && isLive ? { at: tr.at, on: app.live.on && tr.fresh && shows }
     : app.live && (isLive || rh) ? { at: app.live.at, on: app.live.on && isLive && shows } : null;
   // a page whose live sources are connected: Live and the time of the last event; once they stop, As of that time
   // (a phone gives the time alone: the title, the rehearsal's note and the time share one line)
@@ -275,6 +286,16 @@ function drawAsOf() {
     ].filter(Boolean));
   });
   fitHead();
+}
+
+/** The Protocol Treasury's clock on the live page: { at (ISO), fresh }. The header is drawn again when it would go stale. */
+function treasuryClock() {
+  const L = app.live, ts = L.treasuryTs, T = L.file && L.file.treasury;
+  const fresh = L.treasuryUp !== false && Number.isFinite(ts) && Date.now() - ts <= TREASURY_STALE_MS;
+  clearTimeout(treasuryTimer);
+  if (fresh) treasuryTimer = setTimeout(drawAsOf, ts + TREASURY_STALE_MS - Date.now() + 250);
+  const at = Number.isFinite(ts) ? new Date(ts).toISOString().slice(0, 19) + 'Z' : T && typeof T.as_of === 'string' ? T.as_of : L.at;
+  return { at, fresh };
 }
 
 // ---------- page-level filters: a row of tabs beneath the title (Markets), or segmented controls after the title ----------

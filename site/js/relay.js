@@ -14,7 +14,8 @@ const CHAIN = new Set(['transfer', 'claim']), TREASURY = new Set(['tin', 'tout']
 // `d` frame, merged here as relay/reader.js does (a part gone comes as null; `"lg": null` clears it)
 // `lgl` (the two lists) the same way; `lgs` (the hourly series) whole in a snapshot and by its tail in a `d` frame
 // ({at, each array from index at}), put in place here
-const STATE = ['tk', 'bar', 'heads', 'src', 'launch', 'market', 'lg', 'lgl', 'lgs'], PARTS = new Set(['lg', 'lgl']), TAILS = new Set(['lgs']);
+// `first` (relay5, audit B06): the launch's first trade and launch price, whole; relay4 sends none
+const STATE = ['tk', 'bar', 'heads', 'src', 'launch', 'market', 'lg', 'lgl', 'lgs', 'first'], PARTS = new Set(['lg', 'lgl']), TAILS = new Set(['lgs']);
 const tail = (cur, t) => { const out = { ...cur }; for (const [k, v] of Object.entries(t)) if (k !== 'at') out[k] = Array.isArray(v) ? (cur[k] || []).slice(0, t.at).concat(v) : v; return out; };
 const gt = (e, p) => e.block > p.block || (e.block === p.block && e.index > p.index);
 const place = p => {
@@ -55,9 +56,11 @@ export class StreamReader {
   frame(text) {
     const m = typeof text === 'string' ? JSON.parse(text) : text, applied = [];
     if (m.t === 'snap') {
+      const was = this.epoch;
       this.epoch = m.epoch; this.seq = m.seq; this.gap = m.gap || {};
       if (Number.isFinite(m.ver)) this.ver = m.ver;
       this.state = {};
+      if (was && m.epoch && m.epoch !== was && m.epoch !== this.renewed) this.renew(m.epoch, was);
       if (this.on.snapshot) this.on.snapshot(m);
       for (const f of STATE) if (f in m) this.setState(f, m[f]);
       for (const b of m.bars || []) this.apply(['', 'bar', b], applied);
@@ -80,6 +83,16 @@ export class StreamReader {
       }
     }
     return applied;
+  }
+
+  /** A new epoch (the operator's reset, audit B08): the relay dropped its bars and the page replaces everything it holds
+   *  (`on.epoch`), so the new epoch's minutes are taken from its first; the treasury's place stands (its reader is not
+   *  reset), and the token's transfers come again from the facts' first block (Latest claims only reads them). */
+  renew(epoch, was) {
+    // once per epoch: the copy read before the socket and the socket's snapshot of the same new epoch renew once
+    this.renewed = epoch;
+    this.lastBar = -Infinity;
+    if (this.on.epoch) this.on.epoch(epoch, was);
   }
 
   /** A state field, whole (`delta` undefined) or merged from a frame's part (`delta`: {parts} or {at}). */
@@ -182,6 +195,8 @@ export function relaySource(urls, base, on, { WS = typeof WebSocket === 'functio
       if (on.missing) on.missing(got.status === 404);
       const doc = got.doc;
       if (dead || !doc || doc.t !== 'snap') return null;
+      // the copy of a new epoch (a reset: the socket was closed 1012 and the page reconnects from the copy)
+      if (reader.epoch && doc.epoch && doc.epoch !== reader.epoch && doc.epoch !== reader.renewed) reader.renew(doc.epoch, reader.epoch);
       const plan = edgePlan(reader, doc);
       if (plan.chainFrom && on.chainFrom) on.chainFrom();
       if (plan.state) for (const f of STATE) if (f in doc) reader.setState(f, doc[f]);

@@ -111,8 +111,8 @@ export function named(doc, launch) {
   Object.assign(doc.token, { contract: launch.token, distributor: launch.distributor || null, chain: launch.chain ? launch.chain.name : null,
     explorer: launch.chain && launch.chain.explorer, supply: launch.supply || doc.token.supply || null });
   doc.live = { venue: launch.venues[0].venue, symbol: launch.venues[0].symbol, rpc: (launch.chain && launch.chain.rpc) || [], token: launch.token, distributor: launch.distributor || null };
-  // the token is known: nothing burned yet is a known zero (the approved day-one preview: 0, 0.0% of supply)
-  if (!doc.burn) doc.burn = { tokens: 0, usd: 0, share: 0, list: [], transfers: 0, last_24h: 0, per_day: 0, per_hour: 0 };
+  // no burn figure from the token's address alone (audit B21): 0 and 0.0% of supply (the approved day-one look) come only
+  // once the relay's ledger has read the burns and says so (`lg.burn`); until then the figure is unknown, not zero
   return null;
 }
 const fmtK = n => (n >= 1e6 ? `${n / 1e6}M` : n >= 1e3 ? `${n / 1e3}K` : String(n));

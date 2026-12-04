@@ -1102,7 +1102,9 @@ function headlineOf(entry, cfg, file, app, opts = {}) {
     // `n`: a number the label names (`{n} of supply`), in its own unit (`nUnit`); `suffix`: a word after the figure the
     // file names (the token's symbol: 2.9 EDGE)
     const n = hd.n ? pick(file, hd.n) : null, v = pick(file, hd.path.replace('{range}', RANGE_KEY[range]));
-    let o = out(v, null, hd.n ? label.replace('{n}', n == null ? '' : fmt(n, hd.nUnit || 'count')) : label), sfx = hd.suffix && pick(file, hd.suffix);
+    // a label whose number is unknown (null: relay5's share of supply without the supply, audit B21) is left out whole,
+    // never printed without its number
+    let o = out(v, null, hd.n ? (n == null && label.includes('{n}') ? '' : label.replace('{n}', n == null ? '' : fmt(n, hd.nUnit || 'count'))) : label), sfx = hd.suffix && pick(file, hd.suffix);
     // `deltaPath`: the change the file gives with the figure (holders against 24 hours earlier), or `or` while it has none
     if (o && hd.deltaPath) {
       let d = pick(file, hd.deltaPath), lab = label;

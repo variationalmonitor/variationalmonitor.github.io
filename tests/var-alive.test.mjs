@@ -32,7 +32,9 @@ const minute = (hh, mm, o, h, l, c, v) => ({ start: Date.parse(`2026-03-31T${hh}
 
 test('a minute of trading moves the price and forms the bar it falls in; the file keeps its closed bars', () => {
   const f = base(), L = new Ledger(f);
-  assert.deepEqual(L.kline(minute('12', '35', 0.63, 0.65, 0.62, 0.64, 100)), ['var.t_price', 'var.price']);
+  // the net buy card draws the price card's own bars, so a minute redraws it too (round 2: a page switched on by the
+  // relay's `first` before any minute arrived left it hidden)
+  assert.deepEqual(L.kline(minute('12', '35', 0.63, 0.65, 0.62, 0.64, 100)), ['var.t_price', 'var.price', 'var.net']);
   assert.equal(f.market.price, 0.64);
   L.kline(minute('12', '36', 0.64, 0.70, 0.60, 0.68, 50));
   assert.deepEqual([f.candles.m5.o[1], f.candles.m5.h[1], f.candles.m5.l[1], f.candles.m5.c[1], f.candles.m5.v[1]], [0.63, 0.7, 0.6, 0.68, 150]);

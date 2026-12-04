@@ -2163,6 +2163,39 @@ claim was reproduced with a failing test first (`tests/test_execution_verdict.py
   well-formed series it is sent, the relay's or the hourly file's (before, it kept none, so the claims and holders
   charts stayed empty in a new browser); a day added from the hours takes its burns where the ledger's list covers it.
   Tests: `tests/var-relay.test.mjs`.
+- The page on relay5's wire (5 Dec 2026, the audit's second round; the relay builder's list "For the page builder" in
+  "The relay" is the contract). Every rule below applies only where relay5 sends its field: a relay4 snapshot and a
+  relay4-era `var_live.json` draw exactly as before (`tests/relay4-compat.test.mjs` compares the documents the engine
+  builds from a real relay4 snapshot and from the hourly file written from it with the ones the round-1 code built,
+  `tests/fixtures/relay4_page.json`). Tests: `tests/var-relay5.test.mjs`.
+  - The first trade (B06, entry 9): once the relay has sent `first` (null included) no candle decides it; the switch,
+    `market.first_trade`, the `First trade` marker and `market.launch_price` come from `first` (null: no trade yet, the
+    before-launch page stays; a launch price null until its five minutes closed is unknown, never a candle's). The
+    minutes seen before `first` names the trade are held and drawn from its own minute on. The hourly file keeps
+    `first` (`fallback_from_state`) and the page reading it takes the first trade from it (a relay4-era file: the launch
+    time, as before). A minute redraws the net buy card too (it draws the price card's bars).
+  - A reset (B08, entry 6): a snapshot, or the copy read on reconnecting, of a new epoch (relay.js `renew`, once per
+    epoch) replaces everything the tab holds: a fresh seed from the launch facts (the treasury's base and its running
+    figures carry on: the relay does not reset its reader), the before-launch page until the new epoch names its first
+    trade, the minutes taken from the new epoch's first. A ledger part sent as null (`lg`, `lgl`, `lgs`) clears what
+    the relay's ledger gave (never a base file's figures). The hourly file never replaces newer figures: its ledger
+    parts only where the tab holds none newer (`newerLg`: the block, then the time), its ticker and exchanges only where
+    none later came from the relay, and the header reads As of the newest figures shown.
+  - The headers (B08, entries 5 and 11): on Genesis Distribution and Holders (while each shows its own cards) `Live` only
+    while `lg.status` is "live" and the socket is up, else `As of` `lg.ts`; on Buyback and Burn the header is dated by
+    the treasury's own clock (`heads.treasury.ts`) and reads `As of` it once `src.treasury.up` is false or the clock is
+    more than 40 s old (two of the relay's polls; before any head, `As of` the treasury base's time). It is drawn again
+    the moment the clock would go stale.
+  - Latest claims (B17, entry 10) are `lgl.claims` once the relay sends it (null: the list is not drawn); the page's
+    own rule over the distributor's transfers is dropped then. Each day's burns (B20, entry 3) are `lg.burn.days`
+    (`burnByDay`: a day before `from` unknown, a 0 inside 0), never summed from the latest 100 burns; the `First burn`
+    marker still needs the list to hold every burn. Null is drawn as nothing (B21, entries 1, 2, 3, 7): `tk.net_24h`
+    null leaves Net buy volume, 24h out (no page-made sum); the token's address alone no longer seeds a burn of 0 and
+    0.0% of supply (`launch.js named`): that day-one look comes once `lg.burn` says so; a burn figure whose share of
+    supply is unknown is printed without the label `{n} of supply` rather than with an empty number.
+  - The wallet lookup's 503 (entry 8) is its 429: what the panel shows stays and it asks again after the `Retry-After`.
+    No new words (the owner decides them): a panel opening on a 503 shows the address, busy, as on a 429; a 404 shows
+    the address and nothing else, as today.
 - When the relay's ledger is stopped or off (spec 48; notes for when its wire shape is in, nothing built): it says so
   with the figures' time. The pages it feeds (Genesis Distribution, Holders, and the token figures elsewhere) then read
   as they do when the relay cannot be reached: the header's `Live` and its dot give way to `As of` and the figures'

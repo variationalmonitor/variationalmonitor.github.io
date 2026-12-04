@@ -256,12 +256,15 @@ test('the dress rehearsal: a page waits for its own figures, the pair is the tok
   L.applyLg({ block: 1, ts: '2026-12-04T13:05:00Z', genesis: null, did: null, bands: null, holders: { count: 12, bands: [] }, burn: null });
   assert.equal(pageReady(page('token/var/genesis'), doc), false, 'genesis null: still waiting');
   assert.equal(pageReady(page('token/var/holders'), doc), true, 'a holders figure: live');
-  // item 5: an unknown burn is absent, not zero; a known token with nothing burned is a known zero
+  // item 5: an unknown burn is absent, not zero; nothing burned is a known zero only once the ledger says so (audit B21,
+  // round 2: the token's address alone used to seed 0 and 0.0% of supply before the ledger had read anything)
   assert.equal(doc.burn, null, 'no token, no lg.burn: nothing drawn');
   const d2 = seed(L0, null, null);
   d2.token = { symbol: 'VAR' };
   named(d2, { ...L0, token: '0x' + 'a'.repeat(40), venues: L0.venues }, false);
-  assert.equal(d2.burn.tokens, 0, 'the token known, nothing burned: 0');
+  assert.equal(d2.burn, null, 'the token known, the ledger not read yet: no burn figure');
+  new Ledger(d2, null).applyLg({ block: 2, ts: '2026-12-04T13:06:00Z', burn: { tokens: 0, share: 0, list: [], transfers: 0, days: { from: '2026-12-04', tokens: [0] } } });
+  assert.equal(d2.burn.tokens, 0, 'the ledger read, nothing burned: 0');
   // item 2: the base is the token's symbol at every venue
   assert.equal(tokenSymbol(L0.venues), 'HYPE');
   const rows = byExchange({ 'upbit:KRW-HYPE': { venue: 'upbit', symbol: 'KRW-HYPE', quote: 'KRW', price_usd: 30, volume_24h_usd: 9 },
