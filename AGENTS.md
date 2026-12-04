@@ -380,7 +380,8 @@ How it works:
   about a dozen lines, not fifty. `src.alerts` lists the troubles told and the count this hour; `src.ticks.last_at` is
   the time of the last tick, kept with `src` across a wake.
 - The watch (`watch/worker.js`, `relay3`) is the outside check that the relay is alive at all, and the earlier word on
-  a held build. It runs at :10 and :40 (`10,40 * * * *`): the hourly build deploys between :01 and :08, so a run follows
+  a held build. It runs at :15 and :45 (`15,45 * * * *`): the hourly publish starts at about :01 and its deploy lands at
+  about :06 to :10 (the treasury read for the `$VAR` page takes up to 150 s), so with 12 minutes allowed (`LAND_MS`) a run follows
   it. (1) It reads `/live/state.json` (three tries, 5 s apart): unreachable, or `src.ticks.last_at` more than five
   minutes old, is "The live relay has stopped: ...". One message when it stops and one when it is back ("The live relay
   is back: ... it had stopped about 40 min ago"), remembered under the key `watch` in the relay's KV namespace, which the
@@ -390,7 +391,7 @@ How it works:
   ... 09:00 UTC, so the gate has probably held it", whether the site itself still answers, and the link to the open
   `qa-gate` issues (`GATE_ISSUES_URL`), where the gate writes its first failing lines; the watch has no token and reads
   nothing there. Two builds missed and more are the stale message as before (data older than `stale_after_minutes`),
-  now with the same two lines; an unreadable `meta.json` is told once an hour, on the :10 run.
+  now with the same two lines; an unreadable `meta.json` is told once an hour, on the :15 run.
 - The dress rehearsal on Cloudflare (`relay3`): a second object of the same class, named `rehearsal`, with its own
   memory and its own OPS keys: `rehearsal_launch` (its launch facts, the same shape as `launch`), `rehearsal_reset`
   (its reset) and `rehearsal`, the secret. It is reached only at `/live/r/<secret>/stream` and
@@ -541,7 +542,7 @@ State: deployed 4 Dec 2026 08:30 UTC from `ea666df` (the watch with `Notify`, th
 `LOCATION_HINT = apac`), then `relay2` (`721171c`) at 10:15 UTC: buys and sells, Coinbase's volume, `src.docs` (it
 filled at the first docs read after the deploy, 10:40:49 UTC: the copy saved before carried no `docs`), the reset,
 `VENUE_REST`, MEXC frames, the chain's empty answers. `relay3` (alerts, the watch's relay check and earlier held-build
-message at :10 and :40, the rehearsal object and path) built and tested locally, not deployed; deploying it needs the
+message at :15 and :45, the rehearsal object and path) built and tested locally, not deployed; deploying it needs the
 watch deployed again (its new cron and its `OPS` binding) before the relay. End to end at `bcf4fc1` (`wrangler dev`,
 the EDGE day-one replay, 360 market minutes at 60x, 76,103 transfers, Bybit and the synthetic Upbit): the docs gave the
 address at market minute 2, the watch logged the message (no secrets locally), the chain reader fell over to the second

@@ -1,6 +1,7 @@
-// The watch: a Cloudflare Worker that runs at :10 and :40 each hour and sends the owner a Telegram message when
+// The watch: a Cloudflare Worker that runs at :15 and :45 each hour and sends the owner a Telegram message when
 //   - the hourly build has not reached the site (one build missed, at the first run after it should have landed: the
-//     publish job deploys between :01 and :08), with the link to the open gate issues and whether the site still answers;
+//     hourly publish lands by about :10, reading the treasury for up to 150 s; the watch allows 12 minutes), with the
+//     link to the open gate issues and whether the site still answers;
 //   - the data is stale (data_as_of older than stale_after_minutes) or meta.json cannot be read, as before;
 //   - the live relay (<SITE_URL>/live/state.json) stops: unreachable, or its clock (src.ticks.last_at) more than five
 //     minutes old. One message when it stops and one when it is back, remembered in the KV namespace bound as OPS (key
@@ -9,7 +10,7 @@
 // the watch is the outside check that the relay is alive at all.
 //
 // The build checks are stateless: whether to send follows from the clock and data_as_of. Stale: one message on the first
-// check after the data went stale, then one every 6 hours while it lasts. Unreadable: one message per hour, on the :10
+// check after the data went stale, then one every 6 hours while it lasts. Unreadable: one message per hour, on the :15
 // check. A file is read up to three times, 5 seconds apart, before it counts as unreadable.
 //
 // Config (wrangler.toml): SITE_URL, GATE_ISSUES_URL. Secrets, set by the owner with `wrangler secret put`:
@@ -22,7 +23,7 @@
 const SLOT_MS = 30 * 60e3;       // the cron's spacing
 const REPEAT_MS = 6 * 3600e3;    // while stale, one message per 6 hours
 const HOUR = 3600e3;
-const LAND_MS = 8 * 60e3;        // the hourly build is deployed by :08
+const LAND_MS = 12 * 60e3;       // the hourly build is live by :12 (its deploy lands at about :06 to :10)
 const RELAY_STOPPED_MS = 5 * 60e3;
 const ATTEMPTS = 3;
 const PAUSE_MS = 5000;
@@ -96,7 +97,7 @@ export function verdict(site, read, now) {
   return { send: r > 0 && r <= SLOT_MS, text };
 }
 
-/** One hourly build missed: {send, text}, sent at the first check after the build should have landed (by :08), and
+/** One hourly build missed: {send, text}, sent at the first check after the build should have landed (by :12), and
  *  only when exactly one is missing (two and more are the stale message's). */
 export function heldVerdict(site, read, now) {
   if (!read.ok) return { send: false, text: "" };
