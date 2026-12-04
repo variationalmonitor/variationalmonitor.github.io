@@ -1504,8 +1504,9 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   market builder's check and the gate (`check_ties`) recompute them from markets_latest and swap_pairs.
 - `market_cost/<TICKER>.json` and `market_cost/index.json` (`compare.daily`, execution builder): the cost card's own
   history, per UTC day, from the same samples and rules as execution_compare (a venue counts within 45 s of Omni's
-  quote): Omni's median and each venue's median book cost plus two verified base taker fees (`<venue>`, null on a day
-  whose fee is not verified), or the book cost alone (`<venue>_book`) for a venue whose fee is verified on no day; `n`
+  quote): Omni's median and each venue's median of its samples' own all-in costs, book cost plus two of the sample's own
+  verified taker fee (`<venue>`, null on a day whose fee cannot be stated; until spec 50 the median book cost plus two
+  of the day's median fee), or the book cost alone (`<venue>_book`) for a venue whose fee is verified on no day; `n`
   the samples behind the day. Every market page with such a day has a file (the nine pairs today; the wider set once
   `compare/` fills). The builder's check rebuilds them; the gate (`check_market_cost`) recomputes them from the store.
 - The page: a facts line under the title (instrument, class, listed, rank, share, or the removal date; the twin as a
@@ -1681,15 +1682,18 @@ alarms (its constructor ran again before each) and the reader's socket and frame
 - Hyperliquid's rounding: `execution_compare.json` carries `hl_round` in every cost cell, the median of the samples'
   `hl_round_bps` over the samples the venue's cost counts in (0 on the finest book, null exactly where `hl_n` is 0;
   `compare.ROUND` names the venues whose books may be aggregated: Lighter's are exact and carry none). `ex.venue`
-  counts a market cheapest on Omni only where Omni's cost is below every venue's cost less that venue's rounding (the
-  same rule for any venue that carries one), and a Hyperliquid dot drawn from a coarser book says `coarser book` in its
-  tooltip. The builder's check holds the field's shape and the rebuild; the gate's tie recomputes it from the store.
-  On the nine pairs on 4 Dec 2026 the rule changes no count in any range, size, fee setting or group.
+  counted a market cheapest on Omni only where Omni's cost was below every venue's cost less that venue's median
+  rounding, on the printed figures; since spec 50 the builder decides the verdict sample by sample at source precision
+  and the page counts from it (see "Execution's comparison after the outside audit" below). A Hyperliquid dot drawn
+  from a coarser book (`hl_round` above 0) says `coarser book` in its tooltip. The builder's check holds the field's
+  shape and the rebuild; the gate's tie recomputes it from the store. On the nine pairs on 4 Dec 2026 the rule changes
+  no count in any range, size, fee setting or group.
 - A control offers an option only where choosing it draws something different for what is in view (`Card.compose`):
   the venue comparison's choices on the rows of the page's range, the group shown and the size chosen (`venueOffer`:
   a group with another venue's figure in the range, All where its rows hold two groups or more, Funding and a size
-  where a venue has a figure for them in the group, Fees Excluded only where a venue's cost in view carries a known fee
-  above zero, Included always, so an unknown fee still says so); a series of a daily file within the range shown
+  where a venue has a figure for them in the group, Fees Excluded only where it draws something else, a venue's cost
+  with fees apart from its book cost or a verdict that turns with the fees (until spec 50: where a venue's cost in view
+  carried a known fee above zero), Included always, so an unknown fee still says so); a series of a daily file within the range shown
   (`inWindow`); the waterfall's Period without the latest report date (it is the latest two weeks) and with Selected
   range only where the range holds more than the latest period. A control left with one option is not shown. On 4 Dec
   2026 this hid only the waterfall's latest report date.
@@ -1722,6 +1726,53 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   range holds 8 samples, and the nine pairs keep their history from `exec/`. Back: set `publish` to `off` and push (the
   cards return to the nine pairs at the next build; nothing in the store changes). `tests/test_execution_compare.py`
   holds the setting.
+
+### Execution's comparison after the outside audit (spec 50, branch `cmp2`; not on `main`)
+
+An outside audit (4 Dec 2026) found the verdict taken on rounded figures and with the median rounding, a valid fee change
+able to stop the build, a reading's second line dropped, ranges that a stalled feed kept full, and two quote rules. Each
+claim was reproduced with a failing test first (`tests/test_execution_verdict.py`, `tests/controls.test.mjs`).
+
+- The verdict is the builder's (B26, B27): every cost cell of `execution_compare.json` carries `cheapest` and
+  `cheapest_fee` (fees excluded and included): true where Omni's unrounded median is below every venue's unrounded median
+  lower bound, each counted sample's own cost (with fees, its all-in cost) less that sample's own rounding; false where it
+  is not; null where Omni or every venue has no figure (a venue below the floor takes no part). `ex.venue` counts from
+  them only; a file without them (written before this change, for the minute between a deploy's files) is counted by the
+  old rule. On the store of 4 Dec 2026 21:00 UTC two verdicts turn, fees excluded, in every range: XAU-SWAP at $1K
+  becomes Omni's (0.2661 against 0.2742, both printed 0.27), SOXL-PERP at $100K stops being Omni's (9.4841 against a
+  sample-by-sample bound of 8.5896, 4 of 14 samples on a coarser book; the median rounding was 0).
+- Fees, sample by sample (B11, B29): each fee reading is checked on its own against `venues.json`'s verified rates, so two
+  verified rates in one range stand. `<venue>_all` is the median of the samples' own all-in costs (equal to the median
+  plus `<venue>_fee` while the fee holds); `<venue>_fee` is two of the fee at the range's newest counted sample, the rate
+  in force (it was two of the median reading, 9.9 bps for four readings of 0.9 and four of 9, which no check accepts).
+  Three states the store keeps apart where it can: a verified rate is used; a missing Hyperliquid reading (settings not
+  read) takes the reading nearest before it, else after it; a reading that says the verified rate no longer applies (a
+  Hyperliquid rate not verified, or no Lighter reading, which Lighter's capture writes only where the venue's own list
+  gave a fee other than zero) leaves the range without a fee: the dot is the book cost, "fee not included". A Lighter
+  list that could not be read is written by the collector as the configured zero (`pipeline/capture_hl.py`
+  `lighter_reading`), so that missing state is still one value with a verified zero; telling them apart needs a
+  collector change. The fee note names each market's rate in force (the newest reading).
+- One observation per venue and reading (B28): every line of a reading is kept (the compare line first, then the exec
+  lines as written) and each venue takes the first line it counts on against a usable Omni quote, else the first it
+  counts on, each with the Omni quote of its own line; Omni's quote is the first usable one against which a venue counts.
+  The same in `build_execution.py` (`matched_line`: Hyperliquid's line is the one it took before, so the history-locked
+  columns do not move) and in both gate ties. 53 Lighter matches of the nine pairs come back (7,635 to 7,688); 491
+  figures of the nine pairs in `execution_compare.json` move (190 medians, 301 counts; All HYPE-PERP $1M Lighter
+  22.99 to 23.12 on 515 to 527 samples; USOIL-SWAP $1M Hyperliquid 6.14 to 5.74, 100 to 197 samples at 7D), 233 daily
+  figures in `market_cost/`; no wider market's figure moves.
+- Ranges end on the build's day (B30): `range_end`, the latest table's day (or the newest reading's when later), with
+  `as_of` and `readings.last` keeping the newest reading apart; a stalled feed leaves 7D without figures and the card
+  draws "No data yet" there.
+- The window and the quote (B40, B39): where Omni quoted the size the capture's own flag (`matched`,
+  `lighter_matched`, decided on unrounded times) says whether a venue counts; where it did not, the stored gap counts
+  only strictly inside 45 s (a stored 45.000 cannot be told from 45.0004). Every stored line carries the flags and they
+  agree with the stored gaps on all 23,670 cost lines of 4 Dec 2026. Omni's quote is usable only where the market pages'
+  two-sided rule holds (bid at least half the ask, at most 6,666.67 bps; `compare.usable`, the gate's
+  `COMPARE_SPREAD_LIMIT`): the four DRV quotes of up to 8,476 bps now count nowhere, which moves no figure.
+- `compare_pairs.json` is parsed once while it stands (E10); the gate reads the comparison store once for both ties
+  (E11).
+- For the owner, unchanged: the builder's 5,000% funding stop (B12), and the 50 largest markets taken before the floor
+  (B33).
 
 ## The $VAR page after launch (preview, branch `tge2` from `panel2`, 3 Dec 2026; not on `main`)
 
