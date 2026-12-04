@@ -63,7 +63,8 @@ test("decide: the first VAR contract is accepted; a second, different one is a c
 });
 
 // ---------- the relay object on fakes ----------
-function fakes({ docs, kv = {}, sent = [] }) {
+// the docs host answers 304 when the request's If-None-Match is its ETag (validators: {etag, last_modified}, sent when set)
+function fakes({ docs, kv = {}, sent = [], env: extra = { DOCS_SLOW_MS: "60000" }, validators = {} }) {
   const store = new Map();
   const ctx = {
     storage: { get: async (k) => store.get(k), put: async (k, v) => { store.set(k, JSON.parse(JSON.stringify(v))); }, getAlarm: async () => store.get("alarm") ?? null, setAlarm: async (t) => { store.set("alarm", t); } },
@@ -78,10 +79,22 @@ function fakes({ docs, kv = {}, sent = [] }) {
     CHAIN_RPC: JSON.stringify(Object.fromEntries(Object.keys(CHAINS).map((k) => [k, [`https://${k}.rpc.example`]]))),
     OPS: { get: async (k) => (k in kv ? kv[k] : null) },
     WATCH: { send: async (text) => { sent.push(text); return true; } },
+    ...extra,
   };
-  const state = { docs, reads: 0 };
+  const state = { docs, reads: 0, bodies: 0, asked: [], validators, rpc: 0 };
   globalThis.fetch = async (url, init) => {
-    if (String(url) === env.DOCS_URL) { state.reads++; return new Response(state.docs, { status: 200 }); }
+    if (String(url) === env.DOCS_URL) {
+      state.reads++;
+      const h = new Headers(init && init.headers);
+      state.asked.push({ inm: h.get("if-none-match"), ims: h.get("if-modified-since") });
+      const v = state.validators, out = {};
+      if (v.etag) out.ETag = v.etag;
+      if (v.last_modified) out["Last-Modified"] = v.last_modified;
+      if (v.etag && h.get("if-none-match") === v.etag) return new Response(null, { status: 304, headers: out });
+      state.bodies++;
+      return new Response(state.docs, { status: 200, headers: out });
+    }
+    if (String(url).includes(".rpc.example")) state.rpc++;
     if (String(url).includes(".rpc.example")) return chain(url, init);
     throw new Error(`unexpected fetch ${url}`);
   };
@@ -176,7 +189,7 @@ test("an object that hibernated between alarms keeps its cadences: the docs once
   const real = globalThis.fetch;
   t.after(() => { globalThis.fetch = real; });
   t.mock.method(console, "log", () => {});
-  const f = fakes({ docs: DOCS });
+  const f = fakes({ docs: DOCS });                  // the docs every minute here
   let now = Date.parse("2026-12-10T12:00:00Z");
   for (let i = 0; i < 6; i++) {                     // six 20 s alarms, each on a freshly woken object
     const relay = new Relay(f.ctx, f.env);
@@ -188,4 +201,78 @@ test("an object that hibernated between alarms keeps its cadences: the docs once
   const woken = new Relay(f.ctx, f.env);
   await woken.ready;
   assert.equal(woken.ticks.n, 6, "and its tick count");
+});
+
+// ---------- how often, and how cheaply, the docs are read ----------
+async function run(f, from, minutes, each = () => {}) {
+  const relay = new Relay(f.ctx, f.env);
+  await relay.ready;
+  const reads = [];
+  for (let i = 0; i < minutes; i++) {
+    const now = from + i * 60e3, before = f.state.reads;
+    each(i, now, relay);
+    await relay.tick(now);
+    if (f.state.reads > before) reads.push(i);
+  }
+  return { relay, reads };
+}
+const gaps = (xs) => xs.slice(1).map((x, i) => x - xs[i]);
+
+test("the docs are asked for conditionally; a 304 changes nothing and costs no check", async (t) => {
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; });
+  t.mock.method(console, "log", () => {});
+  const f = fakes({ docs: DOCS, env: {}, validators: { etag: '"v1"', last_modified: "Wed, 02 Dec 2026 08:00:00 GMT" } });
+  const from = Date.parse("2026-12-10T12:00:00Z");
+  const { relay, reads } = await run(f, from, 31);
+  assert.deepEqual(reads, [0, 10, 20, 30], "every ten minutes without an `at`");
+  assert.deepEqual(f.state.asked[0], { inm: null, ims: null });
+  assert.deepEqual(f.state.asked[1], { inm: '"v1"', ims: "Wed, 02 Dec 2026 08:00:00 GMT" });
+  assert.equal(f.state.bodies, 1, "one copy downloaded, three 304s");
+  assert.equal(relay.docs.status, "not modified");
+  const rpcAfterFirst = f.state.rpc;
+  // the docs change: a new ETag, a full answer, the address read and accepted
+  f.state.docs = WITH; f.state.validators = { etag: '"v2"' };
+  await relay.tick(from + 40 * 60e3);
+  assert.equal(f.state.bodies, 2);
+  assert.equal(relay.hub.launch.token, TOKEN);
+  assert.equal(relay.docs.validators, "etag");
+  assert.ok(f.state.rpc > rpcAfterFirst);
+  assert.ok(rpcAfterFirst > 0, "the first copy's addresses were checked once");
+});
+
+test("a host that sends no validators: no conditional headers, a hash of the two sections tells a change, then an hour of minute reads", async (t) => {
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; });
+  t.mock.method(console, "log", () => {});
+  const f = fakes({ docs: DOCS, env: {} });
+  const from = Date.parse("2026-12-10T12:00:00Z");
+  const { relay, reads } = await run(f, from, 120, (i) => {
+    if (i === 15) f.state.docs = DOCS.replace("Audit completed", "Audit done").replace("first lines", "first lines!");   // outside the watched sections
+    if (i === 25) f.state.docs = withLine(DOCS, "* Contracts will be listed here at TGE.");                               // inside $VAR
+  });
+  assert.ok(f.state.asked.every((a) => a.inm === null && a.ims === null), "nothing to ask conditionally with");
+  assert.equal(relay.docs.validators, "none");
+  assert.deepEqual(reads.filter((i) => i <= 30), [0, 10, 20, 30], "the edit outside the sections did not count; the one inside is seen at 30");
+  assert.deepEqual(reads.filter((i) => i >= 30 && i < 90), Array.from({ length: 60 }, (_, k) => 30 + k), "every minute for the hour after the change");
+  assert.deepEqual(reads.filter((i) => i >= 90), [99, 109, 119], "then every ten minutes again");
+  assert.equal(f.state.bodies, f.state.reads, "each read is a whole copy");
+});
+
+test("every minute from 24 hours before `at` until a token is accepted; ten minutes with no `at`", async (t) => {
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; });
+  t.mock.method(console, "log", () => {});
+  const at = Date.parse("2026-12-11T12:00:00Z");
+  const f = fakes({ docs: DOCS, env: {}, kv: { launch: JSON.stringify({ at: "2026-12-11T12:00:00Z", venues: [] }) } });
+  const from = at - 24 * 3600e3 - 40 * 60e3;                     // 24 h 40 min before `at`
+  const { relay, reads } = await run(f, from, 140, (i) => { if (i === 100) f.state.docs = WITH; });
+  assert.deepEqual(reads.filter((i) => i < 40), [0, 10, 20, 30], "before the last 24 hours: every ten minutes");
+  assert.deepEqual(gaps(reads.filter((i) => i >= 40 && i <= 100)), Array(60).fill(1), "from 24 hours before: every minute");
+  assert.equal(relay.hub.launch.token, TOKEN, "accepted at minute 100");
+  assert.deepEqual(gaps(reads.filter((i) => i >= 100)), Array(39).fill(1), "and its address was a change: every minute for the hour after");
+  const later = await run(fakes({ docs: WITH, env: {}, kv: { launch: JSON.stringify({ at: "2026-12-11T12:00:00Z" }) } }), at - 3600e3, 30);
+  assert.deepEqual(later.reads, [0, 10, 20], "a token accepted on the first read and no change since: back to ten minutes, `at` or not");
+  const none = await run(fakes({ docs: DOCS, env: {} }), at, 30);
+  assert.deepEqual(none.reads, [0, 10, 20]);
 });

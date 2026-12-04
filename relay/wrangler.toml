@@ -34,6 +34,11 @@ binding = "WATCH"
 service = "variational-monitor-watch"
 entrypoint = "Notify"
 
+# where the object is made on its first request, and stays: a region where every configured venue answers (Binance
+# refuses connections from some countries). Set before the first deploy; then check `src.venues` in /live/state.json.
+# [vars]
+# LOCATION_HINT = "apac"
+
 # its log lines in the dashboard, 3 days; included in the Free plan
 [observability]
 enabled = true
