@@ -93,7 +93,7 @@ class GateStep(unittest.TestCase):
 
     def decide(self, event, reason, recorded):
         body = wi.script_of("Gate")
-        a, b = next(i for i, l in enumerate(body) if l.startswith("case ")), next(i for i, l in enumerate(body) if l == "esac")
+        a, b = next(i for i, l in enumerate(body) if l.startswith('case "$EVENT:$REASON"')), next(i for i, l in enumerate(body) if l == "esac")
         stub = "mkdir -p ci; printf 'import sys\\nsys.exit(%d if sys.argv[1] == \"passed\" else 0)\\n' > ci/full_check.py\n" % (0 if recorded else 1)
         out, ran, _ = wi.bash(stub + "\n".join(body[a:b + 1]) + "\nprintf '%s' \"$SHIFT\"", EVENT=event, REASON=reason)
         return out, ran

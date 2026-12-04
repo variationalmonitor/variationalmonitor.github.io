@@ -30,6 +30,14 @@ on:
         description: "hourly or report when dispatched by the capture loop; manual otherwise"
         required: false
         default: manual
+      # a person's word that the deploy target serves no build yet: the gate leaves out only the comparison with the
+      # previous deployment (qa/gate.py --first-deploy) and ci/hosting.py lets cloudflare deploy to an empty domain.
+      # Honoured on a run by hand only; the collector's dispatch, the schedule and a push never set it.
+      first_deploy:
+        description: "first deployment at the deploy target (it serves no build yet): leave out the history comparison"
+        type: boolean
+        required: false
+        default: false
   schedule:
     - cron: "35 * * * *"
   push:
@@ -74,6 +82,8 @@ jobs:
         env:
           VM_HOST: ${{ vars.VM_HOST }}
           VM_DOMAIN: ${{ vars.VM_DOMAIN }}
+          EVENT: ${{ github.event_name }}
+          FIRST_DEPLOY: ${{ inputs.first_deploy }}
         run: python3 ci/hosting.py route
 
   build:
@@ -162,8 +172,12 @@ jobs:
           # free text from whoever may start this workflow, and this step holds the key of the supplied file
           EVENT: ${{ github.event_name }}
           REASON: ${{ inputs.reason }}
+          FIRST_DEPLOY: ${{ inputs.first_deploy }}
         run: |
           python3 ci/live.py fetch --out qa/out/previous
+          # a first deployment at the deploy target, said by a person running this by hand: only the history comparison
+          # is left out (qa/gate.py --first-deploy); the next run compares with what this one deploys
+          case "$EVENT:$FIRST_DEPLOY" in workflow_dispatch:true) FIRST=" --first-deploy" ;; *) FIRST="" ;; esac
           # the full page check (layout shift; controls blocking) runs on a push and on a run by hand; any other run leaves
           # the layout-shift check out only when this code passed it before (ci/full_check.py, recorded in the store), so a
           # revision whose push check failed never ships on an hourly run without it
@@ -171,7 +185,7 @@ jobs:
             push:*|workflow_dispatch:manual|workflow_dispatch:) SHIFT="" ;;
             *) if python3 ci/full_check.py passed --store .store; then SHIFT=" --no-shift"; else SHIFT=""; fi ;;
           esac
-          python3 qa/gate.py --previous qa/out/previous --render --render-args "--shots qa/out/shots$SHIFT" --out qa/out \
+          python3 qa/gate.py --previous qa/out/previous$FIRST --render --render-args "--shots qa/out/shots$SHIFT" --out qa/out \
             --build-outcome "${{ steps.build.outcome }}" --build-log qa/out/build.log
           if [ -z "$SHIFT" ]; then python3 ci/full_check.py record --store .store || echo "::warning title=Full check::the pass could not be recorded; the next hourly run runs the full check"; fi
       - name: Read the verdict

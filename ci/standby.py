@@ -9,7 +9,8 @@ correct when awake and silent otherwise.
     ci/standby.py rehearse [--deploy]   refresh code and store, build, gate, stop before the deploy (or deploy)
     ci/standby.py rehearse --deploy --first-deploy
                                         the same, the gate passing an address with no build yet (qa/gate.py
-                                        --first-deploy): by hand only, the one way through for a first deployment
+                                        --first-deploy): by hand only, the Mac's way to a first deployment (on
+                                        GitHub: Publish run by hand with first_deploy checked)
     ci/standby.py prepare               the folders and the two clones (ci/standby/install.sh runs it)
     ci/standby.py plist                 the launchd agent for this Mac, from ci/standby/agent.plist (install.sh)
 
@@ -154,9 +155,11 @@ WORKFLOW_STEPS = {
     ],
     ("publish.yml", "hosting"): [
         {"name": "Check out the code", "if": None, "run": None, "env": [], "standby": "skipped: code/"},
-        {"name": "Read where to deploy", "if": None, "run": "python3 ci/hosting.py route", "env": ["VM_DOMAIN", "VM_HOST"],
+        {"name": "Read where to deploy", "if": None, "run": "python3 ci/hosting.py route",
+         "env": ["VM_DOMAIN", "VM_HOST", "EVENT", "FIRST_DEPLOY"],
          "standby": "not run: the standby deploys to Cloudflare only and gates https://<VM_DOMAIN> (the variable read "
-                    "with gh and kept, checked by hosting.domain_of)"},
+                    "with gh and kept, checked by hosting.domain_of); a first deployment there only by rehearse "
+                    "--deploy --first-deploy"},
     ],
     ("publish.yml", "deploy"): [
         {"name": "Deploy to GitHub Pages", "if": None, "run": None, "env": [],
@@ -189,16 +192,18 @@ WORKFLOW_STEPS = {
          "standby": "refresh_code() runs npm ci in qa/ when its lock changes; build() runs the probe with the installed "
                     "Chrome and downloads no browser"},
         {"name": "Gate", "if": "steps.due.outputs.fresh != '1'",
-         "run": 'python3 ci/live.py fetch --out qa/out/previous case "$EVENT:$REASON" in '
+         "run": 'python3 ci/live.py fetch --out qa/out/previous case "$EVENT:$FIRST_DEPLOY" in workflow_dispatch:true) '
+                'FIRST=" --first-deploy" ;; *) FIRST="" ;; esac case "$EVENT:$REASON" in '
                 'push:*|workflow_dispatch:manual|workflow_dispatch:) SHIFT="" ;; *) if python3 ci/full_check.py passed '
                 '--store .store; then SHIFT=" --no-shift"; else SHIFT=""; fi ;; esac python3 '
-                'qa/gate.py --previous qa/out/previous --render --render-args "--shots qa/out/shots$SHIFT" --out qa/out '
+                'qa/gate.py --previous qa/out/previous$FIRST --render --render-args "--shots qa/out/shots$SHIFT" --out qa/out '
                 '\\ --build-outcome "${{ steps.build.outcome }}" --build-log qa/out/build.log if [ -z "$SHIFT" ]; then '
                 'python3 ci/full_check.py record --store .store || echo "::warning title=Full check::the pass could not be '
                 'recorded; the next hourly run runs the full check"; fi',
-         "env": ["VM_SUPPLIED_KEY", "EVENT", "REASON"],
+         "env": ["VM_SUPPLIED_KEY", "EVENT", "REASON", "FIRST_DEPLOY"],
          "standby": "build(): the same commands as an hourly run: ci/full_check.py passed on store/ decides --no-shift, "
-                    "a full pass is recorded in store/ (gate_render_args, record_full_pass); the key from the Mac's key file"},
+                    "a full pass is recorded in store/ (gate_render_args, record_full_pass); --first-deploy only from "
+                    "rehearse --deploy --first-deploy (gate_command); the key from the Mac's key file"},
         {"name": "Read the verdict", "if": "always() && steps.due.outputs.fresh != '1'",
          "run": "numbers=$(python3 -c \"import json; print(int(json.load(open('qa/out/report.json'))['numbers_ok']))\" "
                 "2>/dev/null || echo 0) deploy=0; [ \"${{ steps.gate.outcome }}\" = \"success\" ] && deploy=1 echo "
@@ -1339,7 +1344,7 @@ class Standby(object):
     def rehearse(self, deploy=False, first_deploy=False):
         """Regardless of GitHub: refresh code and store, build, gate; stop before the deploy (or deploy). Never
         commits or pushes; store/ is left as it was found. first_deploy: the gate passes an address that serves no build
-        yet (qa/gate.py --first-deploy), the way through ci/hosting.py names when no address serves one."""
+        yet (qa/gate.py --first-deploy), the Mac's way to a first deployment at https://<VM_DOMAIN>."""
         with self.locked() as got:
             if not got:
                 print("a standby run is active; try again in a few minutes")

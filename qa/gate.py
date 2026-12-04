@@ -3633,8 +3633,9 @@ COMPARED = sorted(set(HISTORY) | {"financials", "token", "execution_venue"})
 
 def check_history(rep, docs, previous, accept, now, first_deploy=False):
     """The deployed files (ci/live.py fetch) against this build's. A previous deployment that cannot be read, or whose
-    meta.json is not a v2 build's, fails: the site has been up since 23 Nov 2026. Only a first deployment to a new
-    address, said by hand (--first-deploy), passes without a comparison; the flag never skips a site that has a build."""
+    meta.json is not a v2 build's, fails: the site has been up since 23 Nov 2026. Only a first deployment at the deploy
+    target, said by a person (--first-deploy: Publish's first_deploy input, or the standby's rehearsal), passes without
+    a comparison; the flag never skips a site that has a build, nor one that cannot be read."""
     if not previous:
         rep.add("history", "history against the previous deployment", "skip", ["no --previous folder given"])
         return
@@ -3651,10 +3652,11 @@ def check_history(rep, docs, previous, accept, now, first_deploy=False):
                      % (status.get("base", "the site"), status.get("why", state))])
         else:
             rep.add("history", "history against the previous deployment", "fail",
-                    ["%s serves no Variational Monitor build to compare with (%s). The site has been up since 23 Nov 2026, so "
-                     "this is an error, not a first deployment: check the deployed site and SITE_URL (ci/hosting.py takes the "
-                     "address that serves the last build). Only a first deployment, with no build at any address, is passed, "
-                     "by hand: ci/standby.py rehearse --deploy --first-deploy on the owner's Mac (qa/gate.py --first-deploy)"
+                    ["%s, this run's deploy target, serves no Variational Monitor build to compare with (%s). If the site "
+                     "should be there, this is an error: check the deployed site and VM_HOST. If it is a first deployment "
+                     "there, a person says so: run Publish by hand with first_deploy checked (gh workflow run publish.yml -f "
+                     "first_deploy=true), or on the owner's Mac ci/standby.py rehearse --deploy --first-deploy; every other "
+                     "check still runs, and the next run compares with that deployment"
                      % (status.get("base", "the site"), status.get("why", state))])
         return
     if state != "ok":
@@ -4064,7 +4066,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--previous", help="folder with the previously deployed data files (ci/live.py fetch)")
     ap.add_argument("--first-deploy", action="store_true",
-                    help="by hand only: the address serves no build yet, so history is not compared (never set by a job)")
+                    help="said by a person only (Publish's first_deploy input, the standby's rehearsal): the deploy target "
+                         "serves no build yet, so history is not compared")
     ap.add_argument("--render", action="store_true", help="also run qa/render.mjs")
     ap.add_argument("--render-args", default="", help="extra arguments for render.mjs, e.g. \"--widths 390\"")
     ap.add_argument("--out", default=os.path.join(HERE, "out"))

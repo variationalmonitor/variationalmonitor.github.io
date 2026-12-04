@@ -36,11 +36,12 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(r, {"pages": "0", "cloudflare": "1", "domain": "example.com", "site_url": "https://example.com"})
         self.assertEqual(seen, ["https://example.com"])
 
-    def test_cloudflare_with_no_build_anywhere_keeps_its_address_and_says_so(self):
-        # no longer a refusal: the gate fails on an address with no build (audit B10), so it never skips its comparison
-        notes = []
-        r = hosting.route({"VM_HOST": "cloudflare", "VM_DOMAIN": "example.com"}, read=EMPTY, notes=notes)
-        self.assertEqual((r["site_url"], len(notes)), ("https://example.com", 1))
+    def test_cloudflare_without_a_build_there_stops_unless_a_person_runs_a_first_deployment(self):
+        with self.assertRaises(hosting.HostingError):
+            hosting.route({"VM_HOST": "cloudflare", "VM_DOMAIN": "example.com"}, read=EMPTY)
+        r = hosting.route({"VM_HOST": "cloudflare", "VM_DOMAIN": "example.com", "EVENT": "workflow_dispatch",
+                           "FIRST_DEPLOY": "true"}, read=EMPTY)
+        self.assertEqual(r["site_url"], "https://example.com")
 
     def test_cloudflare_with_the_address_unreadable_is_left_to_the_gate_as_today(self):
         r = hosting.route({"VM_HOST": "cloudflare", "VM_DOMAIN": "example.com"}, read=lambda u: "error")
@@ -121,58 +122,27 @@ if __name__ == "__main__":
     unittest.main()
 
 
-# ---- review of 5 Dec 2026: the gate's history check fails on an address with no build (audit B10), so SITE_URL is the
-# address that serves the last build, whichever it is, and a first deployment has a way through by hand
-PAGES = "https://variationalmonitor.github.io"
 
-
-def serving(**states):
-    """read(url) from {pages: state, domain: state}; anything else none."""
-    return lambda url: states.get("pages" if url == PAGES else "domain", "none")
-
-
-class SiteUrlFollowsTheBuild(unittest.TestCase):
-    def test_both_after_the_forwarder_reads_the_domain_that_serves_the_build(self):
-        r = hosting.route({"VM_HOST": "both", "VM_DOMAIN": "example.com"}, read=serving(pages="none", domain="ok"))
-        self.assertEqual((r["pages"], r["cloudflare"], r["site_url"]), ("1", "1", "https://example.com"))
-
-    def test_unset_falls_back_to_the_domain_when_pages_serves_only_the_forwarder(self):
-        r = hosting.route({"VM_DOMAIN": "example.com"}, read=serving(pages="none", domain="ok"))
-        self.assertEqual((r["pages"], r["cloudflare"], r["site_url"]), ("1", "0", "https://example.com"))
-        r = hosting.route({"VM_DOMAIN": "example.com"}, read=serving(pages="ok", domain="ok"))
-        self.assertEqual(r["site_url"], PAGES, "the address deployed to comes first")
-
-    def test_cloudflare_on_a_new_domain_reads_pages_while_pages_serves_the_build(self):
-        r = hosting.route({"VM_HOST": "cloudflare", "VM_DOMAIN": "new.example"}, read=serving(pages="ok", domain="none"))
-        self.assertEqual((r["pages"], r["cloudflare"], r["site_url"]), ("0", "1", PAGES))
-
-    def test_an_invalid_answer_is_no_build_and_an_unreadable_one_is_left_to_the_gate(self):
-        r = hosting.route({"VM_HOST": "both", "VM_DOMAIN": "example.com"}, read=serving(pages="invalid", domain="ok"))
-        self.assertEqual(r["site_url"], "https://example.com")
-        r = hosting.route({"VM_HOST": "both", "VM_DOMAIN": "example.com"}, read=serving(pages="error", domain="none"))
-        self.assertEqual(r["site_url"], PAGES, "an address that cannot be read may hold the build: the gate says so")
-
-    def test_no_address_with_a_build_keeps_the_deploy_target_and_says_what_to_do(self):
-        notes = []
-        r = hosting.route({"VM_HOST": "both", "VM_DOMAIN": "new.example"}, read=serving(), notes=notes)
-        self.assertEqual(r["site_url"], PAGES)
-        self.assertEqual(len(notes), 1)
-        self.assertIn("first deployment", notes[0])
-        self.assertIn("ci/standby.py rehearse --deploy --first-deploy", notes[0])
-        self.assertNotIn("set VM_HOST to both", notes[0])
-
-    def test_main_prints_the_note_as_a_warning_and_exits_0(self):
+# ---- second review of 5 Dec 2026: one address, the deploy target (tests/test_first_deploy.py has the reviewer's cases)
+class FirstDeployment(unittest.TestCase):
+    def test_main_refuses_with_the_advice_and_passes_a_first_deployment_a_person_started(self):
+        base = {"VM_HOST": "cloudflare", "VM_DOMAIN": "new.example"}
         with tempfile.TemporaryDirectory() as tmp:
-            out, buf = os.path.join(tmp, "out"), io.StringIO()
-            with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": out, "VM_HOST": "cloudflare", "VM_DOMAIN": "new.example"}), \
-                    mock.patch.object(hosting.live, "live_meta", return_value=("none", None)), \
-                    mock.patch("sys.argv", ["hosting.py", "route"]), contextlib.redirect_stdout(buf):
-                self.assertEqual(hosting.main(), 0)
-            self.assertIn("::warning title=Hosting::", buf.getvalue())
+            out = os.path.join(tmp, "out")
+            for extra, rc in (({}, 1), ({"EVENT": "schedule", "FIRST_DEPLOY": "true"}, 1),
+                              ({"EVENT": "workflow_dispatch", "FIRST_DEPLOY": "false"}, 1),
+                              ({"EVENT": "workflow_dispatch", "FIRST_DEPLOY": "true"}, 0)):
+                buf = io.StringIO()
+                with mock.patch.dict(os.environ, dict(base, GITHUB_OUTPUT=out, **extra), clear=True), \
+                        mock.patch.object(hosting.live, "live_meta", return_value=("none", None)), \
+                        mock.patch("sys.argv", ["hosting.py", "route"]), contextlib.redirect_stdout(buf):
+                    self.assertEqual(hosting.main(), rc, extra)
+                if rc:
+                    self.assertIn("first_deploy", buf.getvalue())
+                    self.assertNotIn("set VM_HOST to both", buf.getvalue())
 
-    def test_the_forwarder_points_at_the_domain_only_when_the_domain_serves_the_build(self):
+    def test_the_forwarder_needs_a_build_at_the_domain(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaises(hosting.HostingError):
-                hosting.forward({"VM_HOST": "cloudflare", "VM_DOMAIN": "new.example"}, tmp, read=serving(pages="ok", domain="none"))
-            url = hosting.forward({"VM_HOST": "cloudflare", "VM_DOMAIN": "new.example"}, tmp, read=serving(pages="none", domain="ok"))
-            self.assertEqual(url, "https://new.example")
+            for state in ("none", "invalid", "error"):
+                with self.assertRaises(hosting.HostingError):
+                    hosting.forward({"VM_HOST": "cloudflare", "VM_DOMAIN": "new.example"}, tmp, read=lambda url, s=state: s)
