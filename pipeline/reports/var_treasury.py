@@ -98,7 +98,9 @@ def inflows(a, b, deadline=None):
         y = min(b, x + CHUNK - 1)
         for l in logs({"address": USDC, "topics": [TRANSFER, None, PAD], "fromBlock": hex(x), "toBlock": hex(y)}):
             n = int(l["blockNumber"], 16)
-            t = int(l["blockTimestamp"], 16) if l.get("blockTimestamp") else block_ts(n)
+            # Arbitrum endpoints answer blockTimestamp "0x0" for their newest blocks (relay4's review): a zero or absent
+            # time is read from the block itself, never taken as 1970
+            t = int(l.get("blockTimestamp") or "0x0", 16) or block_ts(n)
             out.append((n, int(l["logIndex"], 16), t, int(l["data"], 16) / 1e6, l["transactionHash"]))
         x = y + 1
     return sorted(out), b

@@ -6,6 +6,7 @@ import { fmt, fmtDate, fmtDay, fmtPoint, fmtSpan, fmtMonth, fmtStamp, fmtTime, R
 import { Chart, drawCharts, colorOf, ramp, rampAt, theme } from './chart.js';
 import { VENUE_COLOR, CLASSES, INTERVAL } from './catalog.js';
 import { h, icon, infoPop, menu, toast, download, copyText } from './ui.js';
+import { fillInfo } from './publishers.js';
 import { renderTable } from './table.js';
 import { parseAmount, perPoint, balanceValue, fdvChoices, pointsChoices } from './calc.js';
 
@@ -1244,7 +1245,9 @@ export class Card {
   // a second clock (`asOfAlso`: the treasury's, beside a rehearsal's token figures) names it on its own line
   openInfo() {
     const also = this.entry.asOfAlso, at = also && this.file ? pick(this.file, also.path) : null;
-    infoPop(this.infoBtn, [this.entry.info].concat((this.view && this.view.notes) || []),
+    // the exchanges named in an info text are the config's for the token's chain (publishers.js, generated)
+    const chain = this.file && this.file.token && this.file.token.chain;
+    infoPop(this.infoBtn, [fillInfo(this.entry.info, chain)].concat((this.view && this.view.notes) || []),
       [['Source', this.source()], ['As of', this.asOf()]].concat(typeof at === 'string' && at ? [[also.label, fmtStamp(at)]] : []));
   }
 

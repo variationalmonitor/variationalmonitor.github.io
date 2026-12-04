@@ -21,7 +21,7 @@ const RANGES = [['7d', '7D'], ['30d', '30D'], ['90d', '90D'], ['180d', '180D'], 
 // a page in its live state may also offer the last 24 hours ($VAR in its first days); no other page shows it
 const RANGES_LIVE = [['24h', '24H']].concat(RANGES);
 // page kinds that are not card grids, and the sub-pages a page can open
-const KINDS = { research: (page) => new LibraryPage(app, page), data: () => new DataPage() };
+const KINDS = { research: (page) => new LibraryPage(app, page), data: () => new DataPage(app.live && app.live.file && app.live.file.token ? app.live.file.token.chain : null) };
 const SUBS = {
   market: (page, key) => new MarketPage(pageCard(page.id, 'market'), app, key),
 };
@@ -323,6 +323,7 @@ function fitHead() {
   // the lookup reads a base's files: not while a launch is drawn from nothing (launch.js seed)
   // the lookup asks the relay's ledger (spec 48: /live/wallet/<address>), while the page reads a relay
   const page = tab && pageOf(tab), wants = !!(page && page.state && page.wallet && !sub && liveOf(page) && walletAt());
+  if (wants && pendingWallet) { const a = pendingWallet; pendingWallet = null; openWallet(a); }
   if (wants) {
     const w = walletField(), spot = small ? $('wallet-row') || (() => { const r = h('div', { class: 'wallet-row', id: 'wallet-row' }); $('page').before(r); return r; })() : $('head-in');
     if (w.parentElement !== spot) spot.append(w);
@@ -591,7 +592,9 @@ async function route(first) {
   if (changed) liveFor(pageOf(tab));
   if (!await present(seq, set, !!target)) return;
   if (changed && pageOf(tab).state && !sub) startLive(seq);
-  if (params.get('wallet') && pageOf(tab).state && !sub) openWallet(params.get('wallet'));
+  // a wallet link opens the panel once the relay's ledger can answer (its state arrives after the page is drawn)
+  pendingWallet = null;
+  if (params.get('wallet') && pageOf(tab).state && !sub) openWallet(params.get('wallet'), true);
   if (target) {
     const c = cards.find(x => x.entry && x.entry.id === target.id);
     if (c && !c.el.hidden) { c.el.scrollIntoView({ block: 'start' }); c.flash(); }
@@ -702,9 +705,11 @@ function walletField() {
       ["A wallet's Genesis Distribution: tokens received, the part still held, where the rest went and its transfers of them, read from the token's transfers on chain. An address with no allocation shows none."], []) }, icon('info')));
   return walletEl;
 }
-let walletMod = null;
-async function openWallet(address) {
-  if (!walletAt() || !/^0x[0-9a-fA-F]{40}$/.test(String(address || ''))) { if (walletEl) walletEl.classList.toggle('is-bad', !!address); return; }
+let walletMod = null, pendingWallet = null;
+async function openWallet(address, link = false) {
+  const ok = /^0x[0-9a-fA-F]{40}$/.test(String(address || ''));
+  if (link && ok && !walletAt()) { pendingWallet = address; return; }
+  if (!walletAt() || !ok) { if (walletEl) walletEl.classList.toggle('is-bad', !!address); return; }
   if (walletEl) walletEl.classList.remove('is-bad');
   if (inspecting) inspector().then(p => p.sync && null);
   if (!walletMod) walletMod = await import('./wallet.js');

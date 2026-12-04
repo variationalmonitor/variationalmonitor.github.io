@@ -75,6 +75,19 @@ class TreasuryBase(unittest.TestCase):
         with mock.patch.object(vt, "rpc", return_value=[]), mock.patch.object(vt.urllib.request, "urlopen", side_effect=lambda *a, **k: io.BytesIO(b'{"result": []}')):
             self.assertEqual(vt.logs({"fromBlock": "0x1", "toBlock": "0x2"}), [], "kept empty only when no endpoint has any")
 
+    def test_a_zero_log_time_is_read_from_the_block_never_1970(self):
+        # Arbitrum endpoints answer blockTimestamp "0x0" for their newest blocks (relay4's review): that payment is dated
+        # by its block, so it stays in the 24-hour and since-launch figures
+        from unittest import mock
+        block_t = T("2026-12-04T14:56")
+        rows = [{"blockNumber": "0x10", "logIndex": "0x0", "data": hex(5000000), "transactionHash": "0xa", "blockTimestamp": "0x0"},
+                {"blockNumber": "0x11", "logIndex": "0x1", "data": hex(1000000), "transactionHash": "0xb"},
+                {"blockNumber": "0x12", "logIndex": "0x0", "data": hex(2000000), "transactionHash": "0xc", "blockTimestamp": hex(block_t + 9)}]
+        with mock.patch.object(vt, "logs", return_value=rows), mock.patch.object(vt, "block_ts", return_value=block_t):
+            out, _ = vt.inflows(0x10, 0x12)
+        self.assertEqual([r[2] for r in out], [block_t, block_t, block_t + 9])
+        self.assertTrue(all(r[2] > T("2020-01-01T00:00") for r in out))
+
     def test_the_hour_reads_within_its_budget_and_carries_on_from_there(self):
         # a slow endpoint never holds the publish job: the read stops at its budget, the state is behind and catching up,
         # and the next hour reads on from the last block read whole

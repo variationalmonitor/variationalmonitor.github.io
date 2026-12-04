@@ -144,6 +144,8 @@ async function fill(reqs) {
   }
   if (CACHE_FILE && need.length && !saveTimer) saveTimer = setTimeout(() => { saveTimer = 0; try { writeFileSync(CACHE_FILE, JSON.stringify(chainCache)); } catch { /* kept in memory */ } }, 2000);
 }
+// a recorded block's hash, made from its number (the recording keeps no headers; one block, one hash)
+const hashOf = n => '0x' + n.toString(16).padStart(64, '0');
 const abiStr = s => '0x' + (32).toString(16).padStart(64, '0') + s.length.toString(16).padStart(64, '0') + Buffer.from(s).toString('hex').padEnd(64, '0');
 function ethRpc({ id, method, params }) {
   const head = headAt(market());
@@ -152,7 +154,8 @@ function ethRpc({ id, method, params }) {
   if (method === 'eth_getBlockByNumber') {
     const n = params[0] === 'latest' ? head : parseInt(params[0], 16);
     if (n > head) return { id, jsonrpc: '2.0', result: null };
-    return { id, jsonrpc: '2.0', result: { number: hex(n), timestamp: hex(tsOf(n)) } };
+    // a header carries its hash (relay4's chain reader counts a range only from an endpoint that returns its last block)
+    return { id, jsonrpc: '2.0', result: { number: hex(n), timestamp: hex(tsOf(n)), hash: hashOf(n) } };
   }
   if (method === 'eth_getLogs') {
     const f = params[0], a = parseInt(f.fromBlock, 16), b = Math.min(parseInt(f.toBlock, 16), head);
@@ -180,7 +183,7 @@ function arbRpc({ id, method, params }) {
     const n = params[0] === 'latest' ? head : parseInt(params[0], 16);
     if (n > head) return { id, jsonrpc: '2.0', result: null };
     const t = arb.rows.find(r => r.block === n);
-    return { id, jsonrpc: '2.0', result: { number: hex(n), timestamp: hex(t ? t.ts : Math.floor((arb.ta + (n - arb.a) / (arb.b - arb.a) * (arb.tb - arb.ta)) / 1000)) } };
+    return { id, jsonrpc: '2.0', result: { number: hex(n), timestamp: hex(t ? t.ts : Math.floor((arb.ta + (n - arb.a) / (arb.b - arb.a) * (arb.tb - arb.ta)) / 1000)), hash: hashOf(n) } };
   }
   if (method === 'eth_getLogs') {
     const f = params[0], a = parseInt(f.fromBlock, 16), b = Math.min(parseInt(f.toBlock, 16), head);

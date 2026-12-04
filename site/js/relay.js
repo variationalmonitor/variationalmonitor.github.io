@@ -196,7 +196,13 @@ export function relaySource(urls, base, on, { WS = typeof WebSocket === 'functio
       if (m.t === 'snap' && m.gap && (m.gap.chain || m.gap.treasury) && on.gap) on.gap(m.gap);
     };
     ws.onerror = () => {};
-    ws.onclose = () => { ws.onmessage = ws.onclose = null; clearTimeout(watchdog); down(); retry(); };
+    // closed with 4000 (relay4: a reader told `stale` is closed at once, its frame possibly unseen): as `stale`, the edge's
+    // copy again and resume from it, no back-off counted
+    ws.onclose = e => {
+      ws.onmessage = ws.onclose = null; clearTimeout(watchdog);
+      if (e && e.code === 4000 && !greeted) { reader.epoch = null; ws = null; timer = setTimeout(open, jitter(0, 2000)); return; }
+      down(); retry();
+    };
   };
   // the back-off (spec 49), so thousands of readers do not come back in the same second after a deploy: the first try
   // again anywhere in 0 to 5 s, then 2 s doubling to 60 s, each by plus or minus half. Past the relay's reader limit a

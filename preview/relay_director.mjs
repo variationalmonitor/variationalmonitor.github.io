@@ -61,7 +61,9 @@ http.createServer(async (req, res) => {
     if (!r) { res.writeHead(404, hdr); res.end('{}'); return; }
     try {
       const a = await fetch(r.state.replace(/state\.json$/, via[3]), { signal: AbortSignal.timeout(15000) });
-      res.writeHead(a.status, hdr); res.end(Buffer.from(await a.arrayBuffer()));
+      // a lookup refused for now (429) says when to ask again; the page reads it across origins only when exposed
+      const ra = a.headers.get('retry-after');
+      res.writeHead(a.status, ra ? { ...hdr, 'Retry-After': ra, 'Access-Control-Expose-Headers': 'Retry-After' } : hdr); res.end(Buffer.from(await a.arrayBuffer()));
     } catch { res.writeHead(502, hdr); res.end('{}'); }
     return;
   }

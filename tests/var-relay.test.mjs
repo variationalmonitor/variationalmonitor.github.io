@@ -323,6 +323,13 @@ test('reconnects from the edge: the copy first, snap=edge with its epoch, seq an
     for (let i = 0; i < 80 && order.length < 4; i++) await sleep(25);
     assert.deepEqual(order.slice(2), ['state', 'socket']);
     assert.match(FakeWS.last().url, /\?epoch=e2&seq=6&snap=edge&ver=1/);
+    // relay4: a reader told stale is closed with 4000, its frame possibly unseen: the copy again, then the socket from it
+    doc = snap({ epoch: 'e3', seq: 7, ver: 2, events: [tin(6, 49), tr(7, 99, 0, A(1), A(2), 1)] });
+    const was = FakeWS.last(), before = order.length;
+    was.closed = true; was.onclose({ code: 4000, reason: 'stale' });
+    for (let i = 0; i < 80 && order.length < before + 2; i++) await sleep(25);
+    assert.deepEqual(order.slice(before), ['state', 'socket'], 'closed with 4000: the copy read again, then the socket');
+    assert.match(FakeWS.last().url, /\?epoch=e3&seq=7&snap=edge&ver=2/);
     // refused (a 503 is a socket that closes at once): the copy is read every `polls` ms meanwhile, never an error
     const n = order.filter(x => x === 'state').length;
     FakeWS.last().close();
@@ -342,4 +349,32 @@ test('reconnects from the edge: the copy first, snap=edge with its epoch, seq an
     await new Promise(r => realSet(r, 40));
   } finally { globalThis.setTimeout = realSet; if (s2) s2.stop(); }
   assert.deepEqual(seen.slice(0, 8), [0, 3000, 2000, 12000, 16000, 32000, 60000, 60000]);
+});
+
+// relay4's review: relay3 dated some treasury payments 1970 (a zero block time from Arbitrum endpoints); the page never
+// draws or sums an event dated before 2020, counts it in a console note. A burn with no price has `usd` null: the card
+// reads the tokens (no card draws lg.burn.usd).
+test('an event dated before 2020 is ignored and counted; a burn without a price shows its tokens', async () => {
+  FakeWS.all = [];
+  const f = base();
+  f.treasury = { as_of: '2026-03-31T12:35:00Z', day: '2026-03-31', today: 0, inflow_24h: 0, latest: [{ ts: '1970-01-01T00:00:00Z', usd: 9, tx: '0xold' }] };
+  f.treasury_daily = { dates: ['2026-03-31'], inflow: [0] };
+  const notes = [], info = console.info;
+  console.info = m => notes.push(String(m));
+  const s = start({ file: f, recipients: recipients(), relay: { stream: 'ws://r/live/stream', state: 'http://r/live/state.json' },
+    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false }), first: 200, quiet: 400, polls: 50, random: () => 0.3 }, redraw: () => {}, status: () => {} });
+  try {
+    assert.deepEqual(f.treasury.latest, [], 'the base\'s 1970 row is not listed');
+    await sleep(5);
+    const tin = (seq, ts, usd, tx) => [seq, 'tin', { block: 50 + seq, index: 0, ts, usd, n: 1, tx }];
+    FakeWS.last().push(snap({ seq: 3, events: [tin(1, '1970-01-01T00:00:00Z', 160.58, '0xa'), tin(2, '2026-03-31T12:40:00Z', 10, '0xb'), tin(3, '1970-01-01T00:00:00Z', 1, '0xc')],
+      lg: { block: 101, ts: '2026-03-31T12:40:00Z', status: 'live', burn: { tokens: 500, usd: null, share: 0.0000005, transfers: 1, list: [{ ts: '2026-03-31T12:39:00Z', tokens: 500, tx: '0xd' }, { ts: '1970-01-01T00:00:00Z', tokens: 1, tx: '0xe' }] } } }));
+    assert.equal(s.early, 2, 'two counted');
+    assert.deepEqual(f.treasury.latest.map(r => r.tx), ['0xb'], 'never listed under 1 Jan 1970');
+    assert.equal(f.treasury.inflow_24h, 10, 'nor summed');
+    assert.match(notes.join('\n'), /2 events dated before 2020 ignored|1 event dated before 2020 ignored/);
+    assert.equal(f.burn.tokens, 500);
+    assert.equal(f.burn.usd, null, 'no dollar figure where the relay has none');
+    assert.deepEqual(f.burn.list.map(r => r.tx), ['0xd']);
+  } finally { console.info = info; s.stop(); }
 });

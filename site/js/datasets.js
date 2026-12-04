@@ -3,10 +3,12 @@
 
 import { CATALOG, PAGES } from './catalog.js';
 import { h } from './ui.js';
+import { fillInfo } from './publishers.js';
 import { pathTo } from './route.js';
 
 export class DataPage {
-  constructor() {
+  /** `chain`: the token's chain once it is named, for the exchanges an info text names (publishers.js) */
+  constructor(chain = null) {
     this.el = h('section', { class: 'card span-12 method is-fit', id: 'card-definitions' },
       h('h2', { class: 'card-title', text: 'Definitions' }),
       PAGES.filter(p => CATALOG.some(c => c.tab === p.id)).map(p => h('div', { class: 'method-tab' },
@@ -14,7 +16,7 @@ export class DataPage {
         h('h3', { class: 'th-group' }, p.section ? [h('span', { class: 'th-sec', text: p.section }), ' '] : null, h('span', { text: p.label })),
         CATALOG.filter(c => c.tab === p.id).map(c => h('a', { class: 'method-row', href: pathTo(c.page ? p.id : `${p.id}?card=${c.id}`) },
           h('span', { class: 'method-t', text: c.title }),
-          h('span', { class: 'method-i', text: c.info }),
+          h('span', { class: 'method-i', text: fillInfo(c.info, chain) }),
           h('span', { class: 'method-s', text: c.source }))))));
   }
 

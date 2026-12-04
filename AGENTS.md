@@ -1629,7 +1629,21 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   (`first`; the greeting is sent on accept, not on the frame timer). The header's time is the last event's, so it
   steps with the frames. A figure's fade (480 ms, at most once a second) and a line's pulse (700 ms, when its last
   point changes) run once per change, whatever the spacing. The Wallet field shows only while the relay's ledger can
-  answer (a token named, `lg` given and not `off`, never on the hourly copy). The
+  answer (a token named, `lg` given and not `off`, never on the hourly copy). A `?wallet=` link waits for that, then opens.
+  The page's side of `relay4` at `3a1aead` (5 Dec 2026): the exchanges an info text names (Genesis Distribution's sent
+  to exchanges, Where claimed tokens are, the Holders' largest 100) are filled in when the ⓘ opens from
+  `site/js/publishers.js`, generated from `pipeline/config/exchange_addresses.json` by the relay's own `publishersOn()`
+  (`node tools/publishers.mjs`; `tests/publishers.test.mjs` fails until it is run after the config changes), for the
+  token's chain (Ethereum: OKX, Bybit, Binance, KuCoin and MEXC; with no chain named, every exchange in the file). To
+  keep five names (six on Arbitrum) within 50 words: "or one that forwarded tokens to it" became "or one forwarding to
+  it", and "the exchange addresses ... publish and those that forward to them" became "the addresses ... publish and
+  those forwarding to them". A wallet lookup answered 429 keeps what the panel shows (a panel opening shows the
+  address, busy) and asks again after its `Retry-After`; received, held and where null draw nothing (no 0, no share
+  card). A socket closed with 4000 (told `stale`) reads `state.json` again and resumes. No card, tile, chart, table or
+  tooltip draws `lg.burn.usd` (the buyback card's dollars are the treasury's inflow per day). An event dated before 2020
+  (relay3's zero Arbitrum block times) is never drawn or summed: ignored, counted in one console note a minute
+  (`state.early`); the hourly treasury reader (`pipeline/reports/var_treasury.py`) and the preview's read a zero log
+  time from the block, as relay4 does. The
   launch facts come from the relay's snapshot; `var_launch.json` is read only while the relay cannot be reached. With no
   base the page starts from the relay's events; the token's cards start from zero only when the relay holds the chain
   from the facts' `from_block` (`cover.chain`), else they wait for a base. A destination none of the recipients file's

@@ -1073,7 +1073,7 @@ export const CATALOG = [
     // spec 42: what recipients sent to an exchange (its own address, or a deposit address learned from it) or into a DEX
     // pool in the last 24 hours
     id: 'var.t_venues', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'To exchanges and DEXs, 24h', titleShort: 'To exchanges, 24h',
-    info: "Tokens Genesis Distribution recipients sent in the 24 hours to the time stated to an exchange (an address Bybit, KuCoin or MEXC publishes, or one that forwarded tokens to it) or into a DEX pool. The label is its share of the tokens claimed.",
+    info: "Tokens Genesis Distribution recipients sent in the 24 hours to the time stated to an exchange (an address {exchanges or} publishes, or one that forwarded tokens to it) or into a DEX pool. The label is its share of the tokens claimed.",
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
     figure: { path: 'genesis.to_venues_24h', unit: 'tokens', label: '{n} of claimed', n: 'genesis.to_venues_share', nUnit: 'pct', hideZero: true },
   },
@@ -1150,7 +1150,7 @@ export const CATALOG = [
   },
   {
     id: 'var.where', tab: 'token/var/genesis', span: 6, form: 'segmented', state: 'live', title: 'Claimed tokens, by where they are',
-    info: "Claimed tokens by where they were at the time stated; tokens received from elsewhere count as moved first. Locked: a vesting contract the recipient owns. Exchange: an address Bybit, KuCoin or MEXC publishes, or one that forwarded tokens to it. DEX pools: sales and liquidity. Elsewhere: any other address.",
+    info: "Claimed tokens by where they were at the time stated; tokens received from elsewhere count as moved first. Locked: a vesting contract the recipient owns. Exchange: an address {exchanges or} publishes, or one forwarding to it. DEX pools: sales and liquidity. Elsewhere: any other address.",
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['did.rows'],
     list: 'did.rows', asOf: 'did.at', colorsBy: WHERE_COLORS,
   },
@@ -1208,7 +1208,7 @@ export const CATALOG = [
   },
   {
     id: 'var.t_wallets', tab: 'token/var/holders', span: 3, form: 'stat', state: 'live', title: '100 largest wallets', titleShort: 'Largest wallets',
-    info: 'Share of total supply held by the 100 largest addresses without contract code (an account carrying only a delegation counts as one), leaving out the exchange addresses Bybit, KuCoin and MEXC publish and those that forward to them. The change is in points over seven days, once they exist.',
+    info: 'Share of total supply held by the 100 largest addresses without contract code (an account carrying only a delegation counts as one), leaving out the addresses {exchanges and} publish and those forwarding to them. The change is in points over seven days, once they exist.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
     figure: { path: 'holders.wallets_top.share', unit: 'pct', label: 'Of supply', changePp: 'holders.wallets_top.change_7d' },
   },

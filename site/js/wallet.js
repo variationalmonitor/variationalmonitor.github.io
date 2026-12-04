@@ -62,14 +62,19 @@ function place() {
 const linkOf = a => `${location.origin}${pathTo('token/var')}?wallet=${a}`;
 
 // one address from the relay's ledger (spec 48: `<relay>/wallet/<address>`, cached at its edge for 10 s): its row in the
-// lookup files' own shape, so the panel draws it as before; null for an address it does not hold (404) or none answering
+// lookup files' own shape, so the panel draws it as before; null for an address it does not hold (404) or none answering.
+// Too many lookups (429, relay4 review): { retry: the seconds its Retry-After states }, never kept
 async function rowOf(address, at) {
   const key = `${at}${address}`, hit = files.get(key);
   if (hit && Date.now() - hit.t < 10000) return hit.p;
-  const p = fetch(key, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(d => (d && d.row ? { ...d, rows: { [address.slice(2)]: d.row } } : null)).catch(() => null);
+  const p = fetch(key, { cache: 'no-store' }).then(r => {
+    if (r.status === 429) { files.delete(key); const s = parseInt(r.headers.get('Retry-After'), 10); return { retry: Number.isFinite(s) && s > 0 ? Math.min(s, 120) : 10 }; }
+    return r.ok ? r.json().then(d => (d && d.row ? { ...d, rows: { [address.slice(2)]: d.row } } : null)) : null;
+  }).catch(() => null);
   files.set(key, { t: Date.now(), p });
   return p;
 }
+let again = 0;
 
 /** Open the panel on a wallet (lowercase 0x address); `at`: the folder of lookup files. */
 export async function open(app, address, at) {
@@ -87,7 +92,13 @@ export async function open(app, address, at) {
     { duration: phone() ? 240 : 180, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
   root.classList.add('is-busy');
   all = false;
+  clearTimeout(again);
+  // a panel opening heads itself with the address at once, never blank while its row is asked for; one already open keeps
+  // what it shows until the new row arrives
+  if (opening || !cur) head.title.replaceChildren(h('a', { class: 'addr', href: `${explorerOf()}/address/${address}`, target: '_blank', rel: 'noopener noreferrer', title: address, text: short(address) }));
   const f = await rowOf(address, at);
+  // too many lookups right now: what the panel shows stays, quietly, and it asks again after the seconds stated
+  if (f && f.retry) { again = setTimeout(() => { if (root && !root.hidden) open(app, address, at); }, f.retry * 1000); return; }
   root.classList.remove('is-busy');
   const row = f && f.rows ? f.rows[address.slice(2)] : null;
   cur = { address, f, row };
@@ -104,7 +115,7 @@ function close() {
   if (back && back.isConnected) back.focus({ preventScroll: true });
 }
 
-const explorerOf = () => { const e = cur.f && cur.f.explorer; return typeof e === 'string' && /^https:\/\/[a-z0-9.-]+$/.test(e) ? e : 'https://etherscan.io'; };
+const explorerOf = () => { const e = cur && cur.f && cur.f.explorer; return typeof e === 'string' && /^https:\/\/[a-z0-9.-]+$/.test(e) ? e : 'https://etherscan.io'; };
 const priceOf = () => { const v = peek('var_live'); return v && v.market && Number.isFinite(v.market.price) ? v.market.price : null; };
 const symbolOf = () => { const v = peek('var_live'); return (v && v.token && v.token.symbol) || (cur.f && cur.f.symbol) || ''; };
 
@@ -112,15 +123,18 @@ const symbolOf = () => { const v = peek('var_live'); return (v && v.token && v.t
 function figures() {
   const [rank, received, held, split, n, moves] = cur.row;
   const cats = cur.f.cats || WHERE.map(w => w[0]), kinds = cur.f.kinds || Object.keys(KIND);
-  const where = Object.fromEntries(cats.map((k, i) => [k, (split[i] || 0) / 1000]));
-  return { rank, received, held, where, n, moves: moves.map(m => ({ t: m[0], tokens: m[1], kind: kinds[m[2]], to: '0x' + m[3] })) };
+  // a part the ledger cannot give yet (a list it needs is absent) is null: nothing is drawn for it, never 0
+  const where = Array.isArray(split) ? Object.fromEntries(cats.map((k, i) => [k, (split[i] || 0) / 1000])) : null;
+  return { rank, received, held, where, n, moves: (moves || []).map(m => ({ t: m[0], tokens: m[1], kind: kinds[m[2]], to: '0x' + m[3] })) };
 }
 
 function paint() {
   const { address, f, row } = cur, ex = explorerOf();
   head.title.replaceChildren(h('a', { class: 'addr', href: `${ex}/address/${address}`, target: '_blank', rel: 'noopener noreferrer', title: address, text: short(address) }));
   const recipient = !!row && row[0] != null;
-  head.cam.hidden = !recipient;
+  // claims unknown (the ledger lacks a launch fact): received and held are null, not 0, and nothing is said of them
+  const unknown = !!row && row[0] == null && row[1] == null;
+  head.cam.hidden = !recipient || row[2] == null || row[3] == null;
   if (!f) { head.when.textContent = ''; body.replaceChildren(); return; }
   const price = priceOf(), sym = symbolOf();
   const tile = (k, title, v) => h('section', { class: 'card is-stat', 'data-k': k },
@@ -129,16 +143,16 @@ function paint() {
       h('span', { class: 'hl-sub' }, h('span', { class: 'hl-l', text: price != null ? `${fmt(v * price, 'usd')} at ${fmt(price, 'price')}` : '' }))));
   // no allocation: said in the label style, and the balance it holds now, if any
   if (!recipient) {
-    head.when.replaceChildren(h('span', { text: 'No Genesis Distribution' }));
+    head.when.replaceChildren(...(unknown ? [] : [h('span', { text: 'No Genesis Distribution' })]));
     body.replaceChildren(...(row && row[6] > 0 ? [h('div', { class: 'ins-tiles' }, tile('balance', 'Balance', row[6]))] : []));
     return;
   }
   const x = figures();
   head.when.replaceChildren(h('span', { text: `${fmt(x.rank, 'count')} of ${fmt(f.recipients, 'count')}` }), h('span', { class: 'ins-sep', 'aria-hidden': 'true' }),
     h('span', { text: `As of ${fmtPoint(String(f.as_of).slice(0, 16) + 'Z')}` }));
-  const tiles = h('div', { class: 'ins-tiles' }, tile('received', 'Received', x.received), tile('held', 'Held', x.held));
-  // the wallet's own bar of where its tokens are, with its legend
-  const parts = WHERE.filter(([k]) => x.where[k] > 0);
+  const tiles = h('div', { class: 'ins-tiles' }, tile('received', 'Received', x.received), x.held != null ? tile('held', 'Held', x.held) : null);
+  // the wallet's own bar of where its tokens are, with its legend (none while the ledger cannot say)
+  const parts = x.where ? WHERE.filter(([k]) => x.where[k] > 0) : [];
   const bar = h('div', { class: 'segbar', role: 'img', 'aria-label': parts.map(([k, l]) => `${l} ${fmt(x.where[k], 'pct')}`).join(', ') },
     parts.map(([k, l, c]) => h('div', { class: 'seg-b', title: `${l}, ${fmt(x.where[k], 'pct')}`, style: { flex: `${x.where[k]} 1 0`, background: colorOf(c) } })));
   const legend = h('div', { class: 'legend' }, parts.map(([k, l, c]) => { const key = h('span', { class: 'lg-key rect' }); key.style.background = colorOf(c); return h('span', { class: 'lg' }, key, h('span', { text: l }), h('span', { class: 'lg-v', text: fmt(x.where[k], 'pct') })); }));
@@ -154,7 +168,7 @@ function paint() {
   const t = renderTable({ cols, rows: list, caption: 'Transfers' });
   t.classList.add('tbl-mk');
   const more = x.moves.length > 10 ? h('div', { class: 'pager' }, h('button', { class: 'ctl', type: 'button', 'aria-expanded': String(all), text: all ? 'Show fewer' : 'Show all', onclick: () => { all = !all; paint(); } })) : null;
-  body.replaceChildren(tiles, sect('Where its tokens are', h('div', { class: 'segwrap' }, bar), legend), sect('Transfers', h('div', { class: 'tscroll' }, t), more));
+  body.replaceChildren(tiles, ...(x.where ? [sect('Where its tokens are', h('div', { class: 'segwrap' }, bar), legend)] : []), sect('Transfers', h('div', { class: 'tscroll' }, t), more));
 }
 
 // ---------- the share card: 1200 x 675, what a holder would post ----------
@@ -166,7 +180,7 @@ function mark() {
 }
 
 async function card() {
-  if (!cur || !cur.row) return;
+  if (!cur || !cur.row || cur.row[2] == null || cur.row[3] == null) return;
   const t = theme(), W = 1200, H = 675, s = 2, x = figures(), sym = symbolOf(), price = priceOf();
   const cv = document.createElement('canvas');
   cv.width = W * s; cv.height = H * s;

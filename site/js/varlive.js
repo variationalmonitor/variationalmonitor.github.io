@@ -10,6 +10,8 @@
 
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const MIN = 60000;
+// no event the page draws or sums is older than this (a zero block time reads as 1 Jan 1970)
+const SANE = Date.parse('2020-01-01T00:00:00Z');
 const CLS = ['elsewhere', 'exchange', 'locked', 'pool'];
 const iso = ms => new Date(ms).toISOString().slice(0, 16) + 'Z';
 const isoS = ms => new Date(ms).toISOString().slice(0, 19) + 'Z';
@@ -256,7 +258,7 @@ export class Ledger {
       ['var.t_holders', 'var.t_wallets', 'var.holder_bands', 'var.holders_top'].forEach(x => ids.add(x));
     }
     if ('burn' in lg) {
-      f.burn = lg.burn ? { ...copy(lg.burn), list: (lg.burn.list || []).map(r => ({ ...r })) } : null;
+      f.burn = lg.burn ? { ...copy(lg.burn), list: (lg.burn.list || []).filter(r => Date.parse(r.ts) >= SANE).map(r => ({ ...r })) } : null;
       if (f.burn) this.burnDays();
       ['var.burn', 'var.burn_days', 'var.price'].forEach(x => ids.add(x));
     }
@@ -524,6 +526,8 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
   let L = launch || (fb && fb.launch ? relayLaunch(fb.launch) : null);
   if (!based && !L && !relay) return null;
   let doc = based ? file : seedDoc(L || { at: '2000-01-01T00:00Z', venues: [{ venue: 'bybit', symbol: 'VARUSDT' }] }, { treasury: file.treasury, treasury_daily: file.treasury_daily }, file.rehearsal || null);
+  // the treasury base's latest inflows, by the same rule: nothing dated before 2020 is listed
+  if (doc.treasury && Array.isArray(doc.treasury.latest)) doc.treasury.latest = doc.treasury.latest.filter(r => r && Date.parse(r.ts) >= SANE);
   if (!based && !L) doc.unarmed = true;              // no launch facts yet: nothing is shown until they come
   const ledger = new Ledger(doc), up = new Set();
   const state = { on: false, at: null, stage: based ? 'base' : 'before', file: doc, stop() {} };
@@ -592,6 +596,9 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
   };
   if (relay) {
     const ev = (kind, d) => {
+      // an event dated before 2020 (relay3 dated some treasury payments 1970: Arbitrum endpoints send a zero block time for
+      // their newest blocks) is never drawn or summed: ignored, and counted in a console note
+      if (!(kind === 'bar' ? d.start >= SANE : Date.parse(d.ts) >= SANE)) { early(); return; }
       if (kind === 'transfer') sink.transfer({ ts: d.ts, from: d.from, to: d.to, tokens: d.tokens, tx: d.tx || null });
       else if (kind === 'tin') sink.treasury({ ts: d.ts, usd: d.usd, tx: d.tx || null, block: d.block, index: d.index });
       else if (kind === 'tout') sink.treasuryOut({ ts: d.ts, usd: d.usd, tx: d.tx || null, to: d.to, block: d.block, index: d.index });
@@ -605,7 +612,7 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
       if (f === 'tk' && v && Number.isFinite(v.price)) sink.ticker({ price: v.price, turnover: v.turnover, ts: v.ts, venues: v.venues, ref: v.ref || null,
         net_24h: v.net_24h, net_from: v.net_from, sides: v.sides });
       else if (f === 'bar' && v && !v.closed) { sink.kline({ start: v.start, o: v.o, h: v.h, l: v.l, c: v.c, v: v.v, closed: false }); if (Number.isFinite(v.net)) sink.netMinute(v.start, v.net, false); }
-      else if (f === 'heads' && v && v.treasury && Number.isFinite(v.treasury.ts)) sink.treasuryAt(v.treasury.ts);
+      else if (f === 'heads' && v && v.treasury && Number.isFinite(v.treasury.ts) && v.treasury.ts * 1000 >= SANE) sink.treasuryAt(v.treasury.ts);
       else if (f === 'launch' && !based) { const l = relayLaunch(v); if (l) sink.launch(l); }
       // the exchanges' figures; before the switch the latest is kept and drawn with the first trade
       else if (f === 'market' && v) { if (state.stage !== 'before') mark(ledger.venues(v)); else lastMarket = v; }
@@ -620,6 +627,13 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
       }
       else if (f === 'lgl' && v) { lastLgl = v; if (state.stage !== 'before') mark(ledger.applyLgl(v)); }
       else if (f === 'lgs' && v) { lastLgs = v; if (state.stage !== 'before') mark(ledger.applyLgs(v)); }
+    };
+    let noted = 0;
+    const early = () => {
+      state.early = (state.early || 0) + 1;
+      if (Date.now() - noted < 60000) return;
+      noted = Date.now();
+      console.info(`$VAR: ${state.early} event${state.early === 1 ? '' : 's'} dated before 2020 ignored`);
     };
     src = relaySource(relay, placeOf(doc), {
       event: ev, state: st,

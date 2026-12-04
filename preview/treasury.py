@@ -113,7 +113,9 @@ def transfers(a, b, side):
         topics = [TRANSFER, None, PAD] if side == 2 else [TRANSFER, PAD]
         for l in logs({"address": USDC, "topics": topics, "fromBlock": hex(x), "toBlock": hex(y)}):
             n = int(l["blockNumber"], 16)
-            t = int(l["blockTimestamp"], 16) if l.get("blockTimestamp") else block_ts(n)
+            # Arbitrum endpoints answer blockTimestamp "0x0" for their newest blocks (relay4's review): a zero or absent
+            # time is read from the block itself, never taken as 1970
+            t = int(l.get("blockTimestamp") or "0x0", 16) or block_ts(n)
             peer = "0x" + l["topics"][1 if side == 2 else 2][-40:]
             out.append([n, int(l["logIndex"], 16), t, int(l["data"], 16) / 1e6, l["transactionHash"], peer])
         x = y + 1

@@ -7,6 +7,7 @@ import { fmt, RANGE_DAYS } from '../site/js/format.js';
 import { frame, windowOf } from '../site/js/data.js';
 import { xTicks } from '../site/js/ticks.js';
 import { CATALOG, PAGES } from '../site/js/catalog.js';
+import { PUBLISHERS, fillInfo } from '../site/js/publishers.js';
 
 const page = PAGES.find(p => p.id === 'token/var');
 const cards = state => CATALOG.filter(c => c.tab === 'token/var' && (!c.state || c.state === state)).map(c => c.id);
@@ -57,7 +58,8 @@ test('the live cards are clean data: no valuation, no sentence on the face, figu
     assert.doesNotMatch(face + ' ' + c.info, /\b(FDV|market cap|Polymarket|valuation|multiple|implied)\b/i, c.id);
     assert.doesNotMatch(c.title, /[:?]/, c.id);
     assert.ok(words(c.title) <= 7, c.id);
-    assert.ok(words(c.info) <= 50, `${c.id}: ${words(c.info)} words`);
+    // an info text naming the exchanges (publishers.js): within budget on every chain, and with none named
+    for (const ch of [null, ...Object.keys(PUBLISHERS)]) assert.ok(words(fillInfo(c.info, ch)) <= 50, `${c.id} on ${ch}: ${words(fillInfo(c.info, ch))} words`);
     for (const part of face.split(' | ')) assert.doesNotMatch(part, /\.\s|\.$/, `${c.id}: "${part}" reads as a sentence`);
   }
   // the price card never prints the price (the tile does): its header is High, Low and Since launch

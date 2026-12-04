@@ -252,6 +252,12 @@ async function staticChecks() {
   const cat = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   const CATALOG = cat.CATALOG;
   if (!Array.isArray(CATALOG) || !CATALOG.length) throw new Error('site/js/catalog.js exports no CATALOG array');
+  // an info text naming the exchanges whose published addresses count (`{exchanges or}`): counted as the page shows it on
+  // the chain with the most names, and with none named (publishers.js, generated from the config)
+  const pubSrc = await readFile(path.join(SITE, 'js', 'publishers.js'), 'utf8');
+  const pub = await import('data:text/javascript;base64,' + Buffer.from(pubSrc).toString('base64'));
+  const chains = [null, ...Object.keys(pub.PUBLISHERS)];
+  const longest = text => chains.map(ch => pub.fillInfo(text, ch)).sort((a, b) => words(b) - words(a))[0];
   const nav = navEntries(cat);
   pagePath = new Map(nav.filter(n => n.id && !n.section).map(n => [n.id, n.path]));
   const cardRoutes = [...new Set(CATALOG.map(routeOf).filter(Boolean))];
@@ -313,7 +319,7 @@ async function staticChecks() {
   for (const c of CATALOG) {
     if (words(c.title) > BUDGET.title) copy.push(`${c.id}: title over ${BUDGET.title} words (${words(c.title)}): ${c.title}`);
     if (/[:?]/.test(c.title || '')) copy.push(`${c.id}: title has a colon or a question mark: ${c.title}`);
-    if (words(c.info) > BUDGET.info) copy.push(`${c.id}: info text over ${BUDGET.info} words (${words(c.info)})`);
+    if (words(longest(c.info)) > BUDGET.info) copy.push(`${c.id}: info text over ${BUDGET.info} words (${words(longest(c.info))})`);
     if (c.headline && c.headline.label && words(c.headline.label) > BUDGET.headline) copy.push(`${c.id}: headline label over ${BUDGET.headline} words: ${c.headline.label}`);
     (c.controls || []).forEach(ctl => (ctl.options || []).forEach(o => { if (words(o.label) > BUDGET.option) copy.push(`${c.id}: control option over ${BUDGET.option} words: ${o.label}`); }));
     (c.panels || []).forEach(p => { if (/[:?]/.test(p.title || '')) copy.push(`${c.id}: panel title has a colon: ${p.title}`); });
