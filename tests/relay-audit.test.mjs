@@ -315,3 +315,20 @@ test("B15: a rebuild accepted while the token is not followed yet waits for it i
   await o.step();
   assert.ok(o.sent.some((s) => /being rebuilt/.test(s)), "rebuilt once the token is followed");
 });
+
+// ---------- B18: a forwarder is an exchange's deposit address from its forwarding on, pending or not ----------
+test("B18: an address that forwarded to a published exchange before any recipient sent it tokens: a later 99 from a recipient counts as sent to an exchange", async () => {
+  const { Ledger } = await import("../relay/ledger.js");
+  const { sqlStorage } = await import("./relay-sql.mjs");
+  const PUB = A(0xbbb), DEP = A(0xdd1), Rc = R(1), X = A(0x99), st = sqlStorage();
+  const L = new Ledger(st, { key: "t", decimals: 18, distributor: DIST, flows_from: 20, published: [PUB], exclude: [], exchange: [], pools: [], vesting: {}, burn: [] });
+  L.setKinds({ [DEP]: { kind: "wallet" }, [PUB]: { kind: "wallet" }, [Rc]: { kind: "wallet" }, [X]: { kind: "wallet" } });
+  const T = (b, f, to, n) => ({ block: b, index: 0, ts: 1774900000 + b * 12, from: f, to, amount: BigInt(n) * ONE, tx: null });
+  L.apply({ from: 10, to: 10, transfers: [T(10, ZERO, DIST, 1000), T(10, ZERO, X, 50)] });
+  L.apply({ from: 11, to: 30, transfers: [T(25, DIST, Rc, 100), T(26, X, DEP, 50), T(27, DEP, PUB, 50)] });   // DEP forwards; nothing pending at it
+  L.apply({ from: 31, to: 40, transfers: [T(35, Rc, DEP, 99)] });
+  const x = L.exact();
+  assert.equal(x.did.find((r) => r.key === "exchange").tokens, 99);
+  assert.equal(x.did.find((r) => r.key === "elsewhere").tokens, 0);
+  assert.equal(st.db.prepare("SELECT dep FROM lg_addr WHERE a = ?").get(DEP).dep, 1);
+});

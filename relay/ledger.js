@@ -838,11 +838,12 @@ export class Ledger {
     this.hold(X.bal, -1);
   }
 
-  /** Rule (b), learned: every pending row for `F` (recipients' tokens sent to it, filed as elsewhere) moves to exchange. */
+  /** Rule (b), learned: `F` is an exchange's deposit address from this forwarding on, whether or not recipients' tokens
+   *  are pending at it yet (B18: spec 42's rule as written; the reader learned only a forwarder with pending rows, so a
+   *  recipient's later transfer to it was filed elsewhere), and every pending row for it moves to exchange. */
   learn(F) {
     const own = this.batch.pend.filter((p) => p[0] === F.a);
     const stored = this.rows("SELECT sender, amount FROM lg_pending WHERE dest = ?", F.a);
-    if (!own.length && !stored.length) return;
     F.dep = 1; F.dirty = true;
     this.batch.pend = this.batch.pend.filter((p) => p[0] !== F.a);
     this.batch.learned.push(F.a);
