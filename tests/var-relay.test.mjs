@@ -410,3 +410,39 @@ test('a first load resumes from the copy; claims it cannot join are dropped; its
     { WS: FakeWS, fetchImpl: async () => ({ ok: true, status: 200, json: async () => snap({ seq: 3, heads: { chain: { n: 400 } }, events: [] }) }), first: 200, quiet: 400, polls: 50, random: () => 0.3 });
   try { await sleep(10); assert.match(FakeWS.last().url, /chain=400/); } finally { r2.stop(); }
 });
+
+// Audit B23: the snapshot over HTTP read first on every (re)connect once had no deadline of its own, so a read that never
+// answered kept a healthy socket from ever opening (the greeting's deadline is armed only once a socket exists).
+test('a stalled first read over HTTP never keeps a healthy socket from opening: given up after its own deadline', async () => {
+  FakeWS.all = [];
+  const reads = [];
+  // a read that never answers, until it is aborted
+  const fetchImpl = (u, opts = {}) => new Promise((_, reject) => { reads.push(opts.signal || null); if (opts.signal) opts.signal.addEventListener('abort', () => reject(new Error('aborted'))); });
+  const src = relaySource({ stream: 'ws://r/live/stream', state: 'http://r/live/state.json' }, { chain: 100, treasury: 50 }, {},
+    { WS: FakeWS, fetchImpl, boot: 40, first: 5000, quiet: 5000, polls: 5000, random: () => 0.5 });
+  try {
+    await sleep(15);
+    assert.equal(FakeWS.all.length, 0, 'the read is waited for first');
+    for (let i = 0; i < 40 && !FakeWS.all.length; i++) await sleep(10);
+    assert.equal(FakeWS.all.length, 1, 'the socket opens once the read has had its time');
+    assert.ok(reads[0] && reads[0].aborted, 'the stalled read is aborted');
+    assert.doesNotMatch(FakeWS.last().url, /snap=edge/, 'nothing resumed from a copy never read: a snapshot built from its place');
+    assert.match(FakeWS.last().url, /chain=100&treasury=50/);
+  } finally { src.stop(); }
+});
+
+test('a copy that answers after its deadline is dropped: an older copy never overwrites what the socket sent', async () => {
+  FakeWS.all = [];
+  let answer = null;
+  const fetchImpl = () => new Promise(res => { answer = res; });
+  const seen = [];
+  const src = relaySource({ stream: 'ws://r/live/stream', state: 'http://r/live/state.json' }, {}, { state: (f, v) => seen.push([f, v && v.price]) },
+    { WS: FakeWS, fetchImpl: (u, o) => fetchImpl(u, o), boot: 30, first: 5000, quiet: 5000, polls: 5000, random: () => 0.5 });
+  try {
+    for (let i = 0; i < 40 && !FakeWS.all.length; i++) await sleep(10);
+    FakeWS.last().push(snap({ tk: { price: 2, turnover: 1, ts: 2 } }));
+    answer({ ok: true, status: 200, json: async () => snap({ tk: { price: 1, turnover: 1, ts: 1 } }) });
+    await sleep(20);
+    assert.deepEqual(seen.filter(([f]) => f === 'tk'), [['tk', 2]], 'the late copy is not applied');
+  } finally { src.stop(); }
+});

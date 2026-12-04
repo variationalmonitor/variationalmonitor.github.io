@@ -1878,7 +1878,9 @@ claim was reproduced with a failing test first (`tests/test_execution_verdict.py
   the chain's place), quietly. With no socket the header reads `As of`; it tries again with a jittered backoff (spec 49:
   the first try anywhere in 0 to 5 s, then 2 s doubling to 60 s, each by plus or minus half, so 30 to 90 s at most) and
   reads `/live/state.json` every 30 s meanwhile (a socket refused past the relay's 20,000 readers is the same case:
-  `As of`, never an error). Every (re)connect reads `/live/state.json` first (`edgePlan` in `site/js/relay.js`) and
+  `As of`, never an error). Every (re)connect reads `/live/state.json` first (`edgePlan` in `site/js/relay.js`), for at
+  most 5 s (`boot`, audit B23: a read that has not answered is aborted and anything it brings later dropped, and the
+  socket opens asking for a snapshot built from its place; before, a stalled read kept a healthy socket from opening), and
   resumes from it with its epoch, seq and version and `snap=edge` when it joins the page's place with no hole: in the
   same epoch by sequence; by place only where the copy holds an event of each domain at or before the page's place.
   The copy's last 100 events seldom hold a treasury event at launch rates (about 18 s of transfers), so after a deploy

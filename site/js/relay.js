@@ -149,22 +149,31 @@ const domOf = kind => (CHAIN.has(kind) ? 'chain' : TREASURY.has(kind) ? 'treasur
  *  older than the relay holds: the page reads its base again and calls `restart(newPlace)`), `up()`, `down()`.
  *  `WS` and `fetchImpl` for tests. Returns { stop, restart(base), reader }. */
 export function relaySource(urls, base, on, { WS = typeof WebSocket === 'function' ? WebSocket : null, fetchImpl = typeof fetch === 'function' ? fetch : null,
-  first = 15000, quiet = 75000, polls = 30000, random = Math.random } = {}) {
+  first = 15000, quiet = 75000, polls = 30000, boot = 5000, random = Math.random } = {}) {
   let reader = new StreamReader(base, on), ws = null, dead = false, timer = 0, watchdog = 0, pollTimer = 0, fails = 0;
   const clear = () => { clearTimeout(timer); clearTimeout(watchdog); };
   const down = () => { if (on.down) on.down(); };
   // nothing heard for `quiet` ms (the relay sends a heartbeat after 30 s of nothing, frames at most every 5 s): dead
   const alive = () => { clearTimeout(watchdog); watchdog = setTimeout(() => { try { ws && ws.close(); } catch { /* gone */ } }, quiet); };
   // the edge's copy of the snapshot (spec 49: /live/state.json, cached two seconds at the edge): applied where it joins
-  // the page's place, and its epoch, seq and version kept for the socket to resume from. Its plan when it answered.
+  // the page's place, and its epoch, seq and version kept for the socket to resume from. Its plan when it answered. A read
+  // that has not answered within `boot` ms is given up (aborted, and whatever it brings later is dropped), so a stalled
+  // read never keeps a healthy socket from opening (audit B23): the socket then asks for a snapshot built from its place.
+  const read = async signal => {
+    const r = await fetchImpl(urls.state, { cache: 'no-store', ...(signal ? { signal } : {}) });
+    return { status: r.status, doc: r.ok ? await r.json() : null };
+  };
   const edge = async () => {
     if (!fetchImpl || !urls || !urls.state) return null;
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    let late = false, timer2 = 0;
     try {
-      const r = await fetchImpl(urls.state, { cache: 'no-store' });
+      const got = await Promise.race([read(ctl && ctl.signal), new Promise(res => { timer2 = setTimeout(() => { late = true; if (ctl) ctl.abort(); res(null); }, boot); })]);
+      clearTimeout(timer2);
+      if (late || !got) return null;
       // a rehearsal's path that answers 404 (its secret wrong or removed): not running; nothing else is asked instead
-      if (on.missing) on.missing(r.status === 404);
-      if (!r.ok) return null;
-      const doc = await r.json();
+      if (on.missing) on.missing(got.status === 404);
+      const doc = got.doc;
       if (dead || !doc || doc.t !== 'snap') return null;
       const plan = edgePlan(reader, doc);
       if (plan.chainFrom && on.chainFrom) on.chainFrom();
