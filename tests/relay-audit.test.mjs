@@ -421,3 +421,34 @@ test("B34: the hourly check with the distributor's balance unreadable records th
   await o.r.auditLedger(Date.now() + 3600e3); await o.r.auditLedger(Date.now() + 7200e3);
   assert.equal(o.sent.filter((s) => /could not verify the distributor/.test(s)).length, 1);
 });
+
+// ---------- B06 (the relay's half): the first trade and the launch price, kept by the relay ----------
+test("B06: the first bar with turnover from a minute before `at` is the first trade; the first five-minute bucket's close the launch price; a restart keeps both, a reset clears them", async (t) => {
+  quiet(t);
+  const w = chain([]), at = Date.parse("2026-12-10T12:00:00Z");
+  const o = object(w, { launch: { at: new Date(at).toISOString() } });
+  await o.r.ready;
+  o.r.hub.set("launch", { at: new Date(at).toISOString() });
+  const bar = (min, v, c) => ({ start: at + min * 60e3, o: c, h: c, l: c, c, v, closed: true, ref: "bybit" });
+  assert.equal(o.r.hub.first, null, "nothing before it has happened");
+  o.r.noteFirst(bar(-1, 0, 1.0));                          // a minute before `at`, no turnover: not a trade
+  assert.equal(o.r.hub.first, null);
+  o.r.noteFirst(bar(2, 500, 1.10));                        // the first trade at 12:02
+  assert.deepEqual(o.r.hub.first, { trade: "2026-12-10T12:02:00Z", launch_price: null, launch_price_at: null });
+  o.r.noteFirst(bar(3, 900, 1.20));
+  o.r.noteFirst(bar(4, 700, 1.25));                        // 12:04 closes the 12:00-12:05 bucket
+  assert.deepEqual(o.r.hub.first, { trade: "2026-12-10T12:02:00Z", launch_price: 1.25, launch_price_at: "2026-12-10T12:05:00Z" });
+  o.r.noteFirst(bar(5, 900, 2.0));
+  assert.equal(o.r.hub.first.launch_price, 1.25, "never changed after");
+  assert.match(o.r.hub.state(), /"first":\{"trade":"2026-12-10T12:02:00Z","launch_price":1.25/, "in state.json (so the hourly file keeps it)");
+  // evicted: the new object has them from storage before any bar
+  const o2 = o.again();
+  await o2.r.ready;
+  assert.deepEqual(o2.r.hub.first, o.r.hub.first);
+  o2.r.noteFirst(bar(30, 100, 9));
+  assert.equal(o2.r.hub.first.trade, "2026-12-10T12:02:00Z");
+  o2.kv.reset = "2026-12-10T13:00Z rehearsal over";
+  await o2.r.readOperator(Date.now());
+  assert.equal(o2.r.hub.first, null, "the operator's reset starts them again");
+  assert.equal(o2.store.get("first"), undefined);
+});

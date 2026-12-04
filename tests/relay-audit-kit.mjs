@@ -58,7 +58,7 @@ export function chain(transfers, { head = 100, lie = null, down = new Set(), url
 export function object(w, { launch = {}, kv = {}, env = {}, st = sqlStorage(), store = new Map(), sql = null } = {}) {
   const sent = [];
   const storage = { get: async (k) => store.get(k), put: async (k, v) => { store.set(k, JSON.parse(JSON.stringify(v))); }, getAlarm: async () => 1,
-    setAlarm: async () => {}, deleteAlarm: async () => {}, sql: sql || st.sql, transactionSync: st.transactionSync };
+    setAlarm: async () => {}, deleteAlarm: async () => {}, delete: async (k) => store.delete(k), sql: sql || st.sql, transactionSync: st.transactionSync };
   const ctx = { storage, blockConcurrencyWhile: (fn) => fn(), acceptWebSocket() {}, getWebSockets: () => [] };
   kv.launch = JSON.stringify({ chain: "arbitrum", token: TOKEN, distributor: DIST, decimals: 18, supply: 1000, exclude: [], exchange: [], pools: [], vesting: {}, burn: [], ...launch });
   const r = new Relay(ctx, { TREASURY: "off", OPS: { get: async (k) => (k in kv ? kv[k] : null) }, WATCH: { send: async (text) => { sent.push(text); return true; } },

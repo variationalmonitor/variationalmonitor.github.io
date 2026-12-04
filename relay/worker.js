@@ -190,6 +190,10 @@ export class Relay {
     // the epoch goes on across a restart (a deploy, an eviction): readers that were live resume (round 2 of the review);
     // a state not saved after every event has its seqs and versions skipped past (relay/hub.js)
     this.hub = Hub.restore(saved && saved.hub, {}, true, { skip: !(saved && saved.clean) });
+    // the launch's first trade and launch price (B06): their own key, written the moment each is known, so neither a
+    // restart nor an eviction can change them; only the operator's reset starts them again
+    this.first = (await this.ctx.storage.get("first")) || null;
+    this.hub.set("first", this.firstWire());
     if (saved) {
       this.market.restore(saved.market);
       const f = saved.facts || {};
@@ -447,7 +451,7 @@ export class Relay {
 
   toHub(now, withStatus = false) {
     const from = this.firstMinute();
-    for (const b of this.market.close(this.market.clock(now))) if (b.start >= from) this.hub.event("bar", b);
+    for (const b of this.market.close(this.market.clock(now))) if (b.start >= from) { this.hub.event("bar", b); this.noteFirst(b); }
     const f = this.market.forming(now), forming = f && f.start >= from ? f : null, tk = this.market.ticker(now);
     this.hub.set("tk", tk && { ...tk, ...this.net24(now, forming) });
     this.hub.set("bar", forming);
@@ -457,6 +461,34 @@ export class Relay {
       this.hub.set("market", this.links.size || s.counted ? s : null);
       this.hub.set("src", this.status(now));
     }
+  }
+
+  /** The launch's first confirmed execution and its launch price (B06), from the closed one-minute bars the relay sends
+   *  (the first minute that counts is a minute before `at`, or any once the venues are open without `at`: firstMinute()):
+   *  the first trade is the first such bar with turnover (the page's isFirstTrade()); the launch price is the close of the
+   *  first five-minute bucket that holds it (the page's m5 rule), taken once a closed minute reaches the bucket's end.
+   *  Each is written to storage the moment it is known (the runtime holds outgoing messages until the write is durable),
+   *  never changed after, and started again only by the operator's reset. Null until it has happened. */
+  noteFirst(b) {
+    if (!b || !b.closed || !Number.isFinite(b.start) || !Number.isFinite(b.c)) return;
+    let f = this.first;
+    if (!f) {
+      if (!(b.v > 0)) return;
+      f = this.first = { trade: b.start, bucket: Math.floor(b.start / 300e3) * 300e3, close: null, price: null, price_at: null };
+    }
+    if (f.price !== null) return;
+    if (b.start >= f.bucket && b.start < f.bucket + 300e3) f.close = b.c;
+    // the bucket closed: its last minute, or a later one (a minute without a bar inside it leaves the last close)
+    if (b.start + 60e3 >= f.bucket + 300e3) { f.price = f.close; f.price_at = f.bucket + 300e3; }
+    try { this.ctx.storage.put("first", { ...f }); } catch (e) { console.log(`first trade not saved: ${short(e)}`); }
+    this.hub.set("first", this.firstWire());
+  }
+
+  /** `first` as readers are sent it: {trade: the first trade's minute (ISO), launch_price, launch_price_at (ISO)}, null
+   *  before the first trade; launch_price null until the first five-minute bucket has closed. */
+  firstWire() {
+    const f = this.first;
+    return f ? { trade: iso(f.trade), launch_price: f.price, launch_price_at: f.price_at ? iso(f.price_at) : null } : null;
   }
 
   /** The rolling 24 hours of taker buys and sells, from the closed bars held (saved with them, so a restart keeps them)
@@ -593,6 +625,9 @@ export class Relay {
     if (this.ctx.storage.sql) { this.carryRows(now); try { Ledger.erase(this.ctx.storage); } catch (e) { console.log(`ledger not erased: ${short(e)}`); } }
     this.ledger = null; this.lgQueue = [];
     this.lgc = { ...this.lgc, status: "live", since: now, reason: null, retry_at: 0, told: false, behind_since: 0 };
+    // the first trade and launch price start again (a rehearsal over): the next first trade is the new epoch's
+    this.first = null;
+    try { await this.ctx.storage.delete("first"); } catch (e) { console.log(`first trade not cleared: ${short(e)}`); }
     this.resetDone = value; this.resetAt = iso(now);
     for (const ws of this.ctx.getWebSockets()) { try { ws.close(1012, "reset"); } catch { /* gone */ } }
     await this.save(now);
