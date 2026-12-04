@@ -4,7 +4,9 @@
     /usr/bin/python3 qa/gate.py                         check site/data against the store (local layout)
     /usr/bin/python3 qa/gate.py --render                also run qa/render.mjs (Playwright) and merge its findings
     /usr/bin/python3 qa/gate.py --previous DIR          compare history with the previously deployed files
-                                                        (DIR is what `ci/live.py fetch --out DIR` wrote)
+                                                        (DIR is what `ci/live.py fetch --out DIR` wrote; a site
+                                                        that serves no build there fails, see check_history)
+    /usr/bin/python3 qa/gate.py --previous DIR --first-deploy   by hand only, for a first deployment to a new address
     /usr/bin/python3 qa/gate.py --now 2026-11-22T10:00:00Z   freshness against a fixed time (testing)
 
 Exit status is 1 when any blocking check fails, otherwise 0. Warnings never change the exit status.
@@ -3613,22 +3615,40 @@ def compare_day(name, prev, new, prev_docs, docs, accept, now):
     return blocking, restated, okd
 
 
-def check_history(rep, docs, previous, accept, now):
+# The files check_history compares, each by a rule: one of them that the previous deployment did not serve (ci/live.py
+# lists it under `missing`) leaves history unchecked, so it fails rather than being skipped.
+COMPARED = sorted(set(HISTORY) | {"financials", "token", "execution_venue"})
+
+
+def check_history(rep, docs, previous, accept, now, first_deploy=False):
+    """The deployed files (ci/live.py fetch) against this build's. A previous deployment that cannot be read, or whose
+    meta.json is not a v2 build's, fails: the site has been up since 23 Nov 2026. Only a first deployment to a new
+    address, said by hand (--first-deploy), passes without a comparison; the flag never skips a site that has a build."""
     if not previous:
         rep.add("history", "history against the previous deployment", "skip", ["no --previous folder given"])
         return
-    status = {}
     try:
         status = strict_load(os.path.join(previous, "_status.json"))
     except (OSError, ValueError):
-        status = {"state": "ok"} if glob.glob(os.path.join(previous, "*.json")) else {"state": "error", "errors": ["no _status.json in %s" % previous]}
-    if status.get("state") == "none":
-        rep.add("history", "history against the previous deployment", "pass",
-                ["no Variational Monitor v2 build is deployed yet: nothing to compare (first deploy)"])
+        status = {"state": "error", "errors": ["no readable _status.json in %s: the folder is not what ci/live.py fetch "
+                                               "writes; run ci/live.py fetch --out %s first" % (previous, previous)]}
+    state = status.get("state") if isinstance(status, dict) else None
+    if state in ("none", "invalid"):
+        if first_deploy:
+            rep.add("history", "history against the previous deployment", "pass",
+                    ["first deployment, said by hand (--first-deploy): %s serves no build to compare (%s)"
+                     % (status.get("base", "the site"), status.get("why", state))])
+        else:
+            rep.add("history", "history against the previous deployment", "fail",
+                    ["%s serves no Variational Monitor build to compare with (%s). The site has been up since 23 Nov 2026, so "
+                     "this is an error, not a first deployment: check the deployed site and SITE_URL. Only a first "
+                     "deployment to a new address is passed, by hand, with qa/gate.py --first-deploy"
+                     % (status.get("base", "the site"), status.get("why", state))])
         return
-    if status.get("state") != "ok":
+    if state != "ok":
         rep.add("history", "history against the previous deployment", "fail",
-                ["the deployed site could not be read: %s" % "; ".join(status.get("errors", ["unknown"]))[:300]])
+                ["the deployed site could not be read: %s" % "; ".join(status.get("errors") or ["unknown"])[:300]
+                 if isinstance(status, dict) else "unknown"])
         return
     blocking, restated, okd, compared = [], [], [], 0
     prev_docs = {}
@@ -3717,6 +3737,12 @@ def check_history(rep, docs, previous, accept, now):
                                                                                 "recent_abs": float("inf")}, accept, now)
                         blocking += [x.replace(" v ", " %s %s %s " % (key, size, col)) for x in b]
                         compared += 1
+    blocking += ["%s.json was not served by the previous deployment (HTTP 404), so its history was not compared; if the "
+                 "file is new in this revision, give it a rule in HISTORY in a later push, once a deployment serves it" % name
+                 for name in COMPARED if name in (status.get("missing") or []) and name not in prev_docs]
+    if not compared:
+        blocking.append("no series was compared with the previous deployment (%d files read from %s): a check that "
+                        "compares nothing cannot pass; see ci/live.py fetch's line in the log" % (len(prev_docs), previous))
     notes = "%d series compared across %d files deployed %s" % (compared, len(prev_docs), status.get("built_at", ""))
     rep.check("history", "deployed history unchanged beyond tolerance", blocking, notes)
     if restated:
@@ -4025,6 +4051,8 @@ def main():
     global MAX_SNAPSHOT_AGE_MIN, MAX_ONCHAIN_AGE_H
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--previous", help="folder with the previously deployed data files (ci/live.py fetch)")
+    ap.add_argument("--first-deploy", action="store_true",
+                    help="by hand only: the address serves no build yet, so history is not compared (never set by a job)")
     ap.add_argument("--render", action="store_true", help="also run qa/render.mjs")
     ap.add_argument("--render-args", default="", help="extra arguments for render.mjs, e.g. \"--widths 390\"")
     ap.add_argument("--out", default=os.path.join(HERE, "out"))
@@ -4080,7 +4108,7 @@ def main():
         ("ties", lambda: check_execution_compare(rep, docs)),
         ("ties", lambda: check_market_cost(rep, docs)),
         ("freshness", lambda: check_freshness(rep, docs, now)),
-        ("history", lambda: check_history(rep, docs, args.previous, accept, now)),
+        ("history", lambda: check_history(rep, docs, args.previous, accept, now, first_deploy=args.first_deploy)),
         ("page", lambda: check_pages(rep, docs)),
         ("copy", lambda: check_copy(rep, docs)),
     ]

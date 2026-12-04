@@ -731,7 +731,7 @@ class Standby(object):
             return DEFAULT_DOMAIN
 
     def site(self):
-        """ci/live.py's reading of the live site: (ok | none | error, meta)."""
+        """ci/live.py's reading of the live site: (ok | none | invalid | error, meta)."""
         live.BASE = "https://" + self.domain
         try:
             return live.live_meta()
@@ -1175,7 +1175,7 @@ class Standby(object):
 
     def assess(self, boundary):
         state, _ = self.site()
-        if state not in ("ok", "none"):
+        if state not in ("ok", "none", "invalid"):       # an answer of any kind: this Mac has internet
             return judge(boundary, False, None, None, None)
         self.read_vars()
         ticks, publishes = self.gh_runs("tick.yml"), self.gh_runs("publish.yml")

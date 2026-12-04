@@ -14,8 +14,8 @@ VM_HOST     unset or empty   GitHub Pages only, SITE_URL https://variationalmoni
 VM_DOMAIN   the site's own domain on Cloudflare, a bare host name such as example.com; read only with both or cloudflare
 
 Any other VM_HOST, or a missing or malformed VM_DOMAIN when it is read, exits 1: nothing is guessed. With cloudflare
-the new address must not answer "no build here" (ci/live.py's state none): the gate would then skip its comparison
-as on a first deploy, so `route` exits 1 and the run stops before the build. Deploy with both first. An address that
+the new address must not answer "no build here" (ci/live.py's state none or invalid): the gate would then fail its
+history comparison on every run, so `route` exits 1 and the run stops before the build. Deploy with both first. An address that
 cannot be read at all (state error) is left to the gate, which fails on it exactly as it does today. `forward` needs
 a build there (state ok), so the old address never forwards to an empty site.
 """
@@ -53,7 +53,8 @@ def domain_of(raw):
 
 
 def live_state(site_url, read=None):
-    """ci/live.py's state for site_url: ok (a v2 build), none (no build there) or error (could not be read)."""
+    """ci/live.py's state for site_url: ok (a v2 build), none (no build there), invalid (an answer that is not a v2
+    build's meta.json) or error (could not be read)."""
     if read is None:
         def read(url):
             live.BASE = url
@@ -72,7 +73,7 @@ def route(env, read=None):
     if mode == "both":
         return {"pages": "1", "cloudflare": "1", "domain": domain, "site_url": PAGES_URL}
     site_url = "https://" + domain
-    if live_state(site_url, read) == "none":
+    if live_state(site_url, read) in ("none", "invalid"):
         raise HostingError("VM_HOST is cloudflare but %s serves no build yet: set VM_HOST to both until a deploy "
                            "has reached it" % site_url)
     return {"pages": "0", "cloudflare": "1", "domain": domain, "site_url": site_url}
