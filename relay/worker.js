@@ -14,9 +14,15 @@
 // out at most every FRAME_MS. Before the venues open (no outbound socket, no timer) the object may hibernate between
 // alarms; its state is saved before each frame is sent, so a reader's place survives that.
 //
-// Local runs only (wrangler dev --var ...): VENUE_URLS {"bybit": "ws://..."}, CHAIN_RPC {"arbitrum": ["http://..."]},
-// DOCS_URL, LAUNCH (launch facts, as the operator's KV value), TREASURY=off, and the cadences TICK_MS, IDLE_TICK_MS,
-// CHAIN_MS, TREASURY_MS, DOCS_MS, DOCS_SLOW_MS, FRAME_MS, LOOKBACK (blocks). The deployed Worker sets none of them.
+// The operator's reset: a new value in the KV key `reset` (any text, once per value) makes the object drop its ticker,
+// bars, events and venue state, close every reader's socket and start a new epoch, so a rehearsal never needs the Worker
+// deleted. Only the KV namespace can set it; nothing reachable from varmonitor.xyz writes there.
+//
+// Local runs only (wrangler dev --var ...): VENUE_URLS {"bybit": "ws://..."}, VENUE_REST {"kucoin": "http://.../bullet-
+// public", "coinbase": "http://..."} (a venue's REST address: KuCoin's connect token, Coinbase's stats), CHAIN_RPC
+// {"arbitrum": ["http://..."]}, DOCS_URL, LAUNCH (launch facts, as the operator's KV value), TREASURY=off, and the
+// cadences TICK_MS, IDLE_TICK_MS, CHAIN_MS, TREASURY_MS, DOCS_MS, DOCS_SLOW_MS, FRAME_MS, LOOKBACK (blocks). The deployed
+// Worker sets none of them.
 
 import { Hub } from "./hub.js";
 import { Market, VenueLink, ADAPTERS } from "./venues.js";
@@ -43,6 +49,7 @@ export function settings(env = {}) {
   const rpc = parse(env.CHAIN_RPC) || {};
   s.chains = Object.fromEntries(Object.entries(CHAINS).map(([k, c]) => [k, { ...c, rpc: rpc[k] || c.rpc, lookback: Number.isFinite(+env.LOOKBACK) && env.LOOKBACK !== undefined ? +env.LOOKBACK : c.lookback }]));
   s.venueUrls = parse(env.VENUE_URLS) || {};
+  s.venueRest = parse(env.VENUE_REST) || {};
   s.docsUrl = env.DOCS_URL || DOCS_URL;
   s.treasury = env.TREASURY === "off" ? null : TREASURY;
   s.launchVar = parse(env.LAUNCH);
@@ -90,6 +97,7 @@ export class Relay {
     this.timer = 0; this.lastSent = 0; this.lastSave = 0; this.lastStatus = 0;
     this.operator = this.cfg.launchVar; this.found = null; this.conflicts = []; this.seen = []; this.notified = {}; this.checked = {};
     this.docs = { at: null, status: null };
+    this.resetDone = null; this.resetAt = null;
     // the last copy of the docs: its validators, if the host sends any, and a hash of the sections watched
     this.docsMeta = { read_at: 0, etag: null, last_modified: null, hash: null, changed_at: 0 };
     this.ticks = { n: 0, last_ms: 0, max_ms: 0, total_ms: 0 };    // wall time per tick: what an object that hibernates between alarms is billed for
@@ -111,6 +119,9 @@ export class Relay {
       // an object that hibernated between alarms keeps its cadences: the docs once a minute, not on every wake
       this.next = saved.next || {}; this.checked = saved.checked || {}; if (saved.ticks) this.ticks = saved.ticks;
       if (saved.docsMeta) this.docsMeta = saved.docsMeta;
+      // the docs' last read, so src.docs carries its time and status across a wake (it read null after each hibernation)
+      if (saved.docs) this.docs = saved.docs;
+      this.resetDone = saved.reset || null; this.resetAt = saved.reset_at || null;
     } else this.cursors = {};
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + 1000);
   }
@@ -124,7 +135,7 @@ export class Relay {
     await this.ctx.storage.put("state", {
       v: 1, clean, saved_at: iso(now), hub: this.hub.save(clean ? 600 : 1000), market: this.market.toJSON(), cursors,
       facts: { operator: this.cfg.launchVar ? null : this.operator, found: this.found, conflicts: this.conflicts, seen: this.seen.slice(-20), notified: this.notified },
-      next: this.next, ticks: this.ticks, docsMeta: this.docsMeta,
+      next: this.next, ticks: this.ticks, docsMeta: this.docsMeta, docs: this.docs, reset: this.resetDone, reset_at: this.resetAt,
       checked: Object.fromEntries(Object.entries(this.checked).filter(([, v]) => v.var || now - v.at < 3600e3).slice(-50)),
     });
     this.lastSave = now;
@@ -183,7 +194,7 @@ export class Relay {
   }
 
   async tick(now) {
-    if (this.due("ops", this.cfg.OPS_MS, now)) await this.readOperator();
+    if (this.due("ops", this.cfg.OPS_MS, now)) await this.readOperator(now);
     if (now - this.docsMeta.read_at >= this.docsEvery(now, factsOf(this.operator, this.found)) - 1000) await this.watchDocs(now);
     const facts = factsOf(this.operator, this.found, { conflicts: this.conflicts.slice(-10), seen: this.seen.slice(-10) });
     this.hub.set("launch", facts);
@@ -209,8 +220,9 @@ export class Relay {
   // the market's figures into the hub: ticker, forming bar, closed minutes; status at most every STATUS_MS
   toHub(now, withStatus = false) {
     for (const b of this.market.close(this.market.clock(now))) this.hub.event("bar", b);
-    this.hub.set("tk", this.market.ticker(now));
-    this.hub.set("bar", this.market.forming(now));
+    const forming = this.market.forming(now), tk = this.market.ticker(now);
+    this.hub.set("tk", tk && { ...tk, ...this.net24(now, forming) });
+    this.hub.set("bar", forming);
     if (withStatus || now - this.lastStatus >= this.cfg.STATUS_MS) {
       this.lastStatus = now;
       const s = this.market.summary(now);
@@ -219,16 +231,40 @@ export class Relay {
     }
   }
 
+  /** The rolling 24 hours of taker buys and sells, from the closed bars held (saved with them, so a restart keeps them)
+   *  and the forming one: {net_24h, buy_24h, sell_24h, net_from (the first minute counted, ms), sides (the venues
+   *  reporting sides now), side_gaps_24h (venue-minutes that lost trades)}, or {} when no venue reports sides. */
+  net24(now, forming) {
+    const live = [...this.market.venues.entries()].filter(([, v]) => v.reportsSides).map(([k]) => k);
+    if (!live.length) return {};
+    const cut = this.market.clock(now) - 1440 * 60e3;
+    let buy = 0, sell = 0, from = null, gaps = 0;
+    const bars = this.hub.bars.filter((b) => b.start >= cut && Number.isFinite(b.buy));
+    for (const b of forming && Number.isFinite(forming.buy) && forming.start >= cut ? bars.concat([forming]) : bars) {
+      buy += b.buy; sell += b.sell; gaps += b.gaps || 0;
+      if (from === null || b.start < from) from = b.start;
+    }
+    const r = (v) => Math.round(v * 100) / 100;
+    return { net_24h: r(buy - sell), buy_24h: r(buy), sell_24h: r(sell), net_from: from, sides: live.filter((k) => !this.market.down.has(k)), side_gaps_24h: gaps };
+  }
+
   status(now) {
     const venues = {};
     for (const [k, l] of this.links) venues[k] = l.status(now);
     const rs = (r) => r && { up: r.ok, endpoint: r.rpc.stats.endpoint, requests: r.rpc.stats.requests, failures: r.rpc.stats.failures, last_error: r.rpc.stats.last_error, next: r.reader.next };
-    return { venues, chain: rs(this.token), treasury: rs(this.treasury), docs: this.docs, ticks: { n: this.ticks.n, last_ms: this.ticks.last_ms, max_ms: this.ticks.max_ms, mean_ms: this.ticks.n ? Math.round(this.ticks.total_ms / this.ticks.n) : null } };
+    return { venues, chain: rs(this.token), treasury: rs(this.treasury), docs: this.docs, reset: this.resetAt ? { at: this.resetAt } : null, ticks: { n: this.ticks.n, last_ms: this.ticks.last_ms, max_ms: this.ticks.max_ms, mean_ms: this.ticks.n ? Math.round(this.ticks.total_ms / this.ticks.n) : null } };
   }
 
   // ---------- facts ----------
-  async readOperator() {
-    if (this.cfg.launchVar || !this.env.OPS) return;
+  async readOperator(now = Date.now()) {
+    if (!this.env.OPS) return;
+    try {
+      const r = await this.env.OPS.get("reset");
+      if (r !== null && r !== this.resetDone) await this.reset(r, now);
+    } catch (e) {
+      console.log(`operator reset could not be read: ${short(e)}`);
+    }
+    if (this.cfg.launchVar) return;
     try {
       const v = await this.env.OPS.get("launch");
       const op = parse(v);
@@ -238,6 +274,23 @@ export class Relay {
     } catch (e) {
       console.log(`operator facts could not be read: ${short(e)}`);
     }
+  }
+
+  /** The operator's reset (KV key `reset`, once per value): the ticker, bars, events and venue state dropped, every
+   *  reader's socket closed (it reconnects to a snapshot of the new epoch), the venues opened afresh. The treasury reader
+   *  carries on from its block (so nothing old is sent again); the token's is started again from the facts. */
+  async reset(value, now = Date.now()) {
+    console.log(`operator reset (${String(value).slice(0, 60)}): a new epoch`);
+    clearTimeout(this.timer); this.timer = 0;
+    for (const l of this.links.values()) l.stop();
+    this.links.clear();
+    this.market = new Market();
+    this.hub = new Hub();
+    if (this.treasury) this.cursors.treasury = { next: this.treasury.reader.next };
+    this.treasury = null; this.token = null; this.cursors.chain = null;
+    this.resetDone = value; this.resetAt = iso(now);
+    for (const ws of this.ctx.getWebSockets()) { try { ws.close(1012, "reset"); } catch { /* gone */ } }
+    await this.save(now);
   }
 
   rpcFor(chain) {
@@ -371,7 +424,7 @@ export class Relay {
       keys.add(k);
       if (this.links.has(k)) continue;
       const a = ADAPTERS[v.venue];
-      this.market.add(k, v.venue, v.symbol, v.quote || a.quote(v.symbol));
+      this.market.add(k, v.venue, v.symbol, v.quote || a.quote(v.symbol), { sides: !!a.sides, now });
       // a local run's stub address in place of the venue's own (a venue with two sockets takes one per socket, in order)
       const override = this.cfg.venueUrls[v.venue];
       const pick = (url) => {
@@ -379,10 +432,13 @@ export class Relay {
         return list[Math.max(0, i)] || list[0];
       };
       const open = override ? (url) => openSocket(pick(url)) : openSocket;
-      this.links.set(k, new VenueLink({ key: k, venue: v.venue, symbol: v.symbol, open, fetchImpl: (...x) => fetch(...x), onUpdates: (kk, ups, t) => this.onVenue(kk, ups, t), log: (s) => console.log(s) }));
+      this.links.set(k, new VenueLink({ key: k, venue: v.venue, symbol: v.symbol, open, fetchImpl: (...x) => fetch(...x), rest: this.cfg.venueRest[v.venue] || null,
+        onUpdates: (kk, ups, t) => this.onVenue(kk, ups, t), onState: (kk, up, t) => this.market.setUp(kk, up, t), log: (s) => console.log(s) }));
       console.log(`venue ${k} ${v.symbol} on`);
     }
-    for (const [k, l] of this.links) if (!keys.has(k)) { l.stop(); this.links.delete(k); this.market.venues.delete(k); console.log(`venue ${k} off`); }
+    for (const [k, l] of this.links) if (!keys.has(k)) { l.stop(); this.links.delete(k); this.market.remove(k); console.log(`venue ${k} off`); }
+    // a venue restored from storage that is no longer configured is not counted (its sides would be)
+    for (const k of [...this.market.venues.keys()]) if (!keys.has(k)) this.market.remove(k);
   }
 
   onVenue(key, ups, now) {

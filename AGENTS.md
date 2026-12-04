@@ -295,7 +295,7 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 --persist-to <dir>`, then `/cdn-cgi/handler/scheduled?cron=6,36+*+*+*+*`, and `ci/recorder.py restore --kv-local
 <dir>` reads what it stored. Every named export of `worker.js` must be a function, or workerd will not start it.
 
-## The relay (built 4 Dec 2026; not deployed)
+## The relay (deployed 4 Dec 2026 from `ea666df`; branch `relay2` not deployed)
 
 Why: the `$VAR` page is to be live from the token's first minute, with volume summed over every exchange that lists
 it. If each reader's browser read the exchanges and the chain itself, a reader in a country an exchange blocks would
@@ -330,9 +330,26 @@ How it works:
   prices with every venue's volume in that minute, closed when the reference venue closes it or the market's clock (the
   venues' own timestamps) passes its end plus 5 s. Every adapter is tested against a recorded sample of its venue's real
   messages (`relay/fixtures/venues/`, BTC, 4 Dec 2026).
+- Buys and sells (`relay2`, spec 45): each venue's public trades with the taker's side (Bybit `publicTrade`, OKX
+  `trades`, Upbit and Bithumb `trade`, Coinbase `matches`, KuCoin `/market/match`, Gate `spot.trades`, Bitget `trade`,
+  Hyperliquid `trades`), or the candle's own taker-buy volume where it carries one (Binance's kline `Q`: equal, to the
+  cent, to its trades with `m` false). Each trade's quote volume goes into its minute's buys or sells, once per trade id,
+  converted to USD as the volume is (KRW at the venue's own KRW-USDT). The side was proven per venue against a recorded
+  sample of its own trades (`relay/fixtures/venues/<venue>_trades.jsonl`, `tests/relay-sides.test.mjs`): it agrees with
+  the tick rule on Bybit 83.6% of 336 trades, Binance 86.2% of 1,511 (the `m` flag that defines `Q`), OKX 81.6% of
+  190, Upbit 96.2% of 208, Bithumb 87.6% of 170, Coinbase 92.1% of 278 (its `side` is the maker's; the taker's is the
+  other, and read as sent it agrees on under 20%), KuCoin 98.0% of 295, Gate 85.7% of 217, Bitget 76.7% of 215 and
+  Hyperliquid 82.1% of 168 (on HYPE/USDC: UBTC trades too thinly). MEXC's aggregated deals agree on 44
+  to 58% (BTC, SOL, PEPE) and its plain deals stream answers "Blocked": MEXC reports no sides, is not subscribed to its
+  deals and is not counted in the coverage. A dropped socket loses the trades until it streams again: every minute a
+  venue was down in (and the minute it first joins in) is a gap, its trades kept but the venue not counted for that
+  minute; nothing is filled in.
 - The chain (`relay/chain.js`): public JSON-RPC endpoints, at least two per chain (`CHAINS`: Arbitrum, Ethereum, Base,
   Optimism, BSC, HyperEVM), the last that answered first, the next on any failure; a range an endpoint refuses is
-  halved. From a block on: the token's `Transfer` logs (`burn: true` on those to the burn address or zero) and every log
+  halved; an empty `eth_getLogs` answer is asked again of every other endpoint and kept only if none has logs (`relay2`;
+  the reader as deployed at `ea666df` keeps an empty answer and moves past the range for good, so a throttled endpoint,
+  or one a little behind the head, could cost it a payment until the next hourly base; the page builder's treasury
+  readers hold the same rule since `4e8a3ad`). From a block on: the token's `Transfer` logs (`burn: true` on those to the burn address or zero) and every log
   of the distributor (`claim_topics` narrows them), every 5 s, Ethereum two blocks behind the head. With no starting
   block it reads from about an hour back (`lookback`).
 - The Protocol Treasury (`0x5e91…d645` on Arbitrum, USDC in and out), from the moment the relay starts, every 20 s: it
@@ -343,6 +360,13 @@ How it works:
   `decimals`, `from_block`, `claim_topics`), the names of the page's launch file. The operator sets them from the
   owner's Mac in the KV namespace bound as `OPS`, key `launch`, a JSON object; the object reads it once a minute and the
   operator's facts win over what the docs gave. The venues open ten minutes before `at` (at once when there is no `at`).
+- The operator's reset (`relay2`): a new value in the KV key `reset` (any text, applied once per value and kept across
+  restarts) makes the object drop its ticker, bars, events and venue state, close every reader's socket (code 1012; the
+  page reconnects and gets a snapshot of the new epoch), open the venues afresh and read the token again from the facts'
+  `from_block`; the treasury reader carries on from its block, so nothing old is sent again. `src.reset.at` says when.
+  A rehearsal never needs the Worker deleted again:
+  `wrangler kv key put reset "$(date -u +%FT%TZ) rehearsal over" --binding OPS --remote`. Nothing reachable from the
+  public address writes to the namespace; the Worker answers two paths, both reads.
 - Found by itself (`relay/docs.js`): it reads `https://docs.variational.io/llms-full.txt` (the address
   `pipeline/sources/docs.py` reads, about 1 MB, 170 KB gzipped) every ten minutes; every minute only from 24 hours
   before `at` until a token is accepted, and for an hour after the sections it watches change (no `at`: ten minutes).
@@ -366,10 +390,18 @@ What readers are sent (`relay/hub.js`; `relay/reader.js` is a reader the page ca
   with only what changed, at most every 500 ms; `{"t":"hb"}` after 30 s of nothing. Readers send nothing.
 - `ev` is `[[seq, kind, data], ...]`: `transfer` {block, index, ts, from, to, tokens, tx[, burn]} (the page's
   `Ledger.transfer` input), `claim` {block, index, ts, tx, topics, data}, `tin` {block, index, ts, usd, n, tx}
-  (`Ledger.treasuryIn`), `tout` {block, index, ts, usd, tx, to}, `bar` {start, o, h, l, c, v, closed, ref}
-  (`Ledger.kline`). State: `tk` {price, turnover, ts, ref, venues: {venue: [price, volume_24h_usd]}} (`Ledger.ticker`),
-  `bar` (the forming minute), `heads` {chain: {n, ts}, treasury: {n, ts}} (`Ledger.treasuryAt(heads.treasury.ts)`),
-  `market` (every venue's figures, basis, fx, freshness), `src` (each source's status), `launch`.
+  (`Ledger.treasuryIn`), `tout` {block, index, ts, usd, tx, to}, `bar` {start, o, h, l, c, v, closed, ref} plus, from
+  `relay2` and when any configured venue reports sides, `buy`, `sell` and `net` (the minute's taker buys and sells in
+  USD across venues, net = buy - sell: `Ledger.netBuy(start, net)`), `sides` (the venues counted, streaming the whole
+  minute) and `gaps` (venues that lost trades in it) (`Ledger.kline`). State: `tk` {price, turnover, ts, ref, venues:
+  {venue: [price, volume_24h_usd]}} (`Ledger.ticker`), from `relay2` with `net_24h`, `buy_24h`, `sell_24h` (the rolling
+  24 hours of minutes: the closed bars held, saved with them across a restart, and the forming one), `net_from` (the
+  first minute counted, ms: later than 24 hours back while less is held), `sides` (the venues reporting sides now, for
+  the tile's coverage label) and `side_gaps_24h` (venue-minutes in the window that lost trades); `bar` (the forming
+  minute, with the same buy, sell, net, sides and gaps), `heads` {chain: {n, ts}, treasury: {n, ts}}
+  (`Ledger.treasuryAt(heads.treasury.ts)`), `market` (every venue's figures, basis, fx, freshness, and `sides`: whether
+  it reports them), `src` (each source's status: a venue's `sides`, `gaps` (reconnects that lost trades) and `rest`;
+  `docs` with the last read's time and status, kept across a wake since `relay2`; `reset`), `launch`.
 - The connect address carries the reader's place: `?chain=<block>[.<log index>]&treasury=<block>[.<index>]&bar=<the
   start of its last closed minute, ms>` (its base's on first load), plus `epoch` and `seq` on a reconnect. Same epoch
   and a seq still held: a resume, the missed events in order. Otherwise a snapshot with every chain event after the
@@ -403,14 +435,17 @@ one request); if they do, BTC on Bybit and Binance alone (290 to 390 messages a 
 requests a day, so the Paid plan is for launch week. A page without a socket should read `state.json` at most every 30 s: each read is
 a Worker request even when the cache answers.
 
-Local runs only, never deployed (`wrangler dev --var`): `VENUE_URLS` {"venue": "ws://..."}, `CHAIN_RPC` {"chain":
-["http://..."]}, `DOCS_URL`, `LAUNCH` (the operator's facts without KV), `TREASURY=off`, and the cadences `TICK_MS`,
+Local runs only, never deployed (`wrangler dev --var`): `VENUE_URLS` {"venue": "ws://..."}, `VENUE_REST` {"kucoin":
+"http://.../bullet-public", "coinbase": "http://..."} (a venue's REST address: KuCoin's connect token, so a stub can
+hand back its own socket address; Coinbase's stats base), `CHAIN_RPC` {"chain": ["http://..."]}, `DOCS_URL`, `LAUNCH` (the operator's facts without KV), `TREASURY=off`, and the cadences `TICK_MS`,
 `IDLE_TICK_MS`, `CHAIN_MS`, `TREASURY_MS`, `DOCS_MS` and `DOCS_SLOW_MS` (the docs' fast and slow cadence; the end-to-end
 run sets both to 2000), `FRAME_MS`, `LOOKBACK`. `relay/e2e/stub.mjs` plays the page's EDGE
 replay at sixty times speed as a Bybit stream, a synthetic Upbit (a quarter of the volume, in KRW), a JSON-RPC chain
 (one block per market second, every seventh request a 503) and the docs (the address appears at market minute 2);
 `relay/e2e/readers.mjs` connects two readers, drops one and brings it back, opens a third late, and fails unless all
-three end identical and equal to the recording. Run `wrangler dev -c relay/wrangler.toml -c watch/wrangler.toml` so
+three end identical and equal to the recording. A stub that speaks MEXC builds its binary frames with
+`relay/e2e/mexc_pb.mjs` (`mexcTicker`, `mexcKline`: the wrapper and field numbers the adapter reads). Run
+`wrangler dev -c relay/wrangler.toml -c watch/wrangler.toml` so
 the service binding connects (the watch without its secrets only logs the message). Port 8787 on the owner's Mac is
 another dashboard: use another.
 
@@ -429,7 +464,23 @@ Cloudflare places the object near the first request, which it then keeps. After 
 no `last_error`; a venue refused from the object's region shows there. Every named export of `relay/worker.js` must be
 a function.
 
-State: built and tested locally on 4 Dec 2026; not deployed, nothing created in any account. End to end (`wrangler dev`,
+Coinbase from Cloudflare (4 Dec 2026, 08:33 to 08:40 UTC): `Failed to subscribe` throughout, its price present (from
+matches) and its 24-hour volume null, so the ticker channel was refused while matches flowed. From the owner's Mac
+every channel subscribes (the recorded sample; the relay's User-Agent, a `CF-Worker` header and a repeated subscription
+all pass too). Coinbase rejects a subscription past ten per product per channel per account (its published limits); an
+unauthenticated connection from a Worker leaves from addresses Cloudflare shares, so BTC-USD's ticker was likely full
+there: an inference, since the error's `reason` was not kept. `relay2` keeps it (`Failed to subscribe: <reason>` in
+`last_error`), subscribes each channel on its own, and reads the 24-hour volume from Coinbase's public REST stats
+(`/products/<id>/stats`, once a minute, the kind of plain HTTPS read the docs and the chain already make from Cloudflare)
+whenever the socket has given none for 90 s; `src.venues.coinbase.rest` shows the last read.
+
+Trades add messages: the trade streams roughly double a busy venue's messages (BTC: Bybit 168 in 20 s, Binance's
+trades would be about 150 a second, which is why Binance's sides come from its candle). If Cloudflare counts the
+object's incoming venue messages as requests (not documented), the Paid plan is for launch week either way.
+
+State: deployed 4 Dec 2026 08:30 UTC from `ea666df` (the watch with `Notify`, the KV namespace as `OPS`,
+`LOCATION_HINT = apac`); `relay2` (buys and sells, Coinbase's volume, `src.docs`, the reset, `VENUE_REST`, MEXC frames,
+the chain's empty answers) built and tested locally, not deployed. End to end at `bcf4fc1` (`wrangler dev`,
 the EDGE day-one replay, 360 market minutes at 60x, 76,103 transfers, Bybit and the synthetic Upbit): the docs gave the
 address at market minute 2, the watch logged the message (no secrets locally), the chain reader fell over to the second
 endpoint on the stub's 503s; reader B dropped at 120 s and resumed 15 s later from its sequence (2,931 missed events),

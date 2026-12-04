@@ -86,6 +86,27 @@ export class Rpc {
 
   async call(method, params) { return (await this.batch([[method, params]]))[0]; }
 
+  /** An empty eth_getLogs answer asked again of every other endpoint (a throttled endpoint, or one a little behind the
+   *  head, can answer [] where the chain holds logs, and the reader would move past them for good): the first list that
+   *  is not empty, else []. The page builder's treasury readers hold the same rule (4 Dec 2026). */
+  async askOthers(method, params) {
+    for (let k = 1; k < this.urls.length; k++) {
+      const i = (this.at + k) % this.urls.length, url = this.urls[i];
+      this.stats.requests++; this.stats.rechecks = (this.stats.rechecks || 0) + 1;
+      try {
+        const res = await this.fetchImpl(url, { method: "POST", headers: { "content-type": "application/json", "user-agent": this.ua },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 0, method, params }), signal: AbortSignal.timeout(this.timeoutMs) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const out = await res.json();
+        if (out && Array.isArray(out.result) && out.result.length) { this.stats.recovered = (this.stats.recovered || 0) + 1; return out.result; }
+      } catch (e) {
+        this.stats.failures++;
+        this.stats.last_error = `${new URL(url).host}: ${String(e && e.message || e).slice(0, 140)}`;
+      }
+    }
+    return [];
+  }
+
   /** {n, ts}: the head block's number and time (seconds) */
   async head() {
     const b = await this.call("eth_getBlockByNumber", ["latest", false]);
@@ -112,12 +133,15 @@ export class LogReader {
     while (this.next <= safe && ranges < this.maxRanges) {
       const to = Math.min(safe, this.next + this.span - 1);
       let got;
+      const params = this.filters.map((f) => [{ address: f.address, topics: f.topics, fromBlock: hex(this.next), toBlock: hex(to) }]);
       try {
-        got = await this.rpc.batch(this.filters.map((f) => ["eth_getLogs", [{ address: f.address, topics: f.topics, fromBlock: hex(this.next), toBlock: hex(to) }]]));
+        got = await this.rpc.batch(params.map((p) => ["eth_getLogs", p]));
       } catch (e) {
         if (e instanceof RangeRefused && this.span > 1) { this.span = Math.max(1, Math.floor(this.span / 2)); continue; }
         throw e;
       }
+      // an empty list is kept only once no other endpoint has any logs for the range
+      for (let j = 0; j < got.length; j++) if (Array.isArray(got[j]) && !got[j].length && this.rpc.urls.length > 1) got[j] = await this.rpc.askOthers("eth_getLogs", params[j]);
       const batch = [];
       got.forEach((list, j) => list.forEach((log) => { if (!log.removed) batch.push({ kind: this.filters[j].kind, log }); }));
       await this.stamp(batch);
