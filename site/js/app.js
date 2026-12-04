@@ -4,7 +4,7 @@
 // History API; an old `#/...` link is turned into its path (route.js adopt).
 
 import { NAV, FOOT, HOME, CATALOG, PAGES, cardsOf, pageCard, byId, assertResidency } from './catalog.js';
-import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture, previewed, previewStart, loadReplay, loadRecipients, rereadLive, walletsAt, forget, ROOT, loadLaunch, loadTreasury, loadPreviewBase, pin, unpin, isPinned } from './data.js';
+import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture, previewed, previewStart, loadReplay, loadRecipients, rereadLive, walletsAt, forget, ROOT, loadLaunch, loadTreasury, loadPreviewBase, pin, unpin, isPinned, relayFor, rereadPreviewLive } from './data.js';
 import { Card, applyParams, paramsOf } from './card.js';
 import { MarketsTable, MarketPage } from './markets.js';
 import { LibraryPage } from './research.js';
@@ -568,27 +568,38 @@ function liveFor(page) {
 async function startLive(seq) {
   const page = pageOf(tab), f = peek(page.state.file);
   if (app.live || !f) return;
-  // after the first paint: the replay (a preview's), the recipients file the transfers need, the launch file (spec 33)
+  // after the first paint: the relay (spec 36: the one source of the live tier, on the site's own origin; a preview's
+  // local relay), the recipients file the transfers need, the launch file (read only while the relay cannot be reached)
   // and, for a page with no base yet, the treasury's own base
-  const [replay, recipients, launchRaw] = await Promise.all([loadReplay(), loadRecipients(f.live), f.token ? null : loadLaunch()]);
+  const [{ start }, { readLaunch, armed }, { relayUrls }] = await Promise.all([import('./varlive.js'), import('./launch.js'), import('./relay.js')]);
+  const [relay, replay, recipients, launchRaw] = await Promise.all([relayFor(() => relayUrls()), loadReplay(), loadRecipients(f.live), f.token ? null : loadLaunch()]);
   if (seq !== routing) return;
-  const { start } = await import('./varlive.js');
-  const { readLaunch, armed } = await import('./launch.js');
   const launch = readLaunch(launchRaw);
-  if (seq !== routing || (!replay && !f.live && !f.treasury && !launch)) return;
-  // a launch whose time has not come: the launch file is read again every 30 s (its time may move) until it is near
-  if (launch && !replay && !armed(launch, Date.now())) {
+  if (!relay && !replay && !f.live && !f.treasury && !launch) return;
+  // with no relay, a launch whose time has not come: the launch file is read again every 30 s until it is near
+  if (!relay && launch && !replay && !armed(launch, Date.now())) {
     clearTimeout(armTimer);
     armTimer = setTimeout(() => { if (seq === routing && !app.live) startLive(seq); }, Math.max(1000, Math.min(30000, Date.parse(launch.at) - 120000 - Date.now())));
     return;
   }
-  const treasury = !f.token && !f.treasury && (launch || (replay && replay.launch)) ? await loadTreasury() : null;
+  const treasury = !f.token && !f.treasury ? await loadTreasury() : null;
   if (seq !== routing) return;
   livePage = page;
   cards.forEach(c => { c.live = true; });
   const file = treasury && !f.token ? { ...f, treasury: treasury.treasury, treasury_daily: treasury.treasury_daily } : f;
-  const reread = async () => { const next = await rereadLive(); return next && next.as_of > f.as_of ? next : null; };
-  app.live = start({ file, recipients, replay, launch, redraw, status: drawAsOf, reread, rereadLaunch: loadLaunch, loadBase: loadPreviewBase,
+  const preview = previewed(page.state.file);
+  const reread = preview ? null : async () => { const next = await rereadLive(); return next && next.as_of > f.as_of ? next : null; };
+  // a base read again (after a gap): production the live file and the treasury's base afresh; a preview its own file,
+  // whose treasury base is refreshed while it is served. A preview's dry run brings its first base when its market time
+  // comes (`baseAt`)
+  const rereadBase = preview ? rereadPreviewLive : async () => {
+    const [b, t] = await Promise.all([rereadLive(), loadTreasury()]);
+    if (b && t && !b.treasury) Object.assign(b, { treasury: t.treasury, treasury_daily: t.treasury_daily });
+    return b || (t ? { as_of: '', token: null, treasury: t.treasury, treasury_daily: t.treasury_daily } : null);
+  };
+  app.live = start({ file, recipients, replay: relay ? null : replay, relay, launch, redraw, status: drawAsOf, reread, rereadLaunch: loadLaunch, rereadBase,
+    baseAt: preview && replay && replay.base_at ? replay.base_at : null, loadBaseAt: preview ? loadPreviewBase : null,
+    relayOpts: preview ? { market: true, previewRecipients: true } : {},
     recipientsFor: live => loadRecipients(live),
     // the launch's stages: the page shows the file the engine keeps (the seed, then the base) and switches state
     onStage: (stage, doc) => { pin(page.state.file, doc); if (livePage === page) restate(); } });

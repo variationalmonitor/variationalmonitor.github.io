@@ -30,7 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from reports import account_revenue, collect, financials, research, spreads, token, var, xposts   # noqa: E402
+from reports import account_revenue, collect, financials, research, spreads, token, var, var_treasury, xposts   # noqa: E402
 from reports.util import (CONFIG, SITE_DATA, STORE, TELEGRAM_CACHE, parse_time,  # noqa: E402
                           read_json_or_none, utc_now, write_json)
 from sources import docs, polymarket, telegram                           # noqa: E402
@@ -185,6 +185,20 @@ def build(args) -> int:
         if errors:
             raise ValueError("; ".join(errors))
         write_json(SITE_DATA / "var_launch.json", launch)
+        # the Protocol Treasury's base for the $VAR page (spec 36): read on each hour from the stored state; a failed
+        # read keeps the state's last base, a missing state an empty file (the page then shows no treasury figure)
+        try:
+            vt = var_treasury.build(STORE, treasury_file, args.offline)
+        except Exception as e:  # noqa: BLE001 - the treasury's endpoints never hold the build
+            say("VarTreasury could not be read (%s); the stored base stays" % str(e)[:160])
+            vt = var_treasury.build(STORE, treasury_file, True)
+        errors = var_treasury.check(vt)
+        if errors:
+            raise ValueError("; ".join(errors))
+        write_json(SITE_DATA / "var_treasury.json", vt)
+        if vt:
+            say("VarTreasury block %d, as of %s: 24h $%s, today $%s" % (vt["treasury"]["block"], vt["treasury"]["as_of"],
+                "{:,.0f}".format(vt["treasury"]["inflow_24h"]), "{:,.0f}".format(vt["treasury"]["today"])))
         p = v["points"]
         say("Var        %s points announced (to week %d, through %s; weeks never announced: %s); value per point %s; "
             "FDV to gross revenue %s; treasury inflow to FDV %s" % (
@@ -292,6 +306,8 @@ def check() -> int:
                 errors += var.check_launch(launch)
                 if launch != var.build_launch(read_json_or_none(CONFIG / "var_launch.json")):
                     errors.append("var_launch.json differs from pipeline/config/var_launch.json")
+            vt = read_json_or_none(SITE_DATA / "var_treasury.json")
+            errors += ["var_treasury.json missing"] if vt is None else var_treasury.check(vt)
 
     errors += research.check(SITE_DATA, utc_now())
 

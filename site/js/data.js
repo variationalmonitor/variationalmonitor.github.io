@@ -59,10 +59,29 @@ export const loadReplay = () => (REPLAY ? fetchPath(REPLAY) : Promise.resolve(nu
 /** The recipients file beside the base: a preview's, or the one the live file names under data/. */
 export const loadRecipients = live => (RECIPIENTS ? fetchPath(RECIPIENTS)
   : live && /^var_[a-z0-9_]+$/.test(live.recipients || '') ? fetchPath(`data/${live.recipients}.json`) : Promise.resolve(null));
+/** A preview's own live file read afresh (its treasury base is refreshed while it is served). */
+export const rereadPreviewLive = () => (PREVIEW.var_live ? fetchPath(PREVIEW.var_live) : Promise.resolve(null));
 /** The live file read afresh, for a newer base (tier two); never a preview's, whose replay carries its own. */
 export const rereadLive = () => (PREVIEW.var_live ? Promise.resolve(null) : fetchPath('data/var_live.json'));
 /** Where the wallet lookup files are (one per first two hex characters of an address), or null where there are none. */
 export const walletsAt = () => WALLETS;
+/** Where the page reads the relay (spec 36, relay.js): the site's own origin, `/live/stream` and `/live/state.json`. A
+ *  preview runs its recorded launches through a local relay that a director on this machine starts for it (<meta
+ *  name="vm-relay" content="http://127.0.0.1:<port>/start">, honoured only beside the var_live switch): asked for the
+ *  preview's start, it answers with that relay's two addresses once the relay is ready. */
+export async function relayFor(urlsOf) {
+  try {
+    const m = document.querySelector('meta[name="vm-relay"]'), v = String((m && m.content) || '');
+    if (PREVIEW.var_live && /^http:\/\/127\.0\.0\.1:\d+\/start$/.test(v)) {
+      const r = await fetch(`${v}?start=${encodeURIComponent(START || 'main')}&site=${encodeURIComponent(location.port)}`, { cache: 'no-store' });
+      const d = r.ok ? await r.json() : null;
+      return d && /^ws:\/\/127\.0\.0\.1:\d+\/live\/stream$/.test(d.stream || '') ? { stream: d.stream, state: d.state } : null;
+    }
+    if (PREVIEW.var_live) return null;
+  } catch { return null; }
+  return urlsOf ? urlsOf() : null;
+}
+
 /** The launch file (spec 33, launch.js), read afresh: the time, the venue and what else is known; null where there is
  *  none. A preview's dry run carries its own inside its replay, so a preview never reads one. */
 export const loadLaunch = () => (PREVIEW.var_live ? Promise.resolve(null) : fetchPath('data/var_launch.json'));

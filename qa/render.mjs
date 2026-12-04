@@ -49,6 +49,7 @@
 // (GitHub's ubuntu runners ship one). VM_BROWSER=chrome forces Chrome; VM_BROWSER=/path/to/binary uses that.
 
 import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -115,8 +116,32 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 const PAGE_ROOTS = [...new Set([path.dirname(DATA), SITE])];
 const isFile = f => { try { return statSync(f).isFile(); } catch { return false; } };
 
+// The relay stubbed (spec 36): the $VAR page reads `/live/stream` and `/live/state.json` on its own origin. The checks
+// run without a relay: this answers both with the relay's own snapshot of nothing launched (relay/hub.js's shape), so
+// the page connects quietly and stays on its files, and no console error is a missing relay's.
+const RELAY_SNAP = () => JSON.stringify({ t: 'snap', v: 1, epoch: 'stub', seq: 0, at: Date.now(), launch: { at: null, venues: [], chain: null, token: null, distributor: null, burn: [] },
+  tk: null, bar: null, bars: [], heads: {}, market: null, src: {}, cover: { chain: null, treasury: null }, gap: {}, events: [], more: 0 });
+function wsText(text) {
+  const b = Buffer.from(text), n = b.length;
+  const head = n < 126 ? Buffer.from([0x81, n]) : n < 65536 ? Buffer.from([0x81, 126, n >> 8, n & 255]) : Buffer.concat([Buffer.from([0x81, 127]), Buffer.alloc(4), Buffer.from([n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255])]);
+  return Buffer.concat([head, b]);
+}
+function relayStub(server) {
+  server.on('upgrade', (req, sock) => {
+    if (new URL(req.url, 'http://x').pathname !== '/live/stream') { sock.destroy(); return; }
+    const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    sock.write(wsText(RELAY_SNAP()));
+    const hb = setInterval(() => { try { sock.write(wsText(JSON.stringify({ t: 'hb', at: Date.now(), seq: 0 }))); } catch { /* gone */ } }, 30000);
+    sock.on('data', d => { if ((d[0] & 15) === 8) { try { sock.end(Buffer.from([0x88, 0])); } catch { /* gone */ } } });
+    sock.on('close', () => clearInterval(hb));
+    sock.on('error', () => clearInterval(hb));
+  });
+}
+
 function serve() {
   const server = createServer(async (req, res) => {
+    if (new URL(req.url, 'http://x').pathname === '/live/state.json') { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }).end(RELAY_SNAP()); return; }
     const send = (status, file) => readFile(file).then(body => res.writeHead(status, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' }).end(body));
     try {
       const rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
@@ -139,6 +164,7 @@ function serve() {
       if (shell) await send(404, shell); else res.writeHead(404, { 'Content-Type': 'text/plain' }).end('not found');
     } catch { res.writeHead(404, { 'Content-Type': 'text/plain' }).end('not found'); }
   });
+  relayStub(server);
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
@@ -237,8 +263,10 @@ async function staticChecks() {
   // Residency (rule 3): no identical chart, table or printed headline figure twice.
   const owner = new Map(), heads = new Map(), same = [], shared = [], charts = new Map();
   for (const c of CATALOG) {
-    // a card on the summary page that names its home card (`pointer`) is that card's copy by design
-    if (c.pointer) continue;
+    // a card on the summary page that names its home card (`pointer`) is that card's copy by design; so is a card that
+    // is another card's days as a table (`tableOf`: the owner's call, 4 Dec 2026, "daily buyback table should belong
+    // independently", var.burn_days under var.burn)
+    if (c.pointer || c.tableOf) continue;
     const keys = [...seriesKeys(c)].sort();
     const signature = keys.join('|');
     if (keys.length) {
@@ -315,8 +343,8 @@ async function legacySweep(browser, base, cases, home) {
     const errors = [];
     page.on('pageerror', e => errors.push(String(e.message).slice(0, 160)));
     const traffic = { open: 0 };
-    page.on('request', () => { traffic.open++; });
-    const done = () => { traffic.open = Math.max(0, traffic.open - 1); };
+    page.on('request', r => { if (counted(r)) traffic.open++; });
+    const done = r => { if (counted(r)) traffic.open = Math.max(0, traffic.open - 1); };
     page.on('requestfinished', done);
     page.on('requestfailed', done);
     try {
@@ -403,6 +431,9 @@ const inspect = waterfalls => {
   };
 };
 
+// a request the page waits on: not the $VAR page's relay socket, which stays open by design (spec 36)
+const counted = r => r.resourceType() !== 'websocket';
+
 async function settle(page, traffic) {
   // no request in flight, no card still loading, then two frames for the charts
   const deadline = Date.now() + 15000;
@@ -433,8 +464,8 @@ async function shiftsOf(browser, base, route, width, held) {
   const context = await browser.newContext({ viewport: { width, height: HEIGHT[width] || 900 }, deviceScaleFactor: 1 });
   const page = await context.newPage();
   const traffic = { open: 0 };
-  page.on('request', () => { traffic.open++; });
-  const done = () => { traffic.open = Math.max(0, traffic.open - 1); };
+  page.on('request', r => { if (counted(r)) traffic.open++; });
+  const done = r => { if (counted(r)) traffic.open = Math.max(0, traffic.open - 1); };
   page.on('requestfinished', done);
   page.on('requestfailed', done);
   if (held) await page.route('**/*', async r => { const ms = HOLD(r.request().url()); if (ms) await new Promise(z => setTimeout(z, ms)); await r.continue(); });
@@ -509,10 +540,10 @@ async function main() {
     const page = await context.newPage();
     const traffic = { open: 0 };
     let where = 'start';
-    page.on('request', () => { traffic.open++; });
-    const done = () => { traffic.open = Math.max(0, traffic.open - 1); };
+    page.on('request', r => { if (counted(r)) traffic.open++; });
+    const done = r => { if (counted(r)) traffic.open = Math.max(0, traffic.open - 1); };
     page.on('requestfinished', done);
-    page.on('requestfailed', req => { done(); found.console.push(`${where}: request failed ${req.url().replace(base, '')} (${req.failure() ? req.failure().errorText : ''})`); });
+    page.on('requestfailed', req => { done(req); found.console.push(`${where}: request failed ${req.url().replace(base, '')} (${req.failure() ? req.failure().errorText : ''})`); });
     page.on('response', res => {
       if (res.status() < 400) return;
       const rel = res.url().replace(base, '').split('?')[0];

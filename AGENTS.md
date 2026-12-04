@@ -889,10 +889,7 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   Tier two, the holders block, is read again whenever a newer base appears (a minute's timer; in a replay, every ten
   market minutes). A changed figure fades once (at most once a second), a live line's last point pulses once
   (`Chart.pulse`), new rows enter Latest claims and Latest burns at the top; the header reads `Live` with a steady dot
-  and the last event's time to the second, `As of` while no source answers. Sources retry quietly: the venue's second
-  host (`VENUES.bybit.hosts`), the next RPC endpoint (`live.rpc`). Launch day: `var_live.json` gains `live: {venue,
-  symbol, rpc: [...], token, distributor, recipients}` beside `chain`, the indexer writes the recipients file, and the
-  hosts (the venue's two WebSocket hosts, each RPC host) join `connect-src` in `site/index.html` (today `'self'` only).
+  and the last event's time to the second, `As of` while no source answers. Since spec 36 every live event comes through the relay (see "On the relay" below).
 - The treasury (spec 32): Variational's docs send 20% of spreads to the Protocol Treasury on Arbitrum
   (`0x5e91b404…d645`) and "intend to use 100% of revenue directed to the treasury to buy and burn the $VAR token". The
   token file's `treasury` block (address, USDC, endpoints, explorer, `block`, `as_of`, `inflow_24h`, `minutes` [the USD
@@ -917,8 +914,8 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   history starts), `supply`. The launch watcher (another builder) or a person fills the config; a push publishes it.
   The page reads it on opening and every 30 s (10 s from ten minutes before `at` to an hour after) and switches itself in
   the browser, no deploy: before `at` and until the first trade it is the before-launch page with `Not Live`; the first
-  trade is the venue's one-minute candle with turnover above zero from a minute before `at` (a page opened later reads the
-  candles since `at` from Bybit's REST API). From it the page draws a seed (launch.js `seed`) the engine fills: Price,
+  trade is the venue's one-minute candle with turnover above zero from a minute before `at` (a page opened later gets the relay's closed
+  minutes since the first trade). From it the page draws a seed (launch.js `seed`) the engine fills: Price,
   Volume 24h, the price chart from the first trade with its `First trade` marker, the buyback and burn tile and card from
   the treasury's base (`data/var_treasury.json`, not built: see the treasury). The token's cards are drawn once `token`
   is in the file and every transfer since `from_block` has been read (no more than six hours back, `HISTORY_MS`), from
@@ -929,8 +926,45 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   holds the time and venue at 12:28, the token five market minutes after the first trade, the base (12:45) ten minutes
   after that, at three seconds a market minute. EDGE's claim contract first acted at 01:32, eleven hours before its
   first trade, so in the dry run the token's cards come with the base. Tests: `tests/var-launch.test.mjs` (each order of
-  arrival), `tests/test_var_launch.py`. Launch day also needs connect-src for the venue's WebSocket and REST hosts and the
-  chain's endpoints in `site/index.html`.
+  arrival), `tests/test_var_launch.py`. Since spec 36 the facts come first from the relay's snapshot.
+- On the relay (spec 36): the page's live tier has one source, the relay's stream on the site's own origin
+  (`/live/stream`, `site/js/relay.js`: R's reader lifted, `relaySource`); the page talks to no venue and no chain
+  endpoint (the direct Bybit adapter, the browser's chain and treasury readers and the REST history are gone), so the CSP
+  is `connect-src 'self' wss://varmonitor.xyz` (the second term for browsers that do not count a same-host wss: address
+  as 'self': Safari before 15.4). Frames map onto the Ledger: `tk` the ticker (the volume's label from the venues it
+  counts: `Bybit spot`, `Spot, 3 exchanges`), `bar` events and the forming `bar` the candles, `transfer` (with the relay's
+  `burn` flag), `tin`/`tout` the treasury, `heads.treasury.ts` the treasury's clock, `launch` the facts. The page
+  connects with its base's place (`placeOf`: `place`, else `chain.block[.index]`, `treasury.block`, the last closed
+  minute), applies only what is past it, resumes with epoch and seq after a drop, and on a `gap` reads its base again
+  (production: `var_live.json` and `var_treasury.json` afresh; a treasury-only gap takes a newer treasury base and keeps
+  the chain's place), quietly. With no socket the header reads `As of`, it tries again with backoff (2 s doubling to a
+  minute) and reads `/live/state.json` at most every 30 s, applying its events only where they join the place. The
+  launch facts come from the relay's snapshot; `var_launch.json` is read only while the relay cannot be reached. With no
+  base the page starts from the relay's events; the token's cards start from zero only when the relay holds the chain
+  from the facts' `from_block` (`cover.chain`), else they wait for a base. A destination none of the recipients file's
+  lists names (exchanges, pools, vesting contracts) counts as elsewhere until a base lists it: the page looks nothing up.
+- `var_treasury.json` (spec 36): the treasury's base, built by the hourly publish job (`pipeline/reports/var_treasury.py`
+  from a small state in the store, `var/treasury_state.json`: the minutes, today, the latest transactions, the days
+  completed after the site's series, the block read to; an hour's new logs a run, 24 hours when the state is missing or
+  a day old; `{}` offline with no state). Not built: the token's own base in the hourly job (the chain indexer that
+  reads every transfer since the launch, lists pools and vesting contracts and builds candles on the relay's basis);
+  until one exists the token's cards rest on the relay's ring (150,000 events, about EDGE's first twelve hours).
+- Previews on the relay: `preview/relay_director.mjs` (port 8796) starts, for each page load, a fresh local relay for
+  that page's start (`preview/relay_local.mjs`: R's `relay/worker.js` under `wrangler dev`, fed by
+  `preview/relay_stub.mjs` from the start's recording with the chain's real blocks, the treasury real from Arbitrum, the
+  docs from the stub), refreshes the treasury base from the relay's first look on, and answers with the relay's
+  addresses (`<meta name="vm-relay">`, `build_sites.py --relay`, honoured only beside the var_live switch). The replay's
+  transfers carry their block and log index (`preview/rehearsal.py`). Agreement across the relay:
+  `preview/agree_relay.mjs` (two bases 30 market minutes apart, the transfers and ten real minutes of treasury inflows
+  through a local relay, every figure at the second base equal to it). The page checks stub the relay
+  (`qa/render.mjs`: `/live/stream` and `/live/state.json` answer with an empty snapshot; the socket is not a request in
+  flight). The residency check takes a card declared as another card's table (`tableOf`: `var.burn_days`, the owner's
+  call of 4 Dec 2026) as that card's copy by design.
+- Launch day, in order: the relay deployed and woken days before (AGENTS.md "The relay"); the time and the venues set in
+  its KV `launch` key once public; the token's facts (`token`, `chain`, `distributor`, `burn`, `decimals`, `from_block`:
+  the block the distributor was funded in, so the relay holds the token's whole history) set there when public, or found
+  by the relay's docs watcher (token and chain only); the same facts may go in `pipeline/config/var_launch.json` for the
+  page's fallback.
 - Wallet lookup (`site/js/wallet.js`): a `Wallet` field in the title row of the live page (a row of its own on a phone)
   and a row of the recipients table open the side panel (`aside.ins.ins-wallet`, the chart panel's parts) for one
   address: rank, Received and Held (with their value at the latest price), its bar of where its tokens are, its

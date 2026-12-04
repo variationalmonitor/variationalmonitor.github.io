@@ -1,0 +1,64 @@
+"""pipeline/reports/var_treasury.py: the Protocol Treasury's base for the $VAR page, carried on hour to hour from a small
+stored state. No network: rows are synthetic, in the shape the reader gives them."""
+import os
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _mod():
+    own = lambda k: k in ("reports", "sources") or k.startswith(("reports.", "sources."))
+    saved_modules = {k: sys.modules.pop(k) for k in list(sys.modules) if own(k)}
+    saved_path = list(sys.path)
+    sys.path[:] = [os.path.join(ROOT, "pipeline")] + [p for p in sys.path if os.path.abspath(p or ".") != os.path.join(ROOT, "tools")]
+    try:
+        from reports import var_treasury as mod
+    finally:
+        sys.path[:] = saved_path
+        for k in [k for k in sys.modules if own(k)]:
+            del sys.modules[k]
+        sys.modules.update(saved_modules)
+    return mod
+
+
+vt = _mod()
+T = lambda s: int(__import__("datetime").datetime.strptime(s, "%Y-%m-%dT%H:%M").replace(tzinfo=__import__("datetime").timezone.utc).timestamp())
+
+
+class TreasuryBase(unittest.TestCase):
+    def test_hour_to_hour_the_page_carries_on_from_exactly_this(self):
+        st = vt.empty_state(T("2026-12-03T00:00"))
+        rows = [(100, 0, T("2026-12-03T10:00"), 5.0, "0xa"), (100, 1, T("2026-12-03T10:00"), 2.5, "0xa"), (120, 0, T("2026-12-04T00:01"), 1.0, "0xb")]
+        st = vt.apply(st, rows, 130, T("2026-12-04T00:05"))
+        self.assertEqual(st["days"], {"2026-12-03": 7.5}, "a day seen from its start is kept whole")
+        self.assertEqual(st["day"], "2026-12-04")
+        self.assertEqual(st["today"], 1.0)
+        self.assertEqual(st["latest"][0]["tx"], "0xb")
+        self.assertEqual(st["latest"][1], {"ts": "2026-12-03T10:00:00Z", "usd": 7.5, "tx": "0xa"}, "a transaction is one row")
+        self.assertEqual(st["block"], 130)
+        base = vt.base_of(st, {"dates": ["2026-12-01", "2026-12-02"], "inflow": [10.0, 20.0]})
+        self.assertEqual(base["treasury_daily"]["dates"], ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"])
+        self.assertEqual(base["treasury_daily"]["inflow"], [10.0, 20.0, 7.5, 1.0])
+        self.assertAlmostEqual(base["treasury"]["inflow_24h"], 8.5)
+        self.assertEqual(vt.check(base), [])
+        # an hour later: the minutes before the 24 hours drop out
+        st = vt.apply(st, [], 140, T("2026-12-04T10:01"))
+        self.assertAlmostEqual(vt.base_of(st, None)["treasury"]["inflow_24h"], 1.0)
+
+    def test_a_partial_first_day_is_not_kept_as_a_day(self):
+        st = vt.empty_state(T("2026-12-03T06:00"))
+        st = vt.apply(st, [(1, 0, T("2026-12-03T07:00"), 3.0, "0xc")], 5, T("2026-12-04T01:00"))
+        self.assertEqual(st["days"], {})
+
+    def test_offline_with_no_state_writes_an_empty_base(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(vt.build(Path(d), None, offline=True), {})
+        self.assertEqual(vt.check({}), [])
+        self.assertTrue(vt.check({"treasury": {"minutes": [[0, 1]], "inflow_24h": 5, "day": "x", "today": 0, "block": 1}, "treasury_daily": {"dates": ["y"], "inflow": [0]}}))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -151,6 +151,8 @@ REQUIRED = {
     "var_live": ["as_of", "token"],
     # the launch file the $VAR page switches itself on from (spec 33): {} until the launch is announced
     "var_launch": [],
+    # the Protocol Treasury's base for the $VAR page (spec 36): {} until the publish job has read the treasury once
+    "var_treasury": [],
     "flow": ["as_of", "monthly"],
     # the figures behind Market Share's ratios, per day, read only by the drill-down panel (market/share.py)
     "share_levels": ["as_of", "volume_7d", "oi_exchange", "oi_dex", "peers"],

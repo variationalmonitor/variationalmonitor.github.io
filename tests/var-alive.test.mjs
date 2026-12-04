@@ -2,7 +2,7 @@
 // as-of, as the reader computes them. No live source is called: a stub file, recorded messages and a small replay.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Ledger, VENUES, playMinute, contrib } from '../site/js/varlive.js';
+import { Ledger, playMinute, contrib } from '../site/js/varlive.js';
 import { CATALOG } from '../site/js/catalog.js';
 
 const A = n => '0x' + String(n).repeat(40).slice(0, 40);
@@ -108,16 +108,6 @@ test('without the recipients file claims still move the claimed figures', () => 
   assert.equal(f.genesis.claimed, 75);
   assert.deepEqual(f.hourly.claimed_share, [0.7, 0.75]);
   assert.deepEqual(f.hourly.held_share, [0.6, 0.6], 'still held carries its last value into the new hour');
-});
-
-test("Bybit's ticker and kline messages read as events", () => {
-  const kline = { topic: 'kline.1.EDGEUSDT', ts: 1774960230000, data: [{ start: 1774960200000, open: '0.15', close: '0.6291', high: '0.6666', low: '0.15', volume: '1027932.5', turnover: '613591.7224', confirm: false }] };
-  assert.deepEqual(VENUES.bybit.parse(kline), [{ type: 'kline', start: 1774960200000, o: 0.15, h: 0.6666, l: 0.15, c: 0.6291, v: 613591.7224, closed: false }]);
-  const ticker = { topic: 'tickers.EDGEUSDT', ts: 1774960231000, data: { symbol: 'EDGEUSDT', lastPrice: '0.6302', turnover24h: '2501896.12', volume24h: '3970000' } };
-  assert.deepEqual(VENUES.bybit.parse(ticker), [{ type: 'ticker', price: 0.6302, turnover: 2501896.12, ts: 1774960231000 }]);
-  assert.deepEqual(VENUES.bybit.parse({ op: 'pong' }), []);
-  assert.deepEqual(VENUES.bybit.subscribe('VARUSDT'), { op: 'subscribe', args: ['tickers.VARUSDT', 'kline.1.VARUSDT'] });
-  assert.equal(VENUES.bybit.hosts.length, 2, 'a second host when the first drops');
 });
 
 test("a replayed minute takes the live sources' path: the ticker, the candle, then each transfer at its second", () => {

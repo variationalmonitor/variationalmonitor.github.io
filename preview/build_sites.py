@@ -19,8 +19,8 @@ start's own file is the empty before-launch file and the base its replay brings 
 
 With --treasury <base> (written by preview/treasury.py) the Protocol Treasury's figures, Variational's real ones read
 from Arbitrum, go into each placed rehearsal file (`treasury`, `treasury_daily`), and the page files' Content Security
-Policy lets the browser reach the endpoints the base names (connect-src, in the preview copy only: the site's own
-index.html keeps 'self'). --treasury-only rewrites just those two keys in every rehearsal file already placed in <out>,
+Policy is left as it is (the page reads the treasury through the relay, spec 36). With --relay the copy's connect-src
+also names the local director and its relays (the site's own index.html keeps 'self' wss://varmonitor.xyz). --treasury-only rewrites just those two keys in every rehearsal file already placed in <out>,
 in place and atomically: a refresh while the preview is served.
 
 Refuses a folder inside the repository, so a preview copy can never sit where the publish job packages from (it
@@ -40,8 +40,9 @@ SWITCH = '<meta name="vm-preview" content="var_live=preview/var-rehearsal.json">
 REPLAY = '<meta name="vm-replay" content="preview/var-replay.json">'
 RECIPIENTS = '<meta name="vm-recipients" content="preview/var-recipients.json">'
 WALLETS = '<meta name="vm-wallets" content="preview/var-wallets/">'
+RELAY = '<meta name="vm-relay" content="%s">'
 ANCHOR = '<meta name="referrer" content="no-referrer">'
-CSP_SELF = "connect-src 'self'"
+CSP_SELF = "connect-src 'self' wss://varmonitor.xyz"
 
 
 def treasury_of(base: Path):
@@ -72,7 +73,7 @@ def refresh_treasury(out: Path, base: Path):
 
 
 def place(out: Path, rehearsal: Path = REHEARSAL, replay: Path = None, recipients: Path = None, wallets: Path = None,
-          start: str = None, treasury: Path = None, base: Path = None):
+          start: str = None, treasury: Path = None, base: Path = None, relay: str = None):
     out, rehearsal = out.resolve(), rehearsal.resolve()
     try:
         is_rehearsal = bool(json.loads(rehearsal.read_text(encoding="utf-8")).get("rehearsal"))
@@ -99,8 +100,14 @@ def place(out: Path, rehearsal: Path = REHEARSAL, replay: Path = None, recipient
     if treasury:
         t, d = treasury_of(treasury)
         put_treasury(dest / REHEARSAL.name, t, d)
-        hosts = sorted({"/".join(u.split("/")[:3]) for u in t["rpc"]})
+        # the page reads no chain endpoint itself any more (spec 36): the treasury comes through the relay
     tags = [SWITCH]
+    if relay:
+        # the previews' director (preview/relay_director.mjs): a local relay per start, the shipped path (spec 36)
+        if not relay.startswith("http://127.0.0.1:") or not relay.endswith("/start"):
+            sys.exit("the relay director is a local address ending in /start (%s)" % relay)
+        tags.append(RELAY % relay)
+        hosts += ["/".join(relay.split("/")[:3]), "ws://127.0.0.1:*"]
     for src, name, tag in ((replay, "var-replay.json", REPLAY), (recipients, "var-recipients.json", RECIPIENTS)):
         if src:
             shutil.copy2(src, dest / name)
@@ -119,7 +126,7 @@ def place(out: Path, rehearsal: Path = REHEARSAL, replay: Path = None, recipient
         html = page.read_text(encoding="utf-8")
         if ANCHOR not in html:
             continue
-        html = "\n".join(l for l in html.split("\n") if not any('name="%s"' % n in l for n in ("vm-preview", "vm-replay", "vm-recipients", "vm-wallets")))
+        html = "\n".join(l for l in html.split("\n") if not any('name="%s"' % n in l for n in ("vm-preview", "vm-replay", "vm-recipients", "vm-wallets", "vm-relay")))
         if hosts and CSP_SELF in html:
             html = html.replace(CSP_SELF, CSP_SELF + "".join(" " + x for x in hosts), 1)
         page.write_text(html.replace(ANCHOR, ANCHOR + "".join("\n  " + t for t in tags), 1), encoding="utf-8")
@@ -137,6 +144,7 @@ def main():
     ap.add_argument("--recipients", help="the recipients file written by preview/rehearsal.py --recipients, beside the base")
     ap.add_argument("--wallets", help="the folder of wallet lookup files written by preview/rehearsal.py --wallets")
     ap.add_argument("--start", help="place these files as a second start of the rehearsal, read with ?start=<name>")
+    ap.add_argument("--relay", help="the previews' relay director (http://127.0.0.1:<port>/start): the page reads a local relay")
     ap.add_argument("--base", help="a dry run's first base (preview/rehearsal.py --as-of), placed as var-base.json beside its replay")
     ap.add_argument("--treasury", help="the Protocol Treasury base written by preview/treasury.py, put into the rehearsal file")
     ap.add_argument("--treasury-only", action="store_true", help="with --treasury: only rewrite the treasury in the files placed")
@@ -147,7 +155,7 @@ def main():
             sys.exit("--treasury-only needs --treasury")
         refresh_treasury(Path(args.into).resolve(), Path(args.treasury))
         return
-    place(Path(args.into), Path(args.file), opt(args.replay), opt(args.recipients), opt(args.wallets), args.start, opt(args.treasury), opt(args.base))
+    place(Path(args.into), Path(args.file), opt(args.replay), opt(args.recipients), opt(args.wallets), args.start, opt(args.treasury), opt(args.base), args.relay)
 
 
 if __name__ == "__main__":

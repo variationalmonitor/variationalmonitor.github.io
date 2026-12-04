@@ -836,7 +836,8 @@ def replay(cache: Path, start: datetime, until: datetime, every: int = 600) -> d
     for l in window:
         t = stamp[l[0]]
         claim_or_burn = (l[2] == DISTRIBUTOR and l[3] != SPOT) or l[3] == BURN
-        per_min[t // 60 * 60].append([t % 60, idx(l[2]), idx(l[3]), round(l[4], 4), CLS[cat_of(l[2], l[3])]] + ([l[5]] if claim_or_burn else []))
+        # its block and log index too, so a relay fed from the recording (preview/relay_stub.mjs) gives the chain's own places
+        per_min[t // 60 * 60].append([t % 60, idx(l[2]), idx(l[3]), round(l[4], 4), CLS[cat_of(l[2], l[3])], l[5] if claim_or_burn else None, l[0], l[1]])
     minutes, roll = [], sum(c[5] for t, c in bars.items() if t0 - 86400 <= t < t0)
     for t in range(t0, t1, 60):
         c = bars.get(t)
@@ -854,7 +855,8 @@ def replay(cache: Path, start: datetime, until: datetime, every: int = 600) -> d
         sum(1 for l in window if l[3] == BURN), len(addrs), len(tier2)))
     return {"replay": "%s (%s)" % (NAME, SYMBOL), "start": utc(t0), "until": utc(t1), "speed": 60, "venue": EXCHANGE,
             "fields": ["minute", "open", "high", "low", "close", "volume", "volume_24h", "transfers"],
-            "transfer": ["second", "from", "to", "tokens", "cls", "tx"], "cls": list(CLS), "addrs": addrs,
+            "transfer": ["second", "from", "to", "tokens", "cls", "tx", "block", "index"], "cls": list(CLS), "addrs": addrs,
+            "token": TOKEN, "distributor": DISTRIBUTOR, "burn": BURN, "decimals": DECIMALS,
             "minutes": minutes, "tier2": tier2}
 
 

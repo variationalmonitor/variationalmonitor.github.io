@@ -20,7 +20,7 @@ function engine(launchSteps, opts = {}) {
   const stages = [], redraws = [];
   const replay = { start: opts.start || '2026-03-31T12:28Z', fields: ['minute'], minutes: [], speed: 60, launch: launchSteps.map(d => ({ at: '2026-03-31T12:28Z', doc: d })) };
   const s = start({ file: opts.file || { as_of: '2026-03-31T12:28:00Z', token: null }, recipients: opts.recipients || null, replay,
-    redraw: ids => redraws.push(ids), status: () => {}, loadBase: opts.loadBase || null, onStage: (st, doc) => stages.push([st, doc]) });
+    redraw: ids => redraws.push(ids), status: () => {}, rereadBase: opts.loadBase || null, onStage: (st, doc) => stages.push([st, doc]) });
   return { s, stages, redraws, sink: s.sink, doc: () => s.file };
 }
 

@@ -1,0 +1,145 @@
+// The $VAR page on the relay (spec 36): site/js/relay.js and the engine's relay path in varlive.js. A drop and a resume
+// from the page's place, a `gap` (the base read again, nothing on the face), a relay that never answers (the files stay,
+// state.json at most every poll, quietly), a launch fact arriving mid-session. No network: a fake socket and a fake fetch
+// stand in for the relay, speaking its wire format (relay/hub.js).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { StreamReader, relaySource, joins, relayUrls } from '../site/js/relay.js';
+import { start, placeOf, relayLaunch } from '../site/js/varlive.js';
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const TOKEN = '0x' + 'a'.repeat(40), DIST = '0x' + 'd'.repeat(40);
+const A = n => '0x' + String(n).repeat(40).slice(0, 40);
+
+class FakeWS {
+  static all = [];
+  constructor(url) { this.url = url; this.closed = false; FakeWS.all.push(this); }
+  send() {}
+  push(m) { if (!this.closed && this.onmessage) this.onmessage({ data: JSON.stringify(m) }); }
+  close() { if (this.closed) return; this.closed = true; if (this.onclose) this.onclose(); }
+  static last() { return FakeWS.all[FakeWS.all.length - 1]; }
+}
+const snap = (over = {}) => ({ t: 'snap', v: 1, epoch: 'e1', seq: 0, at: 0, launch: {}, tk: null, bar: null, bars: [], heads: {}, market: null, src: {}, cover: { chain: null, treasury: null }, gap: {}, events: [], more: 0, ...over });
+const tr = (seq, block, index, from, to, tokens) => [seq, 'transfer', { block, index, ts: '2026-03-31T12:40:00Z', from, to, tokens, tx: '0x' + String(seq).padStart(64, '0') }];
+
+const base = () => ({
+  as_of: '2026-03-31T12:35:00Z', token: { symbol: 'VAR', contract: TOKEN, distributor: DIST, supply: 1e9 }, live: { token: TOKEN, distributor: DIST },
+  market: { price: 0.5, first_trade: '2026-03-31T12:30Z', launch_price: 0.5, volume_24h: 1000, volume_label: 'Bybit spot' },
+  candles: { m1: { step: 1, ts: ['2026-03-31T12:34Z'], o: [0.5], h: [0.5], l: [0.5], c: [0.5], v: [10] }, m5: { step: 5, ts: [], o: [], h: [], l: [], c: [], v: [] }, h1: { step: 60, ts: [], o: [], h: [], l: [], c: [], v: [] } },
+  chain: { block: 100, decimals: 18, burn: '0x000000000000000000000000000000000000dead', exclude: [] },
+  genesis: { tokens: 1000, claimed: 0, share: 0, recipients: 0, held: 0, held_share: null, median: null },
+  bands: { rows: [0, 1, 2, 3, 4, 5].map(i => ({ label: String(i), recipients: 0, tokens: 0, share: 0 })), median: null, edges: [0, 100, 1000, 10000, 100000, 1000000] },
+  did: { at: '2026-03-31T12:35:00Z', rows: ['held', 'locked', 'exchange', 'pool', 'elsewhere'].map(key => ({ key, label: key, tokens: 0, share: 0 })) },
+  top: [], claims_latest: [], hourly: { ts: [], claimed_share: [], held_share: [] }, daily: { dates: [], burned: [], burned_usd: [] },
+  burn: { tokens: 0, usd: 0, share: 0, list: [], transfers: 0 },
+});
+const recipients = () => ({ prefix: 12, rows: {}, distributor: DIST, burn: '0x000000000000000000000000000000000000dead', exclude: [], exchange: [], pools: [], vesting: {} });
+
+test('the reader applies each event once from its place, and resumes with its epoch and seq', () => {
+  const got = [];
+  const r = new StreamReader({ chain: 100, treasury: '50.3', bar: 1000 }, { event: (k, d) => got.push([k, d.block ?? d.start]) });
+  assert.equal(r.url('wss://x/live/stream'), 'wss://x/live/stream?chain=100&treasury=50.3&bar=1000');
+  r.frame(snap({ seq: 3, events: [tr(1, 100, 9, A(1), A(2), 1), tr(2, 101, 0, A(1), A(2), 1), [3, 'tin', { block: 50, index: 4, ts: 'x', usd: 1, n: 1, tx: 't' }]], bars: [{ start: 1000 }, { start: 2000 }] }));
+  assert.deepEqual(got, [['bar', 2000], ['transfer', 101], ['tin', 50]], 'nothing at or before the base');
+  assert.equal(r.url('wss://x/live/stream'), 'wss://x/live/stream?epoch=e1&seq=3&chain=101.0&treasury=50.4&bar=2000');
+  r.frame({ t: 'd', seq: 4, ev: [tr(4, 101, 0, A(1), A(2), 1), tr(5, 102, 1, A(1), A(2), 1)] });
+  assert.deepEqual(got.slice(3), [['transfer', 102]], 'a repeat is not applied twice');
+});
+
+test('a state.json joins the place only with no hole between', () => {
+  const r = new StreamReader({ chain: 100 });
+  assert.ok(joins(r, { events: [tr(1, 99, 0, A(1), A(2), 1), tr(2, 101, 0, A(1), A(2), 1)] }));
+  assert.ok(!joins(r, { events: [tr(1, 105, 0, A(1), A(2), 1)] }), 'its first event after the place: a hole may lie between');
+  assert.ok(!joins(new StreamReader({}), { events: [tr(1, 105, 0, A(1), A(2), 1)] }), 'no place: a partial history is not taken');
+  assert.deepEqual(relayUrls({ protocol: 'https:', host: 'varmonitor.xyz' }), { stream: 'wss://varmonitor.xyz/live/stream', state: 'https://varmonitor.xyz/live/state.json' });
+});
+
+test('a drop and a resume: the page carries on from its place, and every transfer counts once', async () => {
+  FakeWS.all = [];
+  const f = base(), s = start({ file: f, recipients: recipients(), relay: { stream: 'ws://r/live/stream', state: 'http://r/live/state.json' },
+    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false }), first: 200, quiet: 400, polls: 50 }, redraw: () => {}, status: () => {} });
+  await sleep(5);
+  const ws1 = FakeWS.last();
+  assert.match(ws1.url, /\?chain=100&bar=\d+$/);
+  ws1.push(snap({ seq: 1, events: [tr(1, 101, 0, DIST, A(5), 10)] }));
+  assert.equal(f.genesis.claimed, 10);
+  assert.ok(s.on, 'Live once the relay greets');
+  ws1.close();
+  assert.ok(!s.on, 'As of while the socket is down');
+  await sleep(2100);
+  const ws2 = FakeWS.last();
+  assert.notEqual(ws2, ws1);
+  assert.match(ws2.url, /epoch=e1&seq=1&chain=101\.0/);
+  ws2.push({ t: 'resume', epoch: 'e1', from: 1, seq: 3 });
+  ws2.push({ t: 'd', seq: 3, ev: [tr(1, 101, 0, DIST, A(5), 10), tr(2, 102, 0, DIST, A(6), 20), tr(3, 102, 1, DIST, A(7), 30)] });
+  assert.equal(f.genesis.claimed, 60);
+  assert.equal(f.genesis.recipients, 3);
+  s.stop();
+});
+
+test('a gap: the base is read again, a newer one takes over, and the stream starts again from its place', async () => {
+  FakeWS.all = [];
+  const f = base(), newer = { ...base(), as_of: '2026-03-31T13:35:00Z', chain: { ...base().chain, block: 500 }, genesis: { ...base().genesis, claimed: 400, share: 0.4, recipients: 40 } };
+  let reads = 0;
+  // no recipients file: the claims alone move the claimed figures, so the bases' own totals carry
+  const s = start({ file: f, recipients: null, relay: { stream: 'ws://r/live/stream', state: 'http://r/s' }, rereadBase: async () => { reads++; return structuredClone(newer); },
+    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false }), first: 200, quiet: 400, polls: 50, previewRecipients: true }, redraw: () => {}, status: () => {} });
+  await sleep(5);
+  FakeWS.last().push(snap({ seq: 9, cover: { chain: 300, treasury: null }, gap: { chain: 300 }, events: [tr(9, 450, 0, DIST, A(8), 5)] }));
+  await sleep(20);
+  assert.equal(reads, 1);
+  assert.equal(s.file.genesis.claimed, 400, 'the newer base');
+  assert.match(FakeWS.last().url, /\?chain=500&/, 'a fresh snapshot from the new base\'s place, no epoch');
+  FakeWS.last().push(snap({ seq: 12, cover: { chain: 300 }, events: [tr(9, 450, 0, DIST, A(8), 5), tr(11, 501, 0, DIST, A(9), 7)] }));
+  assert.equal(s.file.genesis.claimed, 407, 'only what is past the new base');
+  s.stop();
+});
+
+test('a relay that never answers: the files stay with As of, it is tried again quietly, state.json is read in its place', async () => {
+  FakeWS.all = [];
+  const f = base(), asks = [];
+  const fetchImpl = async url => { asks.push(url); return { ok: true, json: async () => snap({ seq: 2, tk: { price: 0.61, turnover: 5000, ts: Date.parse('2026-03-31T12:41:00Z'), venues: { bybit: [0.61, 5000] } }, events: [tr(1, 99, 0, A(1), A(2), 1), tr(2, 101, 0, DIST, A(3), 9)] }) }; };
+  const s = start({ file: f, recipients: recipients(), relay: { stream: 'ws://r/live/stream', state: 'http://r/live/state.json' },
+    relayOpts: { WS: FakeWS, fetchImpl, first: 30, quiet: 400, polls: 40 }, redraw: () => {}, status: () => {} });
+  await sleep(2200);
+  assert.ok(FakeWS.all.length >= 2, 'tried again');
+  assert.ok(!s.on, 'never Live without a socket');
+  assert.ok(asks.length >= 1 && asks.every(u => u === 'http://r/live/state.json'));
+  assert.equal(f.market.price, 0.61, 'the snapshot over HTTP moves the price');
+  assert.equal(f.genesis.claimed, 9, 'and its events past the place, where they join it');
+  s.stop();
+});
+
+test('a launch fact arriving mid-session switches the page on with no push: time and venue, the first trade, the token', async () => {
+  FakeWS.all = [];
+  const stages = [];
+  const s = start({ file: { as_of: '2026-12-09T00:00:00Z', token: null }, relay: { stream: 'ws://r/live/stream', state: 'http://r/s' },
+    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false }), first: 200, quiet: 400, polls: 50 }, redraw: () => {}, status: () => {}, onStage: st => stages.push(st) });
+  assert.ok(s, 'a page with no launch facts still reads the relay, to hear them');
+  await sleep(5);
+  const ws = FakeWS.last();
+  assert.equal(ws.url, 'ws://r/live/stream', 'no base: no place');
+  ws.push(snap({ seq: 0 }));
+  ws.push({ t: 'd', seq: 1, ev: [[1, 'bar', { start: Date.parse('2026-12-10T12:00Z'), o: 1, h: 1, l: 1, c: 1, v: 5, closed: true }]] });
+  assert.deepEqual(stages, [], 'a candle before any launch fact is nothing');
+  ws.push({ t: 'd', seq: 1, ev: [], launch: { at: '2026-12-10T12:00Z', venues: [{ venue: 'bybit', symbol: 'VARUSDT' }], chain: null, token: null, burn: [] } });
+  ws.push({ t: 'd', seq: 2, ev: [[2, 'bar', { start: Date.parse('2026-12-10T12:01Z'), o: 1, h: 1.1, l: 0.9, c: 1.05, v: 5000, closed: true }]], tk: { price: 1.05, turnover: 5000, ts: Date.parse('2026-12-10T12:01:59Z'), venues: { bybit: [1.05, 4000], upbit: [1.05, 1000] } } });
+  assert.deepEqual(stages, ['trading']);
+  assert.equal(s.file.market.first_trade, '2026-12-10T12:01Z');
+  assert.equal(s.file.market.volume_label, 'Spot, 2 exchanges');
+  ws.push({ t: 'd', seq: 2, ev: [], launch: { at: '2026-12-10T12:00Z', venues: [{ venue: 'bybit', symbol: 'VARUSDT' }], chain: 'ethereum', token: TOKEN, burn: [] } });
+  assert.equal(s.file.token.contract, TOKEN, 'the token named from the relay\'s facts');
+  assert.equal(s.file.genesis, undefined, 'its history not held from its start: the token cards wait for a base');
+  s.stop();
+});
+
+test('the base\'s place, and the relay\'s facts read as the launch file names them', () => {
+  const p = placeOf({ ...base(), treasury: { block: 77 } });
+  assert.deepEqual(p, { chain: 100, treasury: 77, bar: Date.parse('2026-03-31T12:34Z') });
+  assert.deepEqual(placeOf({ place: { chain: '100.5', treasury: '7.1', bar: 9 } }), { chain: '100.5', treasury: '7.1', bar: 9 });
+  const l = relayLaunch({ at: '2026-12-10T12:00Z', venues: [{ venue: 'bybit', symbol: 'VARUSDT' }], chain: 'ethereum', token: TOKEN, distributor: DIST, burn: ['0x000000000000000000000000000000000000dead'], decimals: 18, from_block: 5 });
+  assert.equal(l.chain.name, 'ethereum');
+  assert.equal(l.chain.explorer, 'https://etherscan.io');
+  assert.equal(l.burn, '0x000000000000000000000000000000000000dead');
+  assert.equal(l.from_block, 5);
+});

@@ -1,21 +1,22 @@
 // The $VAR page alive (live state only; loaded with that page). A figure moves only because a real event arrived.
 //
-// Tier one, kept in the browser from the base's block on, exactly as the reader keeps it (preview/rehearsal.py):
-//   the venue's ticker   the Price tile, the price chart's forming bar and last point, Volume 24h (the venue's own 24 hours)
-//   the venue's klines   the forming bar's volume
+// Tier one, kept in the browser from the base's place on, exactly as the reader keeps it (preview/rehearsal.py):
+//   the ticker           the Price tile, the price chart's forming bar and last point, Volume 24h (every venue's spot)
+//   the minutes          the price chart's bars: the reference venue's prices, every venue's volume
 //   every token transfer claims (the claimed tile and line, Latest claims, allocation sizes and the median); every
 //                        recipient's flows (still held, where claimed tokens are, the recipients table's rows); burns
 //                        (the buyback and burn card)
-//   the treasury         every USDC transfer into the Protocol Treasury (the third tile, the card's inflow today, its
-//                        per-day bars and Latest inflows): the money Variational's docs say is for buyback and burn
+//   the treasury         every transaction into the Protocol Treasury (the third tile, the card's figure for today, its
+//                        per-day bars, Latest inflows, the days card): the money Variational's docs say is for buyback and burn
 // For the transfers the browser loads the recipients file beside the base (every address with flows by the base's block,
-// keyed by its first twelve hex characters) after the first paint.
-// Tier two (the holders block) is not kept here: it is read again whenever a newer base appears.
+// keyed by its first twelve hex characters, and the lists that classify a destination: exchanges, pools, vesting
+// contracts) after the first paint. Tier two (the holders block) is read again whenever a newer base appears.
 //
-// Sources, set at launch (var_live.json `live`, the hosts in the page's connect-src): a venue's public WebSocket (VENUES,
-// Bybit's written, with a second host) and public JSON-RPC endpoints (`live.rpc`, tried in turn). A source that drops is
-// retried quietly; while none answers the header reads `As of` and the figures stand. A preview's replay of a past launch
-// feeds the same calls from a recording; it can never ship (tests/test_rehearsal_not_shipped.py).
+// One source (spec 36): the relay's stream on the site's own origin (site/js/relay.js). It sends the ticker, the minutes,
+// the token's transfers, the treasury's transactions, the chain heads and the launch facts; the page talks to no venue
+// and no chain endpoint. While it cannot be reached the header reads `As of`, the figures stand, the page tries again
+// quietly and reads the launch file (var_launch.json) in its place. A preview's recorded replay can feed the same calls
+// without a relay (tests); it never ships (tests/test_rehearsal_not_shipped.py).
 
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const MIN = 60000;
@@ -30,30 +31,11 @@ const BURN_CARDS = ['var.t_burn24', 'var.burn', 'var.burn_days'];
 
 // ---------- venues: a ticker (price, the venue's 24-hour turnover) and one-minute klines ----------
 import { readLaunch, seed as seedDoc, trade, named, adopt, isFirstTrade, nearHistory, dueSteps } from './launch.js';
+import { relaySource } from './relay.js';
 
-export const VENUES = {
-  // Bybit v5 public spot: tickers.<SYMBOL> (pushed as it trades) and kline.1.<SYMBOL> (`confirm` once the minute closed)
-  bybit: {
-    hosts: ['wss://stream.bybit.com/v5/public/spot', 'wss://stream.bytick.com/v5/public/spot'],
-    subscribe: sym => ({ op: 'subscribe', args: [`tickers.${sym}`, `kline.1.${sym}`] }),
-    // the candles since a time, for a page opened after the first trade with no base yet (newest first, 1,000 a call)
-    rest: ['https://api.bybit.com', 'https://api.bytick.com'],
-    history: (sym, interval, startMs) => `/v5/market/kline?category=spot&symbol=${sym}&interval=${interval}&start=${startMs}&limit=1000`,
-    rows: d => (d && d.result && Array.isArray(d.result.list) ? d.result.list : []).map(k => ({ start: +k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[6], closed: true })).reverse(),
-    ping: () => ({ op: 'ping' }),
-    parse: m => {
-      if (!m || typeof m.topic !== 'string' || !m.data) return [];
-      if (m.topic.startsWith('tickers.')) {
-        const d = m.data;
-        return Number.isFinite(+d.lastPrice) ? [{ type: 'ticker', price: +d.lastPrice, turnover: +d.turnover24h, ts: +m.ts || Date.now() }] : [];
-      }
-      if (m.topic.startsWith('kline.') && Array.isArray(m.data)) {
-        return m.data.map(k => ({ type: 'kline', start: +k.start, o: +k.open, h: +k.high, l: +k.low, c: +k.close, v: +k.turnover, closed: !!k.confirm }));
-      }
-      return [];
-    },
-  },
-};
+// the venues the relay reads, by its keys, for the volume tile's label
+const VENUE_NAME = { bybit: 'Bybit', binance: 'Binance', okx: 'OKX', upbit: 'Upbit', bithumb: 'Bithumb', coinbase: 'Coinbase', kucoin: 'KuCoin',
+  gate: 'Gate', bitget: 'Bitget', mexc: 'MEXC', hyperliquid: 'Hyperliquid' };
 
 /** The figures live events change, applied to the file the cards read, as the reader computes them. Pure: no network,
  *  no timers (tested in node, and against the reader's next base in tests/var-agree.test.mjs). */
@@ -113,6 +95,13 @@ export class Ledger {
     if (!Number.isFinite(t.price)) return [];
     m.price = t.price;
     if (Number.isFinite(t.turnover)) m.volume_24h = r2(t.turnover);
+    // the relay sums every venue's spot volume: one venue reads `Bybit spot`, several `Spot, 3 exchanges`
+    if (t.venues && typeof t.venues === 'object') {
+      const names = [...new Set(Object.keys(t.venues).map(k => k.split(':')[0]))];
+      if (names.length === 1) m.volume_label = `${VENUE_NAME[names[0]] || names[0]} spot`;
+      else if (names.length > 1) m.volume_label = `Spot, ${names.length} exchanges`;
+      if (names.length === 1) m.exchange = VENUE_NAME[names[0]] || names[0];
+    }
     this.change(t.ts || Date.now());
     Object.entries(f.candles || {}).forEach(([name, b]) => {
       const fm = this.forming.get(name), n = b.ts.length;
@@ -229,7 +218,7 @@ export class Ledger {
       // without the recipients file only claims are known: the claimed figures move, still held waits for the next base
       this.claims({ tokens: amt, rows: [{ ts: e.ts, tokens: amt, wallet: to, tx: e.tx }] }).forEach(x => ids.add(x));
     }
-    if (to === lc((this.R && this.R.burn) || (f.chain && f.chain.burn))) this.burns({ tokens: amt, rows: [{ ts: e.ts, tokens: amt, tx: e.tx }] }).forEach(x => ids.add(x));
+    if (e.burn === true || to === lc((this.R && this.R.burn) || (f.chain && f.chain.burn))) this.burns({ tokens: amt, rows: [{ ts: e.ts, tokens: amt, tx: e.tx }] }).forEach(x => ids.add(x));
     return [...ids];
   }
 
@@ -437,140 +426,6 @@ function lowerBound(a, x) { let lo = 0, hi = a.length; while (lo < hi) { const m
 
 // ---------- the sources ----------
 // The venue: a WebSocket on its first host, the second when the first drops; retried quietly with a growing pause
-function venueSource(cfg, sink) {
-  const V = VENUES[cfg.venue];
-  if (!V || typeof WebSocket !== 'function') return null;
-  let ws = null, ping = 0, dead = false, host = 0, wait = 2000, timer = 0;
-  const open = () => {
-    if (dead) return;
-    try { ws = new WebSocket(V.hosts[host % V.hosts.length]); } catch { retry(); return; }
-    ws.onopen = () => { wait = 2000; ws.send(JSON.stringify(V.subscribe(cfg.symbol))); ping = setInterval(() => { try { ws.send(JSON.stringify(V.ping())); } catch { /* closing */ } }, 20000); sink.up('price'); };
-    ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } V.parse(m).forEach(x => (x.type === 'ticker' ? sink.ticker(x) : sink.kline(x))); };
-    ws.onerror = ws.onclose = () => { clearInterval(ping); ws.onclose = ws.onerror = null; sink.down('price'); retry(); };
-  };
-  const retry = () => { if (dead) return; host++; timer = setTimeout(open, wait); wait = Math.min(60000, wait * 2); };
-  open();
-  return { stop() { dead = true; clearInterval(ping); clearTimeout(timer); try { ws.close(); } catch { /* gone */ } } };
-}
-
-// The chain: every Transfer log of the token from the base's block on, from the first RPC endpoint that answers, every
-// `every` ms; a recipient's transfer to an address none of the lists names is classified as the reader would, once
-function chainSource(cfg, chain, ledger, sink, every = 4000, caught = null) {
-  const rpcs = (cfg.rpc || []).filter(u => /^https:\/\//.test(u));
-  if (!rpcs.length || !Number.isFinite(chain.block)) return null;
-  let from = chain.block + 1, timer = 0, dead = false, busy = false, at = 0;
-  const dec = 10 ** (chain.decimals || 18), hex = n => '0x' + n.toString(16), known = new Map();
-  const call = async (method, params) => {
-    for (let k = 0; k < rpcs.length; k++) {
-      const url = rpcs[(at + k) % rpcs.length];
-      try {
-        const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
-        const d = await r.json();
-        if (d.error) throw new Error(d.error.message);
-        at = (at + k) % rpcs.length;
-        return d.result;
-      } catch { /* the next endpoint */ }
-    }
-    throw new Error('no endpoint answered');
-  };
-  // a destination none of the lists names: a pool answers token0/token1 with the token, a vesting contract its schedule
-  const learn = async (from, to) => {
-    if (known.has(to)) return;
-    known.set(to, 'wallet');
-    const code = await call('eth_getCode', [to, 'latest']);
-    if (!code || code.length <= 2) return;
-    const q = data => call('eth_call', [{ to, data }, 'latest']).catch(() => null), tok = lc(cfg.token).slice(2);
-    const [t0, t1] = await Promise.all([q('0x0dfe1681'), q('0xd21220a7')]);
-    if ([t0, t1].some(v => typeof v === 'string' && v.slice(-40) === tok)) { ledger.pools.add(to); return; }
-    const [s, dur, end, own] = await Promise.all([q('0xbe9a6555'), q('0x0fb5a6b4'), q('0xefbe1c1c'), q('0x8da5cb5b')]);
-    if ([s, dur, end].every(v => typeof v === 'string' && v.length === 66) && BigInt(end) === BigInt(s) + BigInt(dur) && Number(BigInt(end)) * 1000 > Date.now()) {
-      ledger.vest.set(to, typeof own === 'string' ? '0x' + own.slice(-40) : '');
-    }
-  };
-  const poll = async () => {
-    if (busy || dead) return;
-    busy = true;
-    try {
-      const head = parseInt(await call('eth_blockNumber', []), 16);
-      if (head >= from) {
-        const to = Math.min(head, from + 500);
-        const logs = await call('eth_getLogs', [{ address: cfg.token, topics: [TRANSFER], fromBlock: hex(from), toBlock: hex(to) }]);
-        const blocks = [...new Set(logs.map(l => l.blockNumber))];
-        const times = new Map(await Promise.all(blocks.map(async b => [b, parseInt((await call('eth_getBlockByNumber', [b, false])).timestamp, 16)])));
-        const rows = logs.map(l => ({ ts: isoS(times.get(l.blockNumber) * 1000), from: '0x' + l.topics[1].slice(26), to: '0x' + l.topics[2].slice(26),
-          tokens: Number(BigInt(l.data)) / dec, tx: l.transactionHash, block: parseInt(l.blockNumber, 16), index: parseInt(l.logIndex, 16) }))
-          .sort((a, b) => a.block - b.block || a.index - b.index);
-        if (ledger.R) for (const r of rows) { const v = ledger.st.get(ledger.key(r.from)); if (v && v[0] > 0) await learn(lc(r.from), lc(r.to)).catch(() => {}); }
-        rows.forEach(r => sink.transfer(r));
-        from = to + 1;
-        if (caught && to === head) { caught(); caught = null; }
-      }
-      sink.up('chain');
-    } catch { sink.down('chain'); }
-    busy = false;
-  };
-  timer = setInterval(poll, every);
-  poll();
-  return { stop() { dead = true; clearInterval(timer); } };
-}
-
-// The treasury: every USDC transfer into it from the base's block on (`treasury.block`), and the head block's time (the
-// 24 hours run to it), from the first of its endpoints that answers, every `every` ms; transfers out once a minute (the
-// treasury has sent none since it began). A base hours old catches up a chunk a request; one further behind than CATCHUP
-// blocks (about seven hours) is not carried on, and the page keeps the base's figures.
-const CATCHUP = 100000;
-function treasurySource(T, sink, every = 4000) {
-  const rpcs = (T.rpc || []).filter(u => /^https:\/\//.test(u));
-  if (!rpcs.length || !Number.isFinite(T.block)) return null;
-  let from = T.block + 1, outFrom = T.block + 1, n = 0, timer = 0, dead = false, busy = false, at = 0;
-  const hex = x => '0x' + x.toString(16), pad = a => '0x' + '0'.repeat(24) + lc(a).slice(2);
-  const call = async (method, params) => {
-    for (let k = 0; k < rpcs.length; k++) {
-      const url = rpcs[(at + k) % rpcs.length];
-      try {
-        const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
-        const d = await r.json();
-        if (d.error || d.result == null) throw new Error((d.error && d.error.message) || 'empty');
-        at = (at + k) % rpcs.length;
-        return d.result;
-      } catch { /* the next endpoint */ }
-    }
-    throw new Error('no endpoint answered');
-  };
-  const read = async (topics, a, b) => {
-    const logs = await call('eth_getLogs', [{ address: T.usdc, topics, fromBlock: hex(a), toBlock: hex(b) }]);
-    const need = [...new Set(logs.filter(l => !l.blockTimestamp).map(l => l.blockNumber))];
-    const times = new Map(await Promise.all(need.map(async x => [x, parseInt((await call('eth_getBlockByNumber', [x, false])).timestamp, 16)])));
-    return logs.map(l => ({ ts: isoS((l.blockTimestamp ? parseInt(l.blockTimestamp, 16) : times.get(l.blockNumber)) * 1000), usd: Number(BigInt(l.data)) / 1e6,
-      tx: l.transactionHash, to: '0x' + String(l.topics[2]).slice(-40), block: parseInt(l.blockNumber, 16), index: parseInt(l.logIndex, 16) }))
-      .sort((x, y) => x.block - y.block || x.index - y.index);
-  };
-  const poll = async () => {
-    if (busy || dead) return;
-    busy = true;
-    try {
-      const blk = await call('eth_getBlockByNumber', ['latest', false]);
-      const head = parseInt(blk.number, 16), headT = parseInt(blk.timestamp, 16);
-      if (head - from > CATCHUP) { dead = true; clearInterval(timer); sink.down('treasury'); busy = false; return; }
-      if (head >= from) {
-        const to = Math.min(head, from + 7199);
-        (await read([TRANSFER, null, pad(T.address)], from, to)).forEach(r => sink.treasury(r));
-        from = to + 1;
-        if (to === head) sink.treasuryAt(headT);
-      }
-      if (n++ % 15 === 0 && head >= outFrom && head - outFrom <= CATCHUP) {
-        (await read([TRANSFER, pad(T.address)], outFrom, head)).forEach(r => sink.treasuryOut(r));
-        outFrom = head + 1;
-      }
-      sink.up('treasury');
-    } catch { sink.down('treasury'); }
-    busy = false;
-  };
-  timer = setInterval(poll, every);
-  poll();
-  return { stop() { dead = true; clearInterval(timer); } };
-}
-
 // The replay: a recorded launch, a market minute a second; each minute's transfers at their own second within it,
 // tier two every ten market minutes
 /** One recorded minute: the venue's ticker and candle, then its transfers in order (`when(offset ms, fn)` schedules). */
@@ -619,7 +474,9 @@ function baseWatch(reread, sink, every = 60000) {
   const timer = setInterval(async () => {
     const next = await reread();
     if (!next || !next.token) return;
+    // the first base takes over a seed; after a `gap` a newer base takes over whatever the page holds
     if (sink.seeded()) { sink.base(next); return; }
+    if (sink.gapped()) { sink.base(next, true); return; }
     sink.tier2({ holders: next.holders, hourly: next.hourly && Object.fromEntries(next.hourly.ts.map((h, i) => [h, next.hourly.holders[i]])) });
   }, every);
   return { stop() { clearInterval(timer); } };
@@ -635,40 +492,58 @@ function launchWatch(reread, sink) {
   return { stop() { dead = true; clearTimeout(timer); } };
 }
 
-// A page opened after the first trade with no base: the venue's candles since the launch file's time, once, so the price
-// chart begins at the first trade (and the trade is told from them)
-async function venueHistory(cfg, launch, sink) {
-  const V = VENUES[cfg.venue];
-  if (!V || !V.rest || typeof fetch !== 'function') return;
-  const at = Date.parse(launch.at) - 60000, read = async iv => {
-    for (const host of V.rest) { try { const r = await fetch(host + V.history(cfg.symbol, iv, at)); if (r.ok) return V.rows(await r.json()); } catch { /* the next host */ } }
-    return [];
-  };
-  const m1 = await read('1');
-  const first = m1.find(k => isFirstTrade(k, launch));
-  if (!first) return;
-  // the minutes in order through the page's own path: the first trade, the candles, high and low as the reader keeps them
-  m1.filter(k => k.start >= first.start).forEach((k, i, all) => sink.kline({ ...k, closed: i < all.length - 1 }));
+/** The base's place on the relay's stream: the chain and treasury positions it ends on (`place`, else its blocks, whole)
+ *  and the start of its last closed minute. A seed has none for the chain (the relay sends what it holds). */
+export function placeOf(doc) {
+  if (!doc) return {};
+  if (doc.place) return doc.place;
+  const c = doc.chain && Number.isFinite(doc.chain.block) ? (Number.isFinite(doc.chain.index) ? `${doc.chain.block}.${doc.chain.index}` : doc.chain.block) : null;
+  const t = doc.treasury && Number.isFinite(doc.treasury.block) ? doc.treasury.block : null;
+  const m1 = doc.candles && doc.candles.m1, last = m1 && m1.ts && m1.ts.length ? Date.parse(m1.ts[m1.ts.length - 1]) : NaN;
+  const bar = Number.isFinite(last) ? last : doc.as_of && !doc.seed ? Math.floor(Date.parse(doc.as_of) / MIN) * MIN - MIN : NaN;
+  return { chain: doc.seed ? null : c, treasury: t, bar: Number.isFinite(bar) ? bar : undefined };
 }
 
-/** Start the page's live sources (or a preview's replay) on the file the cards read. `redraw(ids)` redraws those cards
- *  at most four times a second, `status()` is told when the header changes. Returns { stop, at, on, stage, file }.
+/** The relay's launch facts as the launch file names them (site/js/launch.js readLaunch): its chain is a name and its
+ *  burn a list. Null when they hold no time and no venue. */
+export function relayLaunch(f) {
+  if (!f || typeof f !== 'object') return null;
+  const EXPLORER = { ethereum: 'https://etherscan.io', arbitrum: 'https://arbiscan.io', base: 'https://basescan.org', optimism: 'https://optimistic.etherscan.io', bsc: 'https://bscscan.com', hyperevm: 'https://hyperevmscan.io' };
+  const out = { at: f.at, venues: f.venues || [] };
+  if (f.token && f.chain) {
+    out.token = f.token; out.chain = { name: f.chain, explorer: EXPLORER[f.chain] || null, rpc: [], decimals: Number.isInteger(f.decimals) ? f.decimals : null };
+  }
+  if (f.distributor) out.distributor = f.distributor;
+  const burn = [].concat(f.burn || []).find(x => x && !/^0x0{40}$/.test(x));
+  if (burn) out.burn = burn;
+  if (Number.isInteger(f.from_block)) out.from_block = f.from_block;
+  if (f.from_time) out.from_time = f.from_time;
+  return readLaunch(out);
+}
+
+/** Start the page's live tier on the file the cards read (`file`: a base, or a seed made from the launch facts). `relay`
+ *  {stream, state} reads the relay (production, and a preview through a local relay); `replay` plays a recording with no
+ *  relay (tests). `redraw(ids)` redraws those cards at most four times a second, `status()` is told when the header
+ *  changes. Returns { stop, at, on, stage, file, ledger, sink }.
  *
- *  The launch (spec 33, launch.js): with no base (`file.token` null) and a launch file, the page starts from a seed and
- *  `onStage(stage, file)` tells the page when to show it: 'trading' at the first trade, 'token' when the token cards
- *  have something true to show, 'base' when the first base takes over (`loadBase()` reads it in a preview's replay; in
- *  production the base's own reread finds it). */
-export function start({ file, recipients, replay, launch = null, redraw, status, reread, rereadLaunch = null, loadBase = null, recipientsFor = null, onStage = () => {} }) {
-  // a base is a file the launch build wrote (`token`); a seed the page made from the launch file is not one
+ *  The launch (specs 33 and 36, launch.js): with no base (`file.token` null) the page starts from a seed and
+ *  `onStage(stage, file)` tells it when to show it: 'trading' at the first trade, 'token' when the token cards have
+ *  something true to show, 'base' when a base takes over. The facts come from the relay's snapshot (`launch`), and from
+ *  the launch file only while the relay cannot be reached. `rereadBase()` reads the base again (a newer one, or the
+ *  first): after a `gap`, and in a preview's dry run when its market time reaches the base's arrival (`baseAt`). */
+export function start({ file, recipients, replay = null, relay = null, relayOpts = {}, launch = null, redraw, status, reread = null,
+  rereadLaunch = null, rereadBase = null, baseAt = null, loadBaseAt = null, recipientsFor = null, onStage = () => {} }) {
+  // a base is a file the launch build wrote (`token`); a seed the page made from the launch facts is not one
   const based = !!file.token && !file.seed;
-  // a dry run's launch file is the replay's own, as it stood at the replay's first minute
+  // a recorded dry run's launch file is the replay's own, as it stood at its first minute
   let L = launch || (replay && replay.launch && replay.launch.length ? readLaunch(replay.launch[0].doc) : null);
-  if (!based && !L) return null;
-  let doc = based ? file : seedDoc(L, { treasury: file.treasury, treasury_daily: file.treasury_daily }, file.rehearsal || null);
+  if (!based && !L && !relay) return null;
+  let doc = based ? file : seedDoc(L || { at: '2000-01-01T00:00Z', venues: [{ venue: 'bybit', symbol: 'VARUSDT' }] }, { treasury: file.treasury, treasury_daily: file.treasury_daily }, file.rehearsal || null);
+  if (!based && !L) doc.unarmed = true;              // no launch facts yet: nothing is shown until they come
   const ledger = new Ledger(doc, based ? recipients : null), up = new Set();
   const state = { on: false, at: null, stage: based ? 'base' : 'before', file: doc, stop() {} };
   const sources = [];
-  let pending = new Set(), timer = 0, last = 0, clock = null, chain = null, treasury = null, held = false, buffer = [], lastTicker = null;
+  let pending = new Set(), timer = 0, last = 0, clock = null, held = false, buffer = [], lastTicker = null, src = null, fallback = null, gapped = false, baseDue = !!baseAt;
   // the token cards wait while their history is read (`held`): nothing partial is drawn
   const TOKEN_CARDS = ['var.t_claimed', 'var.t_held', 'var.claimed', 'var.where', 'var.bands', 'var.top'];
   const flush = () => { timer = 0; last = performance.now(); let ids = [...pending]; pending = new Set(); if (held) ids = ids.filter(x => !TOKEN_CARDS.includes(x)); state.at = ledger.at; redraw(ids); status(); };
@@ -679,78 +554,124 @@ export function start({ file, recipients, replay, launch = null, redraw, status,
     timer = setTimeout(flush, Math.max(0, 250 - (performance.now() - last)));
   };
   const go = (stage, ids = null) => { state.stage = stage; state.file = doc; onStage(stage, doc); if (ids === null) { clearTimeout(timer); timer = 0; pending = new Set(); state.at = ledger.at; redraw(null); status(); } };
-  const startTreasury = () => { if (!treasury && doc.treasury && state.stage !== 'before') { treasury = treasurySource(doc.treasury, sink); sources.push(treasury); } };
-  // the token named in the launch file: from zero where its history is near enough to read, else the base's to bring
+  // the token named in the launch facts: from zero where every transfer since its history began is at hand (the relay
+  // holds it from that block, or a recording from its start), else the base's to bring
   const learnToken = () => {
     if (based || state.stage === 'before' || !L || !L.token || (doc.token && doc.token.contract)) return;
     const fromMs = L.from_time ? Date.parse(L.from_time) : NaN, now = clock != null ? clock : Date.now();
-    const zero = nearHistory(L, fromMs, now) && (!replay || fromMs >= Date.parse(replay.start));
-    const rec = named(doc, L, zero);
+    const cover = src && src.reader && src.reader.cover ? src.reader.cover.chain : null;
+    const whole = relay ? Number.isFinite(cover) && Number.isFinite(L.from_block) && cover <= L.from_block
+      : nearHistory(L, fromMs, now) && (!replay || fromMs >= Date.parse(replay.start));
+    const rec = named(doc, L, whole);
     if (!rec) return;
     ledger.index(rec);
     held = true;
     const done = () => { held = false; go('token'); };
-    if (replay) { buffer.filter(e => Date.parse(e.ts) >= fromMs).forEach(e => ledger.transfer(e)); buffer = []; done(); }
-    else { chain = chainSource(doc.live, doc.chain, ledger, sink, 4000, done); sources.push(chain); }
+    buffer.filter(e => !Number.isFinite(fromMs) || Date.parse(e.ts) >= fromMs).forEach(e => ledger.transfer(e));
+    buffer = [];
+    done();
+  };
+  // a base read again: a newer one takes over everything (after a `gap`, or the first one), and the stream starts again
+  // from its place, so nothing is applied twice and nothing between is lost
+  const takeBase = async (given, force = false) => {
+    const b = given || (rereadBase ? await rereadBase() : null);
+    if (!b || !b.token || (state.stage === 'base' && !force)) return false;
+    const rec = replay || relayOpts.previewRecipients ? recipients : recipientsFor ? await recipientsFor(b.live) : null;
+    doc = adopt(b, doc);
+    ledger.reset(doc, rec);
+    held = false; gapped = false; buffer = [];
+    if (src) src.restart(placeOf(doc));
+    go('base');
+    return true;
   };
   const sink = {
     clock: t => { clock = t; if (state.stage === 'before') { state.at = new Date(t).toISOString().slice(0, 19) + 'Z'; status(); } },
     seeded: () => !based && state.stage !== 'base',
+    gapped: () => gapped,
     launchAt: () => (L ? Date.parse(L.at) : NaN),
     // before the first trade a ticker is kept, not shown: the one pushed in the first trade's own minute is applied with it
     ticker: t => { if (state.stage !== 'before') mark(ledger.ticker(t)); else lastTicker = t; },
     kline: k => {
-      // a replay's clock is its market time (the minute a candle closes), never the reader's own
-      if (replay && Number.isFinite(k.start)) clock = Math.max(clock || 0, k.start + 60000);
+      // a dry run's market clock is its bars' (the minute a candle closes), never the reader's own
+      if (Number.isFinite(k.start)) { const t = k.start + (k.closed ? 60000 : 0); if (replay || relayOpts.market) { clock = Math.max(clock || 0, t); if (state.stage === 'before') sink.clock(clock); } }
+      if (baseDue && clock != null && Date.parse(baseAt) <= clock && (loadBaseAt || rereadBase)) { baseDue = false; (loadBaseAt || rereadBase)().then(b => takeBase(b)); }
       if (state.stage === 'before') {
-        if (!isFirstTrade(k, L)) return;
+        if (doc.unarmed || !isFirstTrade(k, L)) return;
         trade(doc, k, L);
         ledger.kline(k);
         if (lastTicker && lastTicker.ts >= k.start) ledger.ticker(lastTicker);
         go('trading');
-        startTreasury();
         learnToken();
         return;
       }
       mark(ledger.kline(k));
     },
     transfer: e => {
-      // before the token is known the browser could not have read it: a replay keeps it for a history read from zero
-      if (!based && !(doc.token && doc.token.contract && ledger.R)) { if (replay && buffer.length < 200000) buffer.push(e); return; }
+      // before the token is known its transfers wait (a token read from zero takes them once it is named)
+      if (!based && !(doc.token && doc.token.contract && ledger.R)) { if (buffer.length < 200000) buffer.push(e); return; }
       mark(ledger.transfer(e));
     },
     tier2: s => { if (state.stage === 'base') mark(ledger.tier2(s)); },
     treasury: e => mark(ledger.treasuryIn(e)),
     treasuryOut: e => mark(ledger.treasuryOut(e)),
     treasuryAt: t => mark(ledger.treasuryAt(t)),
-    launch: raw => { const next = readLaunch(raw); if (!next) return; L = next; learnToken(); },
-    base: async next => {
-      const b = next || (loadBase ? await loadBase() : null);
-      if (!b || !b.token || state.stage === 'base') return;
-      const rec = replay ? recipients : recipientsFor ? await recipientsFor(b.live) : null;
-      if (state.stage === 'base') return;
-      doc = adopt(b, doc);
-      ledger.reset(doc, rec);
-      held = false;
-      if (chain) { chain.stop(); chain = null; }
-      if (!replay && doc.live) { chain = chainSource(doc.live, doc.chain || {}, ledger, sink); sources.push(chain); }
-      go('base');
+    launch: raw => {
+      const next = readLaunch(raw);
+      if (!next) return;
+      const was = L;
+      L = next;
+      if (doc.unarmed && !based) { delete doc.unarmed; const fresh = seedDoc(L, { treasury: doc.treasury, treasury_daily: doc.treasury_daily }, doc.rehearsal || null); Object.assign(doc, fresh, { treasury: doc.treasury, treasury_daily: doc.treasury_daily }); }
+      if (!was || was.token !== L.token) learnToken();
     },
-    // in a rehearsal the treasury's real clock does not make the token's page Live: only its own sources do
+    base: (next, force) => takeBase(next, force),
     up: name => { if (name === 'treasury' && doc.rehearsal) return; const was = !!up.size; up.add(name); if (!was) { state.on = true; status(); } },
     down: name => { up.delete(name); if (!up.size && state.on) { state.on = false; status(); } },
   };
-  if (based) startTreasury();
-  if (replay) sources.push(replaySource(replay, sink));
-  else {
-    const v = based ? doc.live : L && { venue: L.venues[0].venue, symbol: L.venues[0].symbol };
-    if (v) sources.push(venueSource(v, sink));
-    if (based && doc.live) sources.push(chainSource(doc.live, doc.chain || {}, ledger, sink));
+  if (relay) {
+    // the relay's frames onto the ledger: one door for every event, as the recording's player uses
+    const ev = (kind, d) => {
+      if (kind === 'transfer') sink.transfer({ ts: d.ts, from: d.from, to: d.to, tokens: d.tokens, tx: d.tx || null, block: d.block, index: d.index, burn: !!d.burn });
+      else if (kind === 'tin') sink.treasury({ ts: d.ts, usd: d.usd, tx: d.tx || null, block: d.block, index: d.index });
+      else if (kind === 'tout') sink.treasuryOut({ ts: d.ts, usd: d.usd, tx: d.tx || null, to: d.to, block: d.block, index: d.index });
+      else if (kind === 'bar') sink.kline({ start: d.start, o: d.o, h: d.h, l: d.l, c: d.c, v: d.v, closed: true });
+    };
+    const st = (f, v) => {
+      if (f === 'tk' && v && Number.isFinite(v.price)) sink.ticker({ price: v.price, turnover: v.turnover, ts: v.ts, venues: v.venues });
+      else if (f === 'bar' && v && !v.closed) sink.kline({ start: v.start, o: v.o, h: v.h, l: v.l, c: v.c, v: v.v, closed: false });
+      else if (f === 'heads' && v && v.treasury && Number.isFinite(v.treasury.ts)) sink.treasuryAt(v.treasury.ts);
+      else if (f === 'launch' && !based) { const l = relayLaunch(v); if (l) sink.launch(l); }
+    };
+    src = relaySource(relay, placeOf(doc), {
+      event: ev, state: st,
+      snapshot: m => { if (src) src.reader.cover = m.cover || {}; },
+      // the place is older than the relay holds: the base is read again, quietly; until a newer one exists the page
+      // carries on from what it has and asks again with each base the build writes (baseWatch)
+      gap: g => {
+        gapped = true;
+        if (!rereadBase) return;
+        rereadBase().then(b => {
+          if (!b) return;
+          if (g.chain && b.token && b.as_of > (doc.as_of || '')) { takeBase(b, true); return; }
+          // the treasury's place alone is too old: a newer treasury base takes over its figures, the chain carries on
+          if (g.treasury && b.treasury && Number.isFinite(b.treasury.block) && b.treasury.block > ((doc.treasury && doc.treasury.block) ?? -1)) {
+            doc.treasury = b.treasury; doc.treasury_daily = b.treasury_daily;
+            ledger.tmin = null;
+            if (!g.chain) gapped = false;
+            const r = src.reader;
+            src.restart({ chain: r.chain, treasury: b.treasury.block, bar: r.lastBar });
+            mark(BURN_CARDS);
+          }
+        });
+      },
+      up: () => { sink.up('relay'); if (fallback) { fallback.stop(); fallback = null; } },
+      down: () => { sink.down('relay'); if (!fallback && rereadLaunch && !based) { fallback = launchWatch(rereadLaunch, sink); sources.push(fallback); } },
+    }, relayOpts);
+    sources.push(src);
     sources.push(baseWatch(reread, sink));
-    if (!based) { sources.push(launchWatch(rereadLaunch, sink)); if (v) venueHistory(v, L, sink); }
-  }
+  } else if (replay) sources.push(replaySource(replay, sink));
   state.ledger = ledger;
   state.sink = sink;      // the events' one door (tests drive it)
+  state.relay = src;
   state.stop = () => { sources.forEach(s => s && s.stop()); clearTimeout(timer); state.on = false; };
   return state;
 }

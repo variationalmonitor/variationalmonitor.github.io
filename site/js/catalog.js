@@ -1035,7 +1035,7 @@ export const CATALOG = [
   {
     // the same days as a table, its own card under the chart (the owner, 4 Dec 2026: "daily buyback table should belong
     // independently"): newest first, today's row moving live, ten rows and the pager; its own Unit, as cards keep theirs
-    id: 'var.burn_days', tab: 'token/var', span: 12, form: 'days', state: 'live', title: 'Buyback and burn, by day',
+    id: 'var.burn_days', tab: 'token/var', span: 12, form: 'days', state: 'live', title: 'Buyback and burn, by day', tableOf: 'var.burn',
     info: 'The amount of each UTC day, newest first. USD: revenue directed to the Protocol Treasury that day, which Variational states it intends to use in full to buy and burn $VAR. Tokens: tokens burned that day, once burns occur.',
     source: 'On-chain, Arbitrum', file: 'var_live', asOfAlso: { path: 'treasury.as_of', label: 'Protocol Treasury' },
     mark: 'bar', agg: 'sum', dailyUpTo: 90, siteEvents: false,

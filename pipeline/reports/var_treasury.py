@@ -1,0 +1,184 @@
+"""The Protocol Treasury's base for the $VAR page (data/var_treasury.json), built by the hourly publish job (spec 36).
+
+The page's third tile and the buyback and burn cards carry the treasury's inflow on from this base with the relay's
+`tin` events (site/js/varlive.js): the USD received in each minute of the 24 hours to the base's block, today's total,
+the latest five transactions into it, the per-day series, and the block it ends on (the page's place on the relay's
+stream). Variational's docs: "Currently, 20% of spreads paid is transferred to Variational's protocol treasury wallet";
+"We intend to use 100% of revenue directed to the treasury to buy and burn the $VAR token."
+
+Kept small in the store (var/treasury_state.json: the minutes, today, the latest transactions, the days completed since
+the site's own series ends, the block read to), so an hourly run reads only the hour's new logs from Arbitrum; a state
+older than a day, or none, is rebuilt from the 24 hours to the head. The inflow is every USDC transfer into the treasury
+address, the rule of the site's own daily series (pipeline/onchain/aggregate.py step 6). Offline: the base as the state
+holds it, no read. Public endpoints only, the relay's (relay/chain.js CHAINS.arbitrum).
+"""
+from __future__ import annotations
+
+import json
+import time
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+RPCS = ["https://arbitrum.gateway.tenderly.co", "https://arb1.arbitrum.io/rpc", "https://arbitrum-one-rpc.publicnode.com"]
+USDC = "0xaf88d065e77c8cc2239327c5edb3a432268e5831"
+TREASURY = "0x5e91b40467fb8902c46a7b6cb90482363188d645"
+TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+PAD = "0x" + "0" * 24 + TREASURY[2:]
+CHUNK = 7200                    # blocks a request (about 30 minutes on Arbitrum)
+STALE_BLOCKS = 86400 * 4        # a state further behind than about a day is rebuilt
+UA = "variational-monitor (+https://varmonitor.xyz)"
+
+stamp = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+dayof = lambda t: stamp(t)[:10]
+
+
+def rpc(method, params, tries=3):
+    last = None
+    for url in RPCS:
+        for i in range(tries):
+            try:
+                req = urllib.request.Request(url, data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode(),
+                                             headers={"Content-Type": "application/json", "User-Agent": UA})
+                d = json.loads(urllib.request.urlopen(req, timeout=60).read())
+                if "error" in d:
+                    raise RuntimeError(d["error"])
+                return d["result"]
+            except Exception as e:     # the next try, then the next endpoint
+                last = e
+                time.sleep(1 + i)
+    raise RuntimeError("no Arbitrum endpoint answered %s: %s" % (method, last))
+
+
+def block_ts(b):
+    return int(rpc("eth_getBlockByNumber", [hex(b), False])["timestamp"], 16)
+
+
+def block_at(ts, hi):
+    """The first block at or after unix time `ts`."""
+    lo = max(1, hi - int((block_ts(hi) - ts) * 4.5) - 50000)
+    while block_ts(lo) > ts:
+        lo = max(1, lo - 200000)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if block_ts(mid) < ts:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+
+def inflows(a, b):
+    """USDC transfers into the treasury in blocks a..b: [(block, index, unix time, usd, tx)], in chain order."""
+    out, x = [], a
+    while x <= b:
+        y = min(b, x + CHUNK - 1)
+        for l in rpc("eth_getLogs", [{"address": USDC, "topics": [TRANSFER, None, PAD], "fromBlock": hex(x), "toBlock": hex(y)}]):
+            n = int(l["blockNumber"], 16)
+            t = int(l["blockTimestamp"], 16) if l.get("blockTimestamp") else block_ts(n)
+            out.append((n, int(l["logIndex"], 16), t, int(l["data"], 16) / 1e6, l["transactionHash"]))
+        x = y + 1
+    return sorted(out)
+
+
+def empty_state(from_t: int) -> dict:
+    return {"v": 1, "block": None, "index": None, "head_t": None, "from_t": from_t, "minutes": {}, "day": None, "today": 0.0, "latest": [], "days": {}}
+
+
+def apply(state: dict, rows, head: int, head_t: int) -> dict:
+    """The rows (in chain order) onto the state, then the 24 hours run to the head's time: the Ledger's rule in
+    site/js/varlive.js (treasuryIn, treasuryAt), so the page carries on from exactly this."""
+    mins = {int(k): v for k, v in state["minutes"].items()}
+
+    def roll(t):
+        d = dayof(t)
+        if state["day"] is None:
+            state["day"] = d
+        elif d > state["day"]:
+            # a day completed: kept only when the state saw it from its start
+            if int(datetime.strptime(state["day"], "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()) >= state["from_t"]:
+                state["days"][state["day"]] = round(state["today"], 2)
+            state["day"], state["today"] = d, 0.0
+
+    for block, index, t, usd, tx in rows:
+        roll(t)
+        m = t // 60 * 60
+        mins[m] = mins.get(m, 0.0) + usd
+        state["today"] += usd
+        if state["latest"] and state["latest"][0]["tx"] == tx:
+            state["latest"][0]["usd"] = round(state["latest"][0]["usd"] + usd, 6)
+        else:
+            state["latest"] = ([{"ts": stamp(t), "usd": round(usd, 6), "tx": tx}] + state["latest"])[:5]
+        state["block"], state["index"] = block, index
+    roll(head_t)
+    edge = head_t // 60 * 60 - 1440 * 60
+    state["minutes"] = {str(k): round(v, 6) for k, v in sorted(mins.items()) if k > edge}
+    state["block"], state["index"], state["head_t"] = head, None, head_t          # every block to the head is read: whole
+    state["today"] = round(state["today"], 6)
+    state["days"] = {d: v for d, v in sorted(state["days"].items())[-10:]}
+    return state
+
+
+def base_of(state: dict, site_treasury: dict | None, days: int = 30) -> dict:
+    """data/var_treasury.json: what the page reads (the shape preview/treasury.py writes for the previews)."""
+    if not state or state.get("block") is None:
+        return {}
+    today = state["day"]
+    dates, inflow = [], []
+    if site_treasury:
+        pairs = [(d, v) for d, v in zip(site_treasury.get("dates", []), site_treasury.get("inflow", [])) if v is not None and d < today][-days:]
+        dates, inflow = [d for d, _ in pairs], [round(v, 2) for _, v in pairs]
+    for d, v in sorted(state["days"].items()):
+        if d < today and (not dates or d > dates[-1]):
+            dates.append(d); inflow.append(v)
+    today_v = round(state["today"], 2)
+    dates.append(today); inflow.append(today_v)
+    mins = sorted([int(k), v] for k, v in state["minutes"].items())
+    return {"treasury": {"address": TREASURY, "usdc": USDC, "explorer": "https://arbiscan.io", "block": state["block"], "index": state["index"],
+                         "as_of": stamp(state["head_t"]), "inflow_24h": round(sum(v for _, v in mins), 6), "today": today_v, "day": today,
+                         "minutes": mins, "latest": state["latest"], "outs": [], "buy_to": []},
+            "treasury_daily": {"dates": dates, "inflow": inflow}}
+
+
+def check(doc) -> list[str]:
+    """The base's contract (empty = pass): empty, or a treasury whose minutes add to its 24 hours and whose last day is today."""
+    if doc == {}:
+        return []
+    errors = []
+    t, d = (doc or {}).get("treasury"), (doc or {}).get("treasury_daily")
+    if not isinstance(t, dict) or not isinstance(d, dict):
+        return ["var_treasury: not {treasury, treasury_daily}"]
+    if abs(sum(v for _, v in t.get("minutes", [])) - t.get("inflow_24h", 0)) > 0.01:
+        errors.append("var_treasury: the minutes do not add to inflow_24h")
+    if not d.get("dates") or d["dates"][-1] != t.get("day") or abs(d["inflow"][-1] - t.get("today", 0)) > 0.005:
+        errors.append("var_treasury: today's entry of the per-day series is not treasury.today")
+    if d.get("dates") != sorted(set(d.get("dates", []))):
+        errors.append("var_treasury: the per-day series is not ascending days")
+    if not isinstance(t.get("block"), int):
+        errors.append("var_treasury: no block (the page's place on the relay's stream)")
+    return errors
+
+
+def build(store: Path, site_treasury: dict | None, offline: bool, now: float | None = None) -> dict:
+    """Read the treasury on from the stored state (online), save it, and return the base."""
+    path = store / "var" / "treasury_state.json"
+    state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    if offline:
+        return base_of(state, site_treasury)
+    head_blk = rpc("eth_getBlockByNumber", ["latest", False])
+    head, head_t = int(head_blk["number"], 16), int(head_blk["timestamp"], 16)
+    if not state or state.get("block") is None or head - state["block"] > STALE_BLOCKS:
+        # from the first day the site's series does not hold (three days back at most), and the 24 hours to the head
+        day0 = head_t // 86400 * 86400
+        last = (site_treasury or {}).get("dates") or []
+        after = int(datetime.strptime(last[-1], "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()) + 86400 if last else day0
+        from_t = min(head_t - 86400, max(after, day0 - 3 * 86400), day0)
+        state = empty_state(from_t)
+        first = block_at(from_t, head)
+    else:
+        first = state["block"] + 1
+    rows = inflows(first, head) if first <= head else []
+    state = apply(state, rows, head, head_t)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state, separators=(",", ":")), encoding="utf-8")
+    return base_of(state, site_treasury)
