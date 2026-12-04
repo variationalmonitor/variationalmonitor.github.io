@@ -110,12 +110,23 @@ test('no label on the Buyback and Burn page begins with For (the owner, 4 Dec 20
   assert.deepEqual(usd.set.series.map(s => s.label), ['Buyback and burn', 'Spent']);
 });
 
-test('no phrase banned on the buyback card anywhere a reader of the token pages sees it (the owner, 4 Dec 2026)', async () => {
+// The owner's rule 21 (4 Dec 2026): on a token page the concept is "buyback and burn"; the source ("Protocol Treasury",
+// "revenue directed") goes in the info text, in the docs' own words, and the as-of label inside the info popover, never on
+// a face: no title, tile or headline label, rate, unit line, table header, legend, control option, description or preview
+// image (which prints the titles and headline labels).
+test('the treasury\'s name only inside a token card\'s info, never on a face (the owner\'s rule 21)', async () => {
   const { readFileSync } = await import('node:fs');
-  const banned = /revenue directed|directed to (the |Variational's )?Protocol Treasury/i;
-  const texts = CATALOG.filter(c => String(c.tab || '').startsWith('token/var')).flatMap(c => [c.info, c.title, c.titleShort].filter(Boolean));
+  const banned = /protocol treasury|revenue directed/i;
+  const faces = [];
+  const walk = (v, where) => {
+    if (typeof v === 'string') { if (banned.test(v)) faces.push(`${where}: ${v}`); return; }
+    if (Array.isArray(v)) { v.forEach((x, k) => walk(x, `${where}[${k}]`)); return; }
+    if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) if (!['info', 'source', 'asOfAlso'].includes(k)) walk(x, `${where}.${k}`);
+  };
+  CATALOG.filter(c => String(c.tab || c.route || '').startsWith('token/var')).forEach(c => walk(c, c.id));
   const pages = JSON.parse(readFileSync(new URL('../pipeline/config/pages.json', import.meta.url), 'utf8'));
-  for (const k of Object.keys(pages.pages).filter(k => k.startsWith('token/var'))) texts.push(pages.pages[k], (pages.pages_live || {})[k] || '');
-  assert.deepEqual(texts.filter(t => banned.test(t)), []);
+  for (const block of ['pages', 'pages_live']) for (const [k, t] of Object.entries(pages[block] || {})) if (k.startsWith('token/var') && banned.test(t)) faces.push(`${block}.${k}: ${t}`);
+  for (const [k, e] of Object.entries(pages.described || {})) if (k.startsWith('token/var') && banned.test(e.text || '')) faces.push(`described.${k}: ${e.text}`);
+  assert.deepEqual(faces, []);
   assert.equal(pages.pages_live['token/var/buyback'], '$VAR buyback and burn: the amount over 24 hours and since launch, by day, with the latest inflows.');
 });
