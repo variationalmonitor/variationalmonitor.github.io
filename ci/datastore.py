@@ -17,7 +17,9 @@ never touch the same file:
     ci/datastore.py status --dir .store           size of the checkout by folder, snapshot span, housekeeping state
 
 commit-push never commits a clear file of the team's or a key file (ci/confidential.py, by name and by content; audit
-S04, 5 Dec 2026): it commits everything else, names each refused path with its reason in an error line, and exits 1.
+S04, 5 Dec 2026): it commits everything else, names each refused path with its reason in an error line (once per
+process: the collector's settling calls commit_push again), and exits 1. Such a file stays in the checkout and is never
+an unpushed reading (refused_paths(), which ci/capture.py's settle uses too).
 
 commit-push never rebases. When the push is rejected (the other job pushed first, or the branch was squashed)
 it fetches the new tip, resets to it and writes its own changed files again on top, then retries. That is safe
@@ -151,14 +153,27 @@ def reapply(d, stash, present, deleted, old_base):
             os.remove(target)
 
 
+_told = set()       # (store, path) already named in an error line by this process
+
+
+def refused_paths(d, paths):
+    """{path: reason} for the paths of the store d that ci/confidential.py refuses: never committed, never counted as
+    unpushed. Each is named in an error line once per process, however often it is looked at."""
+    blocked = confidential.screen(d, paths)
+    for path in sorted(blocked):
+        key = (os.path.realpath(d), path)
+        if key not in _told:
+            _told.add(key)
+            log("::error title=Store commit::%s is not committed: %s. Remove it from the store folder; the team's files "
+                "are committed sealed on main only (AGENTS.md rule 4)" % (path, blocked[path]))
+    return blocked
+
+
 def commit_push(d, message, daily_if_new=None, squash_if_due=False, force_squash=False, retries=6, push=True, refused=None):
     """Commit this job's changes and push them (see the module's text). `refused`: a list that receives every path left
     out because it is a clear file of the team's or a key file."""
     present, deleted = changed_paths(d)
-    blocked = confidential.screen(d, present)
-    for path in sorted(blocked):
-        log("::error title=Store commit::%s is not committed: %s. Remove it from the store folder; the team's files are "
-            "committed sealed on main only (AGENTS.md rule 4)" % (path, blocked[path]))
+    blocked = refused_paths(d, present)
     present = [p for p in present if p not in blocked]
     if refused is not None:
         refused.extend(sorted(blocked))

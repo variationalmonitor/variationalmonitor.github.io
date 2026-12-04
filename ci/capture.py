@@ -693,13 +693,15 @@ def settle(args, target, until, clock, sleep):
     later tick takes them along as in the loop. Commit and push them again until the checkout is clean or `until`
     passes, waiting 20 s, 40 s, then 60 s between attempts and never sleeping past `until`; one log line per attempt
     and one for the outcome. True when nothing is left unpushed. A clean checkout costs one git status and no line;
-    --no-push, or a store that is not a git checkout, costs nothing."""
+    --no-push, or a store that is not a git checkout, costs nothing. A file ci/confidential.py refuses is never
+    committed, so it is never counted as unpushed (datastore.refused_paths names it once in an error line)."""
     if args.no_push or not os.path.isdir(os.path.join(args.store, ".git")):
         return True
     attempts = 0
     while True:
         try:
             present, deleted = datastore.changed_paths(args.store)
+            present = [p for p in present if p not in datastore.refused_paths(args.store, present)]
             waiting = "%d paths not on the branch" % (len(present) + len(deleted)) if present or deleted else None
         except Exception as exc:    # a checkout that cannot be read counts as not pushed
             waiting = "the checkout could not be read (%s: %s)" % (type(exc).__name__, str(exc)[:200])
