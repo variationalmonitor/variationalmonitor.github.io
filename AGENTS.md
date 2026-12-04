@@ -2077,7 +2077,18 @@ claim was reproduced with a failing test first (`tests/test_execution_verdict.py
   `data/var_treasury.json`. Each page must show its cards (`LAUNCH_CARDS`; on the stale feed the Price page its tiles
   only: the hourly file carries no bars), every chart with points, `Live` (`As of` the hourly file's time on the stale
   feed), never `Live` over no card, and no console error. On `main` at `939e807` it fails on B07 (Buyback and Burn: no
-  card, `Live`) and B16 (no claims or holders chart in a fresh tab); about 35 s. The residency check takes a card declared as another card's table (`tableOf`: `var.burn_days`, the owner's
+  card, `Live`) and B16 (no claims or holders chart in a fresh tab); about 35 s. Since the audit's second round (5 Dec
+  2026) seven states, on the rehearsal's own clock (the browser's time fixed at the rehearsal file's time, so the
+  treasury's head is as fresh as at a launch): the snapshots carry relay5's fields (`first`, `lgl.claims`,
+  `lg.burn.days`, the treasury's head and reader state), and one state is relay4's (none of them, zeros), the relay
+  deployed until relay5 is. The ledger's figures must be the snapshot's (claimed share, holders count, burned tokens).
+  The stale feed is held tighter: `As of` exactly the hourly file's time, its price and ledger figures printed, and no
+  price chart (the file has no bars: nothing is drawn from nothing). Two states more: the ledger behind with the
+  treasury reader down (Price `Live`; Genesis Distribution and Holders `As of` `lg.ts`; Buyback and Burn `As of` the
+  treasury's head), and a reset (each tab first on day one, then every socket closed 1012 and a new epoch with `lg`,
+  `lgl`, `lgs` null: no ledger card and no burn figure of the old epoch stands on any page). On the round-1 code
+  (`fdcafe3`) the behind state fails on Buyback and Burn (`Live` under a stopped treasury) and the reset on every page
+  (the old epoch's figures stand); about 45 s. The residency check takes a card declared as another card's table (`tableOf`: `var.burn_days`, the owner's
   call of 4 Dec 2026) as that card's copy by design.
 - Launch day, in order: the relay deployed and woken days before (AGENTS.md "The relay"); the time and the venues set in
   its KV `launch` key once public; the token's facts (`token`, `chain`, `distributor`, `burn`, `decimals`, `from_block`:
