@@ -88,10 +88,16 @@ description of the site; this file is for whoever changes the code.
 - No icons beside navigation items, no countdown to the next update, no video, no sentence under a card title. The
   logo is the one the owner decided on 1 Dec 2026, Variational's mark and the name "Variational Monitor" in one
   colour, in the page face; it is not to be changed without the owner.
-- Two tiles or chart headlines on one page never print the same figure: the gate blocks it. Two cards that measure
-  nearly the same thing will collide sooner or later, so do not add the second one. There is one waiver, granted by
-  the owner and listed in `qa/accept.json`: the on-chain and the reported Protocol Treasury holdings tiles. Only the
-  owner grants a waiver; never add one.
+- Two tiles or chart headlines on one page never print the same figure: one measure printed twice, under two
+  definitions that are the same number by construction (a tile adding a column up, a chart headline reading the last
+  point of its running total), blocks the gate. The rendered check reads the text and the unrounded value each
+  printed figure carries (`card.js` sets `data-value` and `data-unit` on `.hl-v`; a waterfall's bar ends keep theirs in
+  its model): the same text with values agreeing to the cent (a share or a ratio to the four decimals its files carry)
+  blocks, and so does a figure with no value; the same text from different values only warns, "printed alike by
+  chance" (`qa/residency.mjs`). Two cards that measure nearly the same thing will collide sooner or later, so do not
+  add the second one. There is one waiver, granted by the owner and listed in `qa/accept.json`: the on-chain and the
+  reported Protocol Treasury holdings tiles. A waiver is needed only for a blocking pair. Only the owner grants a
+  waiver; never add one.
 - Comparisons with other venues stay symmetric: no block of cards about a single rival, and no card whose only point
   is to check one source against another.
 - The owner decides what is on the site. Nothing existing is removed, merged or replaced without his word, and a
@@ -715,6 +721,16 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   month's implied gross revenue, the other part of per account (`check_revenue_accounts`); `flow.json`
   `listed_markets` and `removed_markets` (`check_markets_extra`); `tradfi.json` `volume_7d` (`check_tradfi_basis`);
   `share_levels.json` (`check_share_levels`).
+
+## Changes on 4 Dec 2026
+
+- From 01:00 UTC every hourly build was held and the live site stayed on its 00:00 UTC data for hours, on the day
+  Variational's founder sent his followers to it: the rendered residency check blocked because two unrelated Overview
+  figures printed the same text, `ov.t_revenue` (cumulative gross revenue, reported) and `ov.vault` (the Core OLP
+  Vault's on-chain balance), both $71.0M. The owner waived the pair (`25d3d83`) and agreed to the lasting fix: "a
+  chance match between two different measures only warns while a true repeat still blocks". The check now compares
+  the unrounded values behind the printed text (see the rule under "Rules for anything a reader sees"); the pair is a
+  warning, and its waiver is gone.
 
 ## Checks before a push
 

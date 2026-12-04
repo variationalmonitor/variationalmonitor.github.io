@@ -725,10 +725,12 @@ function buildWaterfall(cfg, file, st, app) {
   let level = 0, at = 0;
   const bars = steps.map((sp, k) => {
     const v = sum(sp.field), next = steps[k + 1];
-    if (sp.kind === 'total') { level = v; at = 0; return { x0: 0, x1: v, color: colorOf('blue'), text: fmt(v, cfg.unit), link: next && next.kind === 'minus' ? v : null }; }
-    if (sp.kind === 'minus') { const b = { x0: level - v, x1: level, color: colorOf('grey'), text: fmt(-v, cfg.unit), link: level - v }; return b; }
-    if (v < 0) return { x0: 0, x1: v, color: colorOf(sp.color), text: fmt(v, cfg.unit), link: null };
-    const b = { x0: at, x1: at + v, color: colorOf(sp.color), text: fmt(v, cfg.unit), link: next && next.kind === 'part' && sum(next.field) >= 0 ? at + v : null };
+    // each bar end keeps the unrounded value it prints (`value`, `unit`), as a headline figure does (qa/residency.mjs)
+    const unit = cfg.unit;
+    if (sp.kind === 'total') { level = v; at = 0; return { x0: 0, x1: v, color: colorOf('blue'), text: fmt(v, cfg.unit), value: v, unit, link: next && next.kind === 'minus' ? v : null }; }
+    if (sp.kind === 'minus') { const b = { x0: level - v, x1: level, color: colorOf('grey'), text: fmt(-v, cfg.unit), value: -v, unit, link: level - v }; return b; }
+    if (v < 0) return { x0: 0, x1: v, color: colorOf(sp.color), text: fmt(v, cfg.unit), value: v, unit, link: null };
+    const b = { x0: at, x1: at + v, color: colorOf(sp.color), text: fmt(v, cfg.unit), value: v, unit, link: next && next.kind === 'part' && sum(next.field) >= 0 ? at + v : null };
     at += v;
     return b;
   });
@@ -1138,7 +1140,10 @@ export class Card {
     this.shown = hd && !hd.text && Number.isFinite(hd.value) ? { value: hd.value, unit: hd.unit } : null;
     if (!hd) { this.hlEl.replaceChildren(); this.hlEl.hidden = true; return; }
     this.hlEl.hidden = false;
-    const value = h('span', { class: 'hl-v' }, figure(hd.text || fmt(hd.value, hd.unit)));
+    // the printed figure carries its unrounded value and unit, for the gate to tell two measures printed alike by chance
+    // from one measure printed twice (qa/residency.mjs); a figure given as text carries none
+    const num = !hd.text && Number.isFinite(hd.value);
+    const value = h('span', { class: 'hl-v', 'data-value': num ? String(hd.value) : null, 'data-unit': num ? hd.unit || null : null }, figure(hd.text || fmt(hd.value, hd.unit)));
     const kids = [value];
     if (hd.delta && Number.isFinite(hd.delta.v)) {
       const d = hd.delta, txt = fmt(d.v, d.unit, { sign: true });

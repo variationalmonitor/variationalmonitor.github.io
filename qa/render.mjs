@@ -24,7 +24,9 @@
 //   catalog     card ids unique, every card names a route and a data file
 //   residency   the owner's rule (v3.1): an identical chart twice blocks (two cards drawing the same series,
 //               derived here from the catalog); an identical headline figure on two charts or two stat tiles
-//               of the same page blocks, read from the rendered page. Cells of data tables are never read, so
+//               of the same page blocks, read from the rendered page, when the two unrounded values agree too
+//               (card.js data-value; to the cent, or to four decimals for a share or a ratio) or a figure carries
+//               none; two different values printed alike by chance only warn (qa/residency.mjs). Cells of data tables are never read, so
 //               the statement table, the markets table and ranked tables are exempt. The waterfall's bar-end
 //               values count only while its Period is the page default, which is how this sweep visits it.
 //               Research and Data pages point at cards and are exempt.
@@ -38,11 +40,12 @@
 //   shift       layout shift: every route loaded cold in installed Chrome at each width of SHIFT_BUDGET, once as
 //               served and once with its faces, data and chart library held back by different delays, adds up to
 //               no more than the width's budget from navigation until a second after the page has settled
-// Warnings: word budgets, banned words, colons in titles, a series drawn on two cards, differences from the
-// plan's catalog.
+// Warnings: word budgets, banned words, colons in titles, a series drawn on two cards, headline figures printed alike
+// by chance, differences from the plan's catalog.
 //
 // What it reads from the page (keep these hooks): html.is-ready and html.is-done, section.card[data-card=<id>]
-// (or id card-<id>), .is-loading, .is-held, .is-empty / .nodata, .card-title, .hl-v and .hl-l, .plot with an
+// (or id card-<id>), .is-loading, .is-held, .is-empty / .nodata, .card-title, .hl-v (its data-value and data-unit)
+// and .hl-l, a waterfall card's model (el.__card.view.bars: text, value, unit), .plot with an
 // ECharts instance on .plot-canvas, table rows in .tbl, #fixture.
 //
 // Browser: Playwright's own Chromium when it is installed, otherwise the installed Google Chrome
@@ -53,6 +56,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { residency } from './residency.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.dirname(HERE);
@@ -338,10 +342,13 @@ const inspect = waterfalls => {
     // a waterfall draws the value at each bar's end on the canvas: read the text elements it drew
     let barEnds = [];
     if (waterfalls.includes(id) && window.echarts) {
+      // each bar end's unrounded value from the card's own model (card.js buildWaterfall `value`), matched by its text
+      const bars = (el.__card && el.__card.view && el.__card.view.bars) || [];
       for (const host of el.querySelectorAll('.plot-canvas, .plot')) {
         const inst = window.echarts.getInstanceByDom(host);
         if (!inst) continue;
-        barEnds = inst.getZr().storage.getDisplayList().map(e => e.style && e.style.text).filter(t => typeof t === 'string' && /\d/.test(t)).map(t => t.trim());
+        barEnds = inst.getZr().storage.getDisplayList().map(e => e.style && e.style.text).filter(t => typeof t === 'string' && /\d/.test(t)).map(t => t.trim())
+          .map(t => { const b = bars.find(x => x.text === t && Number.isFinite(x.value)); return { text: t, value: b ? b.value : null, unit: b ? b.unit : null }; });
         break;
       }
     }
@@ -370,7 +377,8 @@ const inspect = waterfalls => {
       loading: el.classList.contains('is-loading'),
       title: text(el.querySelector('.card-title')),
       headline: text(el.querySelector('.hl-v')), headlineLabel: text(el.querySelector('.hl-l')),
-      figures: [...el.querySelectorAll('.hl-v, .stat-v')].map(text).filter(Boolean),
+      // each printed headline figure with the unrounded value card.js sets beside it (data-value, data-unit), or none
+      figures: [...el.querySelectorAll('.hl-v, .stat-v')].map(f => ({ text: text(f), value: f.dataset.value != null && f.dataset.value !== '' ? Number(f.dataset.value) : null, unit: f.dataset.unit || null })).filter(f => f.text),
       rows: el.querySelectorAll('.tbl tbody tr, tbody tr, [role="row"]:not(.th-head), .method-row:not([hidden])').length,
       cells: el.querySelectorAll('.heat-cell, .hm-cell, [data-cell]').length,
       plots,
@@ -562,10 +570,12 @@ async function main() {
             if (c.headlineLabel && words(c.headlineLabel) > BUDGET.headline) found.budget.push(`${c.id}: headline label over ${BUDGET.headline} words: ${c.headlineLabel}`);
             if (!isSummary(route)) {
               // figures of this page: stat tiles, chart headlines, and the waterfall's bar ends (its Period is the default here)
-              for (const figure of new Set(c.figures.concat(c.barEnds || []))) {
-                const key = `${route}|${range}@${width}|${figure}`;
-                if (!found.headline.has(key)) found.headline.set(key, new Set());
-                found.headline.get(key).add(c.id);
+              for (const f of c.figures.concat(c.barEnds || [])) {
+                const key = `${route}|${range}@${width}|${f.text}`;
+                if (!found.headline.has(key)) found.headline.set(key, new Map());
+                const was = found.headline.get(key).get(c.id);
+                // a card printing the text twice keeps a value only if both carry the same one
+                found.headline.get(key).set(c.id, was && (was.value !== f.value) ? { value: null, unit: f.unit } : { value: f.value, unit: f.unit });
               }
             }
           }
@@ -587,19 +597,6 @@ async function main() {
     : await shiftSweep(base, routes.filter(r => !notRoutes.has(r)));
   server.close();
 
-  // a headline figure printed on two cards: the same text with at least three digits is a duplicate figure
-  const dup = new Map(), dupSmall = new Map(), ranges = new Map();
-  for (const [key, ids] of found.headline) {
-    if (ids.size < 2) continue;
-    const [route, state, ...rest] = key.split('|');
-    const figure = rest.join('|');
-    const target = (figure.match(/\d/g) || []).length >= 3 ? dup : dupSmall;
-    const kind = id => (tiles.has(id) ? 'tile ' : waterfalls.includes(id) ? 'waterfall ' : 'chart ') + id;
-    const k = `${route}: ${figure} on ${[...ids].sort().map(kind).join(' and ')}`;
-    if (!ranges.has(k)) ranges.set(k, new Set());
-    ranges.get(k).add(state.split('@')[0]);
-    target.set(k, (target.get(k) || 0) + 1);
-  }
   const collapse = list => { const m = new Map(); list.forEach(x => m.set(x, (m.get(x) || 0) + 1)); return [...m.keys()]; };
   const visited = routes.filter(r => !notRoutes.has(r));
   const note = `${states} page states (${visited.length} routes x ${RANGES.length} ranges x ${WIDTHS.length} widths: ${visited.join(', ')}) in ${label}`;
@@ -616,12 +613,14 @@ async function main() {
   // qa/accept.json may list pairs of cards whose figures are allowed to coincide: {"headline": [{"cards": ["a.x", "b.y"], "reason": "..."}]}
   let waived = [];
   try { waived = (JSON.parse(readFileSync(path.join(HERE, 'accept.json'), 'utf8')).headline || []).map(w => [...(w.cards || [])].sort().join(' and ')); } catch { /* none */ }
-  const bare = k => k.replace(/\b(tile|chart|waterfall) /g, '');
-  const isWaived = k => waived.some(w => bare(k).endsWith(` on ${w}`));
-  const at = k => `${k} (at ${[...(ranges.get(k) || [])].join(', ')})`;
-  check('residency: no headline figure on two charts or tiles of the same page (rendered)', [...dup.keys()].filter(k => !isWaived(k)).map(at));
-  if ([...dup.keys()].some(isWaived)) check('residency: coinciding figures accepted in qa/accept.json', [...dup.keys()].filter(isWaived).map(at), { blocking: false });
-  if (dupSmall.size) check('residency: short figures that coincide on a page', [...dupSmall.keys()].map(at), { blocking: false });
+  // a headline figure printed on two cards (qa/residency.mjs): the same text with at least three digits blocks when the
+  // unrounded values agree or one carries none; two different values printed alike only warn
+  const kind = id => (tiles.has(id) ? 'tile ' : waterfalls.includes(id) ? 'waterfall ' : 'chart ') + id;
+  const res = residency(found.headline, waived, kind);
+  check('residency: no headline figure on two charts or tiles of the same page (rendered)', res.repeated);
+  if (res.waived.length) check('residency: coinciding figures accepted in qa/accept.json', res.waived, { blocking: false });
+  if (res.chance.length) check('residency: headline figures printed alike by chance (different values)', res.chance, { blocking: false });
+  if (res.short.length) check('residency: short figures that coincide on a page', res.short, { blocking: false });
   check('copy: rendered word budgets', collapse(found.budget), { blocking: false });
   if (found.inspect.length) check('page: charts that could not be inspected', collapse(found.inspect), { blocking: false });
   if (stale) check('page: the as-of label reads stale', ['the header shows "stale": data_as_of is older than stale_after_minutes'], { blocking: false });
