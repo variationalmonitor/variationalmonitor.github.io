@@ -476,3 +476,23 @@ test("B17: lgl.claims lists the latest claims newest first; a payment to an addr
   await until(n, () => n.r.ledger.cursor === 100);
   assert.equal(n.r.hub.lgl.claims, null, "claims unknown without `exclude`");
 });
+
+// ======== round 2 ========
+const { Ledger: LedgerR2 } = await import("../relay/ledger.js");
+const { sqlStorage: sqlR2 } = await import("./relay-sql.mjs");
+const ledgerR2 = (more = {}) => { const st = sqlR2(); return { st, L: new LedgerR2(st, { key: "t", decimals: 18, distributor: DIST, flows_from: 20, supply: 1000, published: [], exclude: [], exchange: [], pools: [], vesting: {}, burn: [], ...more }) }; };
+const TT = (b, f, to, n, i = 0) => ({ block: b, index: i, ts: TS0R2 + b * 12, from: f, to, amount: BigInt(n) * ONE, tx: null });
+const TS0R2 = 1774900800;                                  // 2026-03-30 20:00 UTC: blocks 0..299 in one hour
+
+// ---------- B37: a transfer to oneself is no join and no leave ----------
+test("B37: the only holder sends its ten tokens to itself: holders stay 1, joined and left do not move (before and inside the window)", () => {
+  const { L } = ledgerR2();
+  const H = R(4);
+  L.apply({ from: 1, to: 5, ts: TS0R2 + 60, transfers: [TT(1, ZERO, H, 10)] });
+  const j0 = L.s.joined, l0 = L.s.left;
+  L.apply({ from: 6, to: 10, ts: TS0R2 + 120, transfers: [TT(8, H, H, 10)] });                  // before flows_from
+  L.apply({ from: 11, to: 30, ts: TS0R2 + 360, transfers: [TT(25, H, H, 10)] });                // inside the window
+  assert.equal(L.exact().holders.count, 1);
+  assert.deepEqual([L.s.joined - j0, L.s.left - l0], [0, 0]);
+  assert.equal(L.exact().holders.bands.reduce((a, x) => a + x.holders, 0), 1);
+});

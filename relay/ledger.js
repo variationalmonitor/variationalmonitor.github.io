@@ -542,7 +542,7 @@ export class Ledger {
       // before the window: balances (and so holders) only, and what the distributor held as the window opened (B02)
       if (to === this.dist) s.dist_pre = (s.dist_pre || 0n) + N;
       if (from === this.dist) s.dist_pre = (s.dist_pre || 0n) - N;
-      this.balance(F, -N); this.balance(T, N);
+      this.move(F, T, N);
       this.burn(e, from, to, N);
       return;
     }
@@ -572,7 +572,7 @@ export class Ledger {
       this.batch.xfer.push([from, e.block, e.index, to, N, this.moveKind(from, T), CLS[cls], rc, e.ts]);
     }
     if (to === this.dist) s.funded += N;
-    this.balance(F, -N); this.balance(T, N);
+    this.move(F, T, N);
     rows.forEach((r, j) => this.moved(before[j][0], before[j][1], r));
     this.burn(e, from, to, N);
   }
@@ -675,6 +675,13 @@ export class Ledger {
   }
 
   isHolder(b) { return b * 1000000n > this.one; }             // more than a millionth of a token
+
+  /** N tokens from F to T: a transfer to oneself moves no balance, so it is no leave and no join (B37: the only holder
+   *  sending all it holds to itself counted one of each). */
+  move(F, T, N) {
+    if (F === T) return;
+    this.balance(F, -N); this.balance(T, N);
+  }
 
   /** A balance change and what it does to the holders, their bands and the hour's joined and left. */
   balance(r, d) {

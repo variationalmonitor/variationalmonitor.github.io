@@ -14,7 +14,7 @@ import { Relay, factsOf } from "../relay/worker.js";
 import { Rpc } from "../relay/chain.js";
 import { MOVES } from "../relay/ledger.js";
 import { sqlStorage } from "./relay-sql.mjs";
-import { loadFixture, disagreements, forwarders } from "./relay-ledger-fixture.mjs";
+import { loadFixture, disagreements, forwarders, selfMoves } from "./relay-ledger-fixture.mjs";
 import { edgeChain, TOKEN } from "./relay-edge-chain.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -43,7 +43,7 @@ test("agreement through the deployed path: openLedger, the bundled published lis
     }
     assert.equal(r.ledger.cursor, base.block, `${base.as_of}: the ledger reached the reader's block (${polls} polls, ${r.ledgerErr})`);
     assert.equal(r.hub.lg.status, "live");
-    assert.deepEqual(disagreements(r.ledger, { ...base, forwarders: forwarders(fx, base.block) }, st, chain.canon), [], base.as_of);
+    assert.deepEqual(disagreements(r.ledger, { ...base, forwarders: forwarders(fx, base.block), self: selfMoves(fx, base.block) }, st, chain.canon), [], base.as_of);
   }
   const x = r.ledger.exact(fx.bases[1].as_of_ts);
   assert.equal(x.genesis.recipients, 213808); assert.equal(x.holders.count, 18544);
