@@ -496,3 +496,43 @@ test("B37: the only holder sends its ten tokens to itself: holders stay 1, joine
   assert.deepEqual([L.s.joined - j0, L.s.left - l0], [0, 0]);
   assert.equal(L.exact().holders.bands.reduce((a, x) => a + x.holders, 0), 1);
 });
+
+// ---------- round 2, item 6: "behind" clears on the first clean poll, whatever it reads ----------
+for (const [name, recover] of [
+  ["(i) new logs", (w) => { w.transfers.push(tr(w.head + 2, 0, R(1), R(6), 1)); w.head += 4; }],
+  ["(ii) an empty range", (w) => { w.head += 4; }],
+  ["(iii) no range at all: the reader is at the head", () => {}],
+]) {
+  test(`item 6: twelve failed chain polls, then a clean one with ${name}: "live" again on that poll`, async (t) => {
+    quiet(t);
+    const w = chain([tr(10, 0, ZERO, R(1), 100)]);
+    const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+    await o.start();
+    await until(o, () => o.r.ledger.cursor === w.head);
+    w.down = new Set([0, 1, 2]);
+    for (let k = 0; k < 12; k++) await o.step();
+    assert.equal(o.r.hub.lg.status, "behind");
+    w.down = new Set();
+    recover(w);
+    await o.step();
+    assert.equal(o.r.token.fails, 0);
+    assert.equal(o.r.hub.lg.status, "live", `after one clean poll (cursor ${o.r.ledger.cursor}, head ${w.head})`);
+    assert.equal(o.r.ledger.cursor, w.head);
+  });
+}
+
+test("item 6, the mechanism: a head that no endpoint moves for STUCK_MS on the reader's clock makes every poll a failed one, and from the twelfth the ledger is behind; a moving head clears it", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, R(1), 100)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  let k = 0;
+  for (; k < 30 && o.r.hub.lg.status === "live"; k++) { o.clock += 5000; await o.step(); }
+  assert.equal(o.r.hub.lg.status, "behind");
+  assert.ok(k >= 12 + 12, `not before a minute and twelve polls (${k})`);
+  assert.match(o.r.token.err, /no endpoint's head has moved past block 100/);
+  w.head += 4; o.clock += 5000;
+  await o.step();
+  assert.equal(o.r.hub.lg.status, "live");
+});
