@@ -6,7 +6,7 @@
 
 // first: a rehearsal's secret is taken out of the address before anything reads it (rehearsal.js)
 import { SECRET as REHEARSAL } from './rehearsal.js';
-import { NAV, FOOT, HOME, CATALOG, PAGES, cardsOf, pageCard, byId, assertResidency } from './catalog.js';
+import { NAV, FOOT, HOME, CATALOG, PAGES, cardsOf, pageCard, byId, assertResidency, pageReady } from './catalog.js';
 import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture, previewed, previewStart, loadReplay, loadRecipients, rereadLive, walletsAt, forget, ROOT, loadLaunch, loadTreasury, loadPreviewBase, pin, unpin, isPinned, relayFor, rereadPreviewLive } from './data.js';
 import { Card, applyParams, paramsOf } from './card.js';
 import { MarketsTable, MarketPage } from './markets.js';
@@ -39,6 +39,9 @@ function stateOf(page) {
   return v != null && v !== false ? 'live' : 'before';
 }
 const liveOf = page => stateOf(page) === 'live';
+// a page of the $VAR group that needs its own figures (`readyWhen`) is live once one of them holds a value: a number, or
+// a list with a value in it
+const readyOf = page => liveOf(page) && pageReady(page, peek(page.state.file));
 const rangeCtx = (page, key) => (key && page.subRange ? `${page.id}/*` : !key && liveOf(page) ? `${page.id}/live` : 'main');
 const rangeDefault = (page, key) => (key && page.subRange ? page.subRange : !key && liveOf(page) ? page.state.range : '90d');
 const filtersOf = page => (page && page.filters) || [];
@@ -367,8 +370,10 @@ async function setFilters(set) {
 
 // ---------- rail: section, product, page ----------
 function navItem(p) {
-  // a page with two states shows its tag (Not Live) only before it is live
-  const tag = p.tag && !(p.state && liveOf(p)) ? h('span', { class: 'nav-tag', text: p.tag }) : null;
+  // a page with two states shows its tag (Not Live) only before it is live; a group page that waits for its own figures
+  // (`readyWhen`) is not a link while it waits
+  const tag = p.tag && !(p.state && readyOf(p)) ? h('span', { class: 'nav-tag', text: p.tag }) : null;
+  if (p.readyWhen && p.state && liveOf(p) && !readyOf(p)) return [h('div', { class: 'nav-a is-off', 'aria-disabled': 'true' }, h('span', { class: 'nav-l', text: p.label }), tag)];
   // a group of pages that share one state ($VAR, spec 37): before the switch one link under the group's name, with its
   // first page's tag; from it a group like Omni's
   if (p.group) {
@@ -448,6 +453,7 @@ function build() {
     // a page of the $VAR group before the switch is the group's one page: its first page's cards under its name, at its
     // own address, which becomes its own page at the switch (spec 37)
     const home = groupHome(page, state);
+    builtHome = !!home;
     cards = cardsOf(home ? home.id : tab).filter(shown).map(e => {
       const c = e.form === 'table' ? new MarketsTable(e, app) : new Card(e, app);
       // a card's width in a scope with few markets (`few: { span }`), or in one named scope (`spanIn: { 'all.all': 4 }`)
@@ -599,7 +605,8 @@ let livePage = null, armTimer = 0;
 // the pages that share a state file are one section: one live tier and one relay socket across moves between them
 const sameSection = (a, b) => !!(a && b && a.state && b.state && a.state.file === b.state.file);
 // the group's first page, for a page of the group drawn before the switch
-const groupHome = (page, state) => (page && page.liveOnly && state === 'before' ? PAGES.find(x => sameSection(x, page) && !x.liveOnly) : null);
+// before the switch, and while a page waits for its own figures, a page of the group is its home (the Price page)
+const groupHome = (page, state) => (page && page.liveOnly && (state === 'before' || !readyOf(page)) ? PAGES.find(x => sameSection(x, page) && !x.liveOnly) : null);
 function liveFor(page) {
   clearTimeout(armTimer);
   if (livePage && livePage !== page && sameSection(livePage, page) && app.live) { livePage = page; return; }
@@ -669,7 +676,8 @@ async function restate() {
   const page = pageOf(tab);
   drawNav();
   if (!page.state || sub) return;
-  if (stateOf(page) !== builtState) {
+  // the state changed, or a group page that waited for its own figures has them (it was drawn as its home)
+  if (stateOf(page) !== builtState || !!groupHome(page, stateOf(page)) !== builtHome) {
     const ctx = rangeCtx(page, sub);
     if (unoffered(page, G.range)) G.range = chosen[ctx] = rangeDefault(page, sub);
     build(); drawRange(); drawFilters();
@@ -679,10 +687,15 @@ async function restate() {
   drawAsOf();
 }
 /** Redraw the cards a live event changed (null: every card, a base file read afresh). */
+let readyWas = null, builtHome = false;
 function redraw(ids) {
   // a copy of a card on another page (`pointer`) moves with its home
   cards.filter(c => c.entry && (!ids || ids.includes(c.entry.id) || (c.entry.pointer && ids.includes(c.entry.pointer)))).forEach(c => { c.live = true; c.update().catch(err => console.error(err)); });
   drawAsOf();
+  // a group page whose first figure has just arrived turns on by itself: the rail, and the page if it is the one open
+  const now = PAGES.filter(p => p.readyWhen).map(p => readyOf(p)).join();
+  if (readyWas !== null && now !== readyWas) { drawNav(); const pg = pageOf(tab); if (pg && pg.readyWhen) restate(); }
+  readyWas = now;
 }
 
 // ---------- the wallet lookup: a field in the title row of a live page with lookup files; Enter opens the side panel ----------

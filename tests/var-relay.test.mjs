@@ -235,3 +235,39 @@ test('the relay\'s ledger state reaches the header: behind, a rebuild or stopped
     assert.equal(f.genesis, null, 'a part the ledger cannot give yet is missing');
   } finally { s.stop(); }
 });
+
+// The dress rehearsal (4 Dec 2026): between the first trade and the token's facts, Genesis Distribution and Holders
+// were blank pages. Each is live once one of its cards has a figure; until then it waits (Not Live, its home's page).
+test('the dress rehearsal: a page waits for its own figures, the pair is the token\'s, an unknown burn is no zero', async () => {
+  const { CATALOG, PAGES, pageReady } = await import('../site/js/catalog.js');
+  const { seed, named, readLaunch, tokenSymbol } = await import('../site/js/launch.js');
+  const { Ledger, byExchange } = await import('../site/js/varlive.js');
+  const page = id => PAGES.find(p => p.id === id);
+  const L0 = readLaunch({ at: '2026-12-04T13:00Z', venues: [{ venue: 'upbit', symbol: 'KRW-HYPE' }, { venue: 'bybit', symbol: 'HYPEUSDT' }, { venue: 'hyperliquid', symbol: '@107' }] });
+  const doc = seed(L0, null, null);
+  // item 1: with no token facts every token part is missing: both pages wait; Price and Buyback and Burn do not
+  for (const id of ['token/var/genesis', 'token/var/holders']) assert.equal(pageReady(page(id), doc), false, id);
+  for (const id of ['token/var', 'token/var/buyback']) assert.equal(pageReady(page(id), doc), true, id);
+  const L = new Ledger(doc, null);
+  L.applyLg({ block: 1, ts: '2026-12-04T13:05:00Z', genesis: null, did: null, bands: null, holders: { count: 12, bands: [] }, burn: null });
+  assert.equal(pageReady(page('token/var/genesis'), doc), false, 'genesis null: still waiting');
+  assert.equal(pageReady(page('token/var/holders'), doc), true, 'a holders figure: live');
+  // item 5: an unknown burn is absent, not zero; a known token with nothing burned is a known zero
+  assert.equal(doc.burn, null, 'no token, no lg.burn: nothing drawn');
+  const d2 = seed(L0, null, null);
+  d2.token = { symbol: 'VAR' };
+  named(d2, { ...L0, token: '0x' + 'a'.repeat(40), venues: L0.venues }, false);
+  assert.equal(d2.burn.tokens, 0, 'the token known, nothing burned: 0');
+  // item 2: the base is the token's symbol at every venue
+  assert.equal(tokenSymbol(L0.venues), 'HYPE');
+  const rows = byExchange({ 'upbit:KRW-HYPE': { venue: 'upbit', symbol: 'KRW-HYPE', quote: 'KRW', price_usd: 30, volume_24h_usd: 9 },
+    'hyperliquid:@107': { venue: 'hyperliquid', symbol: '@107', quote: 'USDC', price_usd: 30, volume_24h_usd: 5 },
+    'bithumb:KRW-HYPE': { venue: 'bithumb', symbol: 'KRW-HYPE', quote: 'KRW', price_usd: 30, volume_24h_usd: 3 } }, null, null, 'HYPE');
+  assert.deepEqual(rows.map(r => r.pair), ['HYPE/KRW', 'HYPE/USDC', 'HYPE/KRW']);
+  // item 4: one form for the 24 hours of volume
+  const col = CATALOG.find(c => c.id === 'var.venues').columns.find(c => c.field === 'volume_24h');
+  assert.equal(col.label, CATALOG.find(c => c.id === 'var.t_volume').title);
+  // item 3: on a phone the share's bar gives way and its figure stays
+  const { readFileSync } = await import('node:fs');
+  assert.match(readFileSync(new URL('../site/css/components.css', import.meta.url), 'utf8'), /@media \(max-width: 480px\) \{ \.cell-share \.cell-bar \{ display: none; \} \}/);
+});

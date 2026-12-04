@@ -20,6 +20,16 @@
 // A card names its page in its own entry (`tab`); no code refers to a page by name.
 // the $VAR pages' one state: the file whose `token` makes them live, their ranges and their span
 const VAR_STATE = { file: 'var_live', live: 'token', ranges: ['24h', '7d', '30d', 'all'], range: 'all', span: 'hourly.ts' };
+/** Whether a page that waits for its own figures (`readyWhen`) has one: any of its paths holds a number, or a list with a
+ *  value in it. A page without `readyWhen` is ready whenever its state is live. */
+export function pageReady(page, file) {
+  if (!page || !page.readyWhen) return true;
+  if (!file) return false;
+  const at = path => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), file);
+  const holds = v => (Array.isArray(v) ? v.some(x => x != null && (typeof x !== 'object' || Object.keys(x).length)) : v != null && v !== false);
+  return page.readyWhen.some(p => holds(at(p)));
+}
+
 export const NAV = [
   { pages: [{ id: 'overview', label: 'Overview' }] },
   {
@@ -69,8 +79,13 @@ export const NAV = [
         label: '$VAR', product: true, group: true, pages: [
           { id: 'token/var', label: 'Price', heading: '$VAR', tag: 'Not Live', wallet: true, state: VAR_STATE },
           { id: 'token/var/buyback', label: 'Buyback and Burn', liveOnly: true, wallet: true, state: VAR_STATE },
-          { id: 'token/var/genesis', label: 'Genesis Distribution', liveOnly: true, wallet: true, state: VAR_STATE },
-          { id: 'token/var/holders', label: 'Holders', liveOnly: true, wallet: true, state: VAR_STATE },
+          // live once one of its cards has something to show (`readyWhen`: the file's paths, any of them holding a figure);
+          // until then `Not Live` in the rail, not a link, and its address shows the Price page (the dress rehearsal,
+          // 4 Dec 2026: between the first trade and the token's facts both pages were blank)
+          { id: 'token/var/genesis', label: 'Genesis Distribution', liveOnly: true, wallet: true, state: VAR_STATE, tag: 'Not Live',
+            readyWhen: ['genesis.claimed', 'did.rows', 'bands.rows', 'top', 'hourly.claimed_share'] },
+          { id: 'token/var/holders', label: 'Holders', liveOnly: true, wallet: true, state: VAR_STATE, tag: 'Not Live',
+            readyWhen: ['holders.count', 'holders.bands', 'holders.top', 'hourly.holders'] },
         ],
       },
       { id: 'token/rewards', label: 'Rewards and Points' },
@@ -1092,7 +1107,7 @@ export const CATALOG = [
     source: 'Exchanges', file: 'var_live', keys: ['market.by_exchange'], list: 'market.by_exchange', showFirst: 10,
     // the pair under the exchange's name, so the four figures fit a phone
     columns: [{ field: 'exchange', label: 'Exchange', kind: 'text', sub: 'pair' },
-      { field: 'price', label: 'Price', unit: 'price', num: true }, { field: 'volume_24h', label: 'Volume 24h', unit: 'usd', num: true },
+      { field: 'price', label: 'Price', unit: 'price', num: true }, { field: 'volume_24h', label: 'Volume, 24h', unit: 'usd', num: true },
       { field: 'share', label: 'Share', kind: 'share', num: true }],
   },
   {

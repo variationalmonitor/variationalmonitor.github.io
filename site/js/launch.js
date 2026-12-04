@@ -52,13 +52,32 @@ const bars = step => ({ step, ts: [], o: [], h: [], l: [], c: [], v: [], n: [] }
 
 /** The live file the page draws from before any base exists: nothing in it but what the launch file states. Its
  *  `token` is null until the first trade (the page stays the before-launch page); `rehearsal` is a preview's label. */
+/** The token's symbol in a venue's market name: `HYPEUSDT`, `HYPE-USDT`, `HYPE_USDT`, `HYPE-USD` give HYPE; Upbit and
+ *  Bithumb name the quote first (`KRW-HYPE`); Hyperliquid's spot market is an index (`@107`), which names nothing. */
+export function baseOf(symbol) {
+  const s = String(symbol || '').toUpperCase();
+  if (!s || s.startsWith('@')) return null;
+  let m = s.match(/^(KRW|USDT|USDC|BTC)[-_/]([A-Z0-9]{2,12})$/);
+  if (m) return m[2];
+  m = s.match(/^([A-Z0-9]{2,12}?)[-_/]?(USDT|USDC|USD|KRW|BTC|ETH|EUR)$/);
+  if (m) return m[1];
+  return /^[A-Z0-9]{2,12}$/.test(s) ? s : null;
+}
+/** The token's symbol from its venues' market names: the one most of them name. */
+export function tokenSymbol(venues) {
+  const n = new Map();
+  for (const v of venues || []) { const b = baseOf(v && v.symbol); if (b) n.set(b, (n.get(b) || 0) + 1); }
+  return [...n.entries()].sort((a, z) => z[1] - a[1])[0]?.[0] || null;
+}
+
 export function seed(launch, treasury, rehearsal) {
   const v = launch.venues[0];
   const doc = {
     as_of: iso(Date.parse(launch.at) - 120000), seed: true, token: null,
     market: { exchange: VENUE_NAME[v.venue], symbol: v.symbol, volume_label: `${VENUE_NAME[v.venue]} spot` },
     candles: { m1: bars(1), m5: bars(5), h1: bars(60) },
-    events: [], burn: { tokens: 0, usd: 0, share: 0, list: [], transfers: 0, last_24h: 0, per_day: 0, per_hour: 0 },
+    // no burn figure while no token is known: an unknown is not drawn as zero (the relay's lg.burn, or a token named, gives one)
+    events: [], burn: null,
     daily: { dates: [], burned: [], burned_usd: [] },
   };
   if (rehearsal) doc.rehearsal = rehearsal;
@@ -70,7 +89,7 @@ export function seed(launch, treasury, rehearsal) {
  *  the close of the first five minutes of trading, so it comes when they have closed (varlive.js Ledger.kline). */
 export function trade(doc, k, launch) {
   const v = launch.venues[0];
-  doc.token = { symbol: v.symbol.replace(/(USDT|USDC|USD)$/, ''), contract: null };
+  doc.token = { symbol: tokenSymbol(launch.venues) || v.symbol.replace(/(USDT|USDC|USD)$/, ''), contract: null };
   doc.market.first_trade = iso(k.start);
   // the money for buyback and burn since launch starts at zero with the first trade (spec 42; varlive.js sinceAt)
   if (doc.treasury) doc.treasury.since_launch = 0;
@@ -85,6 +104,8 @@ export function named(doc, launch, zero) {
   Object.assign(doc.token, { contract: launch.token, distributor: launch.distributor || null, chain: launch.chain ? launch.chain.name : null,
     explorer: launch.chain && launch.chain.explorer, supply: launch.supply || doc.token.supply || null });
   doc.live = { venue: launch.venues[0].venue, symbol: launch.venues[0].symbol, rpc: (launch.chain && launch.chain.rpc) || [], token: launch.token, distributor: launch.distributor || null };
+  // the token is known: nothing burned yet is a known zero (the approved day-one preview: 0, 0.0% of supply)
+  if (!doc.burn) doc.burn = { tokens: 0, usd: 0, share: 0, list: [], transfers: 0, last_24h: 0, per_day: 0, per_hour: 0 };
   if (!zero || !launch.distributor || !launch.from_block) return null;
   const edges = [0, 100, 1000, 10000, 100000, 1000000];
   const label = i => (i === edges.length - 1 ? `${fmtK(edges[i])} and over` : i === 0 ? `Under ${fmtK(edges[1])}` : `${fmtK(edges[i])} to ${fmtK(edges[i + 1])}`);

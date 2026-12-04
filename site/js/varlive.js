@@ -32,7 +32,7 @@ const BURN_CARDS = ['var.t_burn24', 'var.t_burn_all', 'var.burn', 'var.burn_days
 const FLOWS = new Set(['net_buy', 'joined', 'left', 'burned', 'burned_usd']);
 
 // ---------- venues: a ticker (price, the venue's 24-hour turnover) and one-minute klines ----------
-import { readLaunch, seed as seedDoc, trade, named, adopt, isFirstTrade, nearHistory, dueSteps } from './launch.js';
+import { baseOf, tokenSymbol, readLaunch, seed as seedDoc, trade, named, adopt, isFirstTrade, nearHistory, dueSteps } from './launch.js';
 import { relaySource } from './relay.js';
 
 // the venues the relay reads, by its keys, for the volume tile's label
@@ -201,8 +201,9 @@ export class Ledger {
     const f = this.f, mk = f.market || (f.market = {});
     if (!m || !m.venues) return [];
     // each venue's pair, for the rows the ticker refreshes between these fuller frames
-    this.pairs = Object.fromEntries(Object.entries(m.venues).map(([k, v]) => [k, pairOf(v)]));
-    mk.by_exchange = byExchange(m.venues, m.ref, mk.price);
+    const base = (f.token && f.token.symbol) || tokenSymbol(Object.values(m.venues));
+    this.pairs = Object.fromEntries(Object.entries(m.venues).map(([k, v]) => [k, pairOf(v, base)]));
+    mk.by_exchange = byExchange(m.venues, m.ref, mk.price, base);
     return ['var.venues'];
   }
 
@@ -753,10 +754,14 @@ export class Ledger {
 
 /** Each exchange's figures as the volume by exchange table reads them: [{exchange, pair, price, volume_24h, share}],
  *  the venues heard from with a volume, largest first. */
-export const pairOf = v => (v && v.symbol ? `${String(v.symbol).replace(/[-_/]?(USDT|USDC|USD|KRW)$/, '')}/${v.quote || ''}`.replace(/\/$/, '') : '');
-export function byExchange(venues, ref = null, refPrice = null) {
+// a venue's pair: the token's symbol over the venue's quote (`HYPE/KRW` at Upbit, `HYPE/USDC` at Hyperliquid's `@107`)
+export const pairOf = (v, base = null) => {
+  const b = base || baseOf(v && v.symbol);
+  return b && v && v.quote ? `${b}/${v.quote}` : b || '';
+};
+export function byExchange(venues, ref = null, refPrice = null, base = null) {
   const rows = Object.entries(venues || {}).filter(([, v]) => v && (v.fresh !== false) && Number.isFinite(v.volume_24h_usd) && v.volume_24h_usd > 0)
-    .map(([k, v]) => ({ exchange: VENUE_NAME[v.venue] || v.venue, pair: v.pair || pairOf(v), price: k === ref && Number.isFinite(refPrice) ? refPrice : v.price_usd, volume_24h: v.volume_24h_usd, ...(k === ref ? { ref: true } : {}) }))
+    .map(([k, v]) => ({ exchange: VENUE_NAME[v.venue] || v.venue, pair: v.pair || pairOf(v, base), price: k === ref && Number.isFinite(refPrice) ? refPrice : v.price_usd, volume_24h: v.volume_24h_usd, ...(k === ref ? { ref: true } : {}) }))
     .sort((a, b) => b.volume_24h - a.volume_24h);
   const sum = rows.reduce((a, r) => a + r.volume_24h, 0);
   rows.forEach(r => { r.share = sum ? r.volume_24h / sum : 0; });
