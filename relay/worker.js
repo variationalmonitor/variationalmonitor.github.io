@@ -1323,6 +1323,8 @@ export class Relay {
     this.hub.set("lgs", l.seriesWire());
     const now = Date.now();
     if (lists || !this.hub.lgl || !this.listsAt || now - this.listsAt >= this.cfg.LIST_MS) { this.hub.set("lgl", l.lists()); this.listsAt = now; }
+    // the latest claims with every range, not every LIST_MS (B17): a part of its own, sent when it changes
+    else if (this.hub.lgl) this.hub.set("lgl", { ...this.hub.lgl, claims: l.latestClaims() });
   }
 }
 

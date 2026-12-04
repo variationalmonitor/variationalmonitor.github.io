@@ -46,6 +46,8 @@ const isoH = (h) => new Date(h * 3600e3).toISOString().slice(0, 13) + ":00Z";
 export const BURN_LIST = 100;       // the latest burns `lg.burn.list` carries (all of them are counted)
 export const TOP = 100;             // rows in each of the two lists
 export const MOVES = 20;            // the latest movements a wallet lookup returns
+export const LATEST = 5;            // the latest claims `lgl.claims` carries (the page's Latest claims rows: B17)
+const LATEST_KEPT = 20;             // kept in the state, so a claim re-filed as none (an `exclude` named late) leaves enough
 export const KINDS = ["claim", "exchange", "pool", "wallet", "contract", "locked"];   // a movement's kind (the reader's KIND_CODE)
 const CLS = { elsewhere: 0, exchange: 1, locked: 2, pool: 3 }, CLAIM = -1;
 const VENUE = (c) => c === CLS.exchange || c === CLS.pool;
@@ -556,6 +558,8 @@ export class Ledger {
       s.claims++;
       if (s.first_claim === null) s.first_claim = { block: e.block, ts: e.ts };
       this.batch.xfer.push([to, e.block, e.index, from, N, 0, CLAIM, 0, e.ts]);
+      // the latest claims as the ledger files them (B17), saved with the cursor
+      s.latest = (s.latest || []).concat([{ a: to, block: e.block, index: e.index, amount: N, ts: e.ts, tx: e.tx || null }]).slice(-LATEST_KEPT);
     } else {
       F.sent += N; F.n++;
       const cls = this.classify(from, T), rc = F.claimed > 0n ? 1 : 0;
@@ -827,6 +831,7 @@ export class Ledger {
     for (const r of hist) if (r.claimed || r.kept) b.histUpd.push([x, r.h, { claimed: 0n, kept: 0n }]);
     const before = split(X), c0 = X.claimed;
     X.claimed -= total; X.claimedDirty = true; X.n -= claims.length; s.claims -= claims.length;
+    if (s.latest) s.latest = s.latest.filter((c) => c.a !== x);          // no claims: out of the latest (B17)
     this.moved(c0, before, X);
     // the distributor sent them: its flows and movements take them, as a run with the list from the first block files them
     const D = this.get(this.dist), cls = CLS[this.classify(D.a, X)], kind = this.moveKind(D.a, X), rc = D.claimed > 0n ? 1 : 0;
@@ -1194,11 +1199,19 @@ export class Ledger {
     return { recipients, holders };
   }
 
+  /** The latest LATEST claims, newest first, as the ledger files them (B17: a payment to an address in `exclude` is none,
+   *  and one named late leaves; a distributor named late is a new ledger, which files every claim from the start):
+   *  [{ts, address, tokens, tx}], the shape of the page's Latest claims rows. null while claims are unknown. */
+  latestClaims() {
+    if (!this.parts.claims) return null;
+    return (this.s.latest || []).slice(-LATEST).reverse().map((c) => ({ ts: isoS(c.ts), address: c.a, tokens: r2(this.tokens(c.amount)), tx: c.tx }));
+  }
+
   /** `lgl`: the two lists in the base's shapes (its `top` and `holders.top`), tokens to the cent. */
   lists(now = this.s.ts) {
     if (this.s.cursor === null) return null;
     const x = this.listsExact(now), P = this.parts, keep = (ok, v) => (ok ? v : null);
-    return { at: isoS(now),
+    return { at: isoS(now), claims: this.latestClaims(),
       recipients: P.claims ? x.recipients.map((r) => ({ address: r.address, tokens: r2(r.tokens), held: keep(P.held, r2(r.held)), share: r6(r.share),
         held_24h: keep(P.held, r2(r.held_24h)), claimed_24h: r2(r.claimed_24h), change_24h: keep(P.held, r2(r.change_24h)), exited: keep(P.held, r.exited),
         where: P.where ? Object.fromEntries(CATS.map((k) => [k, Math.round(r.where[k] * 1e4) / 1e4])) : null })) : null,

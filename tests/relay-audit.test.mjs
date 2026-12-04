@@ -452,3 +452,27 @@ test("B06: the first bar with turnover from a minute before `at` is the first tr
   assert.equal(o2.r.hub.first, null, "the operator's reset starts them again");
   assert.equal(o2.store.get("first"), undefined);
 });
+
+// ---------- B17 (the relay's half): the latest claims as the ledger files them ----------
+test("B17: lgl.claims lists the latest claims newest first; a payment to an address excluded (from the start or late) is none", async (t) => {
+  quiet(t);
+  const X = A(0x5eeb);
+  const w = chain([tr(10, 0, ZERO, DIST, 100), tr(30, 0, DIST, R(1), 25), tr(31, 0, DIST, X, 15), tr(32, 0, DIST, R(2), 8)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25, exclude: [] } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  assert.deepEqual(o.r.hub.lgl.claims.map((c) => [c.address, c.tokens]), [[R(2), 8], [X, 15], [R(1), 25]]);
+  assert.match(o.r.hub.lgl.claims[0].tx, /^0x/);
+  assert.equal(o.r.hub.lgl.claims[0].ts, new Date((1774900000 + 32 * 12) * 1000).toISOString().slice(0, 19) + "Z");
+  o.setFacts({ exclude: [X] });                            // the sweep address named late
+  await o.step();
+  assert.deepEqual(o.r.hub.lgl.claims.map((c) => c.address), [R(2), R(1)]);
+  const e = object(chain(w.transfers), { launch: { token_block: 10, from_block: 25, exclude: [X] } });
+  await e.start();
+  await until(e, () => e.r.ledger.cursor === 100);
+  assert.deepEqual(e.r.hub.lgl.claims, o.r.hub.lgl.claims, "the same as a run that had it from the first block");
+  const n = object(chain(w.transfers), { launch: { token_block: 10, from_block: 25, exclude: undefined } });
+  await n.start();
+  await until(n, () => n.r.ledger.cursor === 100);
+  assert.equal(n.r.hub.lgl.claims, null, "claims unknown without `exclude`");
+});
