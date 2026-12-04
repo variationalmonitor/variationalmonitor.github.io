@@ -1236,15 +1236,23 @@ export class Relay {
     let a;
     try { a = l.audit(); } catch (e) { console.log(`ledger check failed: ${short(e)}`); return; }
     const bad = [...a.bad];
+    // each check's own result (B34): the scan of every address, and the distributor's balance on the chain, which can be
+    // unavailable (an endpoint without the block's state); a check that could not run is no pass
+    const checks = { scan: a.bad.length ? "fail" : "ok", distributor: "skipped: no distributor" };
     if (dist && l.cursor !== null) {
       try {
         const v = await t.rpc.call("eth_call", [{ to: t.key.split(":")[1], data: "0x70a08231" + pad(dist).slice(2) }, "0x" + l.cursor.toString(16)]);
         const chain = BigInt(v);
-        if (chain !== a.distributor) bad.push(`the distributor holds ${l.tokens(chain).toLocaleString("en-US")} on the chain and ${l.tokens(a.distributor).toLocaleString("en-US")} in the ledger`);
-      } catch (e) { console.log(`ledger check: the distributor's balance could not be read: ${short(e)}`); }
+        if (chain !== a.distributor) { bad.push(`the distributor holds ${l.tokens(chain).toLocaleString("en-US")} on the chain and ${l.tokens(a.distributor).toLocaleString("en-US")} in the ledger`); checks.distributor = "fail"; }
+        else checks.distributor = "ok";
+      } catch (e) { checks.distributor = `unavailable: ${short(e)}`; console.log(`ledger check: the distributor's balance could not be read: ${short(e)}`); }
     }
-    this.lgAudit = { at: iso(now), block: l.cursor, rows: a.rows, ok: !bad.length };
+    const complete = !Object.values(checks).some((v) => v.startsWith("unavailable"));
+    // ok: true only when every check ran and agreed; false when one disagreed; null when nothing disagreed but one could not run
+    this.lgAudit = { at: iso(now), block: l.cursor, rows: a.rows, ok: bad.length ? false : complete ? true : null, complete, checks };
+    this.lgc.unverified = complete ? 0 : (this.lgc.unverified || 0) + 1;
     if (bad.length) await this.alert("ledger:check", `The token's ledger fails its hourly check at block ${l.cursor}: ${bad.join("; ")}. Nothing was corrected; its figures carry on.`, now);
+    else if (this.lgc.unverified === 3) await this.alert("ledger:unverified", `The token's ledger could not verify the distributor's balance against the chain for three hourly checks in a row (${checks.distributor}); the scan of its own counters passes. Nothing was corrected.`, now);
   }
 
   /** Once an hour, the code of the largest wallets read again: an address that had none when it first received tokens

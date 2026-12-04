@@ -403,3 +403,21 @@ test("B25: the object's 503 (or no answer) reaches the reader as 503, no-store, 
   assert.equal(r.status, 404);
   assert.equal(r.headers.get("Cache-Control"), "public, max-age=60");
 });
+
+// ---------- B34: a check that could not run is not a pass ----------
+test("B34: the hourly check with the distributor's balance unreadable records the scan's result and the chain check as unavailable, not ok", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, DIST, 100), tr(30, 0, DIST, R(1), 25)], { lie: (i, m) => (m === "eth_call" ? { error: { code: -32000, message: "header not found" } } : undefined) });
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  await o.r.auditLedger(Date.now());
+  const a = o.r.status(Date.now()).ledger.audit;
+  assert.equal(a.ok, null, "not verified");
+  assert.equal(a.complete, false);
+  assert.equal(a.checks.scan, "ok");
+  assert.match(a.checks.distributor, /^unavailable: /);
+  // three hours in a row unverified: told once
+  await o.r.auditLedger(Date.now() + 3600e3); await o.r.auditLedger(Date.now() + 7200e3);
+  assert.equal(o.sent.filter((s) => /could not verify the distributor/.test(s)).length, 1);
+});
