@@ -6,7 +6,7 @@
 
 // first: a rehearsal's secret is taken out of the address before anything reads it (rehearsal.js)
 import { SECRET as REHEARSAL } from './rehearsal.js';
-import { NAV, FOOT, HOME, CATALOG, PAGES, cardsOf, pageCard, byId, assertResidency, pageReady } from './catalog.js';
+import { NAV, FOOT, HOME, CATALOG, PAGES, cardsOf, pageCard, byId, assertResidency, pageReady, own } from './catalog.js';
 import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture, previewed, previewStart, forget, ROOT, loadLaunch, loadTreasury, pin, unpin, isPinned, relayFor } from './data.js';
 import { Card, applyParams, paramsOf } from './card.js';
 import { MarketsTable, MarketPage } from './markets.js';
@@ -276,7 +276,7 @@ function drawAsOf() {
 }
 
 // ---------- page-level filters: a row of tabs beneath the title (Markets), or segmented controls after the title ----------
-const offNow = (f, v) => { const rule = f.off && f.off[v]; return !!rule && Object.entries(rule).every(([k, x]) => G.f[k] === x); };
+const offNow = (f, v) => { const rule = f.off && own(f.off, v); return !!rule && Object.entries(rule).every(([k, x]) => G.f[k] === x); };
 
 const tabOn = set => Object.entries(set).every(([k, v]) => G.f[k] === v);
 

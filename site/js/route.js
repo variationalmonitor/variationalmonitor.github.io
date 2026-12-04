@@ -6,7 +6,7 @@
 // (`/#/omni/markets?range=30d`, in tweets and in the published article) still lands: adopt() turns its route into the
 // path in place, before anything is drawn and without a history entry.
 
-import { PAGES, HOME, ROUTE_ALIAS, cardsOf, byId, aliasQuery } from './catalog.js';
+import { PAGES, HOME, ROUTE_ALIAS, cardsOf, byId, aliasQuery, own } from './catalog.js';
 import { load, peek, scopeFile, previewed, ROOT } from './data.js';
 
 export const pageOf = id => PAGES.find(p => p.id === id);
@@ -75,7 +75,8 @@ export function parse(raw = routeOf()) {
   const target = byId(params.get('card') || '');
   if (target) { preset(aliasQuery(params.get('card'))); return { tab: target.tab, sub: '', params, target }; }
   const first = path.split('/')[0];
-  const alias = ROUTE_ALIAS[path] || (!PAGES.some(x => path === x.id || path.startsWith(x.id + '/')) && ROUTE_ALIAS[first] ? ROUTE_ALIAS[first] + path.slice(first.length) : null);
+  // an unknown name is unknown, whatever JavaScript's objects inherit (`/constructor` opens the front page)
+  const alias = own(ROUTE_ALIAS, path) || (!PAGES.some(x => path === x.id || path.startsWith(x.id + '/')) && own(ROUTE_ALIAS, first) ? own(ROUTE_ALIAS, first) + path.slice(first.length) : null);
   if (alias) { const [p2, q2 = ''] = alias.split('?'); path = p2; preset(q2); }
   // the longest page id that prefixes the path; the rest is the sub-page key
   const page = PAGES.filter(x => path === x.id || path.startsWith(x.id + '/')).sort((a, b) => b.id.length - a.id.length)[0] || pageOf(HOME);
@@ -127,9 +128,11 @@ export function firstScreen(entries, w = window.innerWidth, h = window.innerHeig
   return out;
 }
 
-// the filter values and the scope key a link to this page names (the page's defaults where it names none)
+// the filter values and the scope key a link to this page names (the page's defaults where it names none, or a value the
+// filter does not offer: nothing is asked for under a name before it is checked)
+const filterValue = (x, v) => (x.options.some(o => o[0] === v) ? v : x.options[0][0]);
 function filtersIn(page, params) {
-  const f = Object.fromEntries((page.filters || []).map(x => [x.key, params.get(x.key) || x.options[0][0]]));
+  const f = Object.fromEntries((page.filters || []).map(x => [x.key, filterValue(x, params.get(x.key))]));
   return { f, scope: (page.filters || []).map(x => f[x.key]).join('.') };
 }
 // the state a page with two states is expected in, for the order of loading only: its file's word once it has arrived,

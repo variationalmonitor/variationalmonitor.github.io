@@ -1311,9 +1311,12 @@ export const CATALOG = [
 ];
 
 
+/** A name looked up in one of the tables above, as its own entry only: a name a link carries that JavaScript's objects
+ *  inherit (`constructor`, `__proto__`, `toString`) is no entry, as any unknown name is. */
+export const own = (table, name) => (Object.prototype.hasOwnProperty.call(table, name) ? table[name] : undefined);
 // an alias may carry presets (`mk.volume?asset=tradfi`): the card id is the part before the `?`
-export const byId = id => CATALOG.find(c => c.id === (CARD_ALIAS[id] || id).split('?')[0]);
-export const aliasQuery = id => ((CARD_ALIAS[id] || '').split('?')[1] || '');
+export const byId = id => { const a = own(CARD_ALIAS, id); return CATALOG.find(c => c.id === String(a || id).split('?')[0]); };
+export const aliasQuery = id => (String(own(CARD_ALIAS, id) || '').split('?')[1] || '');
 export const cardsOf = tab => CATALOG.filter(c => c.tab === tab && !c.page);
 export const pageCard = (tab, form) => CATALOG.find(c => c.tab === tab && c.page && c.form === form);
 

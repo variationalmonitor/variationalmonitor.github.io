@@ -129,3 +129,31 @@ test('every data file is asked for from the site\'s root, never relative to the 
   const app = await readFile(new URL('app.js', dir), 'utf8');
   assert.match(app, /fetch\(`\$\{ROOT\}data\/meta\.json`/);
 });
+
+test('an unknown route, card or filter name is unknown, whatever JavaScript\'s objects inherit (audit B41, S12)', async () => {
+  // a name an object inherits (`constructor`, `toString`, `__proto__`) once resolved to a function and threw while the page
+  // started: it opens the front page, as any unknown name does
+  for (const p of ['/constructor', '/toString', '/__proto__', '/hasOwnProperty/x', '/valueOf?range=7d']) {
+    const r = route(p);
+    assert.deepEqual([r.tab, r.sub, r.target], [HOME, '', null], p);
+  }
+  for (const id of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) assert.equal(route(`/overview?card=${id}`).target, null, id);
+  const { byId, aliasQuery } = await import('../site/js/catalog.js');
+  assert.equal(byId('constructor'), undefined);
+  assert.equal(aliasQuery('__proto__'), '');
+  assert.equal(byId('ov.peers').id, 'mk.peers', 'a real alias still lands');
+  // nothing is asked for under a filter value the page does not offer: the scope its default names, never a file that
+  // does not exist
+  globalThis.window = { innerWidth: 1440, innerHeight: 900 };
+  globalThis.document.fonts = { load: async () => {}, ready: Promise.resolve() };
+  const asked = [], was = globalThis.fetch;
+  globalThis.fetch = async u => { asked.push(String(u)); return { ok: false }; };
+  try {
+    for (const [href, file] of [['/omni/markets?asset=nope&inst=perp', 'all.perp'], ['/omni/markets?asset=constructor', 'all.all'], ['/omni/markets?asset=tradfi&inst=swap', 'tradfi.swap']]) {
+      asked.length = 0;
+      R.prefetch(route(href));
+      await new Promise(r => setTimeout(r, 10));
+      assert.deepEqual(asked.filter(u => /markets_scope\//.test(u)).map(u => u.replace(/^.*markets_scope\/|\.json$/g, '')), [file], href);
+    }
+  } finally { globalThis.fetch = was; }
+});
