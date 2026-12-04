@@ -18,8 +18,11 @@ class Refs(unittest.TestCase):
         code = re.sub(r"#[^\n]*", "", code)
         code = re.sub(r'"(?:\\.|[^"\\\n])*"' + "|'(?:\\\\.|[^'\\\\\\n])*'", '""', code)
         mods = [x.strip() for x in m.group(1).split(",")]
+        # the pipeline's own `reports` package, apart from any other test's modules of the same names (as test_var_treasury)
+        own = lambda k: k in ("reports", "sources") or k.startswith(("reports.", "sources."))
+        saved_modules = {k: sys.modules.pop(k) for k in list(sys.modules) if own(k)}
         saved = list(sys.path)
-        sys.path.insert(0, os.path.join(ROOT, "pipeline"))
+        sys.path[:] = [os.path.join(ROOT, "pipeline")] + [p for p in sys.path if os.path.abspath(p or ".") != os.path.join(ROOT, "tools")]
         try:
             import importlib
             missing = []
@@ -30,6 +33,9 @@ class Refs(unittest.TestCase):
                         missing.append("%s.%s" % (name, attr))
         finally:
             sys.path[:] = saved
+            for k in [k for k in sys.modules if own(k)]:
+                del sys.modules[k]
+            sys.modules.update(saved_modules)
         self.assertEqual(missing, [])
 
 
