@@ -66,6 +66,12 @@ description of the site; this file is for whoever changes the code.
    venues' volume and open interest (owner, 30 Nov 2026), never of Omni's own figures, which stay on the site's series
    (`volume_daily.json`, `oi_daily.json`, `peers_oi.json`, the Omni snapshots) because CoinGecko left Omni's TradFi
    markets out on 44 days in 2026.
+8. A workflow never pastes text a caller chooses (a dispatch's input, a field of the event) into a step's script. It
+   goes through the step's `env` and the script quotes the variable; a reason outside the three known ones (`hourly`,
+   `report`, `manual`) is never written anywhere. `tests/test_workflow_inputs.py` holds it for every workflow file. Why:
+   until 4 Dec 2026 `publish.yml` pasted the dispatch's `reason` into two scripts, one of them in the step that holds
+   `VM_SUPPLIED_KEY` (an outside audit's finding, fixed the same day), so whoever could start the workflow could have
+   run commands with that key and the job's write access.
 
 ## Rules for anything a reader sees
 

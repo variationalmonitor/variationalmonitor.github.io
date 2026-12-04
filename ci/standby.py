@@ -186,11 +186,11 @@ WORKFLOW_STEPS = {
          "standby": "refresh_code() runs npm ci in qa/ when its lock changes; build() runs the probe with the installed "
                     "Chrome and downloads no browser"},
         {"name": "Gate", "if": "steps.due.outputs.fresh != '1'",
-         "run": 'python3 ci/live.py fetch --out qa/out/previous case "${{ github.event_name }}:${{ inputs.reason }}" in '
+         "run": 'python3 ci/live.py fetch --out qa/out/previous case "$EVENT:$REASON" in '
                 'push:*|workflow_dispatch:manual|workflow_dispatch:) SHIFT="" ;; *) SHIFT=" --no-shift" ;; esac python3 '
                 'qa/gate.py --previous qa/out/previous --render --render-args "--shots qa/out/shots$SHIFT" --out qa/out '
                 '\\ --build-outcome "${{ steps.build.outcome }}" --build-log qa/out/build.log',
-         "env": ["VM_SUPPLIED_KEY"],
+         "env": ["VM_SUPPLIED_KEY", "EVENT", "REASON"],
          "standby": "build(): the same two commands, as an hourly run (--no-shift); the key from the Mac's key file"},
         {"name": "Read the verdict", "if": "always() && steps.due.outputs.fresh != '1'",
          "run": "numbers=$(python3 -c \"import json; print(int(json.load(open('qa/out/report.json'))['numbers_ok']))\" "
@@ -211,12 +211,14 @@ WORKFLOW_STEPS = {
          "run": "python3 ci/report_alert.py issue --store .store", "env": [],
          "standby": "skipped: issues stay with GitHub's runs"},
         {"name": "Save the store to the data branch", "if": "always() && steps.verdict.outputs.numbers == '1'",
-         "run": 'python3 ci/datastore.py prune --dir .store python3 ci/datastore.py commit-push --dir .store -m "publish '
-                '$(date -u +%Y-%m-%dT%H:%MZ) (${{ inputs.reason || github.event_name }})" --daily-if-new days/ '
+         "run": 'python3 ci/datastore.py prune --dir .store case "$REASON" in hourly|report|manual) WHY="$REASON" ;; *) '
+                'WHY="$EVENT" ;; esac python3 ci/datastore.py commit-push --dir .store -m "publish '
+                '$(date -u +%Y-%m-%dT%H:%MZ) ($WHY)" --daily-if-new days/ '
                 '--squash-if-due size_kb=$(gh api "repos/$GITHUB_REPOSITORY" --jq .size 2>/dev/null || echo 0) echo '
                 '"repository size: $((size_kb / 1024)) MB" if [ "$size_kb" -gt 1500000 ]; then echo "::warning::the '
                 'repository is over 1.5 GB; see the growth budget in ci/datastore.py"; fi',
-         "env": [], "standby": "build(): the same prune and commit-push with --no-push, then push_pending(); no size line"},
+         "env": ["EVENT", "REASON"],
+         "standby": "build(): the same prune and commit-push with --no-push, then push_pending(); no size line"},
         {"name": "Save the on-chain state",
          "if": "always() && steps.verdict.outputs.numbers == '1' && steps.onchain.outputs.updated == '1'", "run": None,
          "env": [], "standby": "build(): the run's state is copied back to onchain/state on the same condition"},
