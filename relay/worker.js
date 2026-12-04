@@ -1391,8 +1391,8 @@ export const WALLET_PATH = /^\/live\/wallet\/(0x[0-9a-fA-F]{40})$/;
 // protect the object. An isolate keeps its own counts (Cloudflare runs many), so the object holds its own ceiling too
 // (WALLET_RPS). (one exported object, not exported numbers: workerd refuses a module export that is not a function or
 // an object)
-const WALLET_PER_IP = 10, WALLET_PER_V4 = 30, WALLET_WINDOW_S = 10, WALLET_FORWARD = 20;
-export const WALLET_LIMITS = { per_ip: WALLET_PER_IP, per_v4: WALLET_PER_V4, window_s: WALLET_WINDOW_S, forward_per_s: WALLET_FORWARD };
+const WALLET_PER_IP = 10, WALLET_PER_V4 = 30, WALLET_WINDOW_S = 10, WALLET_FORWARD = 20, WALLET_CALLERS = 5000;
+export const WALLET_LIMITS = { per_ip: WALLET_PER_IP, per_v4: WALLET_PER_V4, window_s: WALLET_WINDOW_S, forward_per_s: WALLET_FORWARD, callers_max: WALLET_CALLERS };
 const walletSeen = new Map();
 let walletSec = { at: 0, n: 0 };
 
@@ -1410,19 +1410,28 @@ export function callerOf(ip) {
 }
 
 export function walletLimit(ip, now = Date.now()) {
-  const [key, allow] = callerOf(ip);
+  const [key, allow] = callerOf(ip), span = WALLET_WINDOW_S * 1000;
   let w = walletSeen.get(key);
-  if (!w || now - w.start >= WALLET_WINDOW_S * 1000) { w = { start: now, n: 0 }; walletSeen.set(key, w); }
+  if (w && now - w.start >= span) { walletSeen.delete(key); w = null; }
   // the caller first: one over its own allowance is told its own wait and takes nothing from the isolate's ceiling
-  if (w.n >= allow) return Math.max(1, Math.ceil((w.start + WALLET_WINDOW_S * 1000 - now) / 1000));
+  if (w && w.n >= allow) return Math.max(1, Math.ceil((w.start + span - now) / 1000));
+  // then the ceiling, before any entry is made (S06: a caller the ceiling refuses leaves nothing behind)
   const sec = Math.floor(now / 1000);
   if (walletSec.at !== sec) walletSec = { at: sec, n: 0 };
   if (walletSec.n >= WALLET_FORWARD) return 1;
+  if (!w) {
+    // a bounded table: the expired leave when it is full, and while it is still full a new caller waits
+    if (walletSeen.size >= WALLET_CALLERS) for (const [k, x] of walletSeen) if (now - x.start >= span) walletSeen.delete(k);
+    if (walletSeen.size >= WALLET_CALLERS) return 1;
+    w = { start: now, n: 0 };
+    walletSeen.set(key, w);
+  }
   w.n++; walletSec.n++;
-  if (walletSeen.size > 5000) for (const [k, x] of walletSeen) if (now - x.start >= WALLET_WINDOW_S * 1000) walletSeen.delete(k);
   return 0;
 }
 export function forgetWalletLimits() { walletSeen.clear(); walletSec = { at: 0, n: 0 }; }
+/** How many callers the isolate's table holds (S06's bound, for the tests). */
+export function walletCallers() { return walletSeen.size; }
 const tooMany = (after) => new Response("Too many lookups: try again shortly", { status: 429, headers: { "Retry-After": String(after), "Cache-Control": "no-store",
   "Content-Type": "text/plain; charset=utf-8" } });
 // the wallet lookup unavailable (B25): the object answered neither a row nor a 404, or could not be reached; never

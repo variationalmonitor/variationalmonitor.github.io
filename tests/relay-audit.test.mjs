@@ -581,3 +581,19 @@ test("S08: an endpoint's error text (a keyed provider echoing its key) never rea
   assert.ok(!errs.includes(SECRET), errs);
   void w2;
 });
+
+// ---------- S06: the wallet limiter's table of callers is bounded ----------
+test("S06: callers refused by the isolate's ceiling leave no entry; the table never passes its bound however many callers come", async () => {
+  const { walletLimit, forgetWalletLimits, walletCallers, WALLET_LIMITS } = await import("../relay/worker.js");
+  forgetWalletLimits();
+  const t0 = 1_800_000_000_000;
+  for (let i = 0; i < WALLET_LIMITS.forward_per_s; i++) assert.equal(walletLimit(`198.51.100.${i}`, t0), 0);
+  for (let i = 0; i < 3000; i++) assert.ok(walletLimit(`10.${i >> 8}.${i & 255}.9`, t0 + 10) > 0, "past the ceiling");
+  assert.equal(walletCallers(), WALLET_LIMITS.forward_per_s, "the refused made no entry");
+  // a crowd over many seconds, each admitted once: the table stays within its bound
+  forgetWalletLimits();
+  let most = 0;
+  for (let s = 0; s < 600; s++) { for (let i = 0; i < 20; i++) walletLimit(`2001:db8:${s}:${i}::1`, t0 + s * 1000); most = Math.max(most, walletCallers()); }
+  assert.ok(most <= WALLET_LIMITS.callers_max, `${most} entries`);
+  forgetWalletLimits();
+});
