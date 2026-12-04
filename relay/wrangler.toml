@@ -1,0 +1,39 @@
+# The relay (worker.js): one Durable Object that reads the venues, the token's chain and the Protocol Treasury and fans
+# the events out to every open page. Served at varmonitor.xyz/live/* only, in front of the site (a route runs before the
+# site's custom domain). AGENTS.md, "The relay", has the commands. Before the first deploy, once:
+#     wrangler kv namespace create variational-monitor-relay
+# and put the id it prints in `id` under [[kv_namespaces]] (the id names the namespace; it is not a secret). The watch
+# Worker must be deployed with its Notify entrypoint (watch/entry.js) before this one, for the service binding. Then
+# `wrangler deploy` from this folder. No secret.
+name = "variational-monitor-relay"
+main = "worker.js"
+compatibility_date = "2025-11-01"
+# no workers.dev address (it would show the account's subdomain) and no preview addresses: the route is its only address
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "varmonitor.xyz/live/*", zone_name = "varmonitor.xyz" }]
+
+[[durable_objects.bindings]]
+name = "RELAY"
+class_name = "Relay"
+
+# SQLite-backed: the only kind the Free plan offers
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Relay"]
+
+# the operator's launch facts: key `launch`, a JSON object, written from the owner's Mac with
+#     wrangler kv key put launch '<json>' --binding OPS --remote
+[[kv_namespaces]]
+binding = "OPS"
+id = "00000000000000000000000000000000"
+
+# the watch Worker's Telegram path, for "the $VAR contract is in the docs" and "a second address"
+[[services]]
+binding = "WATCH"
+service = "variational-monitor-watch"
+entrypoint = "Notify"
+
+# its log lines in the dashboard, 3 days; included in the Free plan
+[observability]
+enabled = true

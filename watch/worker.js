@@ -8,6 +8,9 @@
 // Config (wrangler.toml): SITE_URL. Secrets, set by the owner with `wrangler secret put`: TELEGRAM_BOT_TOKEN and
 // TELEGRAM_CHAT_ID. Without them the message is only logged. A failed send throws, so it shows in the Worker's logs.
 // Every request gets 404: the Worker has no public address.
+//
+// The relay (relay/worker.js) tells the owner through the same path: watch/entry.js, the deployed entry, adds a Notify
+// entrypoint that only a service binding reaches (no route, no workers.dev, no HTTP path), and it calls relayNotice.
 
 const SLOT_MS = 30 * 60e3;       // the cron's spacing
 const REPEAT_MS = 6 * 3600e3;    // while stale, one message per 6 hours
@@ -82,6 +85,15 @@ async function notify(env, text) {
   });
   if (!res.ok) throw new Error(`Telegram sendMessage failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
   return true;
+}
+
+const NOTICE_MAX = 600;
+
+/** A message from the relay: a short line of text, sent as it is (it already names the relay). Returns true when sent. */
+export async function relayNotice(env, text) {
+  if (typeof text !== "string" || !text.trim()) return false;
+  const line = text.trim().slice(0, NOTICE_MAX);
+  return notify(env, line.startsWith("varmonitor relay:") ? line : `varmonitor relay: ${line}`);
 }
 
 export default {
