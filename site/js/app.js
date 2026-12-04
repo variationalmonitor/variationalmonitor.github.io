@@ -697,9 +697,10 @@ function redraw(ids) {
   // the header again once those cards have drawn: a card that has just appeared, or gone, decides whether it reads Live
   if (drawn.length) Promise.all(drawn).then(drawAsOf);
   // a group page whose first figure has just arrived turns on by itself: the rail, and the page if it is the one open
-  const now = PAGES.filter(p => p.readyWhen).map(p => readyOf(p)).join();
-  if (readyWas !== null && now !== readyWas) { drawNav(); const pg = pageOf(tab); if (pg && pg.readyWhen) restate(); }
+  // (noted before the page is built again: restate redraws, and a redraw that saw the old value would restate again)
+  const now = PAGES.filter(p => p.readyWhen).map(p => readyOf(p)).join(), flipped = readyWas !== null && now !== readyWas;
   readyWas = now;
+  if (flipped) { drawNav(); const pg = pageOf(tab); if (pg && pg.readyWhen) restate(); }
 }
 
 // ---------- the wallet lookup: a field in the title row of a live page with lookup files; Enter opens the side panel ----------
