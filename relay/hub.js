@@ -24,7 +24,7 @@
 export const CHAIN_KINDS = new Set(["transfer", "claim"]);
 export const TREASURY_KINDS = new Set(["tin", "tout"]);
 // `first` (B06): the launch's first confirmed trade and its launch price, kept by the relay in its own storage
-const STATE = ["tk", "bar", "heads", "src", "launch", "market", "lg", "lgl", "lgs", "first"];
+export const STATE = ["tk", "bar", "heads", "src", "launch", "market", "lg", "lgl", "lgs", "first"];
 const PARTS = new Set(["lg", "lgl"]), TAILS = new Set(["lgs"]);
 // A restart (a deploy, an eviction) keeps the epoch (round 2 of the review, 5 Dec 2026): what the instance before issued
 // after its last save is lost, so its seqs and state versions are never issued again: the new instance's seq and version

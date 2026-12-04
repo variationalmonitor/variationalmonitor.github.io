@@ -6,7 +6,7 @@
 const CHAIN = new Set(["transfer", "claim"]), TREASURY = new Set(["tin", "tout"]);
 // the state fields; the ledger's `lg` and `lgl` come whole in a snapshot and by part in a "d" frame (merged here), its
 // `lgs` whole in a snapshot and by its tail in a "d" frame ({at, arrays from at}, put in place here)
-const FIELDS = ["tk", "bar", "heads", "src", "launch", "market", "lg", "lgl", "lgs"], PARTS = new Set(["lg", "lgl"]), TAILS = new Set(["lgs"]);
+export const FIELDS = ["tk", "bar", "heads", "src", "launch", "market", "lg", "lgl", "lgs", "first"]; const PARTS = new Set(["lg", "lgl"]), TAILS = new Set(["lgs"]);
 function tail(cur, t) {
   const out = { ...cur };
   for (const [k, v] of Object.entries(t)) if (k !== "at") out[k] = Array.isArray(v) ? (cur[k] || []).slice(0, t.at).concat(v) : v;

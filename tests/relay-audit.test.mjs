@@ -745,3 +745,19 @@ test("round 3, defect 2: a pool, the largest wallet or the distributor paying an
   const f = run([[TT(5, ZERO, DIST, 500), TT(5, ZERO, F, 50, 1)], [TT(16, DIST, R1, 100), TT(18, F, PUB, 5)], [TT(25, R1, F, 40)]]);
   assert.deepEqual([f.did.exchange, f.dep(F)], [40, 1], "a bare forwarder: a recipient's 40 to it is the exchange's, and it is learned then");
 });
+
+// ---------- round 3, defect 8: the reference reader keeps every state field, `first` included ----------
+test("round 3, defect 8: relay/reader.js takes `first` from a snapshot and from a d frame", async () => {
+  const { Hub } = await import("../relay/hub.js");
+  const { StreamReader } = await import("../relay/reader.js");
+  const hub = new Hub(), r = new StreamReader();
+  hub.set("first", { trade: "2026-12-10T12:02:00Z", launch_price: null, launch_price_at: null });
+  for (const f of hub.greet({})) r.frame(f);
+  assert.deepEqual(r.state.first, { trade: "2026-12-10T12:02:00Z", launch_price: null, launch_price_at: null });
+  hub.set("first", { trade: "2026-12-10T12:02:00Z", launch_price: 1.25, launch_price_at: "2026-12-10T12:05:00Z" });
+  for (const f of hub.frames()) r.frame(f);
+  assert.equal(r.state.first.launch_price, 1.25);
+  // the class: the reader takes every field the hub sends
+  const { STATE } = await import("../relay/hub.js"), { FIELDS } = await import("../relay/reader.js");
+  assert.deepEqual(FIELDS, STATE);
+});
