@@ -484,7 +484,9 @@ export class Relay {
       dropped: this.ledger.dropped && this.ledger.dropped.length ? this.ledger.dropped : null, uncovered: this.lgUncovered || null,
       first: this.ledger.s.first ?? null,
       rows_written: this.ledger.stats.rows_written, rows_read: this.ledger.stats.rows_read, audit: this.lgAudit || null, error: this.ledgerErr || null };
-    return { venues, chain: rs(this.token), treasury: rs(this.treasury), ledger: lg || null, docs: this.docs, reset: this.resetAt ? { at: this.resetAt } : null,
+    // a token followed whose ledger has not opened (B09): said, with the error
+    const unopened = !lg && this.token && this.ctx.storage.sql ? { status: "unopened", error: this.ledgerErr || null } : null;
+    return { venues, chain: rs(this.token), treasury: rs(this.treasury), ledger: lg || unopened, docs: this.docs, reset: this.resetAt ? { at: this.resetAt } : null,
       readers: { connected: this.readerCount(), frame_ms: this.frameMs(), refused: this.refused || 0, send_ms: this.sendMs || 0, send_max_ms: this.sendMax || 0 }, keyed: this.cfg.keyed,
       endpoints: { since: this.endpointsSince || null, by: Object.fromEntries([...this.rpcs].map(([k, r]) => [k, r.stats.by])) },
       role: this.keys === ROLES.rehearsal ? "rehearsal" : "live",
@@ -750,6 +752,12 @@ export class Relay {
         () => `The token's ${t.key.split(":")[0]} reader has not read cleanly ${t.fails} times in a row: ${t.err || "no answer"}. Transfers, claims and the ledger lag or pause until it does.`,
         () => "The token's chain reader is reading again.");
     }
+    // a ledger that does not open (B09): told once it has failed for LEDGER_BEHIND_MS, and when it opens
+    if (this.token && this.ctx.storage.sql) {
+      await this.trouble("ledger:open", !this.ledger, now, c.LEDGER_BEHIND_MS,
+        (ms) => `The token's ledger could not be opened for ${Math.max(1, Math.round(ms / 60e3))} minutes (${this.ledgerErr || "no error kept"}); none of its figures are sent until it opens. It is tried again every tick.`,
+        () => "The token's ledger is open again.");
+    }
     if (!this.links.size) {
       for (const k of Object.keys(a.open)) if (k.startsWith("venue:") || k === "docs") delete a.open[k];
       a.ref = null;
@@ -802,6 +810,11 @@ export class Relay {
         this.ledger = this.openLedger(facts, key, decimals);
         console.log(`chain reader for ${key} from ${from === null || from === undefined ? `the head less ${c.lookback} blocks` : `block ${from}`}`);
       }
+    } else if (this.token && !this.ledger && this.ctx.storage.sql) {
+      // a ledger that could not be opened (a passing SQLite error) is tried again every tick until it opens (B09): the
+      // token followed is not a ledger started
+      this.ledger = this.openLedger(facts, key, this.token.decimals);
+      if (this.ledger) console.log(`ledger for ${key} opened on a later tick`);
     }
     // the venues: from VENUE_LEAD_MS before `at` (or at once when there is no `at`)
     const at = Date.parse(facts.at || "");

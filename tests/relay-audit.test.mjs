@@ -236,3 +236,44 @@ test("B08 (the relay's half of the reset): the operator's reset sends a new epoc
   const state = JSON.parse(o.r.hub.state());
   assert.equal(state.lg, null);
 });
+
+// ---------- B09: a start that fails is tried again ----------
+test("B09: a ledger whose first open fails (a passing SQLite error) is opened on a later tick, and only then counted as open", async (t) => {
+  quiet(t);
+  const { sqlStorage } = await import("./relay-sql.mjs");
+  const st = sqlStorage();
+  let fail = 1;
+  const sql = { exec: (...a) => { if (fail > 0) { fail--; throw new Error("SQLITE_BUSY: database is locked"); } return st.sql.exec(...a); } };
+  const w = chain([tr(10, 0, ZERO, R(1), 100)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25 }, st, sql });
+  await o.start();
+  assert.equal(o.r.ledger, null, "the first open failed");
+  assert.match(o.r.status(Date.now()).ledger.error, /SQLITE_BUSY/);
+  assert.equal(o.r.status(Date.now()).ledger.status, "unopened");
+  await o.step();
+  assert.ok(o.r.ledger, "opened on the next tick");
+  await until(o, () => o.r.ledger.cursor === w.head);
+  assert.equal(o.r.hub.lg.holders.count, 1);
+  assert.equal(o.r.status(Date.now()).ledger.error, null);
+});
+
+test("B09: a ledger that cannot be opened for LEDGER_BEHIND_MS is told once, and its return", async (t) => {
+  quiet(t);
+  const { sqlStorage } = await import("./relay-sql.mjs");
+  const st = sqlStorage();
+  let broken = true;
+  const sql = { exec: (...a) => { if (broken) throw new Error("SQLITE_IOERR"); return st.sql.exec(...a); } };
+  const w = chain([tr(10, 0, ZERO, R(1), 100)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25, at: new Date(Date.now() + 3600e3).toISOString() }, st, sql });
+  await o.start();
+  const t0 = Date.now();
+  await o.r.checkAlerts(t0);
+  await o.step(t0 + 60e3); await o.r.checkAlerts(t0 + 60e3);
+  assert.equal(o.sent.length, 0);
+  await o.step(t0 + 601e3); await o.r.checkAlerts(t0 + 601e3);
+  assert.equal(o.sent.filter((s) => /ledger could not be opened/.test(s)).length, 1);
+  broken = false;
+  await o.step(t0 + 660e3); await o.r.checkAlerts(t0 + 660e3);
+  assert.ok(o.r.ledger);
+  assert.ok(o.sent.some((s) => /ledger is open/.test(s)));
+});
