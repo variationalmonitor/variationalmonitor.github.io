@@ -475,6 +475,9 @@ export function buildTime(cfg, file, st, app) {
   let unitLabel = cfg.unitLabel === false ? null : hasBars ? unitLabelOf(cfg.unit, gran, { share: shareAxis, flow: agg === 'sum' || fr.grain !== 'd', cum: cumBars, unitWord: cfg.unitWord }) : cfg.unitLabel || null;
   // a category axis of sampled dates says how many it holds: `USD per day, 13 sampled days`
   if (sampled) unitLabel = [unitLabel, `${sampled} sampled day${sampled === 1 ? '' : 's'}`].filter(Boolean).join(', ');
+  // `nameInUnit`: one series drawn, and no legend to name it, the label does (`Protocol Treasury inflow, USD per day`:
+  // bars under the title `Buyback and burn` are never read as buybacks); with two the legend names both
+  if (cfg.nameInUnit && series.length === 1 && unitLabel) unitLabel = `${series[0].label}, ${unitLabel}`;
   // ticks name the day, with its year when the dates run across calendar years; a tooltip names the full date,
   // and a day whose day-end reading was not taken at midnight says so
   const years = sampled && bks[0].key.slice(0, 4) !== bks[bks.length - 1].key.slice(0, 4);
@@ -1174,8 +1177,8 @@ export class Card {
 
   /** Tapes beside the plot (`tape`: one, or a list of them, each the latest entries of a list, newest first): time,
    *  amount, the transaction. A tape names its amount (`field`, `unit`: the treasury's inflows in USD, burns in tokens)
-   *  and the explorer its transactions open on (`explorer`, a path in the file). An empty list keeps its title and one
-   *  row of dashes, so nothing below it shifts when the first entry lands. */
+   *  and the explorer its transactions open on (`explorer`, a path in the file). A tape with nothing to list is not
+   *  drawn (`Latest burns` before the first burn), and the other takes the column alone. */
   renderTape(file) {
     const tapes = [].concat(this.entry.tape || []);
     if (!tapes.length) return;
@@ -1198,10 +1201,8 @@ export class Card {
     const key = r => `${r.tx || ''}${r.ts}`;
     const head = list.length ? key(list[0]) : '', fresh = part.head && head && head !== part.head ? list.findIndex(r => key(r) === part.head) : -1;
     part.head = head;
-    if (!list.length) {
-      part.rows.replaceChildren(h('li', { class: 'tape-r is-none' }, h('span', { class: 'tape-a', text: '—' }), h('span', { class: 'tape-x', text: '—' }), h('span')));
-      return;
-    }
+    part.el.hidden = !list.length;
+    if (!list.length) { part.rows.replaceChildren(); return; }
     part.rows.replaceChildren(...list.map((r, k) => h('li', { class: 'tape-r' + (t.wallet ? ' is-claim' : '') + (fresh > 0 && k < fresh ? ' is-new' : '') },
       // a claim: its time opens the transaction, then the tokens and the wallet; a burn or an inflow: time, amount, the transaction
       t.wallet && /^0x[0-9a-fA-F]{64}$/.test(r.tx || '') ? h('a', { class: 'tape-a', href: `${ok}/tx/${r.tx}`, target: '_blank', rel: 'noopener noreferrer', text: when(r) })

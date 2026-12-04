@@ -1017,13 +1017,14 @@ export const CATALOG = [
     controls: [{
       // not keyed `unit`: a control's key takes the chosen value, which would stand in for the unit
       key: 'measure', label: 'Unit', default: 'usd', options: [
-        { v: 'usd', label: 'USD', set: { shape: 'sub:treasury_daily', unit: 'usd', series: [S('inflow', 'Protocol Treasury inflow', 'blue'), S('spend', 'Buyback and burn', 'teal')] } },
+        { v: 'usd', label: 'USD', set: { shape: 'sub:treasury_daily', unit: 'usd', nameInUnit: true, series: [S('inflow', 'Protocol Treasury inflow', 'blue'), S('spend', 'Buyback and burn', 'teal')] } },
         { v: 'tokens', label: 'Tokens', set: { shape: 'sub:daily', unit: 'tokens', unitWord: 'Tokens', plotNote: null, series: [S('burned', 'Burned', 'blue')] } },
       ],
     }],
     headline: { rule: 'value', path: 'burn.tokens', unit: 'tokens', label: '{n} of supply', n: 'burn.share', nUnit: 'pct' },
     progress: 'burn.share',
-    rates: [{ path: 'burn.per_day', unit: 'tokens', label: 'per day' }, { path: 'burn.per_hour', unit: 'tokens', label: 'per hour' },
+    // the pace only from the first burn (`when`): before it the headline's 0 and 0.0% of supply are the fact
+    rates: [{ path: 'burn.per_day', unit: 'tokens', label: 'per day', when: 'burn.list.0' }, { path: 'burn.per_hour', unit: 'tokens', label: 'per hour', when: 'burn.list.0' },
       { path: 'treasury.today', unit: 'usd', whole: true, label: 'Protocol Treasury inflow today' }],
     tape: [{ list: 'treasury.latest', n: 4, title: 'Latest inflows', field: 'usd', unit: 'usd', explorer: 'treasury.explorer' },
       { list: 'burn.list', n: 4, title: 'Latest burns' }],

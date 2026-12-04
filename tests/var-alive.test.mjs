@@ -193,6 +193,10 @@ test('the buyback and burn card is on the page from the first minute, and nothin
   assert.equal(t.title, 'For buyback and burn, 24h');
   assert.equal(t.figure.label, 'Protocol Treasury inflow');
   assert.deepEqual([].concat(c.tape).map(x => x.title), ['Latest inflows', 'Latest burns']);
+  // the bars are the treasury's inflow: with one series drawn the unit label names it
+  assert.equal(c.controls[0].options.find(o => o.v === 'usd').set.nameInUnit, true);
+  // nothing prints a dash: no pace before the first burn (and an empty tape is not drawn, card.js fillTape)
+  assert.ok(c.rates.filter(r => r.path.startsWith('burn.')).every(r => r.when === 'burn.list.0'));
   const words = JSON.stringify([c, t]).toLowerCase();
   for (const w of ['would buy', 'projected', 'estimate', 'implied', 'market cap', 'fdv']) assert.ok(!words.includes(w), w);
   // inflow is never called a buyback: no label of the treasury's money says bought or buyback

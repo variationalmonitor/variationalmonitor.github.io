@@ -645,7 +645,7 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
 .tape { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
 /* several tapes in one column (the buyback card: Latest inflows over Latest burns) */
 .tapes { display: flex; flex-direction: column; gap: var(--sp-5); min-width: 0; }
-.tape-r.is-none .tape-a, .tape-r.is-none .tape-x { color: var(--text-3); }
+.tape[hidden] { display: none; }
 /* a plot's second clock, top right where an as-of goes (the treasury's figures beside a rehearsal's token figures) */
 .plot-note { position: absolute; top: 0; right: 0; font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); color: var(--text-3); pointer-events: none; }
 .tape-t { margin: 0; font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); color: var(--text-2); }
