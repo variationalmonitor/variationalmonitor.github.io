@@ -476,7 +476,7 @@ How it works:
   pending rows 7.1 and their index 3.5, the balance index 4.0). `xfer` and the hourly balances come on top (steps 3, 6).
 
 What readers are sent (`relay/hub.js`; `relay/reader.js` is a reader the page can lift):
-- On connect a snapshot: `{"t":"snap","v":1,"epoch","seq","at","launch","tk","bar","bars","heads","market","src",
+- On connect a snapshot: `{"t":"snap","v":1,"epoch","seq","at","launch","tk","bar","bars","heads","market","src","lg",
   "cover","gap","events","more"}`, then `more` frames `{"t":"catch","ev"}`. After it, `{"t":"d","seq","ev",...}` frames
   with only what changed, at most every 500 ms; `{"t":"hb"}` after 30 s of nothing. Readers send nothing.
 - `ev` is `[[seq, kind, data], ...]`: `transfer` {block, index, ts, from, to, tokens, tx[, burn]} (the page's
@@ -493,6 +493,21 @@ What readers are sent (`relay/hub.js`; `relay/reader.js` is a reader the page ca
   (`Ledger.treasuryAt(heads.treasury.ts)`), `market` (every venue's figures, basis, fx, freshness, and `sides`: whether
   it reports them), `src` (each source's status: a venue's `sides`, `gaps` (reconnects that lost trades) and `rest`;
   `docs` with the last read's time and status, kept across a wake since `relay2`; `reset`), `launch`.
+- `lg` (`relay4`, spec 48 step 2): the ledger's figures as of its last block, in the shapes of the page's base file
+  (tokens to the cent, shares to six places, as `preview/rehearsal.py` writes them): `{block, ts, genesis: {tokens,
+  claimed, share, recipients, held, held_share, median, exited, exited_share, to_venues_24h, to_venues_share}, did:
+  {at, rows: [{key, label, tokens, share}]}, bands: {rows: [{label, recipients, tokens, share, held_share}], median,
+  edges}, holders: {count, bands: [{label, holders, tokens, share}]}, burn: {tokens, usd, share, last_24h, per_hour,
+  per_day, spent_24h: null, transfers, from, treasury, list: the latest 100, newest first, [{ts, tokens, tx}]}}`. Whole in
+  the snapshot, in `state.json` (what the hourly fallback file is written from) and in a resume's last frame; a `d` frame
+  carries only the parts (top-level keys) that changed, which the reader merges (`relay/reader.js`); a part gone comes
+  as null and `{"lg": null}` clears it. null until the ledger has applied a range. Not sent: `to_venues_minutes` (the
+  relay rolls the 24 hours itself). A burn's dollars are at the relay's price when it applied the burn. `ts` is the time
+  of the range's last block: its last log's where it has one, else the head's less 12 s a block on Ethereum (`slot` in
+  `CHAINS`). `src.ledger` {block, at, transfers, rows_written, rows_read, error}. Two optional launch facts feed it:
+  `exclude` (addresses the distributor pays that are not claims) and `supply` (whole tokens, for the shares of supply).
+  Until the rebuild (step 7) reads the balances from the token's deployment, holders count only what moved since the
+  ledger's first block (`from_block`).
 - The connect address carries the reader's place: `?chain=<block>[.<log index>]&treasury=<block>[.<index>]&bar=<the
   start of its last closed minute, ms>` (its base's on first load), plus `epoch` and `seq` on a reconnect. Same epoch
   and a seq still held: a resume, the missed events in order. Otherwise a snapshot with every chain event after the

@@ -24,6 +24,10 @@ const MINUTES = 1440;
 const PAD = 40;                     // digits a balance or a claim is padded to, so the text order of the index is the number order
 const ZPAD = "0".repeat(PAD);
 const lc = (a) => String(a || "").toLowerCase();
+const r2 = (x) => (x === null || x === undefined ? null : Math.round(x * 100) / 100);
+const r6 = (x) => (x === null || x === undefined ? null : Math.round(x * 1e6) / 1e6);
+const isoS = (sec) => (Number.isFinite(sec) ? new Date(sec * 1000).toISOString().slice(0, 19) + "Z" : null);
+export const BURN_LIST = 100;       // the latest burns `lg.burn.list` carries (all of them are counted)
 
 /** A non-negative amount as index-ordered text (a negative one sorts below every positive one, and is never listed). */
 export const enc = (x) => (x < 0n ? "-" + (-x).toString().padStart(PAD, "0") : x.toString().padStart(PAD, "0"));
@@ -143,6 +147,12 @@ export class Ledger {
   }
 
   get cursor() { return this.s.cursor; }
+
+  /** The ledger's tables emptied without opening it (the operator's reset): the next ledger opened starts empty. */
+  static erase(storage) {
+    storage.sql.exec(SCHEMA);
+    for (const t of TABLES) storage.sql.exec(`DELETE FROM ${t}`);
+  }
 
   // ---------- applying ----------
   /** One range the chain reader read: blocks `from` to `to` (whole blocks), `ts` the time of block `to` (seconds), and
@@ -406,6 +416,26 @@ export class Ledger {
       holders: { count: s.holders, bands: s.hbands.map((b, i) => ({ label: HOLDER_LABELS[i], holders: b.n, tokens: t(b.tokens), share: supply ? t(b.tokens) / supply : null })) },
       burn: { tokens: t(s.burned), usd: s.burned_usd, share: supply ? t(s.burned) / supply : null, transfers: s.burns, last_24h: t(since(1)),
         per_hour: t(since(1)) / 24, per_day: t(since(7)) / 7, from: burners, treasury: burners[0] || null },
+    };
+  }
+
+  /** `lg`, what readers are sent: the figures in the shapes of the page's base file (genesis, did, bands, holders, burn,
+   *  tokens to the cent and shares to six places, as preview/rehearsal.py writes them), as of the cursor's block. null
+   *  before anything is applied. */
+  wire(now = this.s.ts) {
+    if (this.s.cursor === null) return null;
+    const x = this.exact(now), g = x.genesis, at = isoS(x.ts);
+    return {
+      block: x.block, ts: at,
+      genesis: { tokens: r2(g.tokens), claimed: r2(g.claimed), share: r6(g.share), recipients: g.recipients, held: r2(g.held), held_share: r6(g.held_share),
+        median: r2(g.median), exited: g.exited, exited_share: r6(g.exited_share), to_venues_24h: r2(g.to_venues_24h), to_venues_share: r6(g.to_venues_share) },
+      did: { at, rows: x.did.map((r) => ({ key: r.key, label: r.label, tokens: r2(r.tokens), share: r6(r.share) })) },
+      bands: { rows: x.bands.map((b) => ({ label: b.label, recipients: b.recipients, tokens: r2(b.tokens), share: r6(b.share), held_share: r6(b.held_share) })),
+        median: r2(g.median), edges: BANDS },
+      holders: { count: x.holders.count, bands: x.holders.bands.map((b) => ({ label: b.label, holders: b.holders, tokens: r2(b.tokens), share: r6(b.share) })) },
+      burn: { tokens: r2(x.burn.tokens), usd: r2(x.burn.usd), share: r6(x.burn.share), last_24h: r2(x.burn.last_24h), per_hour: r2(x.burn.per_hour),
+        per_day: r2(x.burn.per_day), spent_24h: null, transfers: x.burn.transfers, from: x.burn.from, treasury: x.burn.treasury,
+        list: this.burnList.slice(-BURN_LIST).reverse().map((b) => ({ ts: isoS(b.ts), tokens: r2(this.tokens(b.amount)), tx: b.tx })) },
     };
   }
 }

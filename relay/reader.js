@@ -4,6 +4,8 @@
 // snapshot, a resume or a live frame. Used by the tests and by the local end-to-end run (relay/e2e/).
 
 const CHAIN = new Set(["transfer", "claim"]), TREASURY = new Set(["tin", "tout"]);
+// the state fields; `lg` (the ledger's figures) comes whole in a snapshot and by part in a "d" frame, merged here
+const FIELDS = ["tk", "bar", "heads", "src", "launch", "market", "lg"], PARTS = new Set(["lg"]);
 const gt = (e, p) => e.block > p.block || (e.block === p.block && e.index > p.index);
 
 export class StreamReader {
@@ -37,7 +39,7 @@ export class StreamReader {
     if (m.t === "snap") {
       this.epoch = m.epoch; this.seq = m.seq; this.gap = m.gap || {};
       this.state = {};
-      for (const f of ["tk", "bar", "heads", "src", "launch", "market"]) if (f in m) this.setState(f, m[f]);
+      for (const f of FIELDS) if (f in m) this.setState(f, m[f]);
       for (const b of m.bars || []) this.apply(["", "bar", b], applied);
       for (const e of m.events || []) this.apply(e, applied);
       if (this.on.snapshot) this.on.snapshot(m);
@@ -48,7 +50,7 @@ export class StreamReader {
     } else if (m.t === "d") {
       for (const e of m.ev) this.apply(e, applied);
       this.seq = Math.max(this.seq, m.seq);
-      for (const f of ["tk", "bar", "heads", "src", "launch", "market"]) if (f in m) this.setState(f, m[f]);
+      for (const f of FIELDS) if (f in m) this.setState(f, PARTS.has(f) && m[f] && this.state[f] ? { ...this.state[f], ...m[f] } : m[f]);
     } else if (m.t === "hb") {
       // nothing: the socket is alive
     }
