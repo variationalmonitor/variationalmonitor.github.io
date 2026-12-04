@@ -25,7 +25,8 @@ Figures, per range (7D to All, ending on the newest reading's day), market and s
   A venue counts in a sample when its book cost exists and its book was read within window_s (45) of Omni's quote.
   Omni counts in a sample when it quoted the size and at least one venue counts.
   omni, hl, lighter     medians over the samples each counts in (bps of mid, round trip, full bid-ask)
-  hl_fee, lighter_fee   two base taker fees in bps (median over the counted samples), null when unverified
+  hl_fee, lighter_fee   two base taker fees in bps (median of the fee readings of the counted samples), null when
+                        no sample carries one or one is not a verified rate
   omni_n, hl_n, lighter_n   the samples behind each median; a median is null exactly where its count is 0
   funding               mean of each venue's readings over the range (omni, hl, lighter, and n readings)
 
@@ -160,11 +161,14 @@ def spec(config, ticker, coin=None):
 
 
 def fee(sp, venue, rows):
-    """Two taker fees in bps over the counted samples, or None when any is missing or not a verified rate."""
+    """Two taker fees in bps: the median of the fee readings the counted samples carry, or None when none carries one
+    or any reading is not a verified rate. A sample that priced the book without reading the fee (two of each swap's
+    first twelve, 11 Nov 2026) does not withhold the fee the others carry: until 4 Dec 2026 it did, so every range
+    reaching back to that day drew the swaps on Hyperliquid without their fee and the Fees control changed nothing."""
     if sp[venue] is None:
         return None
-    fees = [row.get(FEE[venue]) for row in rows]
-    if not fees or any(f is None for f in fees) or any(not any(abs(f - r) < 1e-6 for r in sp[venue + "_rates"]) for f in fees):
+    fees = [f for f in (row.get(FEE[venue]) for row in rows) if f is not None]
+    if not fees or any(not any(abs(f - r) < 1e-6 for r in sp[venue + "_rates"]) for f in fees):
         return None
     return 2 * median(fees)
 
