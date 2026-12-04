@@ -1898,7 +1898,8 @@ claim was reproduced with a failing test first (`tests/test_execution_verdict.py
   snapshot's `recentTreasury`) would let those resume from the edge too. A page with no chain place (a seed, or the
   hourly copy after launch) still asks for every chain event the relay holds, though only Latest claims reads them.
   Frames as slow as one in 5 s (spec 49's `frameMs()` past 18,000 readers): nothing on the page counts frames. `Live`
-  is the socket being open (no clock behind it); a socket silent for 75 s (`quiet`; the relay's heartbeat comes after
+  is the socket being open (no clock behind it) while the page shows a card (since 5 Dec 2026, audit B07: a page whose
+  every card is hidden reads `As of`); a socket silent for 75 s (`quiet`; the relay's heartbeat comes after
   30 s of nothing) is closed and the header reads `As of`. A socket that opens and never greets is closed after 15 s
   (`first`; the greeting is sent on accept, not on the frame timer). The header's time is the last event's, so it
   steps with the frames. A figure's fade (480 ms, at most once a second) and a line's pulse (700 ms, when its last
