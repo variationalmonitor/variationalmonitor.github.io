@@ -14,6 +14,7 @@ const MIN = 60000;
 const SANE = Date.parse('2020-01-01T00:00:00Z');
 const CLS = ['elsewhere', 'exchange', 'locked', 'pool'];
 const iso = ms => new Date(ms).toISOString().slice(0, 16) + 'Z';
+const HOUR = /^\d{4}-\d{2}-\d{2}T\d{2}:00Z$/;
 const isoS = ms => new Date(ms).toISOString().slice(0, 19) + 'Z';
 const hourOf = s => String(s).slice(0, 13) + ':00Z';
 const r2 = v => Math.round(v * 100) / 100;
@@ -239,25 +240,28 @@ export class Ledger {
    *  part by the reader. While it runs it is the only source of every token figure: the page's own token ledger
    *  (transfer's token half, tier two) applies nothing. A part the relay sends as null (a launch fact it needs is
    *  missing) is missing data on the page: its cards are hidden by their own rule, never shown as zero. */
-  applyLg(lg) {
+  applyLg(lg, parts = null) {
     const f = this.f;
     if (!lg || typeof lg !== 'object') return [];
     this.lgOn = true;
     this.lgLast = lg;
+    // `parts`: the top-level keys a frame changed (relay.js hands them on; audit E04): only those are applied, so a frame
+    // that moves only the ledger's time redraws no card. Whole (a snapshot, a base taken over) without it.
+    const has = k => (parts ? parts.includes(k) : k in lg);
     const ids = new Set(), copy = o => (o ? JSON.parse(JSON.stringify(o)) : null);
-    if ('genesis' in lg) {
+    if (has('genesis')) {
       f.genesis = copy(lg.genesis);
       ['var.t_claimed', 'var.t_held', 'var.t_venues', 'var.t_exited', 'var.claimed', 'var.bands'].forEach(x => ids.add(x));
     }
-    if ('did' in lg) { f.did = copy(lg.did); ids.add('var.where'); }
-    if ('bands' in lg) { f.bands = copy(lg.bands); ids.add('var.bands'); }
-    if ('holders' in lg) {
+    if (has('did')) { f.did = copy(lg.did); ids.add('var.where'); }
+    if (has('bands')) { f.bands = copy(lg.bands); ids.add('var.bands'); }
+    if (has('holders')) {
       // its count, bands, changes and largest wallets; the largest holders' list comes with `lgl`
       const top = f.holders && f.holders.top;
       f.holders = lg.holders ? { ...copy(lg.holders), ...(top && !lg.holders.top ? { top } : {}) } : null;
       ['var.t_holders', 'var.t_wallets', 'var.holder_bands', 'var.holders_top'].forEach(x => ids.add(x));
     }
-    if ('burn' in lg) {
+    if (has('burn')) {
       f.burn = lg.burn ? { ...copy(lg.burn), list: (lg.burn.list || []).filter(r => Date.parse(r.ts) >= SANE).map(r => ({ ...r })) } : null;
       if (f.burn) this.burnDays();
       ['var.burn', 'var.burn_days', 'var.price'].forEach(x => ids.add(x));
@@ -267,13 +271,13 @@ export class Ledger {
   }
 
   /** The relay's two lists (`lgl`): the largest recipients (the base's `top`) and the largest holders (`holders.top`). */
-  applyLgl(lgl) {
+  applyLgl(lgl, parts = null) {
     const f = this.f;
     if (!lgl || typeof lgl !== 'object') return [];
     this.lglLast = lgl;
-    const ids = [];
-    if ('recipients' in lgl) { f.top = lgl.recipients ? lgl.recipients.map(r => JSON.parse(JSON.stringify(r))) : null; ids.push('var.top'); }
-    if ('holders' in lgl) {
+    const ids = [], has = k => (parts ? parts.includes(k) : k in lgl);
+    if (has('recipients')) { f.top = lgl.recipients ? lgl.recipients.map(r => JSON.parse(JSON.stringify(r))) : null; ids.push('var.top'); }
+    if (has('holders')) {
       if (lgl.holders) f.holders = { ...(f.holders || {}), top: lgl.holders.map(r => ({ ...r })) };
       else if (f.holders) f.holders.top = null;
       ids.push('var.holders_top');
@@ -283,34 +287,98 @@ export class Ledger {
 
   /** The relay's hourly series (`lgs`: ts, claimed_share, held_share, holders, joined, left), put in place by hour in the
    *  page's own hourly block (its market line stays), and each day's from its hours (the count at its last hour, the
-   *  sums of joined and left). */
-  applyLgs(lgs) {
-    const f = this.f, hr = f.hourly;
-    if (!lgs || !Array.isArray(lgs.ts) || !hr || !Array.isArray(hr.ts)) return [];
+   *  sums of joined and left). A page with no hourly block yet (a launch drawn from nothing, the hourly fallback) takes
+   *  its hours and days from the first well-formed series it is sent (audit B16). `from`: the first index a frame's tail
+   *  changed (relay.js; audit E01): only those hours, and the days that hold them, are written, by an index of the hours,
+   *  so a new hour costs one hour and one day whatever the series' length. */
+  applyLgs(lgs, from = 0) {
+    const f = this.f;
+    if (!lgs || !Array.isArray(lgs.ts)) return [];
+    if (!f.hourly || !Array.isArray(f.hourly.ts)) {
+      if (!lgs.ts.every((h, i) => typeof h === 'string' && HOUR.test(h) && (i === 0 || h > lgs.ts[i - 1]))) return [];
+      f.hourly = { ts: [] };
+      from = 0;
+    }
+    const hr = f.hourly;
     this.lgsLast = lgs;
     const keys = ['claimed_share', 'held_share', 'holders', 'joined', 'left'];
     for (const k of keys) if (!Array.isArray(hr[k])) hr[k] = hr.ts.map(() => null);
-    lgs.ts.forEach((h, n) => {
-      let i = hr.ts.indexOf(h);
-      if (i < 0) {
+    let ix = this.hourIndex(hr), added = false;
+    const touched = new Set();
+    for (let n = Math.max(0, from); n < lgs.ts.length; n++) {
+      const h = lgs.ts[n];
+      let i = ix.get(h);
+      if (i === undefined) {
+        // a new hour: at the end (an hour before the last puts the block in order again, once)
+        const last = hr.ts[hr.ts.length - 1];
         hr.ts.push(h);
         Object.keys(hr).forEach(k => { if (k !== 'ts' && Array.isArray(hr[k])) hr[k].push(FLOWS.has(k) ? null : hr[k][hr[k].length - 1] ?? null); });
         i = hr.ts.length - 1;
+        ix.set(h, i); this.hixN = hr.ts.length;
+        if (last !== undefined && h < last) { this.sortHours(hr); n = Math.max(0, from) - 1; touched.clear(); ix = this.hourIndex(hr); continue; }
       }
       for (const k of keys) if (Array.isArray(lgs[k])) hr[k][i] = lgs[k][n] ?? null;
-    });
-    const d = f.daily;
-    if (d && Array.isArray(d.dates)) {
-      for (const k of ['holders', 'joined', 'left']) if (!Array.isArray(d[k]) || d[k].length !== d.dates.length) d[k] = d.dates.map(() => null);
-      d.dates.forEach((day, j) => {
-        const ix = hr.ts.map((h, i) => (h.slice(0, 10) === day ? i : -1)).filter(i => i >= 0);
-        if (!ix.length) return;
-        const last = ix.filter(i => hr.holders[i] != null).pop();
-        d.holders[j] = last != null ? hr.holders[last] : null;
-        for (const k of ['joined', 'left']) d[k][j] = ix.some(i => hr[k][i] != null) ? ix.reduce((a, i) => a + (hr[k][i] || 0), 0) : null;
-      });
+      touched.add(i);
     }
+    if (!touched.size) return [];
+    // each day that holds a written hour, from its hours (contiguous: the block is in order)
+    const d = f.daily || (f.daily = { dates: [] });
+    if (Array.isArray(d.dates)) {
+      const days = new Map();
+      for (const i of touched) { const day = hr.ts[i].slice(0, 10); if (!days.has(day)) days.set(day, i); }
+      const n0 = d.dates.length;
+      for (const [day, i] of days) this.dayFromHours(d, hr, day, i);
+      added = d.dates.length > n0;
+    }
+    // a day added from the hours takes its burns where the ledger's list covers it (burnDays), unknown elsewhere
+    if (added && f.burn && Array.isArray(f.burn.list) && f.burn.list.length) this.burnDays();
     return ['var.claimed', 'var.holders'];
+  }
+
+  /** The index of the hourly block's hours (kept while the block and its length are the same). */
+  hourIndex(hr) {
+    if (this.hixFor !== hr || this.hixN !== hr.ts.length) { this.hix = new Map(hr.ts.map((h, i) => [h, i])); this.hixFor = hr; this.hixN = hr.ts.length; }
+    return this.hix;
+  }
+
+  sortHours(hr) {
+    const order = hr.ts.map((h, i) => [h, i]).sort((a, z) => (a[0] < z[0] ? -1 : 1)).map(([, i]) => i);
+    Object.keys(hr).forEach(k => { if (Array.isArray(hr[k]) && hr[k].length === order.length) hr[k] = order.map(i => hr[k][i]); });
+    this.hixFor = null;
+  }
+
+  /** One day of the daily block from its hours around index i: the count at its last hour holding one, joined and left
+   *  summed (null where no hour holds one). A day the block lacks is added in order (its other figures unknown). */
+  dayFromHours(d, hr, day, i) {
+    let a = i, z = i;
+    while (a > 0 && hr.ts[a - 1].slice(0, 10) === day) a--;
+    while (z < hr.ts.length - 1 && hr.ts[z + 1].slice(0, 10) === day) z++;
+    for (const k of ['holders', 'joined', 'left']) if (!Array.isArray(d[k]) || d[k].length !== d.dates.length) d[k] = d.dates.map((_, j) => (Array.isArray(d[k]) ? d[k][j] ?? null : null));
+    let j = this.dayIndex(d).get(day);
+    if (j === undefined) {
+      const last = d.dates[d.dates.length - 1];
+      d.dates.push(day);
+      Object.keys(d).forEach(k => { if (k !== 'dates' && Array.isArray(d[k])) d[k].push(FLOWS.has(k) ? null : d[k][d[k].length - 1] ?? null); });
+      if (last !== undefined && day < last) {
+        const order = d.dates.map((x, n) => [x, n]).sort((p, q) => (p[0] < q[0] ? -1 : 1)).map(([, n]) => n);
+        Object.keys(d).forEach(k => { if (Array.isArray(d[k]) && d[k].length === order.length) d[k] = order.map(n => d[k][n]); });
+      }
+      this.dixFor = null;
+      j = this.dayIndex(d).get(day);
+    }
+    let held = null;
+    for (let x = z; x >= a; x--) if (hr.holders[x] != null) { held = hr.holders[x]; break; }
+    d.holders[j] = held;
+    for (const k of ['joined', 'left']) {
+      let sum = null;
+      for (let x = a; x <= z; x++) if (hr[k][x] != null) sum = (sum || 0) + hr[k][x];
+      d[k][j] = sum;
+    }
+  }
+
+  dayIndex(d) {
+    if (this.dixFor !== d || this.dixN !== d.dates.length) { this.dix = new Map(d.dates.map((x, j) => [x, j])); this.dixFor = d; this.dixN = d.dates.length; }
+    return this.dix;
   }
 
   /** The burn chart's days and the price chart's first burn from the relay's burn list (the latest 100, newest first):
@@ -608,7 +676,10 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
         if (Number.isFinite(d.net)) sink.netMinute(d.start, d.net, true);
       }
     };
-    const st = (f, v) => {
+    // what a frame changed (relay.js `delta`: a part frame's parts, a tail's first index) is all that is applied; a frame
+    // that moves only the ledger's time redraws no card and steps the header's time alone (audit E04)
+    const moved = ids => { if (ids.length) mark(ids); else if (ledger.at !== state.at) { state.at = ledger.at; status(); } };
+    const st = (f, v, delta) => {
       if (f === 'tk' && v && Number.isFinite(v.price)) sink.ticker({ price: v.price, turnover: v.turnover, ts: v.ts, venues: v.venues, ref: v.ref || null,
         net_24h: v.net_24h, net_from: v.net_from, sides: v.sides });
       else if (f === 'bar' && v && !v.closed) { sink.kline({ start: v.start, o: v.o, h: v.h, l: v.l, c: v.c, v: v.v, closed: false }); if (Number.isFinite(v.net)) sink.netMinute(v.start, v.net, false); }
@@ -623,10 +694,10 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
         const was = state.ledger && state.ledger.status;
         state.ledger = { status: v.status || 'live', ts: v.ts || null, note: v.note || null };
         if (was !== state.ledger.status) status();
-        if (state.stage !== 'before') mark(ledger.applyLg(v));
+        if (state.stage !== 'before') moved(ledger.applyLg(v, delta && delta.parts));
       }
-      else if (f === 'lgl' && v) { lastLgl = v; if (state.stage !== 'before') mark(ledger.applyLgl(v)); }
-      else if (f === 'lgs' && v) { lastLgs = v; if (state.stage !== 'before') mark(ledger.applyLgs(v)); }
+      else if (f === 'lgl' && v) { lastLgl = v; if (state.stage !== 'before') moved(ledger.applyLgl(v, delta && delta.parts)); }
+      else if (f === 'lgs' && v) { lastLgs = v; if (state.stage !== 'before') moved(ledger.applyLgs(v, delta && Number.isFinite(delta.at) ? delta.at : 0)); }
     };
     let noted = 0;
     const early = () => {

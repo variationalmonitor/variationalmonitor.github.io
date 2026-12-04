@@ -2035,6 +2035,16 @@ claim was reproduced with a failing test first (`tests/test_execution_verdict.py
   elsewhere), holders count only from its first block, and the lists and hourly series are not sent. A preview's local
   relay reads the token from the distributor's funding (`preview/rehearsal.py --history`, the stub's `--history`, the
   launch facts' `from_block`), as the real launch will.
+- What a frame changed, and nothing else (5 Dec 2026, audit E01, E04, B16): the reader hands the page each state field
+  with what its frame changed (`setState(f, v, delta)`: a part frame's `parts`, a tail's first index `at`), and the
+  page applies those alone: `applyLg(lg, parts)` and `applyLgl(lgl, parts)` write only the parts sent, so a frame that
+  moves only the ledger's time redraws no card and steps the header's time (before, 14 cards were redrawn on every such
+  frame); `applyLgs(lgs, from)` writes the hours from `from` through an index of the hours and recomputes only the days
+  that hold them (a tail frame on a 365-day series: 99.9 ms before, 0.02 ms after, median on the owner's Mac). A page
+  with no hourly block (a launch drawn from nothing, the hourly fallback) takes its hours and days from the first
+  well-formed series it is sent, the relay's or the hourly file's (before, it kept none, so the claims and holders
+  charts stayed empty in a new browser); a day added from the hours takes its burns where the ledger's list covers it.
+  Tests: `tests/var-relay.test.mjs`.
 - When the relay's ledger is stopped or off (spec 48; notes for when its wire shape is in, nothing built): it says so
   with the figures' time. The pages it feeds (Genesis Distribution, Holders, and the token figures elsewhere) then read
   as they do when the relay cannot be reached: the header's `Live` and its dot give way to `As of` and the figures'

@@ -446,3 +446,104 @@ test('a copy that answers after its deadline is dropped: an older copy never ove
     assert.deepEqual(seen.filter(([f]) => f === 'tk'), [['tk', 2]], 'the late copy is not applied');
   } finally { src.stop(); }
 });
+
+// Audit B16, E01, E04: the relay's hourly series and ledger frames on a page.
+const HR0 = Date.parse('2026-03-31T00:00:00Z');
+const hourAt = i => new Date(HR0 + i * 3600e3).toISOString().slice(0, 16) + 'Z';
+const series = (n, k = 0) => ({ ts: Array.from({ length: n }, (_, i) => hourAt(i)), claimed_share: Array.from({ length: n }, (_, i) => i / n), held_share: Array.from({ length: n }, () => 0.8),
+  holders: Array.from({ length: n }, (_, i) => 100 + i + k), joined: Array.from({ length: n }, () => 3), left: Array.from({ length: n }, () => 1) });
+const FB = { as_of: '2026-03-31T03:00:00Z', token: { contract: TOKEN, chain: 'ethereum' }, fallback: { at: '2026-03-31T03:00:00Z',
+  launch: { at: '2026-03-31T00:30Z', venues: [{ venue: 'bybit', symbol: 'VARUSDT' }], chain: 'ethereum', token: TOKEN }, lg: { ts: '2026-03-31T03:00:00Z', status: 'live', holders: { count: 3 } },
+  lgs: { ts: ['2026-03-31T01:00Z', '2026-03-31T02:00Z'], claimed_share: [0.1, 0.2], held_share: [0.1, 0.2], holders: [2, 3], joined: [2, 1], left: [0, 0] } } };
+const firstBar = { start: Date.parse('2026-03-31T00:31:00Z'), o: 1, h: 1, l: 1, c: 1, v: 10, closed: true };
+
+test('a fresh page draws the holders and claims history from the first well-formed series it is sent (B16)', async () => {
+  // the relay's: a page with no base (the hourly fallback's seed) has no hourly block of its own
+  FakeWS.all = [];
+  const asked = [];
+  const s = start({ file: structuredClone(FB), relay: { stream: 'ws://r/live/stream', state: null }, relayOpts: { WS: FakeWS, fetchImpl: null, first: 1e5, quiet: 1e5, polls: 1e5 },
+    redraw: ids => asked.push(ids), status: () => {} });
+  try {
+    await sleep(5);
+    FakeWS.last().push(snap({ launch: FB.fallback.launch, bars: [firstBar], lg: FB.fallback.lg, lgs: FB.fallback.lgs }));
+    await sleep(300);
+    assert.deepEqual(s.file.hourly.ts, ['2026-03-31T01:00Z', '2026-03-31T02:00Z']);
+    assert.deepEqual(s.file.hourly.holders, [2, 3]);
+    assert.deepEqual(s.file.hourly.claimed_share, [0.1, 0.2]);
+    assert.deepEqual([s.file.daily.dates.at(-1), s.file.daily.holders.at(-1), s.file.daily.joined.at(-1)], ['2026-03-31', 3, 3]);
+    assert.ok(asked.some(x => x === null || (x.includes('var.holders') && x.includes('var.claimed'))), 'both charts are drawn');
+    // a series that is not well formed starts nothing
+    const t = structuredClone(FB); const s2 = start({ file: t, relay: null, launch: null, redraw: () => {}, status: () => {} });
+    assert.deepEqual(s2.ledgerFigures.applyLgs({ ts: ['2026-03-31T02:00Z', '2026-03-31T01:00Z'], holders: [1, 2] }), []);
+    assert.equal(s2.file.hourly, undefined);
+  } finally { s.stop(); }
+  // the hourly file's: neither the socket nor the snapshot answers
+  FakeWS.all = [];
+  class Refused extends FakeWS { constructor(u) { super(u); setTimeout(() => this.close(), 0); } }
+  const s3 = start({ file: structuredClone(FB), relay: { stream: 'ws://r/live/stream', state: 'http://r/live/state.json' }, relayOpts: { WS: Refused, fetchImpl: async () => ({ ok: false, status: 503 }), first: 50, quiet: 1e5, polls: 30, boot: 50, random: () => 0 },
+    redraw: () => {}, status: () => {} });
+  try {
+    for (let i = 0; i < 100 && !s3.fallbackAt; i++) await sleep(20);
+    assert.ok(s3.fallbackAt, 'the hourly copy is used');
+    assert.deepEqual(s3.file.hourly.holders, [2, 3]);
+  } finally { s3.stop(); }
+});
+
+test('a new hour updates one hour and one day, whatever the series\' length (E01)', async () => {
+  for (const days of [14, 365]) {
+    const n = days * 24;
+    FakeWS.all = [];
+    const s = start({ file: structuredClone(FB), relay: { stream: 'ws://r/live/stream', state: null }, relayOpts: { WS: FakeWS, fetchImpl: null, first: 1e5, quiet: 1e5, polls: 1e5 }, redraw: () => {}, status: () => {} });
+    try {
+      await sleep(5);
+      const ws = FakeWS.last();
+      ws.push(snap({ launch: FB.fallback.launch, bars: [firstBar], lg: FB.fallback.lg, lgs: series(n) }));
+      await sleep(5);
+      const hr = s.file.hourly, d = s.file.daily;
+      assert.equal(hr.ts.length, n);
+      assert.equal(d.dates.length, days);
+      // every hour but the last and every day but the last refuse a write: the tail's frame may touch only those
+      const guard = (arr, keep) => new Proxy(arr, { set(t, k, v) { if (String(+k) === k && +k !== keep) throw new Error(`index ${k} written`); t[k] = v; return true; } });
+      for (const k of ['claimed_share', 'held_share', 'holders', 'joined', 'left']) hr[k] = guard(hr[k], n - 1);
+      for (const k of ['holders', 'joined', 'left']) d[k] = guard(d[k], days - 1);
+      const times = [];
+      for (let k = 0; k < 15; k++) {
+        const t0 = performance.now();
+        ws.push({ t: 'd', seq: 2 + k, ev: [], lgs: { at: n - 1, ts: [hourAt(n - 1)], claimed_share: [0.99], held_share: [0.8], holders: [5000 + k], joined: [7], left: [2] } });
+        times.push(performance.now() - t0);
+      }
+      assert.equal(hr.holders[n - 1], 5014);
+      assert.equal(d.holders[days - 1], 5014, 'the day takes its last hour\'s count');
+      assert.equal(d.joined[days - 1], 3 * 23 + 7, 'and the sum of its hours');
+      const med = times.sort((a, b) => a - b)[7];
+      assert.ok(med < 15, `${days} days: ${med.toFixed(2)} ms a frame`);
+    } finally { s.stop(); }
+  }
+});
+
+test('a frame that changes only a time redraws no card: the header\'s time alone steps (E04)', async () => {
+  FakeWS.all = [];
+  const asked = [];
+  let told = 0;
+  const lg = { ts: '2026-03-31T03:00:00Z', status: 'live', genesis: { tokens: 10, claimed: 1, share: 0.1 }, did: { rows: [] }, bands: { rows: [] }, holders: { count: 3 }, burn: null };
+  const s = start({ file: structuredClone(FB), relay: { stream: 'ws://r/live/stream', state: null }, relayOpts: { WS: FakeWS, fetchImpl: null, first: 1e5, quiet: 1e5, polls: 1e5 },
+    redraw: ids => asked.push(ids), status: () => { told++; } });
+  try {
+    await sleep(5);
+    const ws = FakeWS.last();
+    ws.push(snap({ launch: FB.fallback.launch, bars: [firstBar], lg, lgl: { at: '2026-03-31T03:00:00Z', recipients: [], holders: [] }, lgs: FB.fallback.lgs }));
+    await sleep(300);
+    asked.length = 0; told = 0;
+    ws.push({ t: 'd', seq: 5, ev: [], lg: { ts: '2026-03-31T03:00:12Z' } });
+    ws.push({ t: 'd', seq: 6, ev: [], lgl: { at: '2026-03-31T03:00:12Z' } });
+    await sleep(300);
+    assert.deepEqual(asked, [], 'no card is redrawn');
+    assert.ok(told >= 1 && s.at === '2026-03-31T03:00:12Z', 'the header steps to the ledger\'s time');
+    // a part that did change redraws its own cards only
+    ws.push({ t: 'd', seq: 7, ev: [], lg: { holders: { count: 4 } } });
+    await sleep(300);
+    assert.deepEqual(asked.flat().sort(), ['var.holder_bands', 'var.holders_top', 'var.t_holders', 'var.t_wallets']);
+    assert.equal(s.file.holders.count, 4);
+    assert.equal(s.file.genesis.claimed, 1, 'the parts not sent stay as they were');
+  } finally { s.stop(); }
+});

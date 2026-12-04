@@ -70,15 +70,22 @@ export class StreamReader {
       for (const e of m.ev || []) this.apply(e, applied);
       this.seq = Math.max(this.seq, m.seq);
       if (Number.isFinite(m.ver)) this.ver = m.ver;
-      for (const f of STATE) if (f in m) this.setState(f, PARTS.has(f) && m[f] && this.state[f] ? { ...this.state[f], ...m[f] }
-        : TAILS.has(f) && m[f] && this.state[f] && Number.isFinite(m[f].at) ? tail(this.state[f], m[f]) : m[f]);
+      // what changed is handed on with the merged state (audit E01, E04): a part frame's parts, a tail's first index, so
+      // the page applies those alone (a frame that moves only the ledger's time redraws no card; a new hour is one hour)
+      for (const f of STATE) {
+        if (!(f in m)) continue;
+        if (PARTS.has(f) && m[f] && this.state[f]) this.setState(f, { ...this.state[f], ...m[f] }, { parts: Object.keys(m[f]) });
+        else if (TAILS.has(f) && m[f] && this.state[f] && Number.isFinite(m[f].at)) this.setState(f, tail(this.state[f], m[f]), { at: m[f].at });
+        else this.setState(f, m[f]);
+      }
     }
     return applied;
   }
 
-  setState(f, v) {
+  /** A state field, whole (`delta` undefined) or merged from a frame's part (`delta`: {parts} or {at}). */
+  setState(f, v, delta) {
     this.state[f] = v;
-    if (this.on.state) this.on.state(f, v);
+    if (this.on.state) this.on.state(f, v, delta);
   }
 
   apply([, kind, data], applied) {
