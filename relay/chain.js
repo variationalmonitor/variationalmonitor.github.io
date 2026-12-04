@@ -31,6 +31,7 @@ export const TREASURY = { chain: "arbitrum", address: "0x5e91b40467fb8902c46a7b6
 
 const lc = (a) => String(a || "").toLowerCase();
 const hex = (n) => "0x" + n.toString(16);
+const short = (e) => String((e && e.message) || e).slice(0, 160);
 export const pad = (a) => "0x" + "0".repeat(24) + lc(a).slice(2);
 export const addrOf = (topic) => "0x" + String(topic).slice(-40).toLowerCase();
 export const isoS = (ms) => new Date(ms).toISOString().slice(0, 19) + "Z";
@@ -68,11 +69,11 @@ export class Rpc {
    *  `tolerant`: a call the endpoint answers with an error (a revert) gives null in its place instead. */
   async batch(calls, { tolerant = false, deadline = null } = {}) {
     let last = null;
-    for (let k = 0; k < this.urls.length; k++) {
+    for (const i of this.order()) {
       // a caller with a deadline (the ledger's share of a tick) waits no longer than it, however many endpoints are slow
       const wait = this.wait(deadline);
       if (wait <= 0) throw new Error(`no endpoint answered within the time left: ${last && last.message}`);
-      const i = (this.at + k) % this.urls.length, url = this.urls[i];
+      const url = this.urls[i];
       this.stats.requests++; this.count(i, "request");
       try {
         const body = calls.map(([method, params], id) => ({ jsonrpc: "2.0", id, method, params }));
@@ -108,6 +109,18 @@ export class Rpc {
   }
 
   async call(method, params) { return (await this.batch([[method, params]]))[0]; }
+
+  /** The order endpoints are asked in: the last one that answered, then those that answered the last heads (the highest
+   *  first), then the rest (an endpoint that did not answer its head in time, slow or down, is asked last). */
+  order() {
+    const out = [this.at];
+    for (const i of this.alive || []) if (!out.includes(i)) out.push(i);
+    for (let i = 0; i < this.urls.length; i++) if (!out.includes(i)) out.push(i);
+    return out;
+  }
+
+  /** The host of endpoint i (its key, if any, is in its path or query, never shown). */
+  host(i) { return new URL(this.urls[i]).host; }
 
   /** How long one request may wait: the endpoint timeout, or what is left before `deadline` (ms since the epoch). */
   wait(deadline) { return deadline === null || deadline === undefined ? this.timeoutMs : Math.min(this.timeoutMs, deadline - Date.now()); }
@@ -147,19 +160,20 @@ export class Rpc {
    *  request (spec 49, the reviewer's item 1): the first such list that is not empty, else [] once a second such endpoint
    *  has answered empty too. When no other endpoint can show the range's last block, it throws: the range is read again
    *  on the next poll rather than passed over. The page builder's treasury readers hold the same rule. */
-  async askOthers(method, params) {
-    const to = params[0].toBlock;
-    for (let k = 1; k < this.urls.length; k++) {
-      const i = (this.at + k) % this.urls.length;
+  async askOthers(method, params, { deadline = null } = {}) {
+    const to = params[0].toBlock, n = parseInt(to, 16);
+    // only endpoints whose head, read this poll, is at or past the range's end (a slow or down one is not waited for)
+    const others = this.order().filter((i) => i !== this.at && (!this.headOf || (this.headOf.has(i) && this.headOf.get(i) >= n)));
+    for (const i of others) {
       this.stats.rechecks = (this.stats.rechecks || 0) + 1;
       let got;
-      try { got = await this.batchAt(i, [[method, params], ["eth_getBlockByNumber", [to, false]]]); } catch { continue; }
+      try { got = await this.batchAt(i, [[method, params], ["eth_getBlockByNumber", [to, false]]], { deadline }); } catch { continue; }
       if (!got[1] || !got[1].hash || !Array.isArray(got[0])) continue;          // it does not hold the range yet: no vote
       if (got[0].length) { this.stats.recovered = (this.stats.recovered || 0) + 1; this.count(this.at, "empty"); return got[0]; }
       return [];                                                                  // a second endpoint, holding the range, answered empty too
     }
     if (this.urls.length === 1) return [];
-    throw new Error(`no second endpoint holds block ${parseInt(to, 16)} yet: the range waits`);
+    throw new Error(`no second endpoint holds block ${n} yet: the range waits`);
   }
 
   /** {n, ts}: the head block's number and time (seconds) */
@@ -172,61 +186,112 @@ export class Rpc {
    *  rarely at the same block (Arbitrum, 4 Dec 2026: the leader and the next apart by 1 block at the median, 4 at most,
    *  the same in 27 of 120 samples), so a reader that ends its ranges at one endpoint's head finds no second endpoint
    *  holding the range's last block (finding A); the readers end them at the second head instead. */
-  async heads({ deadline = null } = {}) {
-    const got = await Promise.all(this.urls.map(async (_, i) => {
-      try {
-        const [b] = await this.batchAt(i, [["eth_getBlockByNumber", ["latest", false]]], { deadline });
-        return b && b.number ? { i, n: parseInt(b.number, 16), ts: parseInt(b.timestamp, 16) } : null;
-      } catch { return null; }
-    }));
-    return got.filter(Boolean).sort((a, b) => b.n - a.n || a.i - b.i);
+  async heads({ deadline = null, margin = Infinity, need = null } = {}) {
+    // on as soon as two endpoints have answered within `margin` blocks of each other with the lower of them at `need` or
+    // past it (a range can be read: a stuck one answering first does not hold the reader back), or all have answered, or
+    // the deadline passed: one endpoint that times out does not hold the poll for its whole timeout (the review's third
+    // round: 8,014 ms a poll)
+    const n = this.urls.length, got = [];
+    let done = 0;
+    await new Promise((resolve) => {
+      let over = false;
+      const end = () => { if (!over) { over = true; if (timer) clearTimeout(timer); resolve(); } };
+      const timer = deadline !== null ? setTimeout(end, Math.max(0, deadline - Date.now())) : null;
+      this.urls.forEach((_, i) => {
+        this.batchAt(i, [["eth_getBlockByNumber", ["latest", false]]], { deadline })
+          .then(([b]) => { if (!over && b && b.number) got.push({ i, n: parseInt(b.number, 16), ts: parseInt(b.timestamp, 16) }); })
+          .catch(() => {})
+          .finally(() => {
+            done++;
+            const two = got.some((a, x) => got.some((b, y) => x !== y && Math.abs(a.n - b.n) <= margin && (need === null || Math.min(a.n, b.n) >= need)));
+            if (done === n || two || (n === 1 && got.length)) end();
+          });
+      });
+    });
+    const out = [...got].sort((a, b) => b.n - a.n || a.i - b.i);
+    this.alive = out.map((h) => h.i);
+    this.headOf = new Map(out.map((h) => [h.i, h.n]));
+    return out;
   }
 }
 
 /** Follows eth_getLogs for a set of filters from a block onward, a range at a time, whole blocks only, every log with
  *  its block's time. `filters`: [{kind, address, topics}]. poll() returns {head, logs: [{kind, log, ts}], to}. */
 export class LogReader {
-  constructor({ rpc, filters, from, confirm = 0, span = 2000, lookback = 0, maxRanges = 4 }) {
+  /** readMs: what a poll may take in all (every request waits no longer than what is left of it); headMs: the heads'
+   *  step; margin: how many blocks the second head may trail the leader before it is trouble; stuckMs: how long the
+   *  range's end may stand while the leader's head moves before it is trouble; clock: ms, for the stuck rule. */
+  constructor({ rpc, filters, from, confirm = 0, span = 2000, lookback = 0, maxRanges = 4, readMs = 2500, headMs = 1200, margin = Infinity, stuckMs = 60000, clock = () => Date.now() }) {
     this.rpc = rpc; this.filters = filters; this.next = Number.isFinite(from) ? from : null; this.start = this.next;
     this.confirm = confirm; this.span = span; this.maxSpan = span; this.lookback = lookback; this.maxRanges = maxRanges;
-    this.head = null;
+    Object.assign(this, { readMs, headMs, margin, stuckMs, clock });
+    this.head = null; this.trouble = null; this.endAt = null;
   }
 
   /** The range it may read this poll ends at the highest block a second endpoint also holds (the second highest of the
    *  endpoints' heads, less the blocks held back), so the range's last block is one two endpoints can show and an empty
-   *  list can be confirmed (finding A: ending at the followed endpoint's own head, an empty filter waited for a second
-   *  endpoint holding exactly that block, which on Arbitrum is rarely there, and the reader never moved). It reads from
-   *  the endpoint with the highest head first. One endpoint configured (a local run): its own head. Progress needs two
-   *  endpoints answering; with one, the poll throws and the reader's failures count (the owner is told after
-   *  ALERT_TREASURY_FAILS or ALERT_CHAIN_FAILS in a row). */
+   *  list can be confirmed (finding A). It reads from the endpoint with the highest head first, except one more than
+   *  `margin` ahead of two that agree (a wrong head: not used). One endpoint configured (a local run): its own head.
+   *  Each poll takes at most `readMs` (the heads at most `headMs`): a range cut short by it waits for the next poll,
+   *  halved. It fails (throws: counted, and the owner told after ALERT_*_FAILS in a row) when fewer than two endpoints
+   *  answer their heads, or no range could be read; it reads but reports `trouble` (counted the same way) when the second
+   *  head trails the leader by more than `margin` with no two endpoints agreeing, or when the range's end has not moved
+   *  for `stuckMs` while the leader's head has. */
   async poll() {
-    const heads = await this.rpc.heads();
-    if (!heads.length) throw new Error("no endpoint answered its head");
-    const lead = heads[0], one = this.rpc.urls.length === 1;
+    const deadline = Date.now() + this.readMs, now = this.clock(), one = this.rpc.urls.length === 1;
+    let heads = await this.rpc.heads({ deadline: Math.min(deadline, Date.now() + this.headMs), margin: this.margin, need: this.next === null ? null : this.next + this.confirm });
+    if (!heads.length) throw new Error(`no endpoint answered its head within ${this.headMs} ms`);
+    const host = (h) => this.rpc.host(h.i);
+    if (!one && heads.length < 2) throw new Error(`only ${host(heads[0])} answered its head (block ${heads[0].n}) within ${this.headMs} ms: a range waits for a second endpoint`);
+    this.trouble = null; this.note = null;
+    if (!one && heads.length === 3 && heads[0].n - heads[1].n > this.margin && heads[1].n - heads[2].n <= this.margin) {
+      // the leader alone, far ahead of two that agree: a wrong head, left out of this poll (said in the status, not counted)
+      this.note = `${host(heads[0])} reports block ${heads[0].n}, ${heads[0].n - heads[1].n} ahead of ${host(heads[1])} and ${host(heads[2])}: left out`;
+      this.rpc.headOf.delete(heads[0].i);
+      this.rpc.alive = this.rpc.alive.filter((i) => i !== heads[0].i);
+      heads = heads.slice(1);
+    }
+    const lead = heads[0], second = one ? lead : heads[1];
+    // the second head far behind the leader, and no two that agree: which is right cannot be told; ranges end at the lower
+    if (!one && lead.n - second.n > this.margin) this.trouble = `the endpoints' heads are ${lead.n - second.n} blocks apart (${heads.map((h) => `${host(h)} at ${h.n}`).join(", ")}): ranges end at ${second.n}`;
     const head = { n: lead.n, ts: lead.ts };
     this.head = head;
     this.heads = heads;
-    if (!one && heads.length < 2) throw new Error(`only ${new URL(this.rpc.urls[lead.i]).host} answers: a range waits for a second endpoint holding its last block`);
     this.rpc.at = lead.i;
-    const safe = (one ? lead.n : heads[1].n) - this.confirm;
-    if (this.next === null) this.next = this.start = Math.max(0, safe - this.lookback + 1);
+    const safe = second.n - this.confirm;
+    // the stuck rules: the range's end has stood for stuckMs while the leader's head moved (a second endpoint stuck), or
+    // no endpoint's head has moved for stuckMs (every endpoint stuck, or the chain stopped)
+    if (!one) {
+      const k = this.track || (this.track = { end: safe, endAt: now, lead: heads[0].n, leadAt: now, leadAtEnd: heads[0].n });
+      if (safe > k.end) { k.end = safe; k.endAt = now; k.leadAtEnd = heads[0].n; }
+      if (heads[0].n > k.lead) { k.lead = heads[0].n; k.leadAt = now; }
+      const list = heads.map((h) => `${host(h)} at ${h.n}`).join(", "), min = (ms) => Math.max(1, Math.round(ms / 60e3));
+      if (!this.trouble && now - k.endAt > this.stuckMs) {
+        if (k.lead > k.leadAtEnd) this.trouble = `no second endpoint has passed block ${second.n} for ${min(now - k.endAt)} min while ${host(heads[0])} moved on (${list})`;
+        else if (now - k.leadAt > this.stuckMs) this.trouble = `no endpoint's head has moved past block ${k.lead} for ${min(now - k.leadAt)} min (${list})`;
+      }
+    }
     const logs = [];
     let ranges = 0;
     this.ranges = [];
-    while (this.next <= safe && ranges < this.maxRanges) {
+    while (this.next <= safe && ranges < this.maxRanges && Date.now() < deadline) {
       const to = Math.min(safe, this.next + this.span - 1);
       let got, header;
       const params = this.filters.map((f) => [{ address: f.address, topics: f.topics, fromBlock: hex(this.next), toBlock: hex(to) }]);
       try {
         // the range's last block in the same request: an endpoint that does not hold it yet answers it null, which counts
         // as no answer (the next endpoint is asked), so an empty list from an endpoint behind the head never counts
-        got = await this.rpc.batch([...params.map((p) => ["eth_getLogs", p]), ["eth_getBlockByNumber", [hex(to), false]]]);
+        got = await this.rpc.batch([...params.map((p) => ["eth_getLogs", p]), ["eth_getBlockByNumber", [hex(to), false]]], { deadline });
         header = got.pop();
         this.lastAt = this.rpc.at;                 // the endpoint that gave these logs (the ledger's agreement asks another)
         // an empty list is kept only once a second endpoint holding the range answers empty too
-        for (let j = 0; j < got.length; j++) if (Array.isArray(got[j]) && !got[j].length && this.rpc.urls.length > 1) got[j] = await this.rpc.askOthers("eth_getLogs", params[j]);
+        for (let j = 0; j < got.length; j++) if (Array.isArray(got[j]) && !got[j].length && this.rpc.urls.length > 1) got[j] = await this.rpc.askOthers("eth_getLogs", params[j], { deadline });
       } catch (e) {
         if (e instanceof RangeRefused && this.span > 1) { this.span = Math.max(1, Math.floor(this.span / 2)); continue; }
+        // out of time (a slow endpoint, a heavy range): the next poll tries half as wide
+        if (Date.now() >= deadline && this.span > 1) this.span = Math.max(1, Math.floor(this.span / 2));
+        // the first range failing: said with the block it ended at and the endpoint whose head set it
+        if (!ranges && !(e instanceof RangeRefused)) throw new Error(`blocks ${this.next} to ${to} (to the second head, ${host(second)}'s) could not be read: ${short(e)}`);
         // the ranges read before this one stand (their logs go out, the reader's place moves past them only); this one
         // is read again next time
         if (ranges) break;
@@ -234,7 +299,7 @@ export class LogReader {
       }
       const batch = [];
       got.forEach((list, j) => list.forEach((log) => { if (!log.removed) batch.push({ kind: this.filters[j].kind, log }); }));
-      await this.stamp(batch);
+      await stampLogs(this.rpc, batch, { deadline: Math.max(deadline, Date.now() + 500) });
       logs.push(...batch);
       this.ranges.push({ from: this.next, to, toHash: header.hash, at: this.lastAt });
       this.next = to + 1;
@@ -242,7 +307,7 @@ export class LogReader {
       if (this.span < this.maxSpan) this.span = Math.min(this.maxSpan, this.span * 2);
     }
     logs.sort((a, b) => parseInt(a.log.blockNumber, 16) - parseInt(b.log.blockNumber, 16) || parseInt(a.log.logIndex, 16) - parseInt(b.log.logIndex, 16));
-    return { head, logs, to: this.next - 1 };
+    return { head, logs, to: this.next - 1, trouble: this.trouble };
   }
 
   // the block's time: on the log where the endpoint puts it (blockTimestamp), else from the block, 100 to a batch
@@ -285,9 +350,16 @@ export async function agreedRange(rpc, filter, from, to, { prev = null, have = n
   const vote = (logs, toHash) => `${logsKey(logs)}#${toHash}`;
   const votes = have && have.toHash ? [{ i: have.i, key: vote(have.logs, have.toHash), logs: have.logs, own: true }] : [];
   const n = rpc.urls.length, start = have ? have.i : rpc.at;
-  for (let k = 0; k < n; k++) {
+  // asked in turn: those whose head, read by the last poll, is at or past `to` first (the fastest to answer the heads
+  // first), then any not heard from; one known to be below `to`, or slow or down at the last heads, is not waited on
+  let ask = Array.from({ length: n }, (_, k) => (start + k + (have ? 1 : 0)) % n);
+  if (rpc.headOf instanceof Map && Array.isArray(rpc.alive)) {
+    const holds = rpc.alive.filter((i) => rpc.headOf.get(i) >= to);
+    ask = [...holds, ...ask.filter((i) => !rpc.headOf.has(i))];
+    if (!have && !ask.length) ask = [start];
+  }
+  for (const i of ask) {
     if (deadline !== null && Date.now() >= deadline) break;
-    const i = (start + k + (have ? 1 : 0)) % n;
     if (have && i === have.i && n > 1) continue;
     let got;
     try { got = await rpc.batchAt(i, calls, { deadline }); } catch (e) { if (e instanceof RangeRefused) throw e; continue; }
