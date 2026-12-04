@@ -165,3 +165,30 @@ test("B04: two endpoints with the same block hash but another amount do not agre
   assert.equal(o.r.hub.lg.genesis.claimed, 25, "the amount two honest endpoints agree on");
   assert.equal(o.r.hub.lg.genesis.tokens, 100);
 });
+
+// ---------- B05: one rule for a burn ----------
+test("B05: 25 tokens sent to the zero address are a burn in the events and in the ledger's total, list and count", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, R(1), 100), tr(40, 0, R(1), ZERO, 25), tr(41, 0, R(1), DEAD, 5)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  const ev = o.r.hub.ring.filter((e) => e.kind === "transfer").map((e) => JSON.parse(e.s)[2]);
+  assert.deepEqual(ev.filter((e) => e.burn).map((e) => e.tokens), [25, 5], "the events mark both");
+  const b = o.r.hub.lg.burn;
+  assert.equal(b.tokens, 30, "the ledger counts both");
+  assert.equal(b.transfers, 2);
+  assert.equal(b.list.length, 2);
+  assert.equal(b.share, 0.03);
+  assert.equal(o.r.hub.lg.holders.count, 1, "the zero address is never a holder");
+});
+
+test("B05: a burn before the claims window counts in the burn, a total since the token's first block", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, R(1), 100), tr(12, 0, R(1), DEAD, 7), tr(40, 0, R(1), DEAD, 3)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  assert.equal(o.r.hub.lg.burn.tokens, 10);
+  assert.equal(o.r.hub.lg.burn.transfers, 2);
+});

@@ -786,6 +786,7 @@ export class Relay {
     }
     // the token: once it and its chain are known
     const key = facts.token && facts.chain && this.cfg.chains[facts.chain] ? `${facts.chain}:${facts.token}:${facts.distributor || ""}` : null;
+    this.factsBurn = facts.burn;
     if ((this.token && this.token.key) !== key) {
       if (this.token) console.log(`chain reader for ${this.token.key} stopped`);
       this.token = null; this.ledger = null; this.lgQueue = [];
@@ -870,7 +871,7 @@ export class Relay {
     try {
       const from0 = t.reader.next;
       // each range handed over whole before the reader's place moves past it (relay/chain.js LogReader.poll)
-      const { head, logs, to } = await t.reader.poll({ hand: (g) => { this.hub.begin("chain", t.reader.start); this.hub.events(tokenEvents(g.logs, { decimals: t.decimals, burn: t.burn })); } });
+      const { head, logs, to } = await t.reader.poll({ hand: (g) => { this.hub.begin("chain", t.reader.start); this.hub.events(tokenEvents(g.logs, { decimals: t.decimals, burn: this.burnsTo(t) })); } });
       this.hub.begin("chain", t.reader.start);
       this.hub.set("heads", { ...this.hub.heads, chain: { chain: t.key.split(":")[0], n: head.n, ts: head.ts } });
       this.readOk(t, "chain");
@@ -881,6 +882,10 @@ export class Relay {
       console.log(`chain: ${short(e)}`);
     }
   }
+
+  /** Where the token's events mark a burn: the ledger's own list in force (B05: the same rule as its totals; an address
+   *  the facts named stays until a rebuild, as in the ledger), else the facts' as they stand now. */
+  burnsTo(t) { return this.ledger && this.ledger.burnTo ? [...this.ledger.burnTo] : this.factsBurn || t.burn; }
 
   // ---------- the ledger ----------
   /** The token's ledger in the object's SQLite (relay/ledger.js), for the token the chain reader follows. None where the

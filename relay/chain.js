@@ -423,10 +423,14 @@ export function tokenFilters({ token, distributor, claimTopics }) {
   return f;
 }
 
-/** Token logs -> reader events: transfer {block, index, ts, from, to, tokens, tx[, burn]} (burn when `to` is the burn
- *  address or the zero address) and claim {block, index, ts, tx, topics, data}. */
+/** Where tokens are burned, one rule for the events, the ledger's totals, its list and its days (B05): the zero
+ *  address, 0x…dead and the launch facts' `burn` list. */
+export const burnSet = (list) => new Set([ZERO, DEAD, ...[].concat(list || []).map(lc)]);
+
+/** Token logs -> reader events: transfer {block, index, ts, from, to, tokens, tx[, burn]} (burn when `to` is in
+ *  burnSet(burn)) and claim {block, index, ts, tx, topics, data}. */
 export function tokenEvents(logs, { decimals = 18, burn = [] }) {
-  const burns = new Set([ZERO, DEAD, ...[].concat(burn || []).map(lc)]);
+  const burns = burnSet(burn);
   const out = [];
   for (const { kind, log, ts } of logs) {
     const base = { block: parseInt(log.blockNumber, 16), index: parseInt(log.logIndex, 16), ts: isoS(ts * 1000) };

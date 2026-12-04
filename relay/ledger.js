@@ -26,6 +26,8 @@
 //
 // Pure apart from the storage it is handed: `sql` (ctx.storage.sql's exec) and `transactionSync`. No network, no clock.
 
+import { burnSet } from "./chain.js";
+
 export const ZERO = "0x0000000000000000000000000000000000000000";
 export const DEAD = "0x000000000000000000000000000000000000dead";
 export const BANDS = [0, 100, 1000, 10000, 100000, 1000000];              // allocation size bands, tokens claimed
@@ -222,7 +224,8 @@ export class Ledger {
   useLists(L) {
     this.exclude = new Set(L.exclude); this.exchange = new Set(L.exchange); this.pools = new Set(L.pools);
     this.vesting = new Map(Object.entries(L.vesting));
-    this.burnTo = new Set([DEAD, ...L.burn]);
+    // the zero address, 0x…dead and the facts' list: the events' own rule (B05: a burn to the zero address counted)
+    this.burnTo = burnSet(L.burn);
     this.skip = new Set([ZERO, ...this.burnTo]);              // never holders
     this.known = L.known;
   }
@@ -536,12 +539,14 @@ export class Ledger {
       if (to === this.dist) s.dist_pre = (s.dist_pre || 0n) + N;
       if (from === this.dist) s.dist_pre = (s.dist_pre || 0n) - N;
       this.balance(F, -N); this.balance(T, N);
+      this.burn(e, from, to, N);
       return;
     }
     const isClaim = from === this.dist && !this.exclude.has(to);
     // rule (b): `from` forwards to an exchange's own published address, so it is that exchange's deposit address from
-    // now on, and what recipients sent it so far counts as sent to an exchange
-    if (this.published.has(to) && !F.dep && !this.exchange.has(from) && !this.published.has(from)) this.learn(F);
+    // now on, and what recipients sent it so far counts as sent to an exchange (never the zero address: a mint is no
+    // forwarding, and recipients' burns to it are no deposits)
+    if (this.published.has(to) && !F.dep && !this.exchange.has(from) && !this.published.has(from) && !this.skip.has(from)) this.learn(F);
     const rows = F === T ? [F] : [F, T];
     const before = rows.map((r) => [r.claimed, split(r)]);
     if (isClaim) {
@@ -563,11 +568,17 @@ export class Ledger {
     if (to === this.dist) s.funded += N;
     this.balance(F, -N); this.balance(T, N);
     rows.forEach((r, j) => this.moved(before[j][0], before[j][1], r));
-    if (this.burnTo.has(to)) {
-      s.burned += N; s.burns++;
-      const b = { block: e.block, index: e.index, ts: e.ts, amount: N, from, tx: e.tx || null };
-      this.burnList.push(b); this.batch.burns.push(b);
-    }
+    this.burn(e, from, to, N);
+  }
+
+  /** A transfer to where tokens are burned (burnSet: the events' rule), counted whether or not it is inside the claims
+   *  window: the burn is a total since the token's first block (B05). */
+  burn(e, from, to, N) {
+    if (!this.burnTo.has(to)) return;
+    const s = this.s;
+    s.burned += N; s.burns++;
+    const b = { block: e.block, index: e.index, ts: e.ts, amount: N, from, tx: e.tx || null };
+    this.burnList.push(b); this.batch.burns.push(b);
   }
 
   /** The hourly series moves to hour `hr`: the hour it leaves is closed with its end's figures. */
