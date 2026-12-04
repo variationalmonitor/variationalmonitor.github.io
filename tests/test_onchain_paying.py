@@ -207,6 +207,24 @@ class SiteFiles(unittest.TestCase):
         check = self.run_chain("--check")
         self.assertEqual(check.returncode, 0, check.stdout)
 
+    def test_a_treasury_inflow_apart_from_the_reported_figure_is_a_warning_and_never_a_failed_check(self):
+        # the owner, 4 Dec 2026 ("2 warning"): the on-chain inflow's difference from the reported two-week inflow is told,
+        # it never holds the site; the same rule stood at +0.73% overall that day against a 1% stop
+        built = self.run_chain()
+        self.assertEqual(built.returncode, 0, built.stdout)
+        tre = self.read("treasury.json")
+        dates, inflow = tre["dates"], tre["inflow"]
+        self.assertGreaterEqual(len(dates), 16, "the fixture's treasury series is too short for a two-week period")
+        start, end = dates[1], dates[15]
+        onchain = round(sum(inflow[2:16]), 2)                  # UTC days start+1..end
+        self.assertGreater(onchain, 0)
+        with open(os.path.join(self.out, "financials.json"), "w") as fh:
+            json.dump({"as_of": "2026-03-01T00:00:00Z", "periods": [{"start": start, "end": end, "treasury_inflow": round(onchain / 2, 2)}]}, fh)
+        checked = self.run_chain("--check")
+        self.assertEqual(checked.returncode, 0, checked.stdout)
+        self.assertIn("warning: on-chain inflow %s to %s is 100.00%% from the reported inflow" % (start, end), checked.stdout)
+        self.assertIn("warning: on-chain inflow over all covered report periods is 100.00% from the reported total", checked.stdout)
+
     def test_the_check_ties_every_active_figure_to_the_aggregates(self):
         self.assertEqual(self.run_chain().returncode, 0)
         ac = self.read("accounts.json")
