@@ -1046,7 +1046,8 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   the reported inflow (5% a period, 1% overall) is a warning too since the owner's "2 warning" later the same day
   (it stood at +0.73% overall): the gate's tie warns and `pipeline/build_chain.py --check` prints the difference
   without failing; that a report period is covered on-chain at all, and the reported holdings, still block.
-- The credit `by Ponyo` in the foot links to the owner's X profile (his call, 4 Dec 2026): the same words, a link
+- The credit `by Ponyo` in the foot links to the owner's X profile, `https://x.com/ponyo_fp` (his call, 4 Dec 2026; a first
+  version linked another handle and he corrected it the same day; `tests/test_credit_link.py` holds it): the same words, a link
   that looks as the text did and underlines on hover and focus, opening in a new tab.
 
 ### Execution's wider comparison, controls that always do something, descriptions with figures (spec 46, branch `ops2`)
