@@ -76,7 +76,9 @@ async function rowOf(address, at) {
   const hit = files.get(key);
   if (hit) return hit.p;
   const p = fetch(key, { cache: 'no-store' }).then(r => {
-    if (r.status === 429) { files.delete(key); const s = parseInt(r.headers.get('Retry-After'), 10); return { retry: Number.isFinite(s) && s > 0 ? Math.min(s, 120) : 10 }; }
+    // too many lookups (429), or the lookup unavailable for now (503, relay5: the ledger off, not open or unreachable): the
+    // same answer, what the panel shows stays and it asks again after the Retry-After; never kept
+    if (r.status === 429 || r.status === 503) { files.delete(key); const s = parseInt(r.headers.get('Retry-After'), 10); return { retry: Number.isFinite(s) && s > 0 ? Math.min(s, 120) : 10 }; }
     return r.ok ? r.json().then(d => (d && d.row ? { ...d, rows: { [address.slice(2)]: d.row } } : null)) : null;
   }).catch(() => null);
   files.set(key, { t: now, p });

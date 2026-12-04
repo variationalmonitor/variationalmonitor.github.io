@@ -54,3 +54,14 @@ test('the tab keeps a lookup only while it may be reused, and no more than 32 (E
     assert.equal(asked, 0);
   } finally { Date.now = real; }
 });
+
+test('a lookup answered 503 (relay5: unavailable for now) is treated as one told to wait: asked again after its Retry-After', async () => {
+  const A = addr(0xc5);
+  globalThis.fetch = async () => ({ ok: false, status: 503, headers: { get: k => (k === 'Retry-After' ? '7' : null) } });
+  const got = await W.latest(A, AT);
+  assert.deepEqual(got.f, { retry: 7 }, 'what the panel shows stays; it asks again in 7 s');
+  let asked = 0;
+  globalThis.fetch = async () => { asked++; return reply([2, 9, 9], 0); };
+  await W.latest(A, AT);
+  assert.equal(asked, 1, 'a 503 is never kept');
+});
