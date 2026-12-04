@@ -1161,7 +1161,11 @@ def history(cache: Path, until: datetime, out: Path):
     t_f = stamp_of(fund, cache)
     logs = transfers(fund, end, cache)
     rows = [[l[0], l[1], l[2], l[3], l[4], l[5], int(t_f + (l[0] - fund) * (t_end - t_f) / max(1, end - fund))] for l in logs]
-    out.write_bytes(gzip.compress(json.dumps({"from_block": fund, "until_block": end, "logs": rows}, separators=(",", ":")).encode()))
+    # and the balances before it, from the token's deployment (the mints to its allocations: the ledger's `token_block`)
+    pre = [[l[0], l[1], l[2], l[3], l[4], l[5], int(t_f - (fund - l[0]) * 12)] for l in prelaunch(cache) if l[0] < fund]
+    pre += [[l[0], l[1], l[2], l[3], l[4], l[5], int(t_f - (fund - l[0]) * 12)] for l in transfers(FIRST_BLOCK, fund - 1, cache)]
+    rows = sorted(pre, key=lambda r: (r[0], r[1])) + rows
+    out.write_bytes(gzip.compress(json.dumps({"from_block": fund, "token_block": deploy_block(cache), "until_block": end, "logs": rows}, separators=(",", ":")).encode()))
     say("history: %d transfers from block %d (the distributor's funding) to %d, %s" % (len(rows), fund, end, out))
 
 

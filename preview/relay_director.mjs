@@ -30,7 +30,7 @@ async function startFor(site, name) {
   if (running.has(key)) { running.get(key).stop(); running.delete(key); }
   const t0 = Date.now();
   const r = await startRelay({ name: key.replace('/', '-'), replay: st.replay || null, stubPort: st.ports[0], port: st.ports[1], dir: WORK, speed: st.speed, lead: st.lead ?? 6,
-    docsTokenAt: st.docsTokenAt ?? null, launch: st.launch || null, history: st.history || null, realTreasury: true, waitTreasury: true });
+    docsTokenAt: st.docsTokenAt ?? null, launch: st.launch || null, history: st.history || null, chainCache: st.chainCache || cfg.chainCache || null, realTreasury: true, waitTreasury: true });
   running.set(key, r);
   // the treasury base from the relay's first look on: its place and the relay's coverage meet, so no gap
   const tr = cfg.treasury;

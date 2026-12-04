@@ -27,6 +27,8 @@ export async function startRelay(o) {
     if (o.treasuryFixture) args.push('--treasury', o.treasuryFixture);
     // the token's transfers before the recording, from the distributor's funding (the relay's ledger reads from there)
     if (o.history) args.push('--history', o.history);
+    // what an address is, as the chain answers it, kept across runs (the relay's classification asks the stub)
+    if (o.chainCache) args.push('--chain-cache', o.chainCache);
     stub = spawn(process.execPath, args, { stdio: ['ignore', log('stub.log'), log('stub.log')], detached: true });
     procs.push(stub);
   }

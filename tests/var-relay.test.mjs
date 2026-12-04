@@ -171,41 +171,48 @@ test('net buy volume from the relay: the bars move the chart once a minute, the 
   s.stop();
 });
 
-// Spec 48 (the relay keeps the ledger): a card that takes the relay's figures shows exactly what `lg` carries and nothing
-// else moves it (LG_TAKES: the claimed figures and buyback and burn today); a `d` frame merges only the parts it names;
-// what the page does not take yet stays on its own path.
-test('the relay\'s ledger: what the page takes it shows exactly, merged by part, and its own ledger never moves it', async () => {
+// Spec 48 (the relay keeps the ledger): the page shows exactly what `lg`, `lgl` and `lgs` carry and nothing else moves
+// a token figure; a `d` frame merges the parts it names (the series by its tail); a part sent as null is missing data.
+test('the relay\'s ledger: the page shows exactly what lg, lgl and lgs carry, and its own ledger is silent', async () => {
   const { gunzipSync } = await import('node:zlib');
   const { readFileSync } = await import('node:fs');
   const fx = JSON.parse(gunzipSync(readFileSync(new URL('./fixtures/var_agree.json.gz', import.meta.url))));
-  const B = fx.base_b;
+  const B = fx.base_b, pick = o => JSON.parse(JSON.stringify(o));
   FakeWS.all = [];
   const f = base();
   f.burn = { tokens: 0, usd: 0, share: 0, list: [], transfers: 0 };
+  f.hourly = { ts: ['2026-03-31T12:00Z'], claimed_share: [0.7], held_share: [0.6], net_buy: [5] };
   const s = start({ file: f, recipients: recipients(), relay: { stream: 'ws://r/live/stream', state: 'http://r/live/state.json' },
     relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false }), first: 200, quiet: 400, polls: 50 }, redraw: () => {}, status: () => {} });
   await sleep(5);
   try {
     const ws = FakeWS.last();
-    const lg = { block: 24779000, ts: '2026-03-31T13:05:00Z', genesis: B.genesis, did: B.did, bands: B.bands, holders: { count: 28697, bands: [] },
+    const holders = { count: 28697, bands: [{ label: 'Up to 1', holders: 10, tokens: 3.5, share: 0.000001 }], change_24h: 120, since_launch: 900, at_launch: 16159, wallets_top: { share: 0.0468, change_7d: null } };
+    const lg = { block: 24779000, ts: '2026-03-31T13:05:00Z', genesis: B.genesis, did: B.did, bands: B.bands, holders,
       burn: { tokens: 1000, usd: 600, share: 0.000001, last_24h: 1000, per_hour: 41.67, per_day: 1000, spent_24h: null, transfers: 1, from: [], treasury: null, list: [{ ts: '2026-03-31T13:00:00Z', tokens: 1000, tx: '0x01' }] } };
-    ws.push(snap({ seq: 0, lg }));
-    for (const k of ['tokens', 'claimed', 'share', 'recipients']) assert.equal(f.genesis[k], B.genesis[k], `genesis.${k} as lg carries it`);
+    const lgl = { at: '2026-03-31T13:05:00Z', recipients: B.top.slice(0, 3), holders: [{ address: A(9), balance: 5e6, share: 0.005, change_7d: null, what: 'Vesting contract' }] };
+    const lgs = { ts: ['2026-03-31T12:00Z', '2026-03-31T13:00Z'], claimed_share: [0.72, 0.73], held_share: [0.65, 0.64], holders: [16000, 16500], joined: [800, 900], left: [300, 400] };
+    ws.push(snap({ seq: 0, lg, lgl, lgs }));
+    assert.deepEqual(pick(f.genesis), pick(B.genesis), 'genesis, every figure, as lg carries it');
+    assert.deepEqual(pick(f.did), pick(B.did));
+    assert.deepEqual(pick(f.bands), pick(B.bands));
+    assert.deepEqual(pick({ count: f.holders.count, change_24h: f.holders.change_24h, wallets_top: f.holders.wallets_top }), { count: 28697, change_24h: 120, wallets_top: { share: 0.0468, change_7d: null } });
+    assert.deepEqual(pick(f.top), pick(B.top.slice(0, 3)), 'the largest recipients, from lgl');
+    assert.equal(f.holders.top[0].address, A(9), 'the largest holders, from lgl');
+    assert.deepEqual(f.hourly.ts, ['2026-03-31T12:00Z', '2026-03-31T13:00Z']);
+    assert.deepEqual(f.hourly.holders, [16000, 16500]);
+    assert.deepEqual(f.hourly.net_buy, [5, null], 'the market line stays the page\'s');
     assert.equal(f.burn.tokens, 1000);
-    assert.deepEqual(f.burn.list, lg.burn.list);
-    assert.equal(f.daily.burned[f.daily.dates.indexOf('2026-03-31')], 1000, 'the burn chart\'s day from the relay\'s list');
-    assert.ok((f.events || []).some(e => e.label === 'First burn'), 'the first burn on the price chart, from the list');
-    assert.notDeepEqual(f.did, B.did, 'where claimed tokens are: not taken yet, the page\'s own');
-    // a claim and a burn through the page's own path move nothing the relay's ledger carries
-    const claimed = f.genesis.claimed, recips = f.genesis.recipients;
+    // the page's own ledger moves nothing: a claim reaches Latest claims only, a burn nothing
+    const before = pick({ genesis: f.genesis, did: f.did, bands: f.bands, top: f.top, burn: f.burn });
     ws.push({ t: 'd', seq: 1, ev: [tr(1, 24779001, 0, DIST, A(5), 10), tr(2, 24779001, 1, A(5), '0x000000000000000000000000000000000000dead', 5)] });
-    assert.equal(f.genesis.claimed, claimed, 'one source for one card');
-    assert.equal(f.genesis.recipients, recips);
-    assert.equal(f.burn.tokens, 1000);
-    // a d frame with one part: that part changes
-    ws.push({ t: 'd', seq: 2, ev: [], lg: { genesis: { ...B.genesis, claimed: B.genesis.claimed + 10, recipients: B.genesis.recipients + 1 } } });
+    assert.deepEqual(pick({ genesis: f.genesis, did: f.did, bands: f.bands, top: f.top, burn: f.burn }), before, 'one source a card');
+    assert.equal(f.claims_latest[0].wallet, A(5), 'Latest claims keeps reading the events');
+    // by part, by tail, and a part sent as null
+    ws.push({ t: 'd', seq: 2, ev: [], lg: { genesis: { ...B.genesis, claimed: B.genesis.claimed + 10 }, did: null }, lgs: { at: 1, holders: [16600], joined: [950], left: [420] } });
     assert.equal(f.genesis.claimed, B.genesis.claimed + 10);
-    assert.equal(f.genesis.recipients, B.genesis.recipients + 1);
-    assert.equal(f.burn.tokens, 1000, 'a part not named stays as it was');
+    assert.equal(f.did, null, 'a part the relay cannot give is missing, never a zero');
+    assert.deepEqual(pick(f.bands), pick(B.bands), 'a part not named stays');
+    assert.deepEqual(f.hourly.holders, [16000, 16600], 'the series by its tail');
   } finally { s.stop(); }
 });

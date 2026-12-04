@@ -12,7 +12,10 @@
 const CHAIN = new Set(['transfer', 'claim']), TREASURY = new Set(['tin', 'tout']);
 // `lg` (relay4, spec 48): the ledger's figures, whole in a snapshot and in state.json, by part (its top-level keys) in a
 // `d` frame, merged here as relay/reader.js does (a part gone comes as null; `"lg": null` clears it)
-const STATE = ['tk', 'bar', 'heads', 'src', 'launch', 'market', 'lg'], PARTS = new Set(['lg']);
+// `lgl` (the two lists) the same way; `lgs` (the hourly series) whole in a snapshot and by its tail in a `d` frame
+// ({at, each array from index at}), put in place here
+const STATE = ['tk', 'bar', 'heads', 'src', 'launch', 'market', 'lg', 'lgl', 'lgs'], PARTS = new Set(['lg', 'lgl']), TAILS = new Set(['lgs']);
+const tail = (cur, t) => { const out = { ...cur }; for (const [k, v] of Object.entries(t)) if (k !== 'at') out[k] = Array.isArray(v) ? (cur[k] || []).slice(0, t.at).concat(v) : v; return out; };
 const gt = (e, p) => e.block > p.block || (e.block === p.block && e.index > p.index);
 const place = p => {
   if (p == null || p === '') return null;
@@ -63,7 +66,8 @@ export class StreamReader {
     } else if (m.t === 'd') {
       for (const e of m.ev || []) this.apply(e, applied);
       this.seq = Math.max(this.seq, m.seq);
-      for (const f of STATE) if (f in m) this.setState(f, PARTS.has(f) && m[f] && this.state[f] ? { ...this.state[f], ...m[f] } : m[f]);
+      for (const f of STATE) if (f in m) this.setState(f, PARTS.has(f) && m[f] && this.state[f] ? { ...this.state[f], ...m[f] }
+        : TAILS.has(f) && m[f] && this.state[f] && Number.isFinite(m[f].at) ? tail(this.state[f], m[f]) : m[f]);
     }
     return applied;
   }

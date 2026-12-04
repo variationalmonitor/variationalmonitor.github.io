@@ -21,7 +21,7 @@
 // The market clock starts --lead seconds after the stub, so the relay is connected first.
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
@@ -104,6 +104,46 @@ if (arg('treasury')) {
 }
 
 // ---------- JSON-RPC ----------
+// The chain's answers to what an address is, kept in a file across runs (--chain-cache): read from a public Ethereum
+// endpoint the first time an address is asked (the rehearsal reader's own source), at the latest block as the reader read
+// them. A request with answers not yet kept waits for them (fill()).
+const CACHE_FILE = arg('chain-cache', null);
+// the relay's own public Ethereum endpoints (relay/chain.js CHAINS), tried in turn: a throttled one answers the batch
+// with one error, and the next is asked
+const UPSTREAMS = ['https://ethereum-rpc.publicnode.com', 'https://mainnet.gateway.tenderly.co', 'https://eth.drpc.org'];
+const chainCache = (() => { try { return CACHE_FILE ? JSON.parse(readFileSync(CACHE_FILE, 'utf8')) : {}; } catch { return {}; } })();
+const keyOf = (method, params) => method === 'eth_getCode' ? `code:${String(params[0]).toLowerCase()}` : `call:${String(params[0].to).toLowerCase()}:${params[0].data}`;
+const cached = (id, method, params) => {
+  const v = chainCache[keyOf(method, params)];
+  if (v === undefined) return { id, jsonrpc: '2.0', error: { code: -32000, message: 'stub: not kept yet' } };
+  return v && v.error ? { id, jsonrpc: '2.0', error: v.error } : { id, jsonrpc: '2.0', result: v };
+};
+let saveTimer = 0;
+async function fill(reqs) {
+  const need = reqs.filter(q => (q.method === 'eth_getCode' && String(q.params[0]).toLowerCase() !== TOKEN) || (q.method === 'eth_call' && String(q.params[0].to).toLowerCase() !== TOKEN))
+    .filter(q => chainCache[keyOf(q.method, q.params)] === undefined);
+  for (let i = 0; i < need.length; i += 20) {
+    const part = need.slice(i, i + 20);
+    let got = null;
+    for (const up of UPSTREAMS) {
+      try {
+        const res = await fetch(up, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(8000), body: JSON.stringify(part.map((q, k) => ({ jsonrpc: '2.0', id: k, method: q.method, params: [q.params[0], 'latest'] }))) });
+        const j = await res.json();
+        if (Array.isArray(j)) { got = j; break; }
+      } catch { /* the next endpoint */ }
+    }
+    try {
+      for (const a of Array.isArray(got) ? got : []) {
+        const q = part[a.id];
+        if (!q) continue;
+        // a reverted call is an answer (no); anything else unanswered is asked again next time
+        if (a.result !== undefined) chainCache[keyOf(q.method, q.params)] = a.result;
+        else if (a.error && /revert/i.test(String(a.error.message || ''))) chainCache[keyOf(q.method, q.params)] = { error: { code: 3, message: 'execution reverted' } };
+      }
+    } catch { /* the relay asks again */ }
+  }
+  if (CACHE_FILE && need.length && !saveTimer) saveTimer = setTimeout(() => { saveTimer = 0; try { writeFileSync(CACHE_FILE, JSON.stringify(chainCache)); } catch { /* kept in memory */ } }, 2000);
+}
 const abiStr = s => '0x' + (32).toString(16).padStart(64, '0') + s.length.toString(16).padStart(64, '0') + Buffer.from(s).toString('hex').padEnd(64, '0');
 function ethRpc({ id, method, params }) {
   const head = headAt(market());
@@ -119,9 +159,12 @@ function ethRpc({ id, method, params }) {
     if (String(f.address).toLowerCase() !== TOKEN) return { id, jsonrpc: '2.0', result: [] };
     return { id, jsonrpc: '2.0', result: logs.filter(l => l._block >= a && l._block <= b).map(({ _block, _t, ...l }) => l) };
   }
-  if (method === 'eth_getCode') return { id, jsonrpc: '2.0', result: String(params[0]).toLowerCase() === TOKEN ? '0x6080' : '0x' };
+  // what an address is (the relay's classify.js: its code, token0/token1, a vesting schedule and owner): the chain's own
+  // answers, read once from Ethereum and kept (chainCache); the token itself answers as the recording's token
+  if (method === 'eth_getCode' && String(params[0]).toLowerCase() !== TOKEN) return cached(id, method, params);
+  if (method === 'eth_getCode') return { id, jsonrpc: '2.0', result: '0x6080' };
   if (method === 'eth_call') {
-    if (String(params[0].to).toLowerCase() !== TOKEN) return { id, jsonrpc: '2.0', error: { code: 3, message: 'execution reverted' } };
+    if (String(params[0].to).toLowerCase() !== TOKEN) return cached(id, method, params);
     const d = params[0].data;
     if (d === '0x95d89b41') return { id, jsonrpc: '2.0', result: abiStr('VAR') };
     if (d === '0x313ce567') return { id, jsonrpc: '2.0', result: '0x' + DECIMALS.toString(16).padStart(64, '0') };
@@ -207,9 +250,12 @@ const server = http.createServer((req, res) => {
     req.on('data', c => (body += c));
     req.on('end', () => {
       const fn = url.pathname === '/arb' ? (arb ? arbRpc : ({ id }) => ({ id, jsonrpc: '2.0', error: { code: -32601, message: 'no treasury fixture' } })) : ethRpc;
-      const q = JSON.parse(body), out = Array.isArray(q) ? q.map(fn) : fn(q);
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(out));
+      const q = JSON.parse(body);
+      (url.pathname === '/arb' ? Promise.resolve() : fill(Array.isArray(q) ? q : [q])).then(() => {
+        const out = Array.isArray(q) ? q.map(fn) : fn(q);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(out));
+      });
     });
     return;
   }
