@@ -226,6 +226,87 @@ class GateCheck(Fixture):
         self.assertTrue(any(last + "/index.html: og:image" in d for d in details), details)
 
 
+class Described(Fixture):
+    """Descriptions that carry the page's own figures as of the latest complete UTC day (2 Dec 2026: the data's day is
+    3 Dec), each tied by the gate to its file."""
+
+    def setUp(self):
+        super().setUp()
+        days = ["2026-11-%02d" % d for d in range(1, 31)] + ["2026-12-01", "2026-12-02"]
+        n = len(days)
+        write(os.path.join(self.data, "volume_daily.json"), {"dates": days, "total": [1e9] * (n - 1) + [4182767388.11]})
+        write(os.path.join(self.data, "oi_daily.json"), {"dates": days, "total": [5e8] * (n - 1) + [609214783.59]})
+        write(os.path.join(self.data, "spreads_daily.json"), {"dates": days, "implied": [500000.0] * (n - 3) + [None, 450000.0, 1073291.9]})
+        write(os.path.join(self.data, "var.json"), {"points": {"total": 10067849.88, "last_week": 51, "through": "2026-12-02"}, "fdv": 9.8e8})
+        for t, vol, oi in (("BIG00-PERP", 1152144505.04, 93273250.84), ("XAU-SWAP", 95879379.75, 25827035.62)):
+            path = os.path.join(self.data, "market", t + ".json")
+            with open(path) as fh:
+                doc = json.load(fh)
+            doc.update({"dates": ["2026-12-01", "2026-12-02"], "vol24h": [1.0, vol], "oi": [1.0, oi]})
+            write(path, doc)
+        self.files = B.build(self.data)
+        B.write(self.site, self.files)
+
+    def desc(self, rel):
+        return self.tag(rel, r'<meta name="description" content="([^"]+)"')
+
+    def test_figures_as_the_page_prints_them(self):
+        f = B.fmt
+        self.assertEqual([f(4182767388.11, "usd"), f(609214783.59, "usd"), f(999.6e6, "usd"), f(9999.4, "usd"), f(12.5, "usd"),
+                          f(-2134850, "usd"), f(0.001, "usd")], ["$4.18B", "$609M", "$1.00B", "$9,999", "$12.50", "\u2212$2.13M", "$0"])
+        self.assertEqual([f(12982, "count"), f(10067849.88, "count"), f(2.25, "count"), f(0.1177, "pct"), f(0.1125, "pct"),
+                          f(12.4567, "pct"), f("2026-11-27", "date"), f(51, "plain")],
+                         ["12,982", "10,067,850", "2.3", "11.8%", "11.3%", "1,246%", "27 Nov 2026", "51"])
+        self.assertEqual(B.to_fixed(2.5, 0), "3")          # JavaScript's toFixed rounds a tie up, Python's round to even
+        self.assertEqual(B.latest_day(AS_OF), "2026-12-02")
+
+    def test_pages_and_markets_carry_the_day_figures(self):
+        self.assertEqual(self.desc("overview/index.html"),
+                         "Variational Omni traded $4.18B on 2 Dec 2026, with $609M in open interest and $15.0M in gross revenue over 30 days. Updated hourly.")
+        self.assertEqual(self.desc("omni/markets/BIG00-PERP/index.html"),
+                         "BIG00-PERP, the Big 0 perpetual on Variational Omni, traded $1.15B on 2 Dec 2026 with $93.3M in open interest. Volume, open interest and funding.")
+        self.assertEqual(self.desc("omni/markets/XAU-SWAP/index.html"),
+                         "XAU-SWAP, the swap on Gold Spot on Variational Omni, traded $95.9M on 2 Dec 2026 with $25.8M in open interest. Volume, open interest and financing.")
+        # no valuation figure on the $VAR page: points only
+        self.assertEqual(self.desc("token/var/index.html"),
+                         "10,067,850 points distributed to week 51 before the $VAR launch, with supply at genesis and supply unlocks.")
+        for rel in ("overview/index.html", "token/var/index.html", "omni/markets/XAU-SWAP/index.html"):
+            self.assertLess(len(self.desc(rel)), 160)
+
+    def test_a_missing_figure_leaves_the_sentence_without_figures(self):
+        # a market file without the day, the Markets page without its scope file, points dated after the day, a window
+        # the file does not reach back over
+        self.assertEqual(self.desc("omni/markets/BIG01-PERP/index.html"),
+                         "Trading volume, open interest and funding for BIG01-PERP, the Big 1 perpetual, on Variational Omni.")
+        self.assertIn("the 35 markets", self.desc("omni/markets/index.html"))
+        write(os.path.join(self.data, "var.json"), {"points": {"total": 1.0, "last_week": 52, "through": "2026-12-03"}})
+        write(os.path.join(self.data, "spreads_daily.json"), {"dates": ["2026-12-01", "2026-12-02"], "implied": [1.0, 2.0]})
+        files = B.build(self.data)
+        d = lambda rel: html.unescape(re.search(r'<meta name="description" content="([^"]+)"', files[rel]).group(1))
+        self.assertEqual(d("overview/index.html"), "Trading volume, open interest, revenue and accounts of Variational Omni, updated hourly.")
+        self.assertEqual(d("token/var/index.html"), "$VAR before launch: points distributed, supply at genesis and supply unlocks.")
+
+    def test_a_text_of_160_characters_or_more_keeps_the_plain_sentence(self):
+        long = {"text": "x" * 150 + " {volume} {day}", "figures": {"volume": {"file": "volume_daily", "col": "total", "unit": "usd"}}}
+        read = lambda name: B.read_json(os.path.join(self.data, name + ".json"))
+        self.assertIsNone(B.described(long, read, "2026-12-02", {}))
+        self.assertEqual(B.described({"text": "{volume}", "figures": long["figures"]}, read, "2026-12-02", {}), "$4.18B")
+
+    def test_gate_ties_each_figure_to_its_file(self):
+        section, _, status, details = GateCheck.run_check(self)
+        self.assertEqual((section, status), ("page", "pass"), details)
+        self.assertIn("descriptions carry figures as of 2026-12-02", details[0])
+        # a figure that is not the file's: the page's text disagrees with the data
+        rel = os.path.join(self.site, "overview", "index.html")
+        with open(rel) as fh:
+            text = fh.read()
+        with open(rel, "w") as fh:
+            fh.write(text.replace("$4.18B", "$4.19B"))
+        _, _, status, details = GateCheck.run_check(self)
+        self.assertEqual(status, "fail")
+        self.assertTrue(any("overview/index.html: description" in d for d in details), details)
+
+
 class KeepTheDeployedImage(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

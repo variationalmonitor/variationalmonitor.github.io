@@ -15,6 +15,12 @@ const lastIndex = arr => { for (let i = arr.length - 1; i >= 0; i--) if (arr[i] 
 const bare = v => (v == null ? '—' : v.toFixed(1)); // a figure whose unit is in its column header
 const RANGE_KEY = { '24h': '24H', '7d': '7D', '30d': '30D', '90d': '90D', '180d': '180D', ytd: 'YTD', '1y': '1Y', all: 'All' };
 const TOGGLES = { share: 'Share', cum: 'Cumulative', venues: 'Venues', candles: 'Candles' };
+/** The toggles a card shows for a configuration and the view it draws: Share where the chart stacks or splits, Cumulative
+ *  where the file carries the running total or the view can add one up, Venues where the entry has it, Candles where the
+ *  view has a price pane. */
+const togglesOf = (e, cfg, view, cumLock, cumOff) => ['share', 'cum', 'venues', 'candles'].filter(key => (e.toggles || []).includes(key) && (
+  key === 'share' ? !cumLock && (cfg.stack || cfg.mirror || (cfg.bands && !(view && view.single)))
+    : key === 'cum' ? !cumOff && !(view && view.scattered) : key === 'candles' ? !!(view && view.pane) : true));
 // headline rules that add up the selected range
 const RANGE_SUMS = ['sum', 'sumStack', 'net'];
 // the forms drawn as a plot: they offer the table view, the PNG and the camera button
@@ -74,11 +80,13 @@ export function paramsOf(entry) {
   return out;
 }
 
-function resolve(entry, st, has) {
+// `offer(needs, min, cfg)` says whether an option draws something in view; `cfg` holds the earlier controls' choices, so a
+// later control is judged on the rows they leave (ex.venue: Size and Fees within the group shown)
+function resolve(entry, st, offer) {
   let cfg = { ...entry };
   const shown = [];
   (entry.controls || []).forEach(c => {
-    const opts = c.options.filter(o => !o.needs || has(o.needs, o.min || 1));
+    const opts = c.options.filter(o => !o.needs || offer(o.needs, o.min || 1, cfg));
     const cur = opts.find(o => o.v === st[c.key]) || opts.find(o => o.v === (c.default || c.options[0].v)) || opts[0];
     // `only`: a control that applies to one value of an earlier control (Size and Fees to cost) is hidden otherwise
     const applies = !c.only || Object.entries(c.only).every(([k, v]) => cfg[k] === v);
@@ -658,8 +666,55 @@ function buildHbar(cfg, file) {
 // with no figure in a row (it cannot fill the size, or Omni does not quote it) simply has no dot there.
 const venuesOf = file => (Array.isArray(file.venues) && file.venues.length ? file.venues : [{ key: 'hl', label: 'Hyperliquid' }]);
 const SIZE_LABEL = { '1k': '$1K', '100k': '$100K', '1m': '$1M' };
+const COST_SIZES = Object.keys(SIZE_LABEL);
+/** A Period control's options (the waterfall): the latest two weeks, the selected range where it holds more than the
+ *  latest period (with one it is the latest two weeks again, with none it draws nothing), then each report date but the
+ *  latest, which is the latest two weeks again, latest first. */
+export function periodChoices(options, file, range, ref) {
+  const ends = ((file && file.periods) || []).map(p => p.end), last = ends[ends.length - 1];
+  const many = periodsIn(ends, range, ref).idx.length > 1;
+  return options.filter(o => o.v !== 'range' || many).concat(ends.filter(d => d !== last).reverse().map(d => ({ v: d, label: fmtDate(d) })));
+}
+
+// the markets one group of the comparison shows, as buildDots draws them: the file's order, at most 50
+const groupRows = (file, group) => (file.markets || []).filter(m => !group || group === 'all' || m.group === group).slice(0, 50);
+
+/** Whether a choice of the venue comparison (ex.venue) draws something different on the rows in view: the page's range,
+ *  the group shown and the size chosen (`cfg`, the earlier controls' choices). A group is offered where one of its markets
+ *  has another venue's figure in the range; All where the markets it shows hold figures from two groups or more; Funding
+ *  and a size where a market of the group has another venue's figure for it (Omni's own figure alone compares nothing);
+ *  Fees Excluded where a venue's book cost in view carries a known fee above zero, which is the only place the two
+ *  choices differ (no fee known, or Lighter's zero, draws the same either way). Undefined for any other `needs`. */
+export function venueOffer(file, range, path, cfg = {}) {
+  const block = ((file && file.range) || {})[RANGE_KEY[range]] || {};
+  const filled = c => !!c && ['hl', 'lighter'].some(k => c[k] != null);
+  const compared = m => { const d = block[m.key]; return !!d && (COST_SIZES.some(s => filled(d[s])) || filled(d.funding)); };
+  if (path === 'groups') return new Set(groupRows(file, 'all').filter(compared).map(m => m.group)).size > 1;
+  if (path.startsWith('group:')) return groupRows(file, path.slice(6)).some(compared);
+  const cells = groupRows(file, cfg.group).map(m => block[m.key]).filter(Boolean);
+  if (path === 'funding') return cells.some(d => filled(d.funding));
+  if (path.startsWith('size:')) return cells.some(d => filled(d[path.slice(5)]));
+  if (path === 'fee') return cells.some(d => { const c = d[cfg.size] || {}; return ['hl', 'lighter'].some(k => c[k] != null && c[`${k}_fee`] > 0); });
+  return undefined;
+}
+
+/** Whether a series a choice draws has a value inside the range shown, for a card of one daily file (or its half-hourly
+ *  block at 7D) whose `path` is one of the file's dated columns, or a block of them (a market's cost at one size); undefined
+ *  for anything else, which is judged on the file. */
+export function inWindow(file, entry, range, path) {
+  if (!file || entry.shape || (entry.form && entry.form !== 'time')) return undefined;
+  const stamps = Array.isArray(file.dates) ? file.dates : Array.isArray(file.ts) ? file.ts : null;
+  const raw = pick(file, path), dated = a => Array.isArray(a) && a.length === stamps.length;
+  if (!stamps || !stamps.length || !raw || typeof raw !== 'object') return undefined;
+  const cols = Array.isArray(raw) ? (dated(raw) ? [path] : []) : Object.keys(raw).filter(k => dated(raw[k])).map(k => `${path}.${k}`);
+  if (!cols.length) return undefined;
+  const fr = frame(file), win = fr && windowOf(fr, range);
+  if (!win) return false;
+  return cols.some(p => { const col = fr.col(p); if (col) for (let i = win.i0; i <= win.i1; i++) if (col[i] != null) return true; return false; });
+}
+
 function buildDots(cfg, file, st, app) {
-  const markets = (file.markets || []).filter(m => !cfg.group || cfg.group === 'all' || m.group === cfg.group).slice(0, 50);
+  const markets = groupRows(file, cfg.group);
   const block = (file.range || {})[RANGE_KEY[app.G.range]];
   if (!markets.length || !block) return null;
   const venues = venuesOf(file), funding = cfg.metric === 'funding', fees = !funding && cfg.fees === '1';
@@ -667,15 +722,23 @@ function buildDots(cfg, file, st, app) {
     const d = block[m.key] || {}, c = (funding ? d.funding : d[cfg.size]) || {};
     const other = venues.map(v => {
       const book = c[v.key] ?? null, fee = funding ? null : c[`${v.key}_fee`] ?? null;
-      return { value: book == null ? null : fees && fee != null ? book + fee : book, label: fees && book != null && fee == null ? `${v.label}, fee not included` : String(v.label) };
+      // how much the venue's book aggregation can overstate its cost (Hyperliquid's coarser book where the finest cannot
+      // fill the size; 0 on the finest, and for a venue whose books are exact)
+      const round = funding || book == null ? 0 : c[`${v.key}_round`] || 0;
+      const notes = (round > 0 ? ['coarser book'] : []).concat(fees && book != null && fee == null ? ['fee not included'] : []);
+      return { value: book == null ? null : fees && fee != null ? book + fee : book, round, label: notes.length ? `${v.label}, ${notes.join(', ')}` : String(v.label) };
     });
     const omni = c.omni ?? null;
     const n = funding ? (c.n ?? null) : Math.max(c.omni_n || 0, ...venues.map(v => c[`${v.key}_n`] || 0));
     return { label: String(m.key), title: m.name ? `${m.key}, ${m.name}` : String(m.key), omni, other, ok: omni != null || other.some(o => o.value != null), n };
-  });
-  // cost only: markets where Omni's cost is below every venue that has one, of the markets where both sides have one
+    // a market with no figure here is not drawn at all: the file publishes a figure only from enough samples (compare.py
+    // FLOOR), so a market enters the chart, and the count, once it has them
+  }).filter(r => r.ok);
+  if (!all.length) return null;
+  // cost only: markets where Omni's cost is below every venue's that has one less that venue's rounding (a difference the
+  // rounding could explain is not Omni's), of the markets where both sides have one
   const good = all.filter(r => r.omni != null && r.other.some(o => o.value != null));
-  const cheapest = good.filter(r => r.other.every(o => o.value == null || r.omni < o.value)).length;
+  const cheapest = good.filter(r => r.other.every(o => o.value == null || r.omni < o.value - o.round)).length;
   const rows = cfg.showFirst && !st.all ? all.slice(0, cfg.showFirst) : all;
   const unit = funding ? 'rate' : 'bps';
   const unitLabel = funding ? 'Funding, annualised' : `Round-trip cost at ${SIZE_LABEL[cfg.size] || cfg.size}, bps`;
@@ -827,6 +890,9 @@ function buildRows(cfg, file) {
   };
 }
 
+/** The rows a ranked list draws: those a control keeps (`rowsWhere`: Holding, Exited), all of them otherwise. */
+const rowsKept = (cfg, list) => (cfg.rowsWhere ? list.filter(r => r[cfg.rowsWhere.field] === cfg.rowsWhere.is) : list);
+
 // Two dots per row with no figures on the plot (values live in the tooltip and the table view).
 function pairModel(cfg, labels, titles, points, values, extra) {
   const ok = labels.map((_, i) => values.every(v => v[i] != null));
@@ -855,6 +921,7 @@ function buildPairDots(cfg, file, st, app) {
 }
 
 const buildDotForm = (cfg, file, st, app) => (cfg.dots === 'pairs' ? buildPairDots : buildDots)(cfg, file, st, app);
+export { buildDots };
 
 // Spreads paid to net profit as a horizontal waterfall. Totals are full bars from zero; deductions float from
 // one total down to the next; the two parts of net profit sit beneath it (a negative part runs left of zero).
@@ -963,6 +1030,27 @@ function buildUnlock(cfg, file) {
 // `days`: a time chart's periods as a table (renderDays)
 const buildDays = (cfg, file, st, app) => { const v = buildTime({ ...cfg, form: 'time' }, file, { ...st, cum: false }, app); return v && v.type === 'time' ? { type: 'days', grain: v.grain, unit: v.unit, x: v.x, series: v.series, legend: [], fit: true } : null; };
 const BUILD = { netbars: buildNet, days: buildDays, time: buildTime, price: buildPrice, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
+
+// what a view's model holds for its layout or its look, not its figures
+const NOT_FIGURES = new Set(['legend', 'plotH', 'fit', 'colors', 'color', 'notes', 'pager', 'interval', 'pick', 'missing', 'unitLabel']);
+/** The figures a view draws, as one string, for telling two choices apart (Card.probe, qa/render.mjs): every number in its
+ *  model (to ten significant digits) in place, the rows, categories and buckets it draws them over, and the headline;
+ *  never its labels, colours or notes. Two choices that draw the same figures under other words compare equal, as Fees
+ *  did on Swaps on 4 Dec 2026 ("fee not included" in a tooltip, the same dots). */
+export function figuresOf(view, headline) {
+  if (!view) return 'none';
+  const parts = [], seen = new WeakSet();
+  const walk = (v, depth) => {
+    if (typeof v === 'number') { parts.push(Number.isFinite(v) ? String(+v.toPrecision(10)) : String(v)); return; }
+    if (!v || typeof v !== 'object' || depth > 8 || seen.has(v)) return;
+    seen.add(v);
+    if (Array.isArray(v)) { parts.push('['); v.forEach(x => (x == null ? parts.push('-') : walk(x, depth + 1))); parts.push(']'); return; }
+    Object.keys(v).sort().forEach(k => { if (!NOT_FIGURES.has(k)) walk(v[k], depth + 1); });
+  };
+  const keys = list => (Array.isArray(list) ? list.map(x => (x && typeof x === 'object' ? x.key ?? x.label ?? x.ticker ?? '' : String(x))).join(',') : '');
+  walk(view, 0);
+  return [view.type, keys(view.cats), keys(view.x), keys(view.rows), headline ? `${headline.value}|${headline.text || ''}` : '', parts.join(' ')].join('|');
+}
 
 // ---------- headline figures ----------
 export function change(v, p, kind) {
@@ -1171,51 +1259,19 @@ export class Card {
       e.headline && e.headline.denFile ? load(e.headline.denFile) : null, e.also ? load(e.also) : null, this.app.ready]);
     if (this.dead || seq !== this.seq) return;
     this.el.classList.remove('is-loading');
-    // `also`: a second file a card reads beside its own, kept under `@<name>`
-    let file = also && raw ? { ...raw, [`@${e.also}`]: also } : raw;
-    // at 7D a snapshot-native card reads the file's half-hourly block, which carries the same names as the daily one;
-    // a file with no daily date yet is read that way at every range, drawn as at 7D
-    const snaps = e.intraday ? snapshotBlock(file, this.app.G.range) : null;
-    let app = this.app;
-    if (snaps) {
-      file = { ...snaps.block, as_of: file.as_of, sources: file.sources };
-      if (snaps.range !== app.G.range) app = Object.create(app, { G: { value: { ...app.G, range: snaps.range } } });
-    }
+    const { file, app } = this.readAt(raw, also);
     const by = e.titleBy && Object.values(this.app.G.f).find(v => e.titleBy[v]);
     this.setTitle(by ? e.titleBy[by] : e.title);
-    if (!file) { this.file = null; this.empty(); return; }
+    if (!file) { this.file = null; this.drawn = null; this.empty(); return; }
     // a title that names what the file says (`titleFrom`: the largest shared market's ticker)
     const named = e.titleFrom && pick(file, e.titleFrom.path);
     if (named) this.setTitle(e.titleFrom.format.replace('{}', String(named)));
     this.file = file;
-    // the venue comparison's choices exist only where its range blocks hold them: a fee, a size, a funding reading
-    const anyCell = fn => Object.values(file.range || {}).some(r => Object.values(r || {}).some(m => m && fn(m)));
-    // a metric or a size is offered once another venue has a figure for it (Omni's own figure alone compares nothing)
-    const filled = c => !!c && ['hl', 'lighter'].some(k => c[k] != null);
-    const has = (path, min) => (path === 'fee'
-      ? anyCell(m => Object.values(m).some(s => s && Object.keys(s).some(k => k.endsWith('_fee') && s[k] != null)))
-      : path === 'funding' ? anyCell(m => filled(m.funding))
-      : path.startsWith('size:') ? anyCell(m => filled(m[path.slice(5)]))
-      : path.startsWith('group:') ? (file.markets || []).some(m => m.group === path.slice(6))
-      : min > 1 ? (pick(file, path) || []).filter(x => x != null).length >= min : hasValue(pick(file, path)));
-    // a card whose Cumulative view comes from the file offers it only once that series exists
-    this.cumLock = !!(e.cumulative && st.cum && has(e.cumulative.col));
-    this.cumOff = !!(e.cumulative && !has(e.cumulative.col));
-    // a Period control lists the latest two weeks, the selected range, then each report date (latest first)
-    // a control whose choices come from the files (the calculator's FDVs and points totals): the first is the default
-    const choicesOf = c => (c.choices === 'fdv' ? fdvChoices(file) : pointsChoices(file)).map(o => ({ v: o.v, label: o.label }));
-    const dyn = (e.controls || []).some(c => c.periods || c.choices)
-      ? { ...e, controls: e.controls.map(c => (c.periods ? { ...c, options: c.options.concat([...(file.periods || [])].reverse().map(p => ({ v: p.end, label: fmtDate(p.end) }))) }
-        : c.choices ? (o => ({ ...c, options: o, default: o[0].v }))(choicesOf(c)) : c)) }
-      : e;
-    const res = resolve(dyn, st, has);
-    let cfg = res.cfg;
+    const { cfg, shown, title, cumOff, cumLock } = this.compose(file, st, app);
+    this.cumLock = cumLock;
+    this.cumOff = cumOff;
     // a title that says what the chosen view draws (`set: { title }` on a control's option: Funding on ex.venue)
-    if (cfg.title !== e.title) this.setTitle(cfg.title);
-    if (cfg.snapshotUntil && !(file.launch || []).some(l => (l.history || []).filter(v => v != null).length >= cfg.snapshotUntil)) cfg = { ...cfg, ...cfg.snapshot };
-    // a card that is a cross-section until its file holds enough days of history (`cross`: { path, min, set })
-    if (cfg.cross && ((pick(file, cfg.cross.path) || []).length < cfg.cross.min)) cfg = { ...cfg, ...cfg.cross.set };
-    if (cfg.dynamic && !cfg.series) cfg = { ...cfg, series: dynamicSeries(cfg, file) };
+    if (title !== e.title) this.setTitle(title);
     this.cfg = cfg;
     // the market map's code loads with the first map drawn (treemap.js)
     if (cfg.form === 'treemap' && !BUILD.treemap) BUILD.treemap = (await import('./treemap.js')).buildTreemap;
@@ -1223,9 +1279,10 @@ export class Card {
     // the plot's width as drawn, which decides the intervals a chart of bars can offer (chart.js: the value axis labels
     // and their 12 px gap take about 48 px of the card's width)
     const plotW = this.plotWidth();
-    const view = cfg.needs && pick(file, cfg.needs) == null ? null
-      : (BUILD[cfg.form || 'time'] || buildTime)(cfg, file, { ...st, plotW, ...(this.cumOff ? { cum: false } : {}) }, app);
+    const view = this.viewOf(cfg, file, st, app, cumOff, plotW);
     this.view = view;
+    // what the page checks ask every option of (probe): the file, the app it was read with, the headline's other file
+    this.drawn = { file, app, extra, plotW };
     // the interval drawn and its range's own, which the card's link names (paramsOf); a change the address does not yet
     // carry (a choice the new range cannot draw) is written to it when this card is the one it names
     const iv = view && view.type === 'time' ? view.interval : null, was = intervalParam(st);
@@ -1240,21 +1297,13 @@ export class Card {
     if (view) (view.type === 'multiples' ? view.panels.map(p => p.model) : [view]).forEach(m => { m.pick = !!(cfg.drill && cfg.drill.length) && !(m.x && m.x.some(x => /T/.test(x.key))) && !(dayOnly && m.x && m.x.some(x => x.from !== x.to)); });
     // sampled days are drawn as they are (buildTime), so the file's running total does not stand in for them either
     if (view && view.scattered) this.cumLock = false;
-    this.renderControls(cfg, res.shown, view);
+    this.renderControls(cfg, shown, view);
     if (!view) { this.empty(true); return; }
     this.el.classList.remove('is-empty');
     this.el.hidden = false;
     this.el.classList.toggle('is-stat', view.type === 'stat');   // a bare figure is a tile: title, value, label
     this.el.classList.toggle('is-fit', !!view.fit);              // content height; never stretched to match a neighbour
-    if (view.type === 'calc') { const f = calcFigures(view, st); view.headline = { value: f.pp, text: f.pp == null ? '—' : null, unit: 'price', label: 'Per point', delta: null }; }
-    this.headline = view.headline !== undefined ? view.headline : headlineOf(e, cfg, file, app, { cumulative: this.cumLock, extra });
-    const hd = e.headline;
-    if (hd && hd.noCum && st.cum && (e.toggles || []).includes('cum') && !view.scattered) this.headline = null;
-    // a sum over the range drawn on sampled days is the sum of those days: the label counts them, and there is no
-    // preceding window to compare it with
-    if (this.headline && view.sampled && hd && RANGE_SUMS.includes(hd.rule)) {
-      this.headline = { ...this.headline, label: `${view.sampled} sampled day${view.sampled === 1 ? '' : 's'}`, delta: null };
-    }
+    this.headline = this.headlineFor(view, cfg, file, st, app, this.cumLock, extra);
     if (view.type === 'stat' && !this.headline) { this.empty(true); return; }
     this.renderHeadline(view);
     if (view.type === 'stat') this.renderSpark(file);
@@ -1336,6 +1385,107 @@ export class Card {
     }
   }
 
+  /** The file as the card reads it at the page's range, and the app it reads it with: at 7D a snapshot-native card reads
+   *  the file's half-hourly block, which carries the same names as the daily one; a file with no daily date yet is read
+   *  that way at every range, drawn as at 7D. */
+  readAt(raw0, also) {
+    // `also`: a second file a card reads beside its own, kept under `@<name>`
+    const raw = also && raw0 ? { ...raw0, [`@${this.entry.also}`]: also } : raw0;
+    const snaps = this.entry.intraday && raw ? snapshotBlock(raw, this.app.G.range) : null;
+    if (!snaps) return { file: raw, app: this.app };
+    const app = snaps.range !== this.app.G.range ? Object.create(this.app, { G: { value: { ...this.app.G, range: snaps.range } } }) : this.app;
+    return { file: { ...snaps.block, as_of: raw.as_of, sources: raw.sources }, app };
+  }
+
+  /** What the card draws from `file` in the state `st`, with no side effect: the configuration its controls resolve to,
+   *  the controls it offers, its title, and the Cumulative toggle's state. update() draws it; probe() asks it of every
+   *  option of every control. */
+  compose(file, st, app) {
+    const e = this.entry;
+    const has = (path, min) => (min > 1 ? (pick(file, path) || []).filter(x => x != null).length >= min : hasValue(pick(file, path)));
+    // An option is offered only where choosing it draws something different for what is in view: the venue comparison's
+    // choices on the rows of the range, group and size shown (venueOffer), a series of a daily file within the range shown
+    // (inWindow); anything else on the file. Judged on the whole file, Fees stayed on Swaps where no fee was known in the
+    // range and drew the same chart either way (4 Dec 2026).
+    const offer = (path, min, sofar) => {
+      const v = e.dots === 'venue' ? venueOffer(file, app.G.range, path, sofar) : undefined;
+      if (v !== undefined) return v;
+      const w = min > 1 ? undefined : inWindow(file, e, app.G.range, path);
+      return w === undefined ? has(path, min) : w;
+    };
+    const periodOptions = c => periodChoices(c.options, file, app.G.range, refOf(app));
+    // a control whose choices come from the files (the calculator's FDVs and points totals): the first is the default
+    const choicesOf = c => (c.choices === 'fdv' ? fdvChoices(file) : pointsChoices(file)).map(o => ({ v: o.v, label: o.label }));
+    const dyn = (e.controls || []).some(c => c.periods || c.choices)
+      ? { ...e, controls: e.controls.map(c => (c.periods ? { ...c, options: periodOptions(c) }
+        : c.choices ? (o => ({ ...c, options: o, default: o[0].v }))(choicesOf(c)) : c)) }
+      : e;
+    const res = resolve(dyn, st, offer);
+    let cfg = res.cfg;
+    const title = cfg.title;
+    if (cfg.snapshotUntil && !(file.launch || []).some(l => (l.history || []).filter(v => v != null).length >= cfg.snapshotUntil)) cfg = { ...cfg, ...cfg.snapshot };
+    // a card that is a cross-section until its file holds enough days of history (`cross`: { path, min, set })
+    if (cfg.cross && ((pick(file, cfg.cross.path) || []).length < cfg.cross.min)) cfg = { ...cfg, ...cfg.cross.set };
+    if (cfg.dynamic && !cfg.series) cfg = { ...cfg, series: dynamicSeries(cfg, file) };
+    // a card whose Cumulative view comes from the file offers it only once that series exists
+    return { cfg, shown: res.shown, title, cumLock: !!(e.cumulative && st.cum && has(e.cumulative.col)), cumOff: !!(e.cumulative && !has(e.cumulative.col)) };
+  }
+
+  /** The view that configuration draws; none while the file lacks what the card needs (`needs` on the entry). */
+  viewOf(cfg, file, st, app, cumOff, plotW) {
+    if (cfg.needs && pick(file, cfg.needs) == null) return null;
+    return (BUILD[cfg.form || 'time'] || buildTime)(cfg, file, { ...st, plotW, ...(cumOff ? { cum: false } : {}) }, app);
+  }
+
+  /** The headline a view prints. */
+  headlineFor(view, cfg, file, st, app, cumLock, extra) {
+    const e = this.entry;
+    if (view.type === 'calc') { const f = calcFigures(view, st); view.headline = { value: f.pp, text: f.pp == null ? '—' : null, unit: 'price', label: 'Per point', delta: null }; }
+    let out = view.headline !== undefined ? view.headline : headlineOf(e, cfg, file, app, { cumulative: cumLock, extra });
+    const hd = e.headline;
+    if (hd && hd.noCum && st.cum && (e.toggles || []).includes('cum') && !view.scattered) out = null;
+    // a sum over the range drawn on sampled days is the sum of those days: the label counts them, and there is no
+    // preceding window to compare it with
+    if (out && view.sampled && hd && RANGE_SUMS.includes(hd.rule)) out = { ...out, label: `${view.sampled} sampled day${view.sampled === 1 ? '' : 's'}`, delta: null };
+    return out;
+  }
+
+  /** For the page checks (qa/render.mjs): every option of every control the card shows (its own controls, the Interval
+   *  and its toggles), each with a signature of the figures choosing it would draw (figuresOf), from the card's own file
+   *  and nothing else; the card does not change. A lazy card not drawn yet reads its file without drawing it.
+   *  Resolves to [{ key, label, options: [{ v, label, sig }] }]. */
+  async probe() {
+    const e = this.entry;
+    let d = this.drawn;
+    if (!d && e.lazy && !this.woken) {
+      const [raw, extra, also] = await Promise.all([e.scoped ? loadScope(e.file, this.app.scopeKey()) : load(e.file),
+        e.headline && e.headline.denFile ? load(e.headline.denFile) : null, e.also ? load(e.also) : null]);
+      if (!raw) return [];
+      d = { ...this.readAt(raw, also), extra, plotW: 0 };
+    }
+    if (!d || !d.file) return [];
+    const base = { ...this.st }, now = this.compose(d.file, base, d.app);
+    if (now.cfg.form === 'treemap' && !BUILD.treemap) BUILD.treemap = (await import('./treemap.js')).buildTreemap;
+    const shown = this.viewOf(now.cfg, d.file, base, d.app, now.cumOff, d.plotW);
+    if (!shown) return [];
+    const sig = patch => {
+      try {
+        const st = { ...base, ...patch, iso: null };
+        const { cfg, cumOff, cumLock } = this.compose(d.file, st, d.app);
+        const view = this.viewOf(cfg, d.file, st, d.app, cumOff, d.plotW);
+        // a ranked list draws the rows its control keeps (renderRows), so they are what is compared
+        const drawn = view && view.type === 'rows' ? { ...view, list: rowsKept(cfg, view.list) } : view;
+        return figuresOf(drawn, view ? this.headlineFor(view, cfg, d.file, st, d.app, cumLock && !view.scattered, d.extra) : null);
+      } catch (err) { return `error: ${err && err.message}`; }
+    };
+    const out = now.shown.map(({ ctl, opts }) => ({ key: ctl.key, label: ctl.label, options: opts.map(o => ({ v: o.v, label: o.label, sig: sig({ [ctl.key]: o.v }) })) }));
+    const iv = shown.type === 'time' ? shown.interval : null;
+    if (iv && iv.offered.length > 1) out.push({ key: INTERVAL.key, label: INTERVAL.label, options: iv.offered.map(g => ({ v: g, label: (INTERVAL.options.find(o => o.v === g) || {}).label || g, sig: sig({ interval: g }) })) });
+    togglesOf(e, now.cfg, shown, now.cumLock && !shown.scattered, now.cumOff)
+      .forEach(k => out.push({ key: k, label: TOGGLES[k], options: [false, true].map(on => ({ v: on ? '1' : '0', label: on ? 'On' : 'Off', sig: sig({ [k]: on }) })) }));
+    return out;
+  }
+
   sleep() {
     if (this.lazyIo || typeof IntersectionObserver !== 'function') { if (!this.lazyIo) { this.woken = true; this.update(); } return; }
     const [wide, narrow] = this.entry.lazyH || [480, 400];
@@ -1408,14 +1558,9 @@ export class Card {
       this.ivBtn.classList.add('is-iv');
       out.push(this.ivBtn);
     } else this.ivBtn = null;
-    const tog = (key, enabled) => {
-      if (!(e.toggles || []).includes(key) || !enabled) return;
+    togglesOf(e, cfg, view, this.cumLock, this.cumOff).forEach(key => {
       out.push(h('button', { class: 'ctl tog', type: 'button', 'aria-pressed': String(!!st[key]), text: TOGGLES[key], onclick: () => this.set({ [key]: !st[key], iso: null }) }));
-    };
-    tog('share', !this.cumLock && (cfg.stack || cfg.mirror || (cfg.bands && !(view && view.single))));
-    tog('cum', !this.cumOff && !(view && view.scattered));
-    tog('venues', true);
-    tog('candles', !!(view && view.pane));
+    });
     if (view) {
       // the camera: what Download PNG in the menu does, one press away, on every card drawn as a plot
       if (PLOTTED.includes(view.type) && !st.table) out.push(h('button', { class: 'icon-btn cam', type: 'button', 'aria-label': `Download PNG: ${this.title()}`, title: 'Download PNG', onclick: () => exportPng(this) }, icon('camera')));
@@ -1637,7 +1782,7 @@ export class Card {
   renderRows(cfg, view) {
     const st = this.st;
     // `rowsWhere`: the rows a control keeps (Holding, Exited); `sortable`: a column marked `sort` orders the rows
-    let list = cfg.rowsWhere ? view.list.filter(r => r[cfg.rowsWhere.field] === cfg.rowsWhere.is) : view.list;
+    let list = rowsKept(cfg, view.list);
     if (cfg.sortable && st.sort) {
       const k = st.sort.key, d = st.sort.dir;
       list = [...list].sort((a, b) => ((a[k] ?? -Infinity) - (b[k] ?? -Infinity)) * d);

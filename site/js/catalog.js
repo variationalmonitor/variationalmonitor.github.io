@@ -560,19 +560,23 @@ export const CATALOG = [
     // TradFi perpetuals where hl_pairs.json does. The title says what is drawn: it follows the Metric control (`set.title`);
     // the Data page lists the card once, under this cost title
     id: 'ex.venue', tab: 'omni/execution', span: 12, form: 'dots', dots: 'venue', title: 'Round-trip cost, Omni and other venues',
-    info: "Round-trip cost: basis points to open and immediately close a position of the selected size, from Omni's quoted spread and the other venues' order books, with base taker fees when included. Funding, when offered: the annualised rate longs pay. Markets Omni shares with either venue, ranked by Omni volume.",
+    info: "Round-trip cost: basis points to open and immediately close a position of the selected size, from Omni's quoted spread and other venues' order books, with taker fees when included. Funding: the annualised rate longs pay. Markets shared with either venue, ranked by Omni volume, appear once they have enough samples.",
     // a row's market name opens that market's page (`opens`), as a row of the Markets table does
     source: 'Omni API and venue order books', file: 'execution_compare', unit: 'bps', keys: ['range'], showFirst: 15, compactCtl: true, opens: 'omni/markets',
     controls: [
       // one group of markets at a time, as the Markets tabs: the 15 largest compared markets of the group, Show all for the
-      // rest; the card opens on Swaps (the owner, 2 Dec 2026), or on All when no swap is compared
-      { key: 'group', label: 'Markets', default: 'swap', options: [{ v: 'all', label: 'All' }, { v: 'crypto', label: 'Crypto perpetuals', needs: 'group:crypto' },
+      // rest; the card opens on Swaps (the owner, 2 Dec 2026), or on All when no swap is compared. Every option is judged on
+      // the rows in view (card.js venueOffer): a group with another venue's figure in the range, All where its rows hold two
+      // groups or more, and below, a metric or size with another venue's figure in the group shown
+      { key: 'group', label: 'Markets', default: 'swap', options: [{ v: 'all', label: 'All', needs: 'groups' }, { v: 'crypto', label: 'Crypto perpetuals', needs: 'group:crypto' },
         { v: 'tradfi_perp', label: 'TradFi perpetuals', needs: 'group:tradfi_perp' }, { v: 'swap', label: 'Swaps', needs: 'group:swap' }] },
       { key: 'metric', label: 'Metric', default: 'cost', options: [{ v: 'cost', label: 'Round-trip cost' },
         { v: 'funding', label: 'Funding', needs: 'funding', set: { title: 'Funding, Omni and other venues' } }] },
-      // Size and Fees apply to cost only (`only`): under Funding they are hidden
+      // Size and Fees apply to cost only (`only`): under Funding they are hidden. Excluded is offered only where a venue's
+      // cost in view carries a known fee above zero: elsewhere it draws what Included draws, and Included stays, so a
+      // venue whose fee is not known still says so in its tooltip
       { key: 'size', label: 'Size', default: '100k', only: { metric: 'cost' }, options: [{ v: '1k', label: '$1K', needs: 'size:1k' }, { v: '100k', label: '$100K', needs: 'size:100k' }, { v: '1m', label: '$1M', needs: 'size:1m' }] },
-      { key: 'fees', label: 'Fees', default: '1', only: { metric: 'cost' }, options: [{ v: '1', label: 'Included', needs: 'fee' }, { v: '0', label: 'Excluded' }] },
+      { key: 'fees', label: 'Fees', default: '1', only: { metric: 'cost' }, options: [{ v: '1', label: 'Included' }, { v: '0', label: 'Excluded', needs: 'fee' }] },
     ],
     headline: { rule: 'cheapest', label: 'markets cheapest on Omni', unit: 'count' },
   },

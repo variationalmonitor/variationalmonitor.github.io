@@ -281,7 +281,7 @@ class Read(unittest.TestCase):
         self.assertAlmostEqual(btc["lighter_funding"], 0.10512)       # 0.0012% an hour, the last payment
         self.assertAlmostEqual(btc["lighter_funding_next"], 0.0876)   # 0.0010% an hour, the estimate
         self.assertIn("wrote", text)
-        rows, _, _, counts = compare_build.read(store, CONFIG)
+        rows, _, _, counts = compare_build.read(store, CONFIG, wider=True)
         self.assertEqual(counts["compare"], 1)
         # a second reading on the same day is one more member of the same file
         reader = capture_compare.Reader(store, OMNI_RAW, "20261124T1030Z", FakePanel(panel_docs()), "on",

@@ -8,10 +8,12 @@ Input, from the store
         (omni_bps, omni_at, hl_book_bps, gap_s, lighter_book_bps, lighter_gap_s, the fees per side, ...);
       a funding line per market ("kind": "funding"): omni_funding (a perpetual's last applied rate, a swap's long
         financing as the latest table prints it), hl_funding and lighter_funding, each annualised on 365 days.
-    No collector writes it yet: the production plan is in the preview report. Until it does, only:
+    The collector writes it once the repository variable VM_COMPARE is `on`. It is read only while the publish switch
+    is on (publish_wider: pipeline/config/compare.json `publish`, off by default; VM_COMPARE_PUBLISH `on` or `off` for
+    one build, a private preview), so the owner sees the wider set before the public does. Off, only:
   exec/YYYY-MM-DD.jsonl           the collector's samples of the nine pairs in pipeline/config/venues.json at $100K
                                   and $1M (pipeline/capture_hl.py), mapped to their Omni tickers. No funding.
-  One sample per reading (snap), market and size: a compare line where there is one, else the exec line.
+  One sample per reading (snap), market and size: a compare line where there is one (switch on), else the exec line.
 
 Rows: the Omni markets with at least one sample, listed in the latest table, ranked by its 24-hour volume; at most CAP
 in each group the page offers (`group`: crypto perpetuals, TradFi perpetuals, swaps). Crypto perpetuals are paired by
@@ -27,11 +29,22 @@ Figures, per range (7D to All, ending on the newest reading's day), market and s
   omni, hl, lighter     medians over the samples each counts in (bps of mid, round trip, full bid-ask)
   hl_fee, lighter_fee   two base taker fees in bps (median of the fee readings of the counted samples), null when
                         no sample carries one or one is not a verified rate
-  omni_n, hl_n, lighter_n   the samples behind each median; a median is null exactly where its count is 0
-  funding               mean of each venue's readings over the range (omni, hl, lighter, and n readings)
+  hl_round              the most Hyperliquid's book aggregation can overstate `hl` (bps): the median of the samples'
+                        hl_round_bps over the same counted samples, 0 where the finest book filled (pipeline/capture_hl.py:
+                        a coarser view is read only where the finest cannot fill the size; it never understates). A venue
+                        whose samples carry no rounding (Lighter's books are exact price levels) has no such field. The
+                        page counts a market cheapest on Omni only where Omni's cost is below every venue's cost less its
+                        rounding, so a difference the rounding could explain is never Omni's.
+  omni_n, hl_n, lighter_n   the samples behind each median
+  The floor: a median (with its fee and rounding) is published only from FLOOR (8) samples, about five hours of readings;
+  below it, null, so a market enters the chart and the count at a size only once it has a figure resting on that many
+  (one reading agreed with a market's whole-history verdict 92.7% of the time, a day of them 99.0%: spec 46).
+  funding               mean of each venue's readings over the range (omni, hl, lighter), each from FLOOR readings
+                        holding a value; n the readings
 
 The same figures per UTC day for one market, fees added (daily, the market page's cost card): market_cost/<TICKER>.json
-for every market page with such a day, and market_cost/index.json listing them.
+for every market page with such a day, and market_cost/index.json listing them. No floor there; the publish switch
+applies (it reads the same samples).
 """
 import glob
 import gzip
@@ -46,6 +59,10 @@ VENUES = ("hl", "lighter")
 GAP = {"hl": "gap_s", "lighter": "lighter_gap_s"}
 BOOK = {"hl": "hl_book_bps", "lighter": "lighter_book_bps"}
 FEE = {"hl": "hl_fee_side_bps", "lighter": "lighter_fee_side_bps"}
+ROUND = {"hl": "hl_round_bps"}      # a venue whose book may be read aggregated: how much that can overstate its cost
+FLOOR = 8                           # samples (or funding readings) a published median or mean rests on, at the least
+SETTINGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config", "compare.json")
+PUBLISH_VAR = "VM_COMPARE_PUBLISH"  # `on` or `off` for one build (a private preview of the wider set); else the setting
 RANGES = [("7D", 7), ("30D", 30), ("90D", 90), ("180D", 180), ("YTD", "ytd"), ("1Y", 365), ("All", None)]
 GROUP = {"crypto_majors": "crypto", "other_crypto": "crypto", "unclassified": "crypto", "tradfi_perp": "tradfi_perp",
          "tradfi_swap": "swap"}       # the page's Markets control: crypto is one group
@@ -61,6 +78,19 @@ def reviewed(config):
     except (OSError, ValueError):
         extra = []
     return list(config["markets"]) + [m for m in extra if m["omni"] not in {x["omni"] for x in config["markets"]}]
+
+
+def publish_wider(env=None):
+    """Whether the files take the wider set from compare/ (True) or stay on the nine pairs of exec/ (False): the build's
+    VM_COMPARE_PUBLISH when it is `on` or `off`, else pipeline/config/compare.json `publish` (off when missing)."""
+    value = str((os.environ if env is None else env).get(PUBLISH_VAR, "")).strip().lower()
+    if value in ("on", "off"):
+        return value == "on"
+    try:
+        with open(SETTINGS) as handle:
+            return json.load(handle).get("publish") == "on"
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def group_of(row):
@@ -90,11 +120,13 @@ def _lines(path):
                     continue
 
 
-def read(store, config):
-    """({(ticker, size): {snap: sample}}, {ticker: {snap: funding line}}, {ticker: pairing}, counts)."""
+def read(store, config, wider=None):
+    """({(ticker, size): {snap: sample}}, {ticker: {snap: funding line}}, {ticker: pairing}, counts). compare/ is read only
+    while the publish switch is on (`wider`, publish_wider() when None)."""
     by_omni = {m["key"]: m for m in config["markets"]}
     cost, funding, pairing, snaps = {}, {}, {}, {"compare": set(), "exec": set()}
-    for path in sorted(glob.glob(os.path.join(store, "compare", "*.jsonl*"))):
+    wider = publish_wider() if wider is None else wider
+    for path in sorted(glob.glob(os.path.join(store, "compare", "*.jsonl*"))) if wider else []:
         day = os.path.basename(path)[:10]
         for row in _lines(path):
             tk, snap = row.get("key"), row.get("snap")
@@ -183,14 +215,31 @@ def cell(sp, rows):
         out[v] = r2(median([r[BOOK[v]] for r in vr]))
         out[v + "_fee"] = r2(fee(sp, v, vr)) if vr else None
         out[v + "_n"] = len(vr)
+        if v in ROUND:          # over the same samples as the cost; a sample on the finest book carries 0
+            out[v + "_round"] = r2(median([r.get(ROUND[v]) or 0.0 for r in vr])) if vr else None
     return out
 
 
 def fund(lines):
+    """Each venue's mean funding over the readings that hold one, from FLOOR such readings; n the readings."""
     out = {"n": len(lines)}
     for k, field in (("omni", "omni_funding"), ("hl", "hl_funding"), ("lighter", "lighter_funding")):
         vals = [x[field] for x in lines if x.get(field) is not None]
-        out[k] = r6(sum(vals) / len(vals)) if vals else None
+        out[k] = r6(sum(vals) / len(vals)) if len(vals) >= FLOOR else None
+    return out
+
+
+def floored(c):
+    """A range cell with every median that rests on fewer than FLOOR samples taken out (with its fee and rounding): below
+    the floor a figure is absent, so the market is drawn and counted at that size only from enough samples."""
+    out = dict(c)
+    if (out.get("omni_n") or 0) < FLOOR:
+        out["omni"] = None
+    for v in VENUES:
+        if (out.get(v + "_n") or 0) < FLOOR:
+            out[v], out[v + "_fee"] = None, None
+            if v in ROUND:
+                out[v + "_round"] = None
     return out
 
 
@@ -231,7 +280,7 @@ def build(config, store, latest, samples=None):
             m = {}
             for size in SIZES:
                 rs = [s for s in (cost.get((tk, size)) or {}).values() if start is None or s["day"] >= start]
-                m[size] = cell(sp, rs)
+                m[size] = floored(cell(sp, rs))
             m["funding"] = fund([f for f in (funding.get(tk) or {}).values() if start is None or f["day"] >= start])
             block[tk] = m
     return doc
@@ -369,14 +418,19 @@ def check(config, store, doc, latest):
                 c = m.get(size) or {}
                 for k in ("omni", "hl", "lighter"):
                     n, v = c.get(k + "_n"), c.get(k)
-                    if not isinstance(n, int) or (n == 0) != (v is None):
-                        errors.append("execution_compare %s %s %s: %s must be null exactly where its count is 0" % (label, tk, size, k))
+                    if not isinstance(n, int) or (n < FLOOR) != (v is None):
+                        errors.append("execution_compare %s %s %s: %s must be null exactly where its count is below %d" % (label, tk, size, k, FLOOR))
                     if v is not None and (v < 0 or round(v, 2) != v):
                         errors.append("execution_compare %s %s %s: %s is not a non-negative bps figure" % (label, tk, size, k))
+                for k in ROUND:
+                    n, v = c.get(k + "_n"), c.get(k + "_round")
+                    if ((n or 0) < FLOOR) != (v is None) or (v is not None and (v < 0 or round(v, 2) != v)):
+                        errors.append("execution_compare %s %s %s: %s_round must be a non-negative bps figure exactly where "
+                                      "its count reaches %d" % (label, tk, size, k, FLOOR))
                 coin = next((m.get("hl") for m in doc["markets"] if m["key"] == tk), None)
                 for v in VENUES:
                     f = c.get(v + "_fee")
-                    if f is not None and (not c.get(v + "_n") or not any(abs(f - 2 * r) < 0.005 for r in spec(config, tk, coin)[v + "_rates"])):
+                    if f is not None and ((c.get(v + "_n") or 0) < FLOOR or not any(abs(f - 2 * r) < 0.005 for r in spec(config, tk, coin)[v + "_rates"])):
                         errors.append("execution_compare %s %s %s: %s fee is not two verified taker fees" % (label, tk, size, v))
             fu = m.get("funding") or {}
             if any(fu.get(k) is not None and abs(fu[k]) > 50 for k in ("omni", "hl", "lighter")):

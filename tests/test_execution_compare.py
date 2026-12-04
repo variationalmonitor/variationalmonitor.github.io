@@ -8,11 +8,17 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "pipeline"))
 import compare as C  # noqa: E402
 from market import outputs  # noqa: E402
+import importlib.util  # noqa: E402
+
+SPEC = importlib.util.spec_from_file_location("gate_ec", os.path.join(ROOT, "qa", "gate.py"))
+gate = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(gate)
 
 with open(os.path.join(ROOT, "pipeline", "config", "venues.json")) as fh:
     CONFIG = json.load(fh)
@@ -36,7 +42,14 @@ def write(store, folder, day, rows):
 
 
 class Compare(unittest.TestCase):
+    """The medians, fees, rounding and rows, with the publish switch on and the floor at one sample, so each case can use
+    a handful (the floor and the switch have cases of their own below, at their real settings)."""
+
     def setUp(self):
+        for patch in (mock.patch.dict(os.environ, {"VM_COMPARE_PUBLISH": "on"}), mock.patch.object(C, "FLOOR", 1),
+                      mock.patch.object(gate, "COMPARE_FLOOR", 1)):
+            patch.start()
+            self.addCleanup(patch.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.store = self.tmp.name
         self.latest = {"as_of": "2026-12-02T07:00:00Z", "rows": [
@@ -132,10 +145,108 @@ class Compare(unittest.TestCase):
                          {"UKOIL-SWAP", "COPP-SWAP", "HOIL-SWAP"})
         self.assertTrue(all(m["underlying"].get("match") for m in C.reviewed(CONFIG)))
 
+    def test_hyperliquid_rounding_rides_with_its_cost(self):
+        # the coarser book's rounding: the median over the samples the venue's cost counts in, 0 on the finest book; null
+        # exactly where the count is 0; Lighter's books are exact and carry none
+        rows = [dict(cost("20261202T0700Z", "AAA-PERP", "1m", 9.0, hl=6.0, lt=8.0), hl_round_bps=1.2, hl_agg="nsf4"),
+                dict(cost("20261202T0730Z", "AAA-PERP", "1m", 9.0, hl=6.4, lt=8.0), hl_round_bps=0.8, hl_agg="nsf4"),
+                dict(cost("20261202T0800Z", "AAA-PERP", "1m", 9.0, hl=5.0, lt=8.0), hl_round_bps=0.0, hl_agg="finest"),
+                dict(cost("20261202T0830Z", "AAA-PERP", "1m", 9.0, hl=9.9, hl_gap=60.0, lt=8.0), hl_round_bps=7.0),   # out of the window
+                dict(cost("20261202T0700Z", "AAA-PERP", "100k", 3.0, hl=None, lt=4.0))]
+        write(self.store, "compare", "2026-12-02", rows)
+        doc = C.build(CONFIG, self.store, self.latest)
+        c = doc["range"]["7D"]["AAA-PERP"]["1m"]
+        self.assertEqual((c["hl"], c["hl_n"], c["hl_round"]), (6.0, 3, 0.8))
+        self.assertNotIn("lighter_round", c)
+        k = doc["range"]["7D"]["AAA-PERP"]["100k"]
+        self.assertEqual((k["hl_n"], k["hl_round"]), (0, None))
+        self.assertEqual(C.check(CONFIG, self.store, doc, self.latest), [])
+        # the gate recomputes it from the store as it recomputes the medians
+        saved = gate.STORE
+        gate.STORE = self.store
+        try:
+            def problems(d):
+                rep = gate.Report()
+                gate.check_execution_compare(rep, {"execution_compare": d, "markets_latest": self.latest})
+                return rep.rows[-1][3] if rep.rows[-1][2] == "fail" else []
+            self.assertEqual(problems(doc), [])
+            changed = json.loads(json.dumps(doc))
+            changed["range"]["All"]["AAA-PERP"]["1m"]["hl_round"] = 1.2
+            self.assertTrue(any("hl_round" in p for p in problems(changed)))
+        finally:
+            gate.STORE = saved
+        doc["range"]["7D"]["AAA-PERP"]["100k"]["hl_round"] = 0.0
+        self.assertTrue(any("hl_round must be" in e for e in C.check(CONFIG, self.store, doc, self.latest)))
+
     def test_no_samples_no_rows(self):
         doc = C.build(CONFIG, self.store, self.latest)
         self.assertEqual(doc["markets"], [])
         self.assertEqual(C.check(CONFIG, self.store, doc, self.latest), [])
+
+
+class FloorAndSwitch(unittest.TestCase):
+    """A figure only from 8 samples (funding from 8 readings), and compare/ only while the publish switch is on."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.store = self.tmp.name
+        self.latest = {"as_of": "2026-12-02T07:00:00Z", "rows": [
+            {"ticker": "BTC-PERP", "name": "Bitcoin", "type": "perp", "vol24h": 500.0},
+            {"ticker": "AAA-PERP", "name": "Aaa", "type": "perp", "vol24h": 900.0}]}
+        snaps = ["20261202T%02d%02dZ" % (h, m) for h in range(6) for m in (0, 30)]          # twelve readings
+        # AAA: Hyperliquid in every reading, Lighter in seven: Lighter's median stays out; funding in seven readings
+        write(self.store, "compare", "2026-12-02",
+              [cost(s, "AAA-PERP", "100k", 3.0, hl=2.0 + i / 10, lt=4.0 if i < 7 else None) for i, s in enumerate(snaps)]
+              + [{"snap": s, "key": "AAA-PERP", "kind": "funding", "omni_funding": 0.1, "hl_funding": 0.2 if i < 7 else None}
+                 for i, s in enumerate(snaps)])
+        # the nine pairs' BTC from exec/, twelve readings; a compare line of the same readings would replace them
+        write(self.store, "exec", "2026-12-02", [dict(cost(s, "BTC", "100k", 1.0, hl=0.5), omni="BTC-PERP") for s in snaps])
+
+    def test_a_figure_needs_eight_samples_and_a_mean_eight_readings(self):
+        with mock.patch.dict(os.environ, {"VM_COMPARE_PUBLISH": "on"}):
+            doc = C.build(CONFIG, self.store, self.latest)
+            self.assertEqual(C.check(CONFIG, self.store, doc, self.latest), [])
+        c = doc["range"]["7D"]["AAA-PERP"]["100k"]
+        self.assertEqual((c["omni_n"], c["hl_n"], c["lighter_n"]), (12, 12, 7))
+        self.assertEqual((c["hl"], c["hl_round"], c["hl_fee"]), (2.55, 0.0, 9.0))
+        self.assertEqual((c["lighter"], c["lighter_fee"]), (None, None))         # seven samples: absent
+        f = doc["range"]["7D"]["AAA-PERP"]["funding"]
+        self.assertEqual((f["n"], f["omni"], f["hl"]), (12, 0.1, None))         # seven readings: absent
+        bad = json.loads(json.dumps(doc))
+        bad["range"]["7D"]["AAA-PERP"]["100k"]["lighter"] = 4.0
+        self.assertTrue(any("below 8" in e for e in C.check(CONFIG, self.store, bad, self.latest)))
+        # the gate's tie applies the same floor
+        saved, gate.STORE = gate.STORE, self.store
+        try:
+            with mock.patch.dict(os.environ, {"VM_COMPARE_PUBLISH": "on"}):
+                rep = gate.Report()
+                gate.check_execution_compare(rep, {"execution_compare": doc, "markets_latest": self.latest})
+                self.assertEqual(rep.rows[-1][2], "pass", rep.rows[-1][3])
+                rep = gate.Report()
+                gate.check_execution_compare(rep, {"execution_compare": bad, "markets_latest": self.latest})
+                self.assertEqual(rep.rows[-1][2], "fail")
+        finally:
+            gate.STORE = saved
+
+    def test_with_the_switch_off_compare_is_not_read(self):
+        off = C.build(CONFIG, self.store, self.latest, C.read(self.store, CONFIG, wider=False))
+        with mock.patch.dict(os.environ, {"VM_COMPARE_PUBLISH": "off"}):
+            self.assertEqual(C.build(CONFIG, self.store, self.latest), off)
+            self.assertFalse(C.publish_wider())
+            self.assertFalse(gate.compare_wider())
+            self.assertEqual(C.check(CONFIG, self.store, off, self.latest), [])
+        self.assertEqual([m["key"] for m in off["markets"]], ["BTC-PERP"])           # the nine pairs only
+        self.assertEqual(off["readings"]["compare"], 0)
+        with mock.patch.dict(os.environ, {"VM_COMPARE_PUBLISH": "on"}):
+            self.assertTrue(C.publish_wider() and gate.compare_wider())
+            self.assertEqual([m["key"] for m in C.build(CONFIG, self.store, self.latest)["markets"]], ["AAA-PERP", "BTC-PERP"])
+        # without the variable, the setting decides, and it is off
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("VM_COMPARE_PUBLISH", None)
+            with open(C.SETTINGS) as fh:
+                self.assertEqual(json.load(fh)["publish"], "off")
+            self.assertFalse(C.publish_wider())
 
 
 class FundingMap(unittest.TestCase):
