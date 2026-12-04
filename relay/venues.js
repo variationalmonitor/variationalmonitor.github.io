@@ -38,6 +38,15 @@ const fin = (v) => (Number.isFinite(v) ? v : undefined);
 const n = (v) => fin(v === null || v === undefined || v === "" ? NaN : +v);
 const suffixQuote = (sym) => PAR.concat(["KRW", "EUR", "BTC", "ETH"]).sort((a, b) => b.length - a.length).find((q) => sym.toUpperCase().endsWith(q));
 
+/** A table's own entry for a name from outside (the launch facts, a path, a query, the docs), never one every object
+ *  inherits (`constructor`, `toString`, `__proto__`: round 2, item 3). */
+export const own = (table, name) => (table && typeof name === "string" && Object.prototype.hasOwnProperty.call(table, name) ? table[name] : undefined);
+/** What a venue's symbol may be (round 2, item 3; the page mirrors it): letters, digits and `-` `_` `/` `.` `:` `@`, 1 to
+ *  40 of them with at least one letter or digit. Enough for the eleven adapters (Bybit, Binance, Bitget, MEXC
+ *  `HYPEUSDT`; OKX, KuCoin `HYPE-USDT`; Gate `HYPE_USDT`; Upbit, Bithumb `KRW-HYPE`; Coinbase `HYPE-USD`; Hyperliquid
+ *  `@107` or `HYPE/USDC`), never free text. */
+export const SYMBOL = /^(?=[^]*[A-Za-z0-9])[A-Za-z0-9@._:\/-]{1,40}$/;
+
 export const ADAPTERS = {
   // Bybit v5 public spot: tickers.<SYMBOL> pushed as it trades, kline.1.<SYMBOL> with `confirm` once the minute closed
   bybit: {
@@ -598,7 +607,7 @@ export class VenueLink {
   /** `onState(key, up, now)`: the leg that carries the venue's trades stopped streaming (false) or streams again (true),
    *  for the gaps in buys and sells. `rest`: a local run's stand-in for the venue's REST address (VENUE_REST). */
   constructor({ key, venue, symbol, open, fetchImpl, onUpdates, onState = () => {}, rest = null, log = () => {}, staleMs = 90e3, resubMs = 60e3, clock = Date.now }) {
-    this.key = key; this.venue = venue; this.symbol = symbol; this.adapter = ADAPTERS[venue];
+    this.key = key; this.venue = venue; this.symbol = symbol; this.adapter = own(ADAPTERS, venue);
     if (!this.adapter) throw new Error(`no adapter for venue ${venue}`);
     this.open = open; this.fetchImpl = fetchImpl; this.onUpdates = onUpdates; this.onState = onState; this.rest = rest; this.log = log; this.clock = clock;
     this.staleMs = staleMs; this.resubMs = resubMs;

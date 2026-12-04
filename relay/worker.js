@@ -35,7 +35,7 @@
 // Worker sets none of them.
 
 import { Hub } from "./hub.js";
-import { Market, VenueLink, ADAPTERS } from "./venues.js";
+import { Market, VenueLink, ADAPTERS, own, SYMBOL } from "./venues.js";
 import { CHAINS, TREASURY, Rpc, LogReader, tokenFilters, tokenEvents, treasuryFilters, treasuryEvents, erc20, ledgerTransfers, agreedRange, stampLogs, RangeRefused, pad } from "./chain.js";
 import { Ledger } from "./ledger.js";
 import { kindsOf, kindsMemo, publishedOn, POOL_MANAGER } from "./classify.js";
@@ -74,13 +74,14 @@ const DEFAULTS = { TICK_MS: 5000, IDLE_TICK_MS: 20000, CHAIN_MS: 5000, TREASURY_
   // docs unread this long; one message of a kind per cooldown; at most ALERT_CAP messages an hour
   ALERT_VENUE_MS: 300000, ALERT_TREASURY_FAILS: 6, ALERT_CHAIN_FAILS: 12, ALERT_DOCS_MS: 3600000, ALERT_COOLDOWN_MS: 1800000, ALERT_CAP: 10 };
 // the two objects: the launch's own, and the dress rehearsal's (its facts, reset and secret under their own OPS keys)
+export { SYMBOL };
 export const ROLES = {
   live: { launch: "launch", reset: "reset", ledger: "ledger", rows: "ledger_rows_day", tag: "" },
   rehearsal: { launch: "rehearsal_launch", reset: "rehearsal_reset", ledger: "rehearsal_ledger", rows: "rehearsal_ledger_rows_day", secret: "rehearsal", tag: "(rehearsal) " },
 };
 const VENUE_NAME = { bybit: "Bybit", binance: "Binance", okx: "OKX", upbit: "Upbit", bithumb: "Bithumb", coinbase: "Coinbase", kucoin: "KuCoin",
   gate: "Gate", bitget: "Bitget", mexc: "MEXC", hyperliquid: "Hyperliquid" };
-const nameOf = (key) => VENUE_NAME[String(key).split(":")[0]] || key;
+const nameOf = (key) => own(VENUE_NAME, String(key).split(":")[0]) || key;
 const iso = (ms) => new Date(ms).toISOString().slice(0, 19) + "Z";
 const lc = (a) => String(a || "").toLowerCase();
 const parse = (s) => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
@@ -99,7 +100,7 @@ export function settings(env = {}) {
   // "https://<a keyed endpoint>"}, asked first on its chain; the public endpoints stay behind it, and without it nothing
   // changes. Only its host is ever shown (`src.endpoints`).
   const keyed = parse(env.CHAIN_KEYED) || {};
-  s.keyed = Object.keys(keyed).filter((k) => CHAINS[k] && /^https:\/\//.test(keyed[k]));
+  s.keyed = Object.keys(keyed).filter((k) => own(CHAINS, k) && /^https:\/\//.test(keyed[k]));
   s.chains = Object.fromEntries(Object.entries(CHAINS).map(([k, c]) => [k, { ...c, rpc: [...(s.keyed.includes(k) ? [keyed[k]] : []), ...(rpc[k] || c.rpc)],
     lookback: Number.isFinite(+env.LOOKBACK) && env.LOOKBACK !== undefined ? +env.LOOKBACK : c.lookback }]));
   s.venueUrls = parse(env.VENUE_URLS) || {};
@@ -116,7 +117,8 @@ export function factsOf(operator, found, extra = {}) {
   const token = op.token ? lc(op.token) : f.token || null;
   const out = {
     at: op.at || null,
-    venues: Array.isArray(op.venues) ? op.venues.filter((v) => v && ADAPTERS[v.venue] && v.symbol).map((v) => ({ venue: v.venue, symbol: String(v.symbol) })) : [],
+    // a venue the relay has an adapter for (its own entry: round 2, item 3) and a symbol of the shape SYMBOL allows
+    venues: Array.isArray(op.venues) ? op.venues.filter((v) => v && own(ADAPTERS, v.venue) && typeof v.symbol === "string" && SYMBOL.test(v.symbol)).map((v) => ({ venue: v.venue, symbol: v.symbol })) : [],
     chain: op.chain || (op.token ? null : f.chain) || null,
     token,
     distributor: op.distributor ? lc(op.distributor) : null,
@@ -163,7 +165,7 @@ export class Relay {
     this.ctx = ctx; this.env = env; this.cfg = settings(env);
     // which object this is: its name where the runtime gives it, else what the Worker said when it first asked
     const nm = ctx.id && typeof ctx.id.name === "string" ? ctx.id.name : null;
-    this.role = ROLES[nm] ? nm : null; this.dormant = false;
+    this.role = own(ROLES, nm) ? nm : null; this.dormant = false;
     this.alerts = { open: {}, sent: {}, win: { start: 0, n: 0, capped: false }, ref: null };
     this.market = new Market();
     this.links = new Map();
@@ -206,7 +208,7 @@ export class Relay {
       // the docs' last read, so src.docs carries its time and status across a wake (it read null after each hibernation)
       if (saved.docs) this.docs = saved.docs;
       this.resetDone = saved.reset || null; this.resetAt = saved.reset_at || null;
-      if (!this.role && ROLES[saved.role]) this.role = saved.role;
+      if (!this.role && own(ROLES, saved.role)) this.role = saved.role;
       if (saved.alerts) this.alerts = saved.alerts;
       if (saved.ledger) this.lgc = { ...this.lgc, ...saved.ledger };
       // the endpoints' counters, kept across wakes (they used to start again at every alarm)
@@ -218,7 +220,7 @@ export class Relay {
   }
 
   /** The OPS keys and the tag of this object (`live` when nothing says otherwise: the object deployed first). */
-  get keys() { return ROLES[this.role] || ROLES.live; }
+  get keys() { return own(ROLES, this.role) || ROLES.live; }
 
   async save(now) {
     // clean: saved after every tick (nothing followed but the treasury, no venues), so a restore loses nothing
@@ -244,7 +246,7 @@ export class Relay {
     const url = new URL(request.url);
     // the Worker names the object it asks; a rehearsal object woken by a request starts its clock again
     const said = request.headers.get("X-Relay-Role");
-    if (!this.role && ROLES[said]) { this.role = said; await this.save(Date.now()); }
+    if (!this.role && own(ROLES, said)) { this.role = said; await this.save(Date.now()); }
     if (this.dormant && this.role === "rehearsal") {
       this.dormant = false;
       if ((await this.ctx.storage.getAlarm()) === null) await this.arm(Date.now() + 1000);
@@ -856,7 +858,7 @@ export class Relay {
       this.treasury = { rpc: this.rpcFor(t.chain), ok: null, reader: new LogReader({ rpc: this.rpcFor(t.chain), filters: treasuryFilters(t), from, confirm: c.confirm, span: c.span, lookback: 0, ...this.readTimes(c) }) };
     }
     // the token: once it and its chain are known
-    const key = facts.token && facts.chain && this.cfg.chains[facts.chain] ? `${facts.chain}:${facts.token}:${facts.distributor || ""}` : null;
+    const key = facts.token && facts.chain && own(this.cfg.chains, facts.chain) ? `${facts.chain}:${facts.token}:${facts.distributor || ""}` : null;
     this.factsBurn = facts.burn;
     if ((this.token && this.token.key) !== key) {
       if (this.token) console.log(`chain reader for ${this.token.key} stopped`);
@@ -888,16 +890,17 @@ export class Relay {
       if (keys.has(k)) k = `${v.venue}:${v.symbol}`;
       keys.add(k);
       if (this.links.has(k)) continue;
-      const a = ADAPTERS[v.venue];
+      const a = own(ADAPTERS, v.venue);
+      if (!a) continue;
       this.market.add(k, v.venue, v.symbol, v.quote || a.quote(v.symbol), { sides: !!a.sides, now });
       // a local run's stub address in place of the venue's own (a venue with two sockets takes one per socket, in order)
-      const override = this.cfg.venueUrls[v.venue];
+      const override = own(this.cfg.venueUrls, v.venue);
       const pick = (url) => {
         const list = [].concat(override), i = a.legs ? a.legs(v.symbol).findIndex((l) => l.url === url) : 0;
         return list[Math.max(0, i)] || list[0];
       };
       const open = override ? (url) => openSocket(pick(url)) : openSocket;
-      this.links.set(k, new VenueLink({ key: k, venue: v.venue, symbol: v.symbol, open, fetchImpl: (...x) => fetch(...x), rest: this.cfg.venueRest[v.venue] || null,
+      this.links.set(k, new VenueLink({ key: k, venue: v.venue, symbol: v.symbol, open, fetchImpl: (...x) => fetch(...x), rest: own(this.cfg.venueRest, v.venue) || null,
         onUpdates: (kk, ups, t) => this.onVenue(kk, ups, t), onState: (kk, up, t) => this.market.setUp(kk, up, t), log: (s) => console.log(s) }));
       console.log(`venue ${k} ${v.symbol} on`);
     }
@@ -1011,7 +1014,7 @@ export class Relay {
   ledgerLists(facts, chain) {
     const L = facts.lists || {};
     return { exclude: L.exclude, exchange: L.exchange, vesting: L.vesting, burn: L.burn,
-      pools: L.pools ? [...(POOL_MANAGER[chain] ? [POOL_MANAGER[chain]] : []), ...L.pools] : null, holders: Number.isInteger(facts.token_block),
+      pools: L.pools ? [...(own(POOL_MANAGER, chain) ? [POOL_MANAGER[chain]] : []), ...L.pools] : null, holders: Number.isInteger(facts.token_block),
       // the origins as the facts give them now: the ledger compares them with what it covered (B01)
       flows_from: Number.isInteger(facts.from_block) ? facts.from_block : null, token_block: Number.isInteger(facts.token_block) ? facts.token_block : null };
   }

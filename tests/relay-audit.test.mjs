@@ -702,3 +702,23 @@ test("E05: an address named in `exclude` late leaves exactly the pending rows a 
   assert.deepEqual(rows(late.st).map((r) => r.sender), [R(1)]);
   assert.deepEqual(late.L.exact(), early.L.exact());
 });
+
+// ---------- round 2, item 3: names from outside never reach an inherited property; a symbol has a bounded shape ----------
+test("item 3: a venue or chain named like an inherited property (constructor, toString, __proto__) is no venue or chain; a symbol outside its shape is refused", async (t) => {
+  quiet(t);
+  const { factsOf, SYMBOL } = await import("../relay/worker.js");
+  const f = factsOf({ venues: [{ venue: "constructor", symbol: "X" }, { venue: "toString", symbol: "Y" }, { venue: "__proto__", symbol: "Z" }, { venue: "hasOwnProperty", symbol: "W" },
+    { venue: "bybit", symbol: "VAR USDT" }, { venue: "bybit", symbol: "<b>VAR</b>" }, { venue: "bybit", symbol: "V".repeat(41) }, { venue: "bybit", symbol: "" }, { venue: "bybit", symbol: "--" },
+    { venue: "bybit", symbol: "VARUSDT" }, { venue: "okx", symbol: "VAR-USDT" }, { venue: "gate", symbol: "VAR_USDT" }, { venue: "upbit", symbol: "KRW-VAR" },
+    { venue: "hyperliquid", symbol: "@107" }, { venue: "hyperliquid", symbol: "VAR/USDC" }, { venue: "kucoin", symbol: "VAR-USDT" }, { venue: "coinbase", symbol: "VAR-USD" }] }, null);
+  assert.deepEqual(f.venues.map((v) => `${v.venue} ${v.symbol}`), ["bybit VARUSDT", "okx VAR-USDT", "gate VAR_USDT", "upbit KRW-VAR", "hyperliquid @107", "hyperliquid VAR/USDC",
+    "kucoin VAR-USDT", "coinbase VAR-USD"]);
+  assert.ok(SYMBOL instanceof RegExp);
+  // a token on a chain named like an inherited property: no reader, nothing thrown
+  for (const chainName of ["constructor", "toString", "__proto__"]) {
+    const o = object(chain([]), { launch: { chain: chainName, venues: [{ venue: "constructor", symbol: "X" }] } });
+    await o.start();
+    assert.equal(o.r.token, null, chainName);
+    assert.equal(o.r.links.size, 0);
+  }
+});
