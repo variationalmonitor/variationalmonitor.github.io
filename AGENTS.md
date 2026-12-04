@@ -1705,12 +1705,17 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   with no figure in view (absent, not greyed; the headline's denominator follows). The builder's check and the gate's
   tie hold it. On the nine pairs (4 Dec 2026, fresh `data`): 630 figures before and after, rows and counts the same in
   all 84 states; the thinnest figure rests on 9 samples. `market_cost/` has no floor.
-- The publish switch: `pipeline/config/compare.json` `publish` (`off`) decides whether `execution_compare.json` and
+- The publish switch: `pipeline/config/compare.json` `publish` decides whether `execution_compare.json` and
   `market_cost/` read `compare/` at all (`compare.publish_wider`, the gate's `compare_wider`). Off, they are the nine
   pairs from `exec/` whatever the store holds, so the collector's `VM_COMPARE=on` changes nothing public. A build may set
   `VM_COMPARE_PUBLISH=on` (or `off`) for itself: a private preview of the wider set; the builder's check and the gate
-  follow the same setting, so a preview's gate must be run with the variable too. The owner switches `publish` after
-  seeing the real card.
+  follow the same setting, so a preview's gate must be run with the variable too.
+- The switch is `on` since 4 Dec 2026 (the owner's word that day, on the real figures of the first seven readings:
+  "publish"; the figures as they are, the card not reframed). The collector has written `compare/` since the 12:30 UTC
+  reading of that day (`VM_COMPARE=on`), so the wider set's history begins there: a market's figure appears once its
+  range holds 8 samples, and the nine pairs keep their history from `exec/`. Back: set `publish` to `off` and push (the
+  cards return to the nine pairs at the next build; nothing in the store changes). `tests/test_execution_compare.py`
+  holds the setting.
 
 ## The $VAR page after launch (preview, branch `tge2` from `panel2`, 3 Dec 2026; not on `main`)
 

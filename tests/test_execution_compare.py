@@ -241,12 +241,12 @@ class FloorAndSwitch(unittest.TestCase):
         with mock.patch.dict(os.environ, {"VM_COMPARE_PUBLISH": "on"}):
             self.assertTrue(C.publish_wider() and gate.compare_wider())
             self.assertEqual([m["key"] for m in C.build(CONFIG, self.store, self.latest)["markets"]], ["AAA-PERP", "BTC-PERP"])
-        # without the variable, the setting decides, and it is off
+        # without the variable, the setting decides, and it is on (the owner's word, 4 Dec 2026: "publish")
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("VM_COMPARE_PUBLISH", None)
             with open(C.SETTINGS) as fh:
-                self.assertEqual(json.load(fh)["publish"], "off")
-            self.assertFalse(C.publish_wider())
+                self.assertEqual(json.load(fh)["publish"], "on")
+            self.assertTrue(C.publish_wider() and gate.compare_wider())
 
 
 class FundingMap(unittest.TestCase):
