@@ -997,8 +997,19 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   file carries the learned ones and the transfers still pending). A tile with nothing to count is not drawn (`hideZero`).
   Rehearsal: Bitget's real candles beside Bybit's (the stub speaks its protocol); net buy volume from Bybit's own public
   trade archive (`preview/rehearsal.py --trades`, the opening half second left out), fed in a preview beside the relay's
-  bars from the recording, since the relay carries no trades yet. Not built: the perpetuals tab and tiles, the Holders
-  chart's joined and left bars, `Supply, by holder`.
+  bars from the recording, since the relay carries no trades yet. Not built: the perpetuals tab and tiles (dropped,
+  4 Dec 2026: the token's perpetual has its market page under Omni like any other market), `Supply, by holder`.
+- Follow-ups (4 Dec 2026): `Buyback and burn, since launch` is the money from the launch moment on the treasury's own
+  clock (now less the market time run since the first trade: a replay's market clock, a still rehearsal's as-of; in
+  production the first trade), from the hourly base's own figure (`treasury.since`/`since_launch`, var_treasury.py)
+  plus each payment after it, or else from the base's minutes and whole hours (`treasury.hours`; a minute leaving the
+  48 hours joins its hour); never above the by-day rows of the same span (tests, var_treasury.check). The reference
+  exchange's row of `Volume, by exchange` is the tile's price at every moment (each relay ticker carries every venue).
+  The recipients' `24h` is the tokens moved in or out other than the claim. `?start=launch` takes a token-only base at
+  the first trade (`rehearsal.py --token-only`, read ahead). The Holders chart has joined and left bars (per hour at
+  24H, per day beyond, per hour everywhere while seven days old or less) and the range's joined and left as its
+  header; flows never carry into a new hour or day; an hourly block takes hour slots. No label on Buyback and Burn
+  begins with "For" (the tiles, `Buyback and burn today`, the chart's `Buyback and burn`; the unspent series `Spent`).
 - Wallet lookup (`site/js/wallet.js`): a `Wallet` field in the title row of the live page (a row of its own on a phone)
   and a row of the recipients table open the side panel (`aside.ins.ins-wallet`, the chart panel's parts) for one
   address: rank, Received and Held (with their value at the latest price), its bar of where its tokens are, its

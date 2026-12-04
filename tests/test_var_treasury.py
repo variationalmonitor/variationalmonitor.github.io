@@ -65,6 +65,16 @@ class TreasuryBase(unittest.TestCase):
         late = vt.apply(vt.empty_state(T("2026-12-03T13:00")), [], 140, T("2026-12-03T14:00"), launch_t=T("2026-12-03T12:05"))
         self.assertNotIn("since", vt.base_of(late, None)["treasury"])
 
+    def test_an_empty_answer_is_asked_again_of_every_endpoint(self):
+        # an endpoint that is throttled or behind answers [] where the chain holds transfers: the next one is asked
+        import io, json as _json
+        from unittest import mock
+        answers = iter([_json.dumps({"jsonrpc": "2.0", "id": 1, "result": []}), _json.dumps({"jsonrpc": "2.0", "id": 1, "result": [{"x": 1}]})])
+        with mock.patch.object(vt, "rpc", return_value=[]), mock.patch.object(vt.urllib.request, "urlopen", side_effect=lambda *a, **k: io.BytesIO(next(answers).encode())):
+            self.assertEqual(vt.logs({"fromBlock": "0x1", "toBlock": "0x2"}), [{"x": 1}])
+        with mock.patch.object(vt, "rpc", return_value=[]), mock.patch.object(vt.urllib.request, "urlopen", side_effect=lambda *a, **k: io.BytesIO(b'{"result": []}')):
+            self.assertEqual(vt.logs({"fromBlock": "0x1", "toBlock": "0x2"}), [], "kept empty only when no endpoint has any")
+
     def test_a_partial_first_day_is_not_kept_as_a_day(self):
         st = vt.empty_state(T("2026-12-03T06:00"))
         st = vt.apply(st, [(1, 0, T("2026-12-03T07:00"), 3.0, "0xc")], 5, T("2026-12-04T01:00"))

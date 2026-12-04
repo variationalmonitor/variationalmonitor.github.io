@@ -146,7 +146,9 @@ const TOP = prefix => [S(`${prefix}.crypto_majors`, 'Crypto majors', 'blue'), S(
 // Not keyed `unit`: a control's key takes the chosen value, which would stand in for the unit
 const BURN_UNIT = {
   key: 'measure', label: 'Unit', default: 'usd', options: [
-    { v: 'usd', label: 'USD', needs: 'treasury_daily.inflow', set: { shape: 'sub:treasury_daily', unit: 'usd', series: [S('inflow', 'For buyback and burn', 'blue'), S('spend', 'Buyback and burn', 'teal')] } },
+    // the owner (4 Dec 2026): nothing on the page begins with "For"; the spend series (no data yet, never shown) is `Spent`
+    // until it has data and the owner names it
+    { v: 'usd', label: 'USD', needs: 'treasury_daily.inflow', set: { shape: 'sub:treasury_daily', unit: 'usd', series: [S('inflow', 'Buyback and burn', 'blue'), S('spend', 'Spent', 'teal')] } },
     { v: 'tokens', label: 'Tokens', needs: 'daily.burned', set: { shape: 'sub:daily', unit: 'tokens', series: [S('burned', 'Burned', 'blue')] } },
   ],
 };
@@ -1189,7 +1191,8 @@ export const CATALOG = [
     id: 'var.holders', tab: 'token/var/holders', span: 6, state: 'live', thin: false, title: 'Holders',
     info: 'Addresses holding more than a millionth of a token, other than the zero and burn addresses, at the end of each hour or day, from every transfer since deployment. Bars: addresses that joined (a balance from zero) and left (back to zero) in each hour or day.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', shape: 'sub:hourly',
-    unit: 'count', agg: 'last', mark: 'line', unitLabel: false,
+    // `mirror`: the axis reads counts both ways (left below zero reads 50K, not -50K), as the site's other in and out bars
+    unit: 'count', agg: 'last', mark: 'line', unitLabel: false, mirror: true,
     byRange: { '24h': {}, other: { shape: 'sub:daily' } }, hourlyWhileYoung: true,
     headline: { rule: 'sum', col: 'joined', label: 'Joined', also: [{ col: 'left', label: 'Left' }] },
     series: [S('holders', 'Holders', 'blue'), S('joined', 'Joined', 'up', { mark: 'bar', agg: 'sum' }), S('left', 'Left', 'down', { mark: 'bar', agg: 'sum', neg: true })],

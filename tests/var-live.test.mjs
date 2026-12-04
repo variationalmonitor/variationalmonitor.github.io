@@ -100,3 +100,12 @@ test('five-minute candles tick on whole hours', () => {
   assert.ok(ticks.length >= 2, ticks.join(','));
   assert.ok(ticks.every(t => /^\d{2}:00$/.test(t)), ticks.join(','));
 });
+
+test('no label on the Buyback and Burn page begins with For (the owner, 4 Dec 2026)', () => {
+  const labels = [];
+  const walk = v => { if (typeof v === 'string') labels.push(v); else if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) if (k !== 'info' && k !== 'source') walk(x); };
+  CATALOG.filter(c => c.tab === 'token/var/buyback').forEach(c => walk({ ...c, info: undefined }));
+  assert.deepEqual(labels.filter(s => /^For\b/.test(s)), []);
+  const usd = CATALOG.find(c => c.id === 'var.burn').controls[0].options.find(o => o.v === 'usd');
+  assert.deepEqual(usd.set.series.map(s => s.label), ['Buyback and burn', 'Spent']);
+});

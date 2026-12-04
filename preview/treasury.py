@@ -25,6 +25,7 @@ Python standard library only.
 import argparse
 import gzip
 import json
+import os
 import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -57,6 +58,35 @@ def rpc(method, params):
     raise RuntimeError("no endpoint answered %s: %s" % (method, last))
 
 
+def logs(params):
+    """eth_getLogs for one range. An endpoint that is throttled, behind the head or caps its range can answer [] where
+    the chain holds transfers, so an empty answer is asked again of every endpoint and kept only if none has any (the
+    previews' cache lost two days to such answers, 4 Dec 2026)."""
+    got = rpc("eth_getLogs", [params])
+    if got:
+        return got
+    for url in RPCS:
+        for i in range(2):
+            try:
+                req = urllib.request.Request(url, data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_getLogs", "params": [params]}).encode(),
+                                             headers={"Content-Type": "application/json", "User-Agent": UA})
+                d = json.loads(urllib.request.urlopen(req, timeout=90).read())
+                if d.get("result"):
+                    return d["result"]
+                if "result" in d:
+                    break
+            except Exception:
+                time.sleep(2 + 2 * i)
+    return []
+
+
+def save(path: Path, data: bytes):
+    """Written whole or not at all: the director's refresh and the five-minute loop read and write the same files."""
+    tmp = path.with_name(path.name + ".%d.tmp" % os.getpid())
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
 def block_ts(b):
     return int(rpc("eth_getBlockByNumber", [hex(b), False])["timestamp"], 16)
 
@@ -81,7 +111,7 @@ def transfers(a, b, side):
     while x <= b:
         y = min(b, x + CHUNK - 1)
         topics = [TRANSFER, None, PAD] if side == 2 else [TRANSFER, PAD]
-        for l in rpc("eth_getLogs", [{"address": USDC, "topics": topics, "fromBlock": hex(x), "toBlock": hex(y)}]):
+        for l in logs({"address": USDC, "topics": topics, "fromBlock": hex(x), "toBlock": hex(y)}):
             n = int(l["blockNumber"], 16)
             t = int(l["blockTimestamp"], 16) if l.get("blockTimestamp") else block_ts(n)
             peer = "0x" + l["topics"][1 if side == 2 else 2][-40:]
@@ -167,7 +197,7 @@ def hours_back(args, head, head_t, rows, minutes):
             add(r)
     hours = {h: v for h, v in hours.items() if h >= t_min}
     if f:
-        f.write_text(json.dumps({"block": head, "hours": {str(k): round(v, 6) for k, v in sorted(hours.items())}}))
+        save(f, json.dumps({"block": head, "hours": {str(k): round(v, 6) for k, v in sorted(hours.items())}}).encode())
     # the hours before the base's minutes, and of the hour they start in what came before them: nothing twice
     first = minutes[0][0] if minutes else head_t // 60 * 60
     hb = first // 3600 * 3600
@@ -221,13 +251,19 @@ def main():
         c = json.loads(gzip.decompress(cache.read_bytes()))
         if c.get("from_t", 1e18) <= t0:
             rows, outs, have = c["rows"], c["outs"], c["block"]
+        elif c.get("from_t", 1e18) - t0 < 86400 and c.get("rows"):
+            # a cache that starts a little after this window (another reader's head was later): only the gap is read
+            b0, b1 = block_at(t0, head), c["rows"][0][0] - 1
+            rows = transfers(b0, b1, 2) + c["rows"]
+            outs = transfers(b0, b1, 1) + [o for o in c["outs"] if o[0] > b1]
+            have = c["block"]
     first = block_at(t0, head) if have is None else have + 1
     rows += transfers(first, head, 2)
     outs += transfers(first, head, 1)
     rows = [r for r in rows if r[2] >= t0]
     outs = [r for r in outs if r[2] >= t0]
     if cache:
-        cache.write_bytes(gzip.compress(json.dumps({"from_t": t0, "block": head, "rows": rows, "outs": outs}, separators=(",", ":")).encode(), 6))
+        save(cache, gzip.compress(json.dumps({"from_t": t0, "block": head, "rows": rows, "outs": outs}, separators=(",", ":")).encode(), 6))
     if args.from_day:
         k = args.from_day
         got = round(sum(r[3] for r in rows if dayof(r[2]) == k), 2)

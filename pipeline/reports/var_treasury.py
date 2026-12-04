@@ -68,12 +68,31 @@ def block_at(ts, hi):
     return lo
 
 
+def logs(params):
+    """eth_getLogs for one range. An endpoint that is throttled, behind the head or caps its range can answer [] where
+    the chain holds transfers, and the state would then move past them for good: an empty answer is asked again of
+    every endpoint and kept only if none has any."""
+    got = rpc("eth_getLogs", [params])
+    if got:
+        return got
+    for url in RPCS:
+        try:
+            req = urllib.request.Request(url, data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_getLogs", "params": [params]}).encode(),
+                                         headers={"Content-Type": "application/json", "User-Agent": UA})
+            d = json.loads(urllib.request.urlopen(req, timeout=60).read())
+            if d.get("result"):
+                return d["result"]
+        except Exception:      # noqa: BLE001 - the next endpoint
+            time.sleep(2)
+    return []
+
+
 def inflows(a, b):
     """USDC transfers into the treasury in blocks a..b: [(block, index, unix time, usd, tx)], in chain order."""
     out, x = [], a
     while x <= b:
         y = min(b, x + CHUNK - 1)
-        for l in rpc("eth_getLogs", [{"address": USDC, "topics": [TRANSFER, None, PAD], "fromBlock": hex(x), "toBlock": hex(y)}]):
+        for l in logs({"address": USDC, "topics": [TRANSFER, None, PAD], "fromBlock": hex(x), "toBlock": hex(y)}):
             n = int(l["blockNumber"], 16)
             t = int(l["blockTimestamp"], 16) if l.get("blockTimestamp") else block_ts(n)
             out.append((n, int(l["logIndex"], 16), t, int(l["data"], 16) / 1e6, l["transactionHash"]))
