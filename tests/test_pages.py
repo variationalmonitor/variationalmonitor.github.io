@@ -87,7 +87,9 @@ class Pages(Fixture):
         for p in self.pages:
             text = self.read(p["id"] + "/index.html")
             self.assertEqual(B.HEAD.sub("", text), shell, p["id"])
-            self.assertEqual(self.tag(p["id"] + "/index.html", r'<link rel="canonical" href="([^"]+)"'), "https://varmonitor.xyz/" + p["id"])
+            # before launch a page of the $VAR group that exists once the token trades is its group's home (dormant)
+            want = p["id"].rsplit("/", 1)[0] if p.get("live_only") else p["id"]
+            self.assertEqual(self.tag(p["id"] + "/index.html", r'<link rel="canonical" href="([^"]+)"'), "https://varmonitor.xyz/" + want)
         for t in self.tickers[:-1]:
             self.assertEqual(B.HEAD.sub("", self.read("omni/markets/%s/index.html" % t)), shell, t)
         self.assertFalse(os.path.exists(os.path.join(self.site, "omni", "markets", "BAD TICKER")))
@@ -114,16 +116,18 @@ class Pages(Fixture):
         for t in set(self.tickers[:-1]) - set(self.top):
             self.assertEqual(img(t), "https://varmonitor.xyz/og/omni/markets.png?v=20261203")
         manifest = json.loads(self.read("og/index.json"))["images"]
-        self.assertEqual(len(manifest), len(self.pages) + 30)
+        self.awake = [p for p in self.pages if not p.get("live_only")]
+        self.assertEqual(len(manifest), len(self.awake) + 30)
         self.assertEqual(manifest[0]["file"], "og/overview.png")
-        self.assertEqual(manifest[len(self.pages)]["path"], "/omni/markets/BIG00-PERP")
-        self.assertEqual(manifest[len(self.pages)]["title"], "BIG00-PERP, Variational Monitor")
+        self.assertEqual(manifest[len(self.awake)]["path"], "/omni/markets/BIG00-PERP")
+        self.assertEqual(manifest[len(self.awake)]["title"], "BIG00-PERP, Variational Monitor")
         # the $VAR page's first figures are multiples: its image carries its name only, and its text names no FDV
-        bare = {m["path"]: m["figures"] for m in manifest[:len(self.pages)]}
+        bare = {m["path"]: m["figures"] for m in manifest[:len(self.awake)]}
         self.assertIs(bare["/token/var"], False)
         # the $VAR group's other pages (spec 37) carry their name alone before the launch too
         var_group = {"/token/var", "/token/var/buyback", "/token/var/genesis", "/token/var/holders"}
-        self.assertTrue(all(bare[k] is False for k in var_group))
+        self.assertTrue(all(bare[k] is False for k in var_group if k in bare))
+        self.assertEqual(sorted(k for k in var_group if k not in bare), ["/token/var/buyback", "/token/var/genesis", "/token/var/holders"], "dormant: no image to draw")
         self.assertTrue(all(v for k, v in bare.items() if k not in var_group))
         self.assertNotIn("FDV", self.tag("token/var/index.html", r'<meta name="description" content="([^"]+)"'))
 
@@ -136,11 +140,23 @@ class Pages(Fixture):
         self.assertEqual(B.figures_of(cfg, "token/var/genesis", self.data), ["var.t_claimed", "var.t_held"])
         self.assertIs(B.figures_of(cfg, "overview", self.data), True)
 
+    def test_once_the_launch_is_named_the_group_pages_are_their_own(self):
+        # dormant until launch: once var_launch.json names the launch, each page of the group has its own head and image
+        write(os.path.join(self.data, "var_launch.json"), {"at": "2026-12-10T12:00Z", "venues": [{"venue": "bybit", "symbol": "VARUSDT"}]})
+        files = B.build(self.data)
+        head = B.HEAD.findall(files["token/var/holders/index.html"])[0]
+        self.assertIn('<link rel="canonical" href="https://varmonitor.xyz/token/var/holders">', head)
+        self.assertNotIn("noindex", head)
+        self.assertIn("https://varmonitor.xyz/token/var/holders</loc>", files["sitemap.xml"])
+        self.assertIn('"og/token/var/holders.png"', files["og/index.json"])
+
     def test_fallback_sitemap_and_robots(self):
         self.assertIn('content="noindex"', self.head("404.html"))
         self.assertNotIn("canonical", self.head("404.html"))
         locs = re.findall(r"<loc>([^<]+)</loc>", self.read("sitemap.xml"))
-        self.assertEqual(len(locs), len(self.pages) + len(self.tickers) - 1)
+        self.assertEqual(len(locs), len([p for p in self.pages if not p.get("live_only")]) + len(self.tickers) - 1, "dormant pages are not in the sitemap")
+        self.assertIn('content="noindex"', self.head("token/var/holders/index.html"))
+        self.assertEqual(self.tag("token/var/holders/index.html", r"<title>([^<]+)</title>"), "$VAR, Variational Monitor")
         self.assertIn("https://varmonitor.xyz/omni/markets/OLD-PERP", locs)
         self.assertIn("Sitemap: https://varmonitor.xyz/sitemap.xml", self.read("robots.txt"))
         self.assertNotIn("Disallow: /data/", self.read("robots.txt"))     # a crawler that renders the page reads the data

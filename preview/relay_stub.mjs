@@ -165,6 +165,13 @@ function playMinute(i) {
   const r = doc.minutes[i], m = Date.parse(r[F.minute]);
   if (r[F.close] === null || r[F.close] === undefined) return;
   const ts = m + 59e3, [o, h, l, c, v, v24] = [F.open, F.high, F.low, F.close, F.volume, F.volume_24h].map(k => r[k]);
+  // the minute's taker buys and sells from Bybit's own trade archive (the recording's `sides`), as two publicTrade
+  // prints in the middle of the minute: the relay sums them into its bar's buy, sell and net as it does the venue's own
+  const sd = F.sides !== undefined ? r[F.sides] : null;
+  if (Array.isArray(sd) && c > 0) {
+    const data = [['Buy', sd[0]], ['Sell', sd[1]]].filter(([, u]) => u > 0).map(([S, u], k) => ({ T: m + 30e3, s: sym.v, S, v: String(u / c), p: String(c), i: `${m}-${k}`, BT: false }));
+    if (data.length) send({ topic: `publicTrade.${sym.v}`, ts: m + 30e3, type: 'snapshot', data });
+  }
   send({ topic: `tickers.${sym.v}`, ts, type: 'snapshot', data: { symbol: sym.v, lastPrice: String(c), turnover24h: String(v24), volume24h: String(v24 / c) } });
   send({ topic: `kline.1.${sym.v}`, ts, type: 'snapshot', data: [{ start: m, end: m + 59999, interval: '1', open: String(o), close: String(c), high: String(h), low: String(l), volume: String(v / c), turnover: String(v), confirm: true, timestamp: ts }] });
   // Bitget (spec 42), its v2 public protocol: the ticker with its rolling 24-hour quote volume, the minute candle

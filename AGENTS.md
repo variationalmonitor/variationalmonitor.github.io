@@ -1150,6 +1150,15 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   24H, per day beyond, per hour everywhere while seven days old or less) and the range's joined and left as its
   header; the bars sit in their own band beneath the line on their own scale (`pane`, as the volume under the price);
   flows never carry into a new hour or day; an hourly block takes hour slots.
+- Net buy volume reads the relay (relay2): each bar's `net` (forming and closed, a minute counted once:
+  `Ledger.netMinute`) moves the chart and the hour and day; the ticker's `net_24h` the tile, with the base's own minutes
+  before the relay's first (`net_from`), labelled by the exchanges in `sides` (MEXC reports none). A preview's recording
+  reaches the local relay as Bybit's publicTrade (preview/relay_stub.mjs, two prints a minute: the minute's buys and
+  sells from the trade archive), so it takes the same path; Bitget streams in the preview with no trades of its own.
+- Dormant until launch (4 Dec 2026): until var_live names a token or var_launch.json names the launch, the three pages
+  that exist once the token trades are the group home's page file (its title, description, address and image, noindex)
+  and in neither sitemap.xml nor the images to draw (build_pages.py; the gate's page-file check knows it). None of the
+  $VAR files can hold the build or the gate (build_reports.py block 3c; the gate's warnings).
 - `Supply, by holder` (spec 42 item 13) is not built, by decision (4 Dec 2026): it ships only if every segment can be
   named without a rule change, which for $VAR no one can know before its docs or its mint show the addresses. The
   edgeX evaluation for whoever picks it up: edgeX's tokenomics page gives every allocation's address, and on 14 Apr

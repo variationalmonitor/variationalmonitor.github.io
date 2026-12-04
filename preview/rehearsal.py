@@ -335,6 +335,31 @@ def net_minutes(cache: Path):
     return out
 
 
+def side_minutes(cache: Path):
+    """Each minute's taker buys and sells in USD from the same archive and rule as net_minutes: {minute: [buy, sell]}, for
+    the preview's stand-in of Bybit's publicTrade stream (preview/relay_stub.mjs), which the relay sums into its bars'
+    buy, sell and net as it does the venue's own trades. Cached; {} without --trades."""
+    if not TRADES:
+        return {}
+    f = cache / "side_minutes.json"
+    if f.exists():
+        return {int(k): v for k, v in json.loads(f.read_text()).items()}
+    import csv
+    out, first = defaultdict(lambda: [0.0, 0.0]), None
+    for day in sorted(Path(TRADES).glob("EDGEUSDT_*.csv.gz")):
+        with gzip.open(day, "rt") as fh:
+            for r in csv.DictReader(fh):
+                t = int(float(r["timestamp"]))
+                if first is None:
+                    first = t
+                if t < first + OPENING_MS:
+                    continue
+                out[t // 60000 * 60][0 if r["side"].lower() == "buy" else 1] += float(r["price"]) * float(r["volume"])
+    out = {m: [round(b, 2), round(x, 2)] for m, (b, x) in out.items()}
+    f.write_text(json.dumps(out))
+    return out
+
+
 def codes(addresses, cache: Path):
     """Each address's code, read again (the kinds cache predates EIP-7702): a wallet has none, or only a delegation
     (0xef0100 and an address), which still makes it a wallet (spec 42)."""
@@ -1072,7 +1097,7 @@ def replay(cache: Path, start: datetime, until: datetime, every: int = 600) -> d
         per_min[t // 60 * 60].append([t % 60, idx(l[2]), idx(l[3]), round(l[4], 4), CLS[c] if c in ("pool", "locked") else None, l[5] if claim_or_burn else None, l[0], l[1]])
     # the second venue (spec 42): Bitget's own minute candles and rolling 24 hours, for the relay's stub
     bg = {c[0]: c for c in bitget("1", t0 - 86400, t1, cache)}
-    net = net_minutes(cache)
+    net, sides = net_minutes(cache), side_minutes(cache)
     minutes, roll, broll = [], sum(c[5] for t, c in bars.items() if t0 - 86400 <= t < t0), sum(c[5] for t, c in bg.items() if t0 - 86400 <= t < t0)
     for t in range(t0, t1, 60):
         c, g = bars.get(t), bg.get(t)
@@ -1080,7 +1105,7 @@ def replay(cache: Path, start: datetime, until: datetime, every: int = 600) -> d
         broll += (g[5] if g else 0) - (bg[t - 86400][5] if t - 86400 in bg else 0)
         minutes.append([utc(t), c[1] if c else None, c[2] if c else None, c[3] if c else None, c[4] if c else None,
                         round(c[5], 2) if c else 0, round(roll, 2), per_min.get(t, []),
-                        [g[1], g[2], g[3], g[4], round(g[5], 2), round(broll, 2)] if g else None, net.get(t)])
+                        [g[1], g[2], g[3], g[4], round(g[5], 2), round(broll, 2)] if g else None, net.get(t), sides.get(t)])
     # tier two: the holders block every `every` seconds, from the token's deployment
     n_hours = int((until - open_h).total_seconds() // 3600) + 1
     hours = [(open_h + timedelta(hours=i)).strftime("%Y-%m-%dT%H:00Z") for i in range(n_hours)]
@@ -1091,7 +1116,7 @@ def replay(cache: Path, start: datetime, until: datetime, every: int = 600) -> d
         len(minutes), utc(t0), len(window), sum(1 for l in window if l[2] == DISTRIBUTOR and l[3] != SPOT),
         sum(1 for l in window if l[3] == BURN), len(addrs), len(tier2)))
     return {"replay": "%s (%s)" % (NAME, SYMBOL), "start": utc(t0), "until": utc(t1), "speed": 60, "venue": EXCHANGE,
-            "fields": ["minute", "open", "high", "low", "close", "volume", "volume_24h", "transfers", "bitget", "net"],
+            "fields": ["minute", "open", "high", "low", "close", "volume", "volume_24h", "transfers", "bitget", "net", "sides"],
             "transfer": ["second", "from", "to", "tokens", "cls", "tx", "block", "index"], "cls": list(CLS), "addrs": addrs,
             "token": TOKEN, "distributor": DISTRIBUTOR, "burn": BURN, "decimals": DECIMALS,
             "minutes": minutes, "tier2": tier2}

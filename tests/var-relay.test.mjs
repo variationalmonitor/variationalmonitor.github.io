@@ -143,3 +143,30 @@ test('the base\'s place, and the relay\'s facts read as the launch file names th
   assert.equal(l.burn, '0x000000000000000000000000000000000000dead');
   assert.equal(l.from_block, 5);
 });
+
+// relay2 (the coordinator, 4 Dec 2026): Net buy volume reads the relay's own fields. The bars' `net` (forming and
+// closed, each minute counted once) moves the chart; the ticker's `net_24h` the tile, with the base's minutes before
+// the relay's first (`net_from`); the label counts the exchanges whose side is proven (`sides`: MEXC reports none).
+test('net buy volume from the relay: the bars move the chart once a minute, the ticker the tile and its label', async () => {
+  FakeWS.all = [];
+  const f = base();
+  const m0 = Date.parse('2026-03-31T12:34Z');
+  f.market.net_minutes = [[m0 / 1000 - 60, 500]];           // 12:33 in the base, before the relay's first minute
+  f.candles.m1.n = [0]; f.hourly = { ts: ['2026-03-31T12:00Z'], claimed_share: [0], held_share: [0], net_buy: [500] }; f.daily = { dates: ['2026-03-31'], burned: [0], burned_usd: [0], net_buy: [500] };
+  const s = start({ file: f, recipients: recipients(), relay: { stream: 'ws://r/live/stream', state: 'http://r/live/state.json' },
+    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false }), first: 200, quiet: 400, polls: 50 }, redraw: () => {}, status: () => {} });
+  await sleep(5);
+  const ws = FakeWS.last(), m1 = m0 + 60e3;
+  ws.push(snap({ seq: 0, bar: { start: m1, o: 0.5, h: 0.5, l: 0.5, c: 0.5, v: 20, closed: false, buy: 300, sell: 100, net: 200, sides: 2, gaps: 0 } }));
+  assert.equal(f.candles.m1.n[f.candles.m1.n.length - 1], 200, 'the forming minute\'s net on its bar');
+  ws.push({ t: 'd', seq: 0, ev: [], bar: { start: m1, o: 0.5, h: 0.5, l: 0.5, c: 0.5, v: 30, closed: false, buy: 400, sell: 100, net: 300, sides: 2, gaps: 0 } });
+  assert.equal(f.candles.m1.n[f.candles.m1.n.length - 1], 300, 'a later push of the same minute replaces it, not adds');
+  ws.push({ t: 'd', seq: 1, ev: [[1, 'bar', { start: m1, o: 0.5, h: 0.5, l: 0.5, c: 0.5, v: 35, closed: true, buy: 450, sell: 100, net: 350, sides: 2, gaps: 0 }]] });
+  assert.equal(f.candles.m1.n[f.candles.m1.n.length - 1], 350, 'closed: the minute\'s whole net, once');
+  assert.equal(f.hourly.net_buy[f.hourly.net_buy.length - 1], 850, 'the hour: the base\'s 500 and the relay\'s minute');
+  ws.push({ t: 'd', seq: 1, ev: [], tk: { price: 0.5, turnover: 1000, ts: m1 + 61e3, ref: 'bybit:EDGEUSDT', venues: { 'bybit:EDGEUSDT': [0.5, 900], 'mexc:EDGEUSDT': [0.5, 100] },
+    net_24h: 350, buy_24h: 450, sell_24h: 100, net_from: m1, sides: ['bybit:EDGEUSDT'], side_gaps_24h: 0 } });
+  assert.equal(f.market.net_buy_24h, 850, 'the relay\'s 24 hours and the base\'s minute before its first');
+  assert.equal(f.market.net_label, 'Bybit spot', 'MEXC reports no sides: only Bybit is counted');
+  s.stop();
+});

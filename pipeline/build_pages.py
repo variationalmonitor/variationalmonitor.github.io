@@ -67,8 +67,10 @@ def pages_of(text):
                 section = m.group(1) or m.group(2)
                 continue
             props = dict(re.findall(r"(\w+):\s*'([^']*)'", m.group(5) or ""))
+            # `liveOnly: true` (a page of the $VAR group that exists once the token trades), anywhere in its entry
+            entry = part[m.end():part.find("}", m.end())]
             out.append({"id": m.group(3), "label": m.group(4), "section": section if src and out else None,
-                        "sub": props.get("sub"), "heading": props.get("heading")})
+                        "sub": props.get("sub"), "heading": props.get("heading"), "live_only": bool(re.search(r"\bliveOnly:\s*true", entry))})
     ids = [p["id"] for p in out]
     if not out or len(set(ids)) != len(ids):
         raise ValueError("catalog.js: no pages, or a page twice, in NAV and FOOT")
@@ -179,7 +181,24 @@ def build(data=SITE_DATA):
     image_of = lambda path: "%s/og/%s.png?v=%s" % (origin, path, version)
     files, images = {}, []
     shell = lambda block: HEAD.sub(lambda _: block, template, count=1)
+    # Dormant until launch: before the $VAR page's launch facts name anything (var_live's token, var_launch.json), a
+    # page that exists only once the token trades (`liveOnly`) is its group's home to a reader and a crawler: the home's
+    # title, description, address and image, marked noindex, and in neither the sitemap nor the images to draw
+    def doc_of(name):
+        try:
+            d = read_json(os.path.join(data, name + ".json"))
+            return d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+    dormant = doc_of("var_live").get("token") is None and not doc_of("var_launch")
+    by_id = {p["id"]: p for p in pages}
+    asleep = {p["id"] for p in pages if p.get("live_only") and dormant}
     for p in pages:
+        if p["id"] in asleep:
+            g = by_id.get(p["id"].rsplit("/", 1)[0]) or by_id[home]
+            gt = page_title(g, home)
+            files[p["id"] + "/index.html"] = shell(head_block(gt, cfg["pages"][g["id"]].format(listed=len(latest)), "%s/%s" % (origin, g["id"]), image_of(g["id"]), gt, noindex=True))
+            continue
         title = page_title(p, home)
         desc = cfg["pages"][p["id"]].format(listed=len(latest))
         files[p["id"] + "/index.html"] = shell(head_block(title, desc, "%s/%s" % (origin, p["id"]), image_of(p["id"]), title))
@@ -211,7 +230,7 @@ def build(data=SITE_DATA):
             files[path + "/index.html"] = shell(head_block(title, market_text(cfg, t, info), "%s/%s" % (origin, path), image, title))
 
     files["404.html"] = shell(head_block(SITE_NAME, cfg["fallback"], None, origin + "/og.png", SITE_NAME, noindex=True))
-    paths = [p["id"] for p in pages] + (["%s/%s" % (markets_page["id"], t) for t in tickers if TICKER.match(t)] if markets_page else [])
+    paths = [p["id"] for p in pages if p["id"] not in asleep] + (["%s/%s" % (markets_page["id"], t) for t in tickers if TICKER.match(t)] if markets_page else [])
     stamp = as_of if re.match(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$", as_of) else None
     files["sitemap.xml"] = "".join(
         ['<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n']

@@ -3639,6 +3639,14 @@ def nav_pages():
     return pages, (m.group(1) if m else None)
 
 
+def nav_live_only():
+    """The pages that exist only once the $VAR token trades (`liveOnly: true` in their navigation entry)."""
+    with open(os.path.join(ROOT, "site", "js", "catalog.js"), encoding="utf-8") as fh:
+        text = fh.read()
+    nav = text[text.index("export const NAV"):text.index("export const ROUTE_ALIAS")]
+    return {pid for pid, rest in re.findall(r"\bid:\s*'([a-z][a-z0-9/]*)'([^}]*)\}", nav) if re.search(r"\bliveOnly:\s*true", rest)}
+
+
 def check_pages(rep, docs):
     problems = []
     with open(os.path.join(ROOT, "site", "index.html"), encoding="utf-8") as fh:
@@ -3665,7 +3673,7 @@ def check_pages(rep, docs):
             problems.append("%s is not site/index.html with one head block of its own" % rel)
             return
         head = heads[0]
-        url = "%s/%s" % (origin, rel[:-len("/index.html")]) if canonical else None
+        url = ("%s/%s" % (origin, canonical) if isinstance(canonical, str) else "%s/%s" % (origin, rel[:-len("/index.html")])) if canonical else None
         got = {"title": tag(head, r"<title>([^<]*)</title>"), "canonical": tag(head, r'<link rel="canonical" href="([^"]*)"'),
                "og:url": tag(head, r'<meta property="og:url" content="([^"]*)"'),
                "og:image": tag(head, r'<meta property="og:image" content="([^"]*)"'),
@@ -3678,7 +3686,15 @@ def check_pages(rep, docs):
         if bad:
             problems.append("%s: %s" % (rel, "; ".join(bad)))
 
+    # dormant until launch (build_pages.py): a `liveOnly` page is its group's home, noindex, out of the sitemap and the images
+    dormant = (docs.get("var_live") or {}).get("token") is None and not docs.get("var_launch")
+    asleep = nav_live_only() if dormant else set()
+    labels = dict(pages)
     for i, (pid, label) in enumerate(pages):
+        if pid in asleep:
+            g = pid.rsplit("/", 1)[0]
+            page(pid + "/index.html", "%s, Variational Monitor" % labels.get(g, label), "%s/og/%s.png?v=%s" % (origin, g, v), canonical=g)
+            continue
         page(pid + "/index.html", "Variational Monitor" if i == 0 else "%s, Variational Monitor" % label, "%s/og/%s.png?v=%s" % (origin, pid, v))
     if markets:
         for t in tickers:
@@ -3691,7 +3707,7 @@ def check_pages(rep, docs):
                 problems.append("404.html is not marked noindex")
     except OSError:
         pass
-    paths = [p for p, _ in pages] + (["%s/%s" % (markets, t) for t in tickers] if markets else [])
+    paths = [p for p, _ in pages if p not in asleep] + (["%s/%s" % (markets, t) for t in tickers] if markets else [])
     try:
         with open(os.path.join(SITE_ROOT, "sitemap.xml"), encoding="utf-8") as fh:
             locs = re.findall(r"<loc>([^<]*)</loc>", fh.read())
@@ -3707,7 +3723,7 @@ def check_pages(rep, docs):
         problems.append("robots.txt is missing")
     try:
         images = strict_load(os.path.join(SITE_ROOT, "og", "index.json")).get("images") or []
-        want = sorted("og/%s.png" % p for p in [p for p, _ in pages] + ["%s/%s" % (markets, t) for t in own])
+        want = sorted("og/%s.png" % p for p in [p for p, _ in pages if p not in asleep] + ["%s/%s" % (markets, t) for t in own])
         if sorted(x.get("file") for x in images) != want:
             problems.append("og/index.json lists %d images, not one per page and one for each of the %d largest markets"
                             % (len(images), len(own)))

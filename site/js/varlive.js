@@ -116,6 +116,21 @@ export class Ledger {
       const vs = Object.fromEntries(Object.entries(t.venues).map(([k, a]) => [k, { venue: k.split(':')[0], pair: (this.pairs || {})[k], price_usd: a[0], volume_24h_usd: a[1], fresh: true }]));
       m.by_exchange = byExchange(vs, t.ref, t.price);
     }
+    // net buy volume, 24h (relay2): the relay's rolling 24 hours of taker buys less sells, and before its first minute
+    // (`net_from`, later than 24 hours back while it holds less) the base's own minutes; labelled by the exchanges whose
+    // side is proven and streaming now (`sides`: MEXC reports none)
+    if (Number.isFinite(t.net_24h)) {
+      this.netTk = true;
+      const from = Number.isFinite(t.net_from) ? t.net_from / 1000 : Infinity, cut = (Number.isFinite(t.ts) ? t.ts : Date.now()) / 1000 - 1440 * 60;
+      let before = 0;
+      if (!this.nmin) this.nmin = new Map((m.net_minutes || []).map(([k, v]) => [k, v]));
+      for (const [k, v] of this.nmin) if (k < from && k >= cut) before += v;
+      m.net_buy_24h = r2(t.net_24h + before);
+      if (Array.isArray(t.sides)) {
+        const names = [...new Set(t.sides.map(k => String(k).split(':')[0]))];
+        m.net_label = names.length === 1 ? `${VENUE_NAME[names[0]] || names[0]} spot` : names.length ? `Spot, ${names.length} exchanges` : m.net_label;
+      }
+    }
     // the relay sums every venue's spot volume: one venue reads `Bybit spot`, several `Spot, 3 exchanges`
     if (t.venues && typeof t.venues === 'object') {
       const names = [...new Set(Object.keys(t.venues).map(k => k.split(':')[0]))];
@@ -143,7 +158,8 @@ export class Ledger {
     this.nmin.set(m, r2((this.nmin.get(m) || 0) + usd));
     let sum = 0;
     for (const [k, v] of this.nmin) { if (k <= m - 1440 * 60) this.nmin.delete(k); else sum += v; }
-    mk.net_buy_24h = r2(sum);
+    // the relay's ticker carries the 24 hours itself (relay2); without it they are added up here
+    if (!this.netTk) mk.net_buy_24h = r2(sum);
     if (!mk.net_label) mk.net_label = mk.volume_label;
     const add = (blk, keyName, key) => {
       if (!blk || !Array.isArray(blk[keyName])) return;
@@ -162,6 +178,17 @@ export class Ledger {
       if (start >= s0 && start < s0 + b.step * MIN) b.n[n - 1] = r2((b.n[n - 1] || 0) + usd);
     });
     return ['var.t_net', 'var.net'];
+  }
+
+  /** A minute's net buy volume as the relay's bar carries it (relay2: `net`, USD), forming or closed: what changed since
+   *  the minute was last seen goes into the minutes, the hour, the day and the price card's bars (netBuy). */
+  netMinute(start, net, closed) {
+    if (!Number.isFinite(start) || !Number.isFinite(net)) return [];
+    if (!this.nForm) this.nForm = new Map();
+    const d = net - (this.nForm.get(start) || 0);
+    if (closed) this.nForm.delete(start); else this.nForm.set(start, net);
+    for (const k of this.nForm.keys()) if (k < start - 10 * MIN) this.nForm.delete(k);
+    return Math.abs(d) > 1e-9 ? this.netBuy(start, d) : [];
   }
 
   /** The relay's per-exchange figures (`market`: each venue's price in USD and 24-hour volume in USD, KRW at the venue's
@@ -844,6 +871,7 @@ export function start({ file, recipients, replay = null, relay = null, relayOpts
     },
     tier2: s => { if (state.stage === 'base') mark(ledger.tier2(s)); },
     net: (start, usd) => { if (state.stage !== 'before') mark(ledger.netBuy(start, usd)); },
+    netMinute: (start, net, closed) => { if (state.stage !== 'before') mark(ledger.netMinute(start, net, closed)); },
     treasury: e => { mark(ledger.treasuryIn(e)); since(); },
     treasuryOut: e => mark(ledger.treasuryOut(e)),
     treasuryAt: t => { mark(ledger.treasuryAt(t)); since(); },
@@ -859,7 +887,6 @@ export function start({ file, recipients, replay = null, relay = null, relayOpts
     up: name => { if (name === 'treasury' && doc.rehearsal) return; const was = !!up.size; up.add(name); if (!was) { state.on = true; status(); } },
     down: name => { up.delete(name); if (!up.size && state.on) { state.on = false; status(); } },
   };
-  const netOf = relayOpts.netMinutes || null;
   if (relay) {
     // the relay's frames onto the ledger: one door for every event, as the recording's player uses
     const ev = (kind, d) => {
@@ -868,14 +895,14 @@ export function start({ file, recipients, replay = null, relay = null, relayOpts
       else if (kind === 'tout') sink.treasuryOut({ ts: d.ts, usd: d.usd, tx: d.tx || null, to: d.to, block: d.block, index: d.index });
       else if (kind === 'bar') {
         sink.kline({ start: d.start, o: d.o, h: d.h, l: d.l, c: d.c, v: d.v, closed: true });
-        // net buy volume has no relay frame yet (builder R: each exchange's trades with the taker's side); a preview takes
-        // each minute's from its recording, beside the relay's own bar of that minute
-        if (netOf && netOf.has(d.start)) sink.net(d.start, netOf.get(d.start));
+        // the minute's taker buys less sells over the exchanges whose side is proven (relay2)
+        if (Number.isFinite(d.net)) sink.netMinute(d.start, d.net, true);
       }
     };
     const st = (f, v) => {
-      if (f === 'tk' && v && Number.isFinite(v.price)) sink.ticker({ price: v.price, turnover: v.turnover, ts: v.ts, venues: v.venues, ref: v.ref || null });
-      else if (f === 'bar' && v && !v.closed) sink.kline({ start: v.start, o: v.o, h: v.h, l: v.l, c: v.c, v: v.v, closed: false });
+      if (f === 'tk' && v && Number.isFinite(v.price)) sink.ticker({ price: v.price, turnover: v.turnover, ts: v.ts, venues: v.venues, ref: v.ref || null,
+        net_24h: v.net_24h, net_from: v.net_from, sides: v.sides });
+      else if (f === 'bar' && v && !v.closed) { sink.kline({ start: v.start, o: v.o, h: v.h, l: v.l, c: v.c, v: v.v, closed: false }); if (Number.isFinite(v.net)) sink.netMinute(v.start, v.net, false); }
       else if (f === 'heads' && v && v.treasury && Number.isFinite(v.treasury.ts)) sink.treasuryAt(v.treasury.ts);
       else if (f === 'launch' && !based) { const l = relayLaunch(v); if (l) sink.launch(l); }
       // the exchanges' figures; before the switch the latest is kept and drawn with the first trade
