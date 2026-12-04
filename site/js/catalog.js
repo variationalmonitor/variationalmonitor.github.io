@@ -1006,19 +1006,19 @@ export const CATALOG = [
     // the money for buyback and burn, live from the first minute: the Protocol Treasury's inflow on Arbitrum, moving
     // with every settlement transaction into it (varlive.js). The face says only `For buyback and burn` (the owner,
     // 4 Dec 2026): never inflow, never that a buyback happened; the source and meaning are in the info text
-    id: 'var.t_burn24', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'For buyback and burn, 24h', titleShort: 'For buyback, 24h', opens: 'var.burn',
+    id: 'var.t_burn24', tab: 'token/var/buyback', span: 3, form: 'stat', state: 'live', title: 'For buyback and burn, 24h', titleShort: 'For buyback, 24h',
     info: "Revenue directed to Variational's Protocol Treasury on Arbitrum in the 24 hours to the time stated, read from every USDC transfer into its address. Variational states it intends to use 100% of it to buy and burn $VAR.",
     source: 'Arbitrum', file: 'var_live', asOfPath: 'treasury.as_of',
     figure: { path: 'treasury.inflow_24h', unit: 'usd', whole: true },
   },
   {
-    id: 'var.t_claimed', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Genesis Distribution claimed', titleShort: 'Claimed', opens: 'var.claimed',
+    id: 'var.t_claimed', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'Genesis Distribution claimed', titleShort: 'Claimed',
     info: 'Tokens that have left the Genesis Distribution contract for recipients, as a share of the tokens the contract received, and the number of distinct recipient addresses.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
     figure: { path: 'genesis.share', unit: 'pct', label: '{n} recipients', n: 'genesis.recipients', nUnit: 'count' },
   },
   {
-    id: 'var.t_held', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Claimed tokens still held', titleShort: 'Still held', opens: 'var.where',
+    id: 'var.t_held', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'Claimed tokens still held', titleShort: 'Still held',
     info: "Share of the claimed tokens their recipients still hold: in the recipient's own address, or locked in a vesting contract the recipient owns. Tokens a recipient received from elsewhere count as moved first.",
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
     figure: { path: 'genesis.held_share', unit: 'pct', label: '{n} tokens', n: 'genesis.held', nUnit: 'tokens' },

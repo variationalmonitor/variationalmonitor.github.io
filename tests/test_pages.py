@@ -132,7 +132,8 @@ class Pages(Fixture):
         self.assertIs(B.figures_of(cfg, "token/var", self.data), False)         # before launch: its name only
         with open(os.path.join(self.data, "var_live.json"), "w") as fh:
             json.dump({"as_of": "2026-12-03T00:00:00Z", "token": {"symbol": "VAR"}}, fh)
-        self.assertEqual(B.figures_of(cfg, "token/var", self.data), ["var.t_price", "var.t_claimed"])
+        self.assertEqual(B.figures_of(cfg, "token/var", self.data), ["var.t_price", "var.t_volume"])
+        self.assertEqual(B.figures_of(cfg, "token/var/genesis", self.data), ["var.t_claimed", "var.t_held"])
         self.assertIs(B.figures_of(cfg, "overview", self.data), True)
 
     def test_fallback_sitemap_and_robots(self):

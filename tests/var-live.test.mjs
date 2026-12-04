@@ -27,17 +27,17 @@ test('the page has two states, and the before-launch page is what it was', () =>
   assert.deepEqual(cards('before'), ['var.t_points', 'var.t_fdvrev', 'var.t_inflow', 'var.fdv', 'var.launch', 'var.alloc', 'var.calc', 'var.unlock', 'var.multiples']);
   // five tiles, the buyback third; $VAR price, then the buyback and burn, the Genesis Distribution and the holders; the
   // unlocks and the perp DEX tokens are not in the live state (the owner, 4 Dec 2026: "useless after tge")
-  // since spec 37 the live state is a group of four pages: Price holds the tiles and $VAR price, each other card is home
-  // on its own page, and every tile whose home is another page opens it
-  assert.deepEqual(cards('live'), ['var.t_price', 'var.t_volume', 'var.t_burn24', 'var.t_claimed', 'var.t_held', 'var.price']);
+  // since spec 37 the live state is a group of four pages; each tile sits on the page it belongs to (the owner, 4 Dec
+  // 2026: "they need to be moved where they belong"), Price keeps the price and the volume
+  assert.deepEqual(cards('live'), ['var.t_price', 'var.t_volume', 'var.price']);
   const on = tab => CATALOG.filter(c => c.tab === tab).map(c => c.id);
-  assert.deepEqual(on('token/var/buyback'), ['var.burn', 'var.burn_days']);
-  assert.deepEqual(on('token/var/genesis'), ['var.claimed', 'var.where', 'var.bands', 'var.top']);
+  assert.deepEqual(on('token/var/buyback'), ['var.t_burn24', 'var.burn', 'var.burn_days']);
+  assert.deepEqual(on('token/var/genesis'), ['var.t_claimed', 'var.t_held', 'var.claimed', 'var.where', 'var.bands', 'var.top']);
   assert.deepEqual(on('token/var/holders'), ['var.holders', 'var.holder_bands', 'var.holders_top']);
   assert.deepEqual(PAGES.filter(p => p.section === '$VAR').map(p => [p.id, p.label]),
     [['token/var', 'Price'], ['token/var/buyback', 'Buyback and Burn'], ['token/var/genesis', 'Genesis Distribution'], ['token/var/holders', 'Holders']]);
   assert.ok(PAGES.filter(p => p.section === '$VAR').every(p => JSON.stringify(p.state) === JSON.stringify(page.state)), 'one state for the group');
-  assert.deepEqual(['var.t_burn24', 'var.t_claimed', 'var.t_held'].map(id => CATALOG.find(c => c.id === id).opens), ['var.burn', 'var.claimed', 'var.where']);
+  assert.ok(!CATALOG.some(c => c.pointer && c.tab.startsWith('token/')), 'no copies on the $VAR pages');
   assert.equal(CATALOG.find(c => c.id === 'var.price').title, '$VAR price');
   assert.equal(CATALOG.find(c => c.id === 'var.burn').title, 'Buyback and burn');
   assert.equal(CATALOG.find(c => c.id === 'var.t_burn24').title, 'For buyback and burn, 24h');

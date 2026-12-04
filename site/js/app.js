@@ -431,8 +431,6 @@ function build() {
       const sp = (few && e.few && e.few.span) || (e.spanIn && e.spanIn[key]);
       if (sp) c.el.classList.replace(`span-${e.span}`, `span-${sp}`);
       if (e.pointer) point(c, e);
-      // a tile whose home is another page of its section opens it (`opens`: the $VAR tiles, spec 37); not a copy
-      else if (e.opens) point(c, { ...e, pointer: e.opens });
       return c;
     });
   }
