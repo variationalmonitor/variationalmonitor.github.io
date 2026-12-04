@@ -164,6 +164,30 @@ export class Ledger {
 
   get cursor() { return this.s.cursor; }
 
+  /** The hourly check (spec 48): every address scanned against the counters. The numbers that disagree, in plain words;
+   *  it corrects nothing. Every transfer moves tokens from one address to another, so all balances (the zero address's,
+   *  which mints make negative, included) sum to nothing. */
+  audit() {
+    let sum = 0n, claimed = 0n, recipients = 0, holders = 0, rows = 0, dist = 0n;
+    for (const r of this.exec("SELECT a, bal, claimed FROM lg_addr")) {
+      rows++;
+      const b = dec(r.bal), c = dec(r.claimed);
+      sum += b;
+      if (c > 0n) { recipients++; claimed += c; }
+      if (!this.skip.has(r.a) && this.isHolder(b)) holders++;
+      if (r.a === this.dist) dist = b;
+    }
+    this.stats.rows_read += rows;
+    const s = this.s, t = (x) => this.tokens(x).toLocaleString("en-US", { maximumFractionDigits: 6 }), bad = [];
+    const parts = s.did.reduce((a, x) => a + x, 0n);
+    if (sum !== 0n) bad.push(`balances sum to ${t(sum)}, not 0`);
+    if (claimed !== s.claimed) bad.push(`claims sum to ${t(claimed)} over the addresses and ${t(s.claimed)} in the counter`);
+    if (recipients !== s.recipients || this.sizes.length !== s.recipients) bad.push(`recipients: ${recipients} addresses, ${s.recipients} counted, ${this.sizes.length} in the median's list`);
+    if (holders !== s.holders) bad.push(`holders: ${holders} addresses, ${s.holders} counted`);
+    if (parts !== s.claimed) bad.push(`where claimed tokens are sums to ${t(parts)}, not the ${t(s.claimed)} claimed`);
+    return { rows, bad, distributor: dist };
+  }
+
   /** The ledger's tables emptied without opening it (the operator's reset): the next ledger opened starts empty. */
   static erase(storage) {
     storage.sql.exec(SCHEMA);

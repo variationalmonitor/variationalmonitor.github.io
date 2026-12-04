@@ -514,6 +514,33 @@ How it works:
   candidates' code is read again: a smart wallet deployed after it first received tokens is a contract from then on, as
   the reader, which reads code when it runs, counts it. Agreement: the holders' `what` and the wallets tile agree with
   the reader at day one (in the test) and at day fourteen (by hand, `change_7d` -0.0033416829577115476 both).
+- The guards (step 5, `feedLedger()` in `relay/worker.js`, `agreedRange()` in `relay/chain.js`). A range is applied only
+  once two different endpoints agree on its transfers, empty included, each log's block, index and block hash compared
+  (the chain reader's own answer counts as one; another endpoint is asked in the same request for the logs and the
+  hashes; a third breaks a disagreement, and a lying endpoint is outvoted). The chain reader's ranges are queued; ranges
+  the queue lost (a restart, the switch off, more than `LEDGER_QUEUE`) or that no two endpoints agreed on, the ledger
+  reads itself from its cursor (from the facts' `from_block` before it has applied anything), up to the reader's
+  block, halving a range refused or disputed. With each range the hash of the last block it applied is read again: a
+  different hash (a block replaced deeper than the two held back) stops it, "a rebuild repairs it". At most
+  `LEDGER_CAP` (3,000) transfers a tick, the rest waiting, cut at a block boundary. Amendment 1: the ledger's step is
+  kept apart from the rest of the tick. A read or a lookup that fails leaves it `behind` (tried again next poll; the
+  owner is told after ten minutes, `LEDGER_BEHIND_MS`); applying that fails stops it at its last good block (the
+  transaction rolled back), and so does a replaced block: `lg.status` "stopped" with the reason in `lg.note`, its figures
+  keeping their own time in `lg.ts` (so the page can say `As of`), one message to the owner ("The token's ledger
+  stopped at block N (...). Its figures stay as of HH:MM UTC and the page says so; the price, volume, treasury and
+  everything else carry on. ..."), tried again every minute (`LEDGER_RETRY_MS`) and at once on a new value of the OPS
+  key, and one message when it applies again. Amendment 2: the operator's switch, OPS key `ledger` (the rehearsal's
+  `rehearsal_ledger`), read once a minute: "off" pauses the ledger (`lg.status` "off"; it reads nothing, applies
+  nothing), any other value runs it, and a new value tells a stopped ledger to try at once:
+  `wrangler kv key put ledger off --binding OPS --remote`, then `wrangler kv key put ledger "on $(date -u +%FT%TZ)"
+  --binding OPS --remote`. The hourly check (`AUDIT_MS`): every address scanned against the counters (all balances,
+  the zero address's included, sum to nothing; the claims, recipients, holders and the five places claimed tokens are
+  agree with the scan) and the distributor's balance at the ledger's block against the chain's `balanceOf`; when they
+  differ, one plain line with the numbers ("The token's ledger fails its hourly check at block N: the distributor holds
+  X on the chain and Y in the ledger. Nothing was corrected; its figures carry on."); it corrects nothing. A scan reads
+  every address row: about 100,000 rows an hour on day one, 240,000 at day fourteen. `src.ledger` adds `status`,
+  `since`, `queue`, `switch` and the last check (`audit`). `lg` adds `status` ("live", "behind", "stopped", "off") and
+  `note` (why, when not live).
 
 What readers are sent (`relay/hub.js`; `relay/reader.js` is a reader the page can lift):
 - On connect a snapshot: `{"t":"snap","v":1,"epoch","seq","at","launch","tk","bar","bars","heads","market","src","lg",

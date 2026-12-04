@@ -87,6 +87,31 @@ export class Rpc {
 
   async call(method, params) { return (await this.batch([[method, params]]))[0]; }
 
+  /** calls to endpoint `i` alone, no fallback: results in order, null for a call it answered with an error (a range it
+   *  refuses throws RangeRefused; no answer at all throws). */
+  async batchAt(i, calls) {
+    const url = this.urls[i];
+    this.stats.requests++;
+    try {
+      const body = calls.map(([method, params], id) => ({ jsonrpc: "2.0", id, method, params }));
+      const res = await this.fetchImpl(url, { method: "POST", headers: { "content-type": "application/json", "user-agent": this.ua },
+        body: JSON.stringify(calls.length === 1 ? body[0] : body), signal: AbortSignal.timeout(this.timeoutMs) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      let out = await res.json();
+      if (!Array.isArray(out)) out = [out];
+      const byId = new Map(out.map((r) => [r.id, r]));
+      return calls.map((_, id) => {
+        const r = byId.get(id);
+        if (!r) throw new Error("missing answer");
+        if (r.error && RANGE.test(r.error.message || "")) throw new RangeRefused(`${r.error.code} ${r.error.message}`);
+        return r.error || r.result === undefined ? null : r.result;
+      });
+    } catch (e) {
+      if (!(e instanceof RangeRefused)) { this.stats.failures++; this.stats.last_error = `${new URL(url).host}: ${String(e && e.message || e).slice(0, 140)}`; }
+      throw e;
+    }
+  }
+
   /** An empty eth_getLogs answer asked again of every other endpoint (a throttled endpoint, or one a little behind the
    *  head, can answer [] where the chain holds logs, and the reader would move past them for good): the first list that
    *  is not empty, else []. The page builder's treasury readers hold the same rule (4 Dec 2026). */
@@ -137,6 +162,7 @@ export class LogReader {
       const params = this.filters.map((f) => [{ address: f.address, topics: f.topics, fromBlock: hex(this.next), toBlock: hex(to) }]);
       try {
         got = await this.rpc.batch(params.map((p) => ["eth_getLogs", p]));
+        this.lastAt = this.rpc.at;                 // the endpoint that gave these logs (the ledger's agreement asks another)
       } catch (e) {
         if (e instanceof RangeRefused && this.span > 1) { this.span = Math.max(1, Math.floor(this.span / 2)); continue; }
         throw e;
@@ -156,16 +182,52 @@ export class LogReader {
   }
 
   // the block's time: on the log where the endpoint puts it (blockTimestamp), else from the block, 100 to a batch
-  async stamp(batch) {
-    const need = [...new Set(batch.filter((x) => !x.log.blockTimestamp).map((x) => x.log.blockNumber))];
-    const times = new Map();
-    for (let i = 0; i < need.length; i += 100) {
-      const part = need.slice(i, i + 100);
-      const blocks = await this.rpc.batch(part.map((b) => ["eth_getBlockByNumber", [b, false]]));
-      part.forEach((b, j) => times.set(b, parseInt(blocks[j].timestamp, 16)));
-    }
-    for (const x of batch) x.ts = x.log.blockTimestamp ? parseInt(x.log.blockTimestamp, 16) : times.get(x.log.blockNumber);
+  async stamp(batch) { await stampLogs(this.rpc, batch); }
+}
+
+/** Each {log} its block's time (`ts`, seconds): the log's own blockTimestamp where the endpoint gives one, else from
+ *  the block, 100 to a batch. */
+export async function stampLogs(rpc, batch) {
+  const need = [...new Set(batch.filter((x) => !x.log.blockTimestamp).map((x) => x.log.blockNumber))];
+  const times = new Map();
+  for (let i = 0; i < need.length; i += 100) {
+    const part = need.slice(i, i + 100);
+    const blocks = await rpc.batch(part.map((b) => ["eth_getBlockByNumber", [b, false]]));
+    part.forEach((b, j) => times.set(b, parseInt(blocks[j].timestamp, 16)));
   }
+  for (const x of batch) x.ts = x.log.blockTimestamp ? parseInt(x.log.blockTimestamp, 16) : times.get(x.log.blockNumber);
+  return batch;
+}
+
+/** What identifies a list of logs for the agreement: each log's block, index and block hash, in order. */
+export const logsKey = (logs) => logs.filter((l) => !l.removed).map((l) => `${parseInt(l.blockNumber, 16)}.${parseInt(l.logIndex, 16)}.${l.blockHash || ""}`).join(",");
+
+/** The logs of `filter` in blocks `from` to `to` as two different endpoints give them (spec 48: a range is taken only
+ *  when two endpoints agree on it, empty included): each endpoint asked in turn, in one request for the logs, the hash of
+ *  block `to` and (when `prev` is given) the hash of block `prev`, until two lists agree. `have`: logs already read, with
+ *  the endpoint that gave them (`i`), counted as the first. {logs, toHash, prevHash, endpoints} or null when no two
+ *  endpoints agree (the caller halves the range and asks again); a range refused throws RangeRefused. With one endpoint
+ *  configured (a local run) its answer stands. */
+export async function agreedRange(rpc, filter, from, to, { prev = null, have = null } = {}) {
+  const params = { address: filter.address, topics: filter.topics, fromBlock: hex(from), toBlock: hex(to) };
+  const calls = [["eth_getLogs", [params]], ["eth_getBlockByNumber", [hex(to), false]]];
+  if (prev !== null) calls.push(["eth_getBlockByNumber", [hex(prev), false]]);
+  const votes = have ? [{ i: have.i, key: logsKey(have.logs), logs: have.logs, own: true }] : [];
+  const n = rpc.urls.length, start = have ? have.i : rpc.at;
+  for (let k = 0; k < n; k++) {
+    const i = (start + k + (have ? 1 : 0)) % n;
+    if (have && i === have.i && n > 1) continue;
+    let got;
+    try { got = await rpc.batchAt(i, calls); } catch (e) { if (e instanceof RangeRefused) throw e; continue; }
+    if (!Array.isArray(got[0])) continue;
+    const v = { i, key: logsKey(got[0]), logs: got[0], toHash: got[1] && got[1].hash, toTs: got[1] && got[1].timestamp ? parseInt(got[1].timestamp, 16) : null,
+      prevHash: prev !== null && got[2] ? got[2].hash : null };
+    const match = votes.find((x) => x.key === v.key);
+    votes.push(v);
+    if (match || n === 1) return { logs: (match && match.own ? match.logs : v.logs).filter((l) => !l.removed), toHash: v.toHash || null, toTs: v.toTs, prevHash: v.prevHash,
+      endpoints: match ? [match.i, i] : [i], same: !!(match && match.own) };
+  }
+  return null;
 }
 
 /** Amount of a Transfer log in whole tokens, as the page computes it (Number(BigInt(data)) / 10^decimals). */
