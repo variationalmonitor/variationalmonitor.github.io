@@ -307,7 +307,12 @@ What is deployed: `relay4` at `f8a2414`, since 4 Dec 2026 17:09:31 UTC (before i
 UTC). The ledger (spec 48), spec 49 (workerd's SQLite, the reader limit, the edge path for reconnects) and the fixes of
 five review rounds are all in it; an independent reviewer's last word on that commit was "nothing new". The ledger is
 dormant until the launch facts name a token (`src.chain` and `src.ledger` are null). The object woke on relay3's saved
-state with the same epoch. The watch is unchanged since `b50897b` and was not deployed again. Operator keys in `OPS`
+state with the same epoch. The watch was not part of that deploy. It was deployed again on 4 Dec 2026 at 23:04:43 UTC
+(version `3526ab43`, from `f76837f`) with the outside audit's B35 and B36: every read and the Telegram send have a
+deadline, the build's check and the relay's check run side by side so neither can silence the other, a message counts
+as sent only once Telegram took it (a refused one is tried again at the next check, dated from the first), and "back"
+needs a tick that is recent (`tests/watch.test.mjs`). Its 23:15 UTC run was read in its live log: `Ok`, "checked: The
+data on varmonitor.xyz is 15 min old". Operator keys in `OPS`
 as of the deploy: `ledger_rows_day` = 4000000 (the account is on the Workers Paid plan since 4 Dec 2026) and
 `rehearsal_reset`. `relay/` and `watch/` in this repository are byte for byte what is deployed; keep it so: a change to
 either is reviewed and deployed, or it does not go to `main`.
