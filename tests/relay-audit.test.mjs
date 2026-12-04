@@ -664,3 +664,22 @@ test("E02: the claims in order (sorted blocks) agree with a sorted array through
   }
   assert.equal(o.remove(10000n), false);
 });
+
+// ---------- E03: the ring evicts without moving every entry ----------
+test("E03: a ring that evicts for a long time (past several compactions) still resumes, snapshots and saves exactly what it holds", async () => {
+  const { Hub } = await import("../relay/hub.js");
+  const h = new Hub({ ringMax: 5000, ringBytes: 1e9 });
+  const ev = (b) => ["transfer", { block: b, index: 0, ts: "2026-03-31T18:00:00Z", from: "0x1", to: "0x2", tokens: 1, tx: "0x3" }];
+  for (let i = 0; i < 40000; i += 500) { h.events(Array.from({ length: 500 }, (_, j) => ev(i + j))); h.frames(); }
+  assert.equal(h.ringLength, 5000);
+  assert.equal(h.ring[0].seq, 35001);
+  assert.equal(h.cover.chain, 35000, "covered from the first block held");
+  const r = h.greet({ epoch: h.epoch, seq: "39000" });
+  assert.equal(JSON.parse(r[0]).t, "resume");
+  assert.deepEqual(r.slice(1, -1).flatMap((f) => JSON.parse(f).ev.map((e) => e[0])), Array.from({ length: 1000 }, (_, j) => 39001 + j));
+  assert.equal(h.greet({ epoch: h.epoch, seq: "30000" })[0].includes('"t":"snap"'), true, "a seq no longer held: a snapshot");
+  assert.equal(JSON.parse(h.state()).events.length, 100);
+  const saved = h.save(1000);
+  assert.deepEqual([saved.ring.length, saved.ring[0][0], saved.cover.chain], [1000, 39001, 39000]);
+  assert.ok(h.buf.length - h.head === 5000 && h.buf.length < 2 * 5000 + 4096, `the array given back (${h.buf.length})`);
+});
