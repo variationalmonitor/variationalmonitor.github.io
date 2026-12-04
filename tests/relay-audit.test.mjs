@@ -561,3 +561,23 @@ test("S07: an application message from a reader closes its socket (1003) and cou
   o.r.webSocketClose(ws, 1003);
   assert.equal(o.r.readers, 2, "its close is not counted again");
 });
+
+// ---------- S08: public status names the endpoint, a category and a code, never the provider's text ----------
+test("S08: an endpoint's error text (a keyed provider echoing its key) never reaches src; its host, category and code do", async (t) => {
+  quiet(t);
+  const SECRET = "sk_live_SECRET123";
+  const w = chain([tr(10, 0, ZERO, R(1), 100)], { lie: (i, m) => (i === 0 && m === "eth_getLogs" ? { error: { code: -32000, message: `quota exceeded for https://keyed.example/v2/${SECRET}` } } : undefined) });
+  const w2 = chain([tr(10, 0, ZERO, R(1), 100)]);
+  const thrower = async (u, init) => { if (new URL(u).origin === "https://e1.example") throw new Error(`connect ECONNREFUSED https://user:${SECRET}@e1.example`); return w.fetchImpl(u, init); };
+  const o = object({ ...w, rpc: () => new (w.rpc().constructor)(["https://e0.example", "https://e1.example", "https://e2.example"], { fetchImpl: thrower, timeoutMs: 2000 }) },
+    { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  for (let k = 0; k < 3; k++) await o.step();
+  const text = JSON.stringify(o.r.status(Date.now())) + JSON.stringify(o.r.hub.src) + o.r.hub.state();
+  assert.ok(!text.includes(SECRET), "no provider text in the public status");
+  const by = o.r.status(Date.now()).endpoints.by.arbitrum;
+  assert.ok(by["e0.example"].other >= 1 || by["e0.example"].error >= 1, JSON.stringify(by));
+  const errs = Object.values(o.r.rpcs.get("arbitrum").stats).filter((v) => typeof v === "string").join(" ");
+  assert.ok(!errs.includes(SECRET), errs);
+  void w2;
+});
