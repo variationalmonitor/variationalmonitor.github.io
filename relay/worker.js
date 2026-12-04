@@ -14,6 +14,16 @@
 // out at most every FRAME_MS. Before the venues open (no outbound socket, no timer) the object may hibernate between
 // alarms; its state is saved before each frame is sent, so a reader's place survives that.
 //
+// A second object, `rehearsal`, runs the same code for a dress rehearsal on Cloudflare: its own launch facts and reset (OPS
+// keys `rehearsal_launch`, `rehearsal_reset`) and its own memory, reached only at /live/r/<secret>/stream and
+// /live/r/<secret>/state.json where <secret> is the OPS key `rehearsal` (absent: the path does not exist, and the object
+// stops its clock within a minute). Its messages to the owner start "(rehearsal)".
+//
+// Alerts: once the venues are open the object tells the owner, through the watch's Notify entrypoint, when a venue's
+// feed is down for five minutes (and when it is back), when the price's reference exchange changes because the larger
+// one stopped, when the treasury or the token's chain reader fails repeatedly, and when the docs have gone unread for an
+// hour; each kind at most once in 30 minutes, at most ten messages an hour in all (alert()).
+//
 // The operator's reset: a new value in the KV key `reset` (any text, once per value) makes the object drop its ticker,
 // bars, events and venue state, close every reader's socket and start a new epoch, so a rehearsal never needs the Worker
 // deleted. Only the KV namespace can set it; nothing reachable from varmonitor.xyz writes there.
@@ -32,7 +42,18 @@ import { DOCS_URL, SECTIONS, sectionOf, candidates, order, isVar, decide } from 
 const UA = "variational-monitor-relay (+https://varmonitor.xyz)";
 const DEFAULTS = { TICK_MS: 5000, IDLE_TICK_MS: 20000, CHAIN_MS: 5000, TREASURY_MS: 20000, DOCS_MS: 60000, DOCS_SLOW_MS: 600000,
   DOCS_LEAD_MS: 86400000, DOCS_HOT_MS: 3600000, OPS_MS: 60000, FRAME_MS: 500,
-  HB_MS: 30000, SAVE_MS: 30000, STATUS_MS: 10000, VENUE_LEAD_MS: 600000 };
+  HB_MS: 30000, SAVE_MS: 30000, STATUS_MS: 10000, VENUE_LEAD_MS: 600000,
+  // alerts: a venue down this long; this many failed reads in a row (the treasury every 20 s, the chain every 5 s); the
+  // docs unread this long; one message of a kind per cooldown; at most ALERT_CAP messages an hour
+  ALERT_VENUE_MS: 300000, ALERT_TREASURY_FAILS: 6, ALERT_CHAIN_FAILS: 12, ALERT_DOCS_MS: 3600000, ALERT_COOLDOWN_MS: 1800000, ALERT_CAP: 10 };
+// the two objects: the launch's own, and the dress rehearsal's (its facts, reset and secret under their own OPS keys)
+export const ROLES = {
+  live: { launch: "launch", reset: "reset", tag: "" },
+  rehearsal: { launch: "rehearsal_launch", reset: "rehearsal_reset", secret: "rehearsal", tag: "(rehearsal) " },
+};
+const VENUE_NAME = { bybit: "Bybit", binance: "Binance", okx: "OKX", upbit: "Upbit", bithumb: "Bithumb", coinbase: "Coinbase", kucoin: "KuCoin",
+  gate: "Gate", bitget: "Bitget", mexc: "MEXC", hyperliquid: "Hyperliquid" };
+const nameOf = (key) => VENUE_NAME[String(key).split(":")[0]] || key;
 const iso = (ms) => new Date(ms).toISOString().slice(0, 19) + "Z";
 const lc = (a) => String(a || "").toLowerCase();
 const parse = (s) => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
@@ -90,6 +111,10 @@ export async function openSocket(url) {
 export class Relay {
   constructor(ctx, env) {
     this.ctx = ctx; this.env = env; this.cfg = settings(env);
+    // which object this is: its name where the runtime gives it, else what the Worker said when it first asked
+    const nm = ctx.id && typeof ctx.id.name === "string" ? ctx.id.name : null;
+    this.role = ROLES[nm] ? nm : null; this.dormant = false;
+    this.alerts = { open: {}, sent: {}, win: { start: 0, n: 0, capped: false }, ref: null };
     this.market = new Market();
     this.links = new Map();
     this.rpcs = new Map();
@@ -100,7 +125,7 @@ export class Relay {
     this.resetDone = null; this.resetAt = null;
     // the last copy of the docs: its validators, if the host sends any, and a hash of the sections watched
     this.docsMeta = { read_at: 0, etag: null, last_modified: null, hash: null, changed_at: 0 };
-    this.ticks = { n: 0, last_ms: 0, max_ms: 0, total_ms: 0 };    // wall time per tick: what an object that hibernates between alarms is billed for
+    this.ticks = { n: 0, last_ms: 0, max_ms: 0, total_ms: 0, last_at: 0 };    // wall time per tick: what an object that hibernates between alarms is billed for
     this.token = null; this.treasury = null;
     this.ready = ctx.blockConcurrencyWhile(() => this.load());
   }
@@ -122,9 +147,15 @@ export class Relay {
       // the docs' last read, so src.docs carries its time and status across a wake (it read null after each hibernation)
       if (saved.docs) this.docs = saved.docs;
       this.resetDone = saved.reset || null; this.resetAt = saved.reset_at || null;
+      if (!this.role && ROLES[saved.role]) this.role = saved.role;
+      if (saved.alerts) this.alerts = saved.alerts;
+      this.dormant = !!saved.dormant;
     } else this.cursors = {};
-    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + 1000);
+    if (!this.dormant && (await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + 1000);
   }
+
+  /** The OPS keys and the tag of this object (`live` when nothing says otherwise: the object deployed first). */
+  get keys() { return ROLES[this.role] || ROLES.live; }
 
   async save(now) {
     const clean = this.links.size === 0;
@@ -136,6 +167,7 @@ export class Relay {
       v: 1, clean, saved_at: iso(now), hub: this.hub.save(clean ? 600 : 1000), market: this.market.toJSON(), cursors,
       facts: { operator: this.cfg.launchVar ? null : this.operator, found: this.found, conflicts: this.conflicts, seen: this.seen.slice(-20), notified: this.notified },
       next: this.next, ticks: this.ticks, docsMeta: this.docsMeta, docs: this.docs, reset: this.resetDone, reset_at: this.resetAt,
+      role: this.role, alerts: this.alerts, dormant: this.dormant,
       checked: Object.fromEntries(Object.entries(this.checked).filter(([, v]) => v.var || now - v.at < 3600e3).slice(-50)),
     });
     this.lastSave = now;
@@ -144,6 +176,13 @@ export class Relay {
   // ---------- requests ----------
   async fetch(request) {
     const url = new URL(request.url);
+    // the Worker names the object it asks; a rehearsal object woken by a request starts its clock again
+    const said = request.headers.get("X-Relay-Role");
+    if (!this.role && ROLES[said]) { this.role = said; await this.save(Date.now()); }
+    if (this.dormant && this.role === "rehearsal") {
+      this.dormant = false;
+      if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + 1000);
+    }
     if (url.pathname === "/live/stream" && request.headers.get("Upgrade") === "websocket") {
       const [client, server] = Object.values(new WebSocketPair());
       this.ctx.acceptWebSocket(server);
@@ -195,6 +234,7 @@ export class Relay {
 
   async tick(now) {
     if (this.due("ops", this.cfg.OPS_MS, now)) await this.readOperator(now);
+    if (this.dormant) { await this.sleep(now); return; }
     if (now - this.docsMeta.read_at >= this.docsEvery(now, factsOf(this.operator, this.found)) - 1000) await this.watchDocs(now);
     const facts = factsOf(this.operator, this.found, { conflicts: this.conflicts.slice(-10), seen: this.seen.slice(-10) });
     this.hub.set("launch", facts);
@@ -202,8 +242,9 @@ export class Relay {
     if (this.treasury && this.due("treasury", this.cfg.TREASURY_MS, now)) await this.pollTreasury();
     if (this.token && this.due("chain", this.cfg.CHAIN_MS, now)) await this.pollChain();
     for (const link of this.links.values()) await link.ensure(Date.now());
+    await this.checkAlerts(now);
     const ms = Date.now() - now, t = this.ticks;
-    t.n++; t.last_ms = ms; t.max_ms = Math.max(t.max_ms, ms); t.total_ms += ms;
+    t.n++; t.last_ms = ms; t.max_ms = Math.max(t.max_ms, ms); t.total_ms += ms; t.last_at = now;
     this.toHub(Date.now(), true);
     const clean = this.links.size === 0;
     if (clean || now - this.lastSave >= this.cfg.SAVE_MS) await this.save(now);
@@ -252,21 +293,31 @@ export class Relay {
     const venues = {};
     for (const [k, l] of this.links) venues[k] = l.status(now);
     const rs = (r) => r && { up: r.ok, endpoint: r.rpc.stats.endpoint, requests: r.rpc.stats.requests, failures: r.rpc.stats.failures, last_error: r.rpc.stats.last_error, next: r.reader.next };
-    return { venues, chain: rs(this.token), treasury: rs(this.treasury), docs: this.docs, reset: this.resetAt ? { at: this.resetAt } : null, ticks: { n: this.ticks.n, last_ms: this.ticks.last_ms, max_ms: this.ticks.max_ms, mean_ms: this.ticks.n ? Math.round(this.ticks.total_ms / this.ticks.n) : null } };
+    return { venues, chain: rs(this.token), treasury: rs(this.treasury), docs: this.docs, reset: this.resetAt ? { at: this.resetAt } : null,
+      role: this.keys === ROLES.rehearsal ? "rehearsal" : "live",
+      alerts: { open: Object.keys(this.alerts.open).filter((k) => this.alerts.open[k].told), last_hour: this.alerts.win.n },
+      ticks: { n: this.ticks.n, last_ms: this.ticks.last_ms, max_ms: this.ticks.max_ms, mean_ms: this.ticks.n ? Math.round(this.ticks.total_ms / this.ticks.n) : null,
+        last_at: this.ticks.last_at ? iso(this.ticks.last_at) : null } };
   }
 
   // ---------- facts ----------
   async readOperator(now = Date.now()) {
     if (!this.env.OPS) return;
+    const k = this.keys;
+    if (k.secret) {
+      // a rehearsal object exists only while its secret does
+      try { this.dormant = (await this.env.OPS.get(k.secret)) === null; } catch (e) { console.log(`rehearsal secret could not be read: ${short(e)}`); }
+      if (this.dormant) return;
+    }
     try {
-      const r = await this.env.OPS.get("reset");
+      const r = await this.env.OPS.get(k.reset);
       if (r !== null && r !== this.resetDone) await this.reset(r, now);
     } catch (e) {
       console.log(`operator reset could not be read: ${short(e)}`);
     }
     if (this.cfg.launchVar) return;
     try {
-      const v = await this.env.OPS.get("launch");
+      const v = await this.env.OPS.get(k.launch);
       const op = parse(v);
       if (v !== null && !op) { console.log("operator facts: the KV value `launch` is not JSON; ignored"); return; }
       if (JSON.stringify(op) !== JSON.stringify(this.operator)) console.log(`operator facts changed: ${v === null ? "none" : v.slice(0, 300)}`);
@@ -274,6 +325,17 @@ export class Relay {
     } catch (e) {
       console.log(`operator facts could not be read: ${short(e)}`);
     }
+  }
+
+  /** A rehearsal object whose secret was removed: venues closed, readers' sockets closed, no further alarm. It wakes
+   *  only when the Worker brings it a request, which needs the secret again. */
+  async sleep(now) {
+    for (const l of this.links.values()) l.stop();
+    this.links.clear();
+    for (const ws of this.ctx.getWebSockets()) { try { ws.close(1001, "rehearsal over"); } catch { /* gone */ } }
+    await this.save(now);
+    await this.ctx.storage.deleteAlarm();
+    console.log("rehearsal: no secret in OPS, the object sleeps");
   }
 
   /** The operator's reset (KV key `reset`, once per value): the ticker, bars, events and venue state dropped, every
@@ -321,6 +383,7 @@ export class Relay {
     try {
       res = await fetch(this.cfg.docsUrl, { headers, signal: AbortSignal.timeout(15000) });
       if (res.status === 304) {
+        m.ok_at = now;
         this.docs = { ...this.docs, at, status: "not modified", every_s: every };
         await this.retryNotices(new Set(), at);
         return;
@@ -333,6 +396,7 @@ export class Relay {
     }
     m.etag = res.headers.get("etag") || null;
     m.last_modified = res.headers.get("last-modified") || null;
+    m.ok_at = now;
     const validators = [m.etag && "etag", m.last_modified && "last-modified"].filter(Boolean).join(", ") || "none";
     const sections = {};
     for (const h of SECTIONS) { const t = sectionOf(text, h); if (t !== null) sections[h] = t; }
@@ -381,12 +445,86 @@ export class Relay {
     if (prev && (prev.ok || prev.tries >= 5)) return;
     let ok = false;
     try {
-      ok = !!(this.env.WATCH && (await this.env.WATCH.send(text)));
+      ok = !!(this.env.WATCH && (await this.env.WATCH.send(this.keys.tag + text)));
     } catch (e) {
       console.log(`notify failed: ${short(e)}`);
     }
     this.notified[key] = { at, ok, tries: (prev ? prev.tries : 0) + 1, text: ok ? undefined : text };
     console.log(`${ok ? "told the owner" : "could not tell the owner"}: ${text}`);
+  }
+
+  // ---------- alerts ----------
+  /** One alert through the watch's Notify entrypoint. `open`: a trouble starts (at most once per kind and subject per
+   *  ALERT_COOLDOWN_MS); `back`: it ended, sent only when its start was. At most ALERT_CAP messages an hour in all; the
+   *  first one past it says the rest are held. */
+  async alert(key, text, now, back = false) {
+    const a = this.alerts, w = a.win;
+    if (back) { if (!a.open[key] || !a.open[key].told) { delete a.open[key]; return false; } delete a.open[key]; }
+    else {
+      if (a.sent[key] && now - a.sent[key] < this.cfg.ALERT_COOLDOWN_MS) return false;
+      a.sent[key] = now;
+    }
+    if (now - w.start >= 3600e3) { w.start = now; w.n = 0; w.capped = false; }
+    let own = true;
+    if (w.n >= this.cfg.ALERT_CAP) {
+      if (w.capped) return false;
+      w.capped = true; own = false;
+      text = `More than ${this.cfg.ALERT_CAP} relay alerts within the hour; the rest are held until ${iso(w.start + 3600e3).slice(11, 16)} UTC. Live state: https://varmonitor.xyz/live/state.json`;
+    } else w.n++;
+    let ok = false;
+    try { ok = !!(this.env.WATCH && (await this.env.WATCH.send(this.keys.tag + text))); } catch (e) { console.log(`alert not sent: ${short(e)}`); }
+    console.log(`alert${ok ? "" : " (not sent)"}: ${text}`);
+    return own;
+  }
+
+  /** A trouble that lasts: opened once it has lasted `after`, told once (alert's cooldown), and closed with a line. */
+  async trouble(key, bad, now, after, openText, backText) {
+    const a = this.alerts;
+    if (bad) {
+      const o = a.open[key] || (a.open[key] = { since: now, told: false });
+      // told only when its own line went out: a start held back by the cooldown (a flapping feed) gets no "back" either
+      if (!o.told && now - o.since >= after) o.told = await this.alert(key, openText(now - o.since), now);
+      return;
+    }
+    const o = a.open[key];
+    if (o) await this.alert(key, backText(now - o.since), now, true);
+  }
+
+  /** What is checked on every tick once the launch facts name venues and their lead time has passed (the venues open). */
+  async checkAlerts(now) {
+    const a = this.alerts, c = this.cfg;
+    if (!this.links.size) { a.open = {}; a.ref = null; return; }
+    const min = (ms) => Math.max(1, Math.round(ms / 60e3));
+    const age = (ms) => (ms < 3600e3 ? `${min(ms)} minutes` : `${Math.floor(ms / 3600e3)} h ${Math.round((ms % 3600e3) / 60e3)} min`);
+    for (const [k, l] of this.links) {
+      const st = l.status(now), err = st.last_error ? ` (last error: ${st.last_error})` : "";
+      await this.trouble(`venue:${k}`, !st.up, now, c.ALERT_VENUE_MS,
+        (ms) => `${nameOf(k)}'s feed has been down for ${min(ms)} minutes${err}; the 24h volume leaves it out from 10 minutes, and buys and sells skip it.`,
+        (ms) => `${nameOf(k)}'s feed is back after ${min(ms)} minutes.`);
+    }
+    // the price's exchange changed because the one it followed stopped (not because another grew larger)
+    const ref = this.market.summary(now).ref;
+    if (a.ref && ref && ref !== a.ref) {
+      const was = this.links.get(a.ref), fell = !was || !was.status(now).up || !this.market.venues.has(a.ref);
+      if (fell) await this.alert(`ref:${a.ref}`, `${nameOf(a.ref)} stopped sending, so the price now follows ${nameOf(ref)}, the next largest exchange.`, now);
+    }
+    if (ref) a.ref = ref;
+    if (this.treasury) {
+      const t = this.treasury;
+      await this.trouble("treasury", (t.fails || 0) >= c.ALERT_TREASURY_FAILS, now, 0,
+        () => `The Protocol Treasury reader has failed ${t.fails} times in a row (${t.err || "no answer"}); buyback and burn figures are paused until it reads again.`,
+        () => "The Protocol Treasury reader is reading again.");
+    }
+    if (this.token) {
+      const t = this.token;
+      await this.trouble("chain", (t.fails || 0) >= c.ALERT_CHAIN_FAILS, now, 0,
+        () => `The token's ${t.key.split(":")[0]} reader has failed ${t.fails} times in a row (${t.err || "no answer"}); transfers and claims are paused until it reads again.`,
+        () => "The token's chain reader is reading again.");
+    }
+    const okAt = this.docsMeta.ok_at || 0;
+    await this.trouble("docs", okAt > 0 && now - okAt >= c.ALERT_DOCS_MS, now, 0,
+      (ms) => `Variational's docs have not been read for ${age(now - okAt)} (last try: ${this.docs.status || "none"}); a token address published there would not be picked up.`,
+      () => "Variational's docs are being read again.");
   }
 
   // ---------- sources ----------
@@ -455,9 +593,9 @@ export class Relay {
       this.hub.begin("treasury", t.reader.start);
       for (const [kind, e] of treasuryEvents(logs, this.cfg.treasury)) this.hub.event(kind, e);
       this.hub.set("heads", { ...this.hub.heads, treasury: { chain: this.cfg.treasury.chain, n: head.n, ts: head.ts } });
-      t.ok = true;
+      t.ok = true; t.fails = 0;
     } catch (e) {
-      t.ok = false;
+      t.ok = false; t.fails = (t.fails || 0) + 1; t.err = short(e);
       console.log(`treasury: ${short(e)}`);
     }
   }
@@ -469,36 +607,80 @@ export class Relay {
       this.hub.begin("chain", t.reader.start);
       for (const [kind, e] of tokenEvents(logs, { decimals: t.decimals, burn: t.burn })) this.hub.event(kind, e);
       this.hub.set("heads", { ...this.hub.heads, chain: { chain: t.key.split(":")[0], n: head.n, ts: head.ts } });
-      t.ok = true;
+      t.ok = true; t.fails = 0;
     } catch (e) {
-      t.ok = false;
+      t.ok = false; t.fails = (t.fails || 0) + 1; t.err = short(e);
       console.log(`chain: ${short(e)}`);
     }
   }
 }
 
-function relayOf(env) {
-  const id = env.RELAY.idFromName("live");
+function relayOf(env, name = "live") {
+  const id = env.RELAY.idFromName(name);
   return env.LOCATION_HINT ? env.RELAY.get(id, { locationHint: env.LOCATION_HINT }) : env.RELAY.get(id);
 }
+
+/** A request for the object named `role`, at its own path, saying which object it is for. */
+function asked(request, path, role) {
+  const h = new Headers(request.headers);
+  h.set("X-Relay-Role", role);
+  const url = new URL(request.url);
+  return new Request(`${url.origin}${path}${path === "/live/stream" ? url.search : ""}`, { method: request.method === "HEAD" ? "GET" : request.method, headers: h });
+}
+
+// The rehearsal's path: /live/r/<secret>/stream and /live/r/<secret>/state.json. Only a value shaped like a secret (24 to
+// 128 of A-Z a-z 0-9 _ -) is looked up, and the OPS key is read at most once a minute per isolate; anything else, a wrong
+// secret, or no secret set is the same 404 as any unknown path.
+export const REHEARSAL_PATH = /^\/live\/r\/([A-Za-z0-9_-]{24,128})\/(stream|state\.json)$/;
+let secretSeen = { at: 0, value: null };
+export function forgetSecret() { secretSeen = { at: 0, value: null }; }
+async function rehearsalSecret(env) {
+  if (Date.now() - secretSeen.at < 60e3) return secretSeen.value;
+  let value = secretSeen.value;
+  try { value = env.OPS ? await env.OPS.get(ROLES.rehearsal.secret) : null; } catch { /* keep the last one read */ }
+  secretSeen = { at: Date.now(), value };
+  return value;
+}
+function sameSecret(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
+const notFound = () => new Response("Not found", { status: 404 });
 
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/live/stream") {
       if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected a WebSocket", { status: 426 });
-      return relayOf(env).fetch(request);
+      return relayOf(env).fetch(asked(request, "/live/stream", "live"));
     }
     if (url.pathname === "/live/state.json" && (request.method === "GET" || request.method === "HEAD")) {
       const key = new Request(`${url.origin}/live/state.json`);
       const cache = typeof caches !== "undefined" ? caches.default : null;
       const hit = cache && (await cache.match(key));
       if (hit) return hit;
-      const res = await relayOf(env).fetch(new Request(`${url.origin}/state`));
+      const res = await relayOf(env).fetch(asked(request, "/state", "live"));
       const out = new Response(res.body, { status: res.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=2" } });
       if (cache && res.ok) ctx.waitUntil(cache.put(key, out.clone()));
       return out;
     }
-    return new Response("Not found", { status: 404 });
+    const m = url.pathname.match(REHEARSAL_PATH);
+    if (m) {
+      const secret = await rehearsalSecret(env);
+      if (!secret || !sameSecret(m[1], secret)) return notFound();
+      const stub = relayOf(env, "rehearsal");
+      if (m[2] === "stream") {
+        if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected a WebSocket", { status: 426 });
+        return stub.fetch(asked(request, "/live/stream", "rehearsal"));
+      }
+      if (request.method !== "GET" && request.method !== "HEAD") return notFound();
+      const res = await stub.fetch(asked(request, "/state", "rehearsal"));
+      return new Response(res.body, { status: res.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store",
+        "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" } });
+    }
+    return notFound();
   },
 };

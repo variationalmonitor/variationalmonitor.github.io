@@ -295,7 +295,7 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 --persist-to <dir>`, then `/cdn-cgi/handler/scheduled?cron=6,36+*+*+*+*`, and `ci/recorder.py restore --kv-local
 <dir>` reads what it stored. Every named export of `worker.js` must be a function, or workerd will not start it.
 
-## The relay (deployed 4 Dec 2026 from `ea666df`; branch `relay2` not deployed)
+## The relay (deployed 4 Dec 2026: `relay2` at `721171c` since 10:15 UTC; branch `relay3` not deployed)
 
 Why: the `$VAR` page is to be live from the token's first minute, with volume summed over every exchange that lists
 it. If each reader's browser read the exchanges and the chain itself, a reader in a country an exchange blocks would
@@ -367,6 +367,65 @@ How it works:
   A rehearsal never needs the Worker deleted again:
   `wrangler kv key put reset "$(date -u +%FT%TZ) rehearsal over" --binding OPS --remote`. Nothing reachable from the
   public address writes to the namespace; the Worker answers two paths, both reads.
+- Alerts (`relay3`, spec 47). The relay raises its own alarms, since it is the one awake every few seconds: once the
+  venues are open (the launch facts name them and their ten-minute lead has passed) it sends the owner a line through
+  the watch's `Notify` entrypoint, the service binding it already has, when a venue's feed has been down five minutes
+  ("Bybit's feed has been down for 5 minutes (last error: ...); the 24h volume leaves it out from 10 minutes, and buys
+  and sells skip it", and "Bybit's feed is back after 7 minutes"), when the price's reference exchange changes because
+  the larger one stopped (not when another grows past it), when the treasury reader fails six reads in a row or the
+  token's chain reader twelve (about two minutes and one), and when the docs have gone unread for an hour (each with
+  its "back" line). Rate limits (`alert()`, kept in the object's storage): a kind (venue, reader, docs) starts at most
+  once in 30 minutes; a "back" goes only after its own start went; at most ten messages an hour in all, the eleventh
+  saying the rest are held until the hour is out. A venue that drops and returns every few minutes for six hours sends
+  about a dozen lines, not fifty. `src.alerts` lists the troubles told and the count this hour; `src.ticks.last_at` is
+  the time of the last tick, kept with `src` across a wake.
+- The watch (`watch/worker.js`, `relay3`) is the outside check that the relay is alive at all, and the earlier word on
+  a held build. It runs at :10 and :40 (`10,40 * * * *`): the hourly build deploys between :01 and :08, so a run follows
+  it. (1) It reads `/live/state.json` (three tries, 5 s apart): unreachable, or `src.ticks.last_at` more than five
+  minutes old, is "The live relay has stopped: ...". One message when it stops and one when it is back ("The live relay
+  is back: ... it had stopped about 40 min ago"), remembered under the key `watch` in the relay's KV namespace, which the
+  watch now binds as `OPS` (no secret; it reads and writes nothing else there); without that binding, one message an
+  hour while it lasts. (2) A build missed: at the first run after an hourly build should have landed, when exactly one is
+  missing (`data_as_of` an hour behind), "The 10:00 UTC build has not reached varmonitor.xyz: the data is still as of
+  ... 09:00 UTC, so the gate has probably held it", whether the site itself still answers, and the link to the open
+  `qa-gate` issues (`GATE_ISSUES_URL`), where the gate writes its first failing lines; the watch has no token and reads
+  nothing there. Two builds missed and more are the stale message as before (data older than `stale_after_minutes`),
+  now with the same two lines; an unreadable `meta.json` is told once an hour, on the :10 run.
+- The dress rehearsal on Cloudflare (`relay3`): a second object of the same class, named `rehearsal`, with its own
+  memory and its own OPS keys: `rehearsal_launch` (its launch facts, the same shape as `launch`), `rehearsal_reset`
+  (its reset) and `rehearsal`, the secret. It is reached only at `/live/r/<secret>/stream` and
+  `/live/r/<secret>/state.json` (the snapshot not cached, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy:
+  no-referrer`). Only a value shaped like a secret (24 to 128 of `A-Z a-z 0-9 _ -`) is looked up, and the key is read at
+  most once a minute per isolate; with no secret set, a wrong one or any other shape the answer is the same 404 as any
+  unknown path, so nobody can tell it exists. Without its secret the object closes its venues and readers and stops its
+  clock within a minute; it wakes only on a request, which needs the secret. Everything else is the real object's code
+  path: venues, chain, treasury, docs, buys and sells, alerts (its lines start "(rehearsal)"). The Worker says which
+  object it asks (`X-Relay-Role`); the object also takes its name from the runtime where it gives it.
+- What the page must do to read the rehearsal (the page builder's part; nothing here touches the page): enter rehearsal
+  mode only when the address carries `?rehearsal=<secret>`; keep the secret for the tab in `sessionStorage`, take it out
+  of the address bar (`history.replaceState`) and never write it into a link, a share card, a copied link or a link
+  preview (previews are built per page at build time and must stay so); connect to `/live/r/<secret>/stream` and read
+  `/live/r/<secret>/state.json` in place of `/live/stream` and `/live/state.json`, with the same reader; take every
+  launch fact from that snapshot's `launch` (never `var_launch.json`); show a `Rehearsal` header on every page while in
+  the mode; add `<meta name="robots" content="noindex, nofollow">` and `<meta name="referrer" content="no-referrer">`
+  while in it; and if the rehearsal path answers 404 (the secret wrong or removed) say "Rehearsal not running" and never
+  fall back to the live relay, so a rehearsal never mixes with the real figures.
+- Running it, from the owner's Mac: `S=$(openssl rand -base64 24 | tr '+/' '-_' | tr -d '=')`, then
+  `wrangler kv key put rehearsal "$S" --binding OPS --remote`, `wrangler kv key put rehearsal_launch '<facts>' --binding
+  OPS --remote` (and a new `rehearsal_reset` value for a clean start), then open `https://varmonitor.xyz/token/var?
+  rehearsal=$S` on a phone. Afterwards `wrangler kv key delete rehearsal --binding OPS --remote`: the path is gone within
+  a minute (the cached secret) and the object sleeps. While its venues are open the second object is billed like the
+  first (about 450 GB-s an hour).
+- The stand-in token (proposal, spec 47 item 8): for the venue side HYPE, trading on all eleven (4 Dec 2026): Bybit,
+  Binance, Bitget and MEXC `HYPEUSDT`, OKX and KuCoin `HYPE-USDT`, Gate `HYPE_USDT`, Upbit and Bithumb `KRW-HYPE`,
+  Coinbase `HYPE-USD`, Hyperliquid `@107`. For the chain side ENA on Ethereum (`0x57e114b691db790c35207b2e685d4a43181e6061`,
+  18 decimals) from about an hour back (`from_block` = head less 300): about 280 transfers an hour (4 Dec 2026), read
+  at about 25 requests a minute (the head every 5 s, a range for each block, the re-ask of an empty range, block times
+  where the endpoint gives none), plus the rehearsal object's own treasury reads (3 to 9 a minute). No claim
+  contract both real and active was found: EDGE's distributor (`0x12f2…dffad`) logged nothing in the last 300 blocks,
+  and reading it from its launch on 31 Mar 2026 would be about 1.78 million blocks, about 3,600 range reads plus up to
+  7,100 re-asks of the empty distributor ranges over 75 minutes (some 140 requests a minute across the three public
+  endpoints): not proposed. Without a distributor the claim tiles stay at zero in the rehearsal.
 - Found by itself (`relay/docs.js`): it reads `https://docs.variational.io/llms-full.txt` (the address
   `pipeline/sources/docs.py` reads, about 1 MB, 170 KB gzipped) every ten minutes; every minute only from 24 hours
   before `at` until a token is accepted, and for an hour after the sections it watches change (no `at`: ten minutes).
@@ -479,8 +538,11 @@ trades would be about 150 a second, which is why Binance's sides come from its c
 object's incoming venue messages as requests (not documented), the Paid plan is for launch week either way.
 
 State: deployed 4 Dec 2026 08:30 UTC from `ea666df` (the watch with `Notify`, the KV namespace as `OPS`,
-`LOCATION_HINT = apac`); `relay2` (buys and sells, Coinbase's volume, `src.docs`, the reset, `VENUE_REST`, MEXC frames,
-the chain's empty answers) built and tested locally, not deployed. End to end at `bcf4fc1` (`wrangler dev`,
+`LOCATION_HINT = apac`), then `relay2` (`721171c`) at 10:15 UTC: buys and sells, Coinbase's volume, `src.docs` (it
+filled at the first docs read after the deploy, 10:40:49 UTC: the copy saved before carried no `docs`), the reset,
+`VENUE_REST`, MEXC frames, the chain's empty answers. `relay3` (alerts, the watch's relay check and earlier held-build
+message at :10 and :40, the rehearsal object and path) built and tested locally, not deployed; deploying it needs the
+watch deployed again (its new cron and its `OPS` binding) before the relay. End to end at `bcf4fc1` (`wrangler dev`,
 the EDGE day-one replay, 360 market minutes at 60x, 76,103 transfers, Bybit and the synthetic Upbit): the docs gave the
 address at market minute 2, the watch logged the message (no secrets locally), the chain reader fell over to the second
 endpoint on the stub's 503s; reader B dropped at 120 s and resumed 15 s later from its sequence (2,931 missed events),
