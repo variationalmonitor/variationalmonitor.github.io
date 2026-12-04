@@ -295,11 +295,16 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 --persist-to <dir>`, then `/cdn-cgi/handler/scheduled?cron=6,36+*+*+*+*`, and `ci/recorder.py restore --kv-local
 <dir>` reads what it stored. Every named export of `worker.js` must be a function, or workerd will not start it.
 
-## The relay (deployed: `relay3` at `b50897b` since 4 Dec 2026 11:16 UTC)
+## The relay (deployed: `relay4` at `f8a2414` since 4 Dec 2026 17:09 UTC)
 
-What is deployed: `relay3` at `b50897b`, since 4 Dec 2026 11:16 UTC. The ledger (spec 48) and everything after it
-(spec 49 included: workerd's SQLite, the reader limit, the edge path for reconnects) is in the repository and not
-deployed, until the coordinator says otherwise. Notes below that describe the ledger or spec 49 describe the repository.
+What is deployed: `relay4` at `f8a2414`, since 4 Dec 2026 17:09:31 UTC (before it `relay3` at `b50897b`, from 11:16
+UTC). The ledger (spec 48), spec 49 (workerd's SQLite, the reader limit, the edge path for reconnects) and the fixes of
+five review rounds are all in it; an independent reviewer's last word on that commit was "nothing new". The ledger is
+dormant until the launch facts name a token (`src.chain` and `src.ledger` are null). The object woke on relay3's saved
+state with the same epoch. The watch is unchanged since `b50897b` and was not deployed again. Operator keys in `OPS`
+as of the deploy: `ledger_rows_day` = 4000000 (the account is on the Workers Paid plan since 4 Dec 2026) and
+`rehearsal_reset`. `relay/` and `watch/` in this repository are byte for byte what is deployed; keep it so: a change to
+either is reviewed and deployed, or it does not go to `main`.
 
 Why: the `$VAR` page is to be live from the token's first minute, with volume summed over every exchange that lists
 it. If each reader's browser read the exchanges and the chain itself, a reader in a country an exchange blocks would
@@ -507,7 +512,7 @@ How it works:
   docs) must not be able to point the live page at another contract. It is kept in `launch.conflicts` with where and
   when it was seen, the owner is told once, and the page keeps the first until the owner sets `token` in `OPS`.
 - The token's ledger (`relay4`, spec 48: `relay/ledger.js`; the design and its costs in `relay/LEDGER.md`; built in
-  steps, not deployed). The object applies every transfer once, in order, to tables in its own SQLite: `lg_addr` (per
+  steps, deployed with `f8a2414`). The object applies every transfer once, in order, to tables in its own SQLite: `lg_addr` (per
   address its balance and the reader's flows: claimed, received from elsewhere, sent, and of what it sent what went to a
   vesting contract it owns, to an exchange, into a DEX pool; and what the address is), `lg_pending` (recipients' tokens
   sent to an address not known to be an exchange's), `lg_vmin` (a day of minutes of recipients' tokens to exchanges and
