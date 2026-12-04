@@ -1,5 +1,6 @@
-# The watch (worker.js): reads the site's data/meta.json every 30 minutes and sends a Telegram message when it is
-# stale or cannot be read. Deploy by hand: `wrangler deploy` from this folder; the Telegram secrets are set with
+# The watch (worker.js): at :15 and :45 each hour reads the site's data/meta.json and the relay's live/state.json, and
+# sends a Telegram message when an hourly build is missing (with the link to the open gate issues), when the data is
+# stale or cannot be read, and when the relay stops or comes back. Deploy by hand: `wrangler deploy` from this folder; the Telegram secrets are set with
 # `wrangler secret put TELEGRAM_BOT_TOKEN` and `wrangler secret put TELEGRAM_CHAT_ID` and are never written here.
 # SITE_URL is the address readers use. After changing it, deploy again from this folder. Deploy this before the relay,
 # whose service binding names its Notify entrypoint.
@@ -13,8 +14,19 @@ compatibility_flags = ["global_fetch_strictly_public"]
 workers_dev = false
 preview_urls = false
 
+# :15 and :45: the hourly publish starts at about :01 and its deploy lands at about :06 to :10 (the treasury read for the
+# $VAR page takes up to 150 s), so with 12 minutes allowed a held build is reported at :15, an hour and three quarters
+# earlier than the stale message could
 [triggers]
-crons = ["*/30 * * * *"]
+crons = ["15,45 * * * *"]
 
 [vars]
 SITE_URL = "https://varmonitor.xyz"
+# where the gate's first failing lines are (the watch has no token and reads nothing there; it only gives the link)
+GATE_ISSUES_URL = "https://github.com/variationalmonitor/variationalmonitor.github.io/issues?q=is%3Aissue+is%3Aopen+label%3Aqa-gate"
+
+# the relay's KV namespace: the watch keeps its memory of a stopped relay under the key `watch` (one message when it stops,
+# one when it is back) and reads nothing else there
+[[kv_namespaces]]
+binding = "OPS"
+id = "4dfdba4847144d8b880c2d064d390144"

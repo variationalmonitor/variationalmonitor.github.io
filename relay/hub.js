@@ -161,7 +161,9 @@ export class Hub {
         if (d) cover[d] = Math.max(cover[d] || 0, e.block + 1);
       }
     }
-    return { v: 1, epoch: this.epoch, seq: this.seq, ring, cover, bars: this.bars, tk: this.tk, bar: this.bar, heads: this.heads, launch: this.launch };
+    // src too: a state.json that wakes a hibernated object before its next tick shows the last tick's status (the
+    // watch reads src.ticks.last_at to tell a stopped clock)
+    return { v: 1, epoch: this.epoch, seq: this.seq, ring, cover, bars: this.bars, tk: this.tk, bar: this.bar, heads: this.heads, launch: this.launch, src: this.src, market: this.market };
   }
 
   static restore(saved, opts = {}, keepEpoch = false) {
@@ -175,7 +177,7 @@ export class Hub {
     }
     h.cover = { chain: null, treasury: null, ...(saved.cover || {}) };
     h.bars = saved.bars || [];
-    for (const f of ["tk", "bar", "heads", "launch"]) if (saved[f] !== undefined) h[f] = saved[f];
+    for (const f of ["tk", "bar", "heads", "launch", "src", "market"]) if (saved[f] !== undefined && saved[f] !== null) h[f] = saved[f];
     return h;
   }
 }
