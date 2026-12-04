@@ -117,13 +117,16 @@ function catTicks(x, plotW, bars, ends) {
 // in. No mark. The owner's calls on 3 Dec 2026, over four rounds: faint, below and right of the plot's centre, not in
 // italics, not bold, and between the first size (up to 30 px, "촌스러워") and the second (12 to 15 px, too small).
 // 4 Dec 2026, on 8%: "i need the watermark to be just a bit more apparent. right now i can't really see it": 12%.
+// The same day, on 12%: "it needs to be more apparent - i like blockworks watermark touch" (their mark sits large in
+// the plot's lower right, a grey that reads over bars and background alike): a 28th of the plot's width, 18 to 30 px,
+// medium weight, 24%, further down and right.
 const SITE = 'varmonitor.xyz';
-const WM = { opacity: 0.12, at: [0.74, 0.7], size: [16, 22] };
+const WM = { opacity: 0.24, at: [0.86, 0.82], size: [18, 30], per: 28, weight: 500 };
 const stamps = new Map();
 function stamp(size) {
   const dpr = window.devicePixelRatio || 1, key = `${size}@${dpr}`;
   if (stamps.has(key)) return stamps.get(key);
-  const font = `400 ${size}px ${theme().sans}`, track = `${+(-0.015 * size).toFixed(3)}px`;
+  const font = `${WM.weight} ${size}px ${theme().sans}`, track = `${+(-0.015 * size).toFixed(3)}px`;
   mctx.font = font; mctx.letterSpacing = track;
   const tw = mctx.measureText(SITE).width;
   mctx.letterSpacing = '0px';
@@ -141,7 +144,7 @@ function stamp(size) {
 /** The watermark as an ECharts graphic for a box: below and right of the box's centre, kept inside it. In a plot of
  *  `rows` category rows it takes the gap between two of them, so that no row's rule or bar runs through the word. */
 function watermark(x, y, width, height, rows = 0) {
-  const st = stamp(Math.max(WM.size[0], Math.min(WM.size[1], Math.round(width / 50))));
+  const st = stamp(Math.max(WM.size[0], Math.min(WM.size[1], Math.round(width / WM.per))));
   const down = rows > 1 ? Math.max(1, Math.min(rows - 1, Math.round(WM.at[1] * rows))) / rows : WM.at[1];
   const cx = x + width * WM.at[0], cy = y + height * down;
   const x0 = Math.round(Math.max(x + 6, Math.min(x + width - st.w - 6, cx - st.w / 2)));
