@@ -597,7 +597,7 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   The gate's history check compares only the files `ci/live.py fetch` downloads (`FILES`), which never included the
   two, so their absence holds no deploy. The code is in git history at `b7eb683` for the token launch.
 - The charts' watermark is the site's address, `varmonitor.xyz`, with no mark: the page face at its regular weight
-  (400) with the rail name's tracking, upright, white at 8%, 16 to 22 px with the plot's width, below and right of the plot's centre
+  (400) with the rail name's tracking, upright, white at 12% (8% until 4 Dec 2026, when the owner asked for it "just a bit more apparent"), 16 to 22 px with the plot's width, below and right of the plot's centre
   (74% across, 70% down), on every plot at least 220 px wide and drawn over the series (`stamp()`, `watermark()` and
   `WM` in `site/js/chart.js`). It is added to what is beneath it (`blend: 'lighter'`), not laid over it: plain white
   this faint shows on the dark plot and vanishes on a bar, so the bars seemed to cut the word. On a chart of rows

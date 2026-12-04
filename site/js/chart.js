@@ -116,8 +116,9 @@ function catTicks(x, plotW, bars, ends) {
 // (base.css .lk), upright, white on a clear canvas at the screen's density, one per type size, kept once its face is
 // in. No mark. The owner's calls on 3 Dec 2026, over four rounds: faint, below and right of the plot's centre, not in
 // italics, not bold, and between the first size (up to 30 px, "촌스러워") and the second (12 to 15 px, too small).
+// 4 Dec 2026, on 8%: "i need the watermark to be just a bit more apparent. right now i can't really see it": 12%.
 const SITE = 'varmonitor.xyz';
-const WM = { opacity: 0.08, at: [0.74, 0.7], size: [16, 22] };
+const WM = { opacity: 0.12, at: [0.74, 0.7], size: [16, 22] };
 const stamps = new Map();
 function stamp(size) {
   const dpr = window.devicePixelRatio || 1, key = `${size}@${dpr}`;
