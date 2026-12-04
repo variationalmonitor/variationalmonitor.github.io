@@ -347,3 +347,21 @@ test("B19: the largest wallets leave out a learned deposit address: 1 of 1,000 i
   L.listsExact(L.s.ts);
   assert.equal(L.walletsNow.share, 0.001);
 });
+
+// ---------- B20: each UTC day's burns from every burn ----------
+test("B20: 101 burns of one token in a day: the list carries the latest 100, the day's figure is 101 (and every day from the first covered)", async () => {
+  const { Ledger } = await import("../relay/ledger.js");
+  const { sqlStorage } = await import("./relay-sql.mjs");
+  const st = sqlStorage(), H = R(3), day0 = 20545 * 86400;                    // 2026-04-02 00:00 UTC
+  const L = new Ledger(st, { key: "t", decimals: 18, distributor: DIST, flows_from: 5, supply: 1000, exclude: [], exchange: [], pools: [], vesting: {}, burn: [] });
+  L.apply({ from: 1, to: 9, transfers: [{ block: 1, index: 0, ts: day0 - 86400 - 5, from: ZERO, to: H, amount: 500n * ONE, tx: null }] });
+  const burns = Array.from({ length: 101 }, (_, j) => ({ block: 10 + j, index: 0, ts: day0 + 60 + j * 60, from: H, to: DEAD, amount: ONE, tx: "0x" + j.toString(16) }));
+  L.apply({ from: 10, to: 110, ts: day0 + 60 + 100 * 60, transfers: burns });
+  const b = L.wire().burn;
+  assert.equal(b.list.length, 100);
+  assert.equal(b.tokens, 101);
+  assert.deepEqual(b.days, { from: "2026-03-31", tokens: [0, 0, 101] });
+  assert.equal(b.last_24h, 101);
+  // after a restart, the same from storage
+  assert.deepEqual(new Ledger(st, { key: "t", decimals: 18, distributor: DIST, flows_from: 5, supply: 1000, exclude: [], exchange: [], pools: [], vesting: {}, burn: [] }).wire().burn.days, b.days);
+});

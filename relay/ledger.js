@@ -333,6 +333,7 @@ export class Ledger {
     this.vmin = new Map(this.rows("SELECT m, amount FROM lg_vmin").map((r) => [r.m, dec(r.amount)]));
     this.burnList = this.rows("SELECT block, idx, ts, amount, sender, tx FROM lg_burn ORDER BY block, idx")
       .map((r) => ({ block: r.block, index: r.idx, ts: r.ts, amount: dec(r.amount), from: r.sender, tx: r.tx }));
+    this.reburn();
     this.series = new Map(this.rows("SELECT h, claimed, kept, holders, joined, left, wallets FROM lg_series ORDER BY h")
       .map((r) => [r.h, { claimed: dec(r.claimed), kept: dec(r.kept), holders: r.holders, joined: r.joined, left: r.left, wallets: r.wallets === null ? null : dec(r.wallets) }]));
     this.walletsNow = null; this.nextEnd = undefined;
@@ -343,6 +344,7 @@ export class Ledger {
     for (const t of TABLES) this.run(`DELETE FROM ${t}`);
     this.s = fresh(this.cfg.key);
     this.sizes = []; this.vmin = new Map(); this.burnList = []; this.series = new Map();
+    this.reburn();
     this.useLists(this.s.lists);
   }
 
@@ -397,7 +399,7 @@ export class Ledger {
       this.storage.transactionSync(() => {
         this.batch = { rows: new Map(), pend: [], learned: [], vmin: new Set(), burns: [], hist: [], hours: new Set(), xfer: [] };
         // the first range: where the ledger's coverage starts and the block its flows count from, kept with the cursor (B01)
-        if (c === null) { this.s.first = from; this.s.flows = this.flowsFrom; }
+        if (c === null) { this.s.first = from; this.s.flows = this.flowsFrom; this.s.first_ts = todo.length ? todo[0].ts : ts; }
         this.prefetch(todo);
         if (kinds) for (const [a, k] of Object.entries(kinds)) this.know(this.get(lc(a)), k);
         for (const t of todo) { this.expire(t.ts); this.transfer(t); }
@@ -579,6 +581,45 @@ export class Ledger {
     s.burned += N; s.burns++;
     const b = { block: e.block, index: e.index, ts: e.ts, amount: N, from, tx: e.tx || null };
     this.burnList.push(b); this.batch.burns.push(b);
+    this.burnAdd(b);
+  }
+
+  /** The burns kept for the figures without a scan of every burn (E08): the running sums in order (the windows are a
+   *  binary search), the senders, and each UTC day's total (B20: a day's figure from every burn, not from the latest
+   *  100 the list carries). Rebuilt on a load and after a late burn address re-files burns into the middle. */
+  reburn() {
+    this.burnSum = [0n]; this.burners = new Set(); this.burnDays = new Map(); this.burnOrdered = true;
+    for (const b of this.burnList) this.burnAdd(b);
+  }
+
+  /** The next burn in `burnList` (the one at index burnSum.length - 1) into the sums. */
+  burnAdd(b) {
+    const k = this.burnSum.length - 1, prev = k > 0 ? this.burnList[k - 1] : null;
+    if (prev && b.ts < prev.ts) this.burnOrdered = false;
+    this.burnSum.push(this.burnSum[k] + b.amount);
+    this.burners.add(b.from);
+    const d = Math.floor(b.ts / 86400);
+    this.burnDays.set(d, (this.burnDays.get(d) || 0n) + b.amount);
+  }
+
+  /** Tokens burned at or after `t` (seconds): the reader's `now - ts <= window`, by binary search while the burns' times
+   *  run in order (a chain's blocks do), else by a scan. */
+  burnedSince(t) {
+    const z = this.burnList;
+    if (!this.burnOrdered) return z.filter((b) => b.ts >= t).reduce((a, b) => a + b.amount, 0n);
+    let lo = 0, hi = z.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (z[m].ts < t) lo = m + 1; else hi = m; }
+    return this.burnSum[z.length] - this.burnSum[lo];
+  }
+
+  /** Each UTC day's burned tokens (B20), from the first day the ledger covers (its first transfer's) to the day `now`
+   *  falls in: {from: "YYYY-MM-DD", tokens: [...]} (a day without a burn is an observed 0). null before anything. */
+  burnDaily(now) {
+    const first = Number.isFinite(this.s.first_ts) ? this.s.first_ts : this.burnList.length ? this.burnList[0].ts : null;
+    if (first === null || !Number.isFinite(now)) return null;
+    const d0 = Math.floor(first / 86400), d1 = Math.max(d0, Math.floor(now / 86400)), tokens = [];
+    for (let d = d0; d <= d1; d++) tokens.push(this.tokens(this.burnDays.get(d) || 0n));
+    return { from: new Date(d0 * 86400e3).toISOString().slice(0, 10), tokens };
   }
 
   /** The hourly series moves to hour `hr`: the hour it leaves is closed with its end's figures. */
@@ -811,6 +852,7 @@ export class Ledger {
       this.burnList.push(row); b.burns.push(row);
     }
     this.burnList.sort((a, c) => a.block - c.block || a.index - c.index);
+    this.reburn();
     const { hist, at } = this.ends(X), start = new Map(hist.map((r) => [r.h, r.bal]));
     for (const [h, e] of this.series) {
       if (h >= s.hour) continue;
@@ -961,8 +1003,9 @@ export class Ledger {
     const s = this.s, t = (x) => this.tokens(x), claimed = t(s.claimed), D = this.distribution(), funded = D === null ? null : t(D);
     const did = s.did.map(t), held = t(s.did[0] + s.did[1]), venues = t(this.venues24(now || 0));
     const supply = this.cfg.supply || null;
-    const since = (days) => this.burnList.filter((b) => now - b.ts <= days * 86400).reduce((a, b) => a + b.amount, 0n);
-    const burners = [...new Set(this.burnList.map((b) => b.from))].sort();
+    // the burn's windows from the running sums, the day's once (E08: no scan of every burn per snapshot)
+    const since = (days) => this.burnedSince(now - days * 86400), day = t(since(1));
+    const burners = [...this.burners].sort();
     return {
       block: s.cursor, ts: s.ts, transfers: s.transfers,
       // the distribution's size and every share of it null while it is unknown (B02): never 0% of nothing
@@ -973,8 +1016,8 @@ export class Ledger {
       bands: s.bands.map((b, i) => ({ label: BAND_LABELS[i], recipients: b.n, tokens: t(b.tokens), share: funded ? t(b.tokens) / funded : null,
         held_share: b.tokens > 0n ? t(b.held) / t(b.tokens) : null })),
       holders: { count: s.holders, ...this.holderChange(now), wallets_top: this.walletsNow, bands: s.hbands.map((b, i) => ({ label: HOLDER_LABELS[i], holders: b.n, tokens: t(b.tokens), share: supply ? t(b.tokens) / supply : null })) },
-      burn: { tokens: t(s.burned), share: supply ? t(s.burned) / supply : null, transfers: s.burns, last_24h: t(since(1)),
-        per_hour: t(since(1)) / 24, per_day: t(since(7)) / 7, from: burners, treasury: burners[0] || null },
+      burn: { tokens: t(s.burned), share: supply ? t(s.burned) / supply : null, transfers: s.burns, last_24h: day,
+        per_hour: day / 24, per_day: t(since(7)) / 7, from: burners, treasury: burners[0] || null, days: this.burnDaily(now) },
     };
   }
 
@@ -1020,6 +1063,8 @@ export class Ledger {
       // (no dollars: no card draws them, the buyback card's money is the treasury's daily inflow; finding 4, 5 Dec 2026)
       burn: P.burn ? { tokens: r2(x.burn.tokens), share: r6(x.burn.share), last_24h: r2(x.burn.last_24h), per_hour: r2(x.burn.per_hour),
         per_day: r2(x.burn.per_day), spent_24h: null, transfers: x.burn.transfers, from: x.burn.from, treasury: x.burn.treasury,
+        // every UTC day's burned tokens from the first day covered (B20)
+        days: x.burn.days && { from: x.burn.days.from, tokens: x.burn.days.tokens.map(r2) },
         list: this.burnList.slice(-BURN_LIST).reverse().map((b) => ({ ts: isoS(b.ts), tokens: r2(this.tokens(b.amount)), tx: b.tx })) } : null,
     };
   }
