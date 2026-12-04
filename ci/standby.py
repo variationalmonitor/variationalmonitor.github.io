@@ -130,7 +130,7 @@ GITHUB_URL = re.compile(r"github\.com[:/]([^/]+/[^/]+?)(\.git)?/?$")
 WORKFLOW_ENV = {
     ("tick.yml", "tick"): ["GH_TOKEN", "VM_PUBLISH"],
     ("publish.yml", "hosting"): [],
-    ("publish.yml", "build"): ["GH_TOKEN", "SITE_URL"],
+    ("publish.yml", "build"): ["SITE_URL"],
     ("publish.yml", "deploy"): [],
     ("publish.yml", "cloudflare"): [],
 }
@@ -210,19 +210,23 @@ WORKFLOW_STEPS = {
                "'failure')",
          "run": 'bash ci/gate_issue.sh "$([ "${{ steps.gate.outcome }}" = "success" ] && echo pass || echo fail)" '
                 'qa/out/report.md',
-         "env": [], "standby": "skipped: a failed gate is logged here, no issue is opened"},
+         "env": ["GH_TOKEN"], "standby": "skipped: a failed gate is logged here, no issue is opened"},
         {"name": "Open, update or close the report alert issue", "if": "always() && steps.due.outputs.fresh != '1'",
-         "run": "python3 ci/report_alert.py issue --store .store", "env": [],
+         "run": "python3 ci/report_alert.py issue --store .store", "env": ["GH_TOKEN"],
          "standby": "skipped: issues stay with GitHub's runs"},
         {"name": "Save the store to the data branch", "if": "always() && steps.verdict.outputs.numbers == '1'",
-         "run": 'python3 ci/datastore.py prune --dir .store case "$REASON" in hourly|report|manual) WHY="$REASON" ;; *) '
+         "run": 'auth=$(printf \'x-access-token:%s\' "$GH_TOKEN" | base64 | tr -d \'\\n\') echo "::add-mask::$auth" '
+                'export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader '
+                'GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" '
+                'python3 ci/datastore.py prune --dir .store case "$REASON" in hourly|report|manual) WHY="$REASON" ;; *) '
                 'WHY="$EVENT" ;; esac python3 ci/datastore.py commit-push --dir .store -m "publish '
                 '$(date -u +%Y-%m-%dT%H:%MZ) ($WHY)" --daily-if-new days/ '
                 '--squash-if-due size_kb=$(gh api "repos/$GITHUB_REPOSITORY" --jq .size 2>/dev/null || echo 0) echo '
                 '"repository size: $((size_kb / 1024)) MB" if [ "$size_kb" -gt 1500000 ]; then echo "::warning::the '
                 'repository is over 1.5 GB; see the growth budget in ci/datastore.py"; fi',
-         "env": ["EVENT", "REASON"],
-         "standby": "build(): the same prune and commit-push with --no-push, then push_pending(); no size line"},
+         "env": ["EVENT", "REASON", "GH_TOKEN"],
+         "standby": "build(): the same prune and commit-push with --no-push, then push_pending() with the Mac's own git "
+                    "login (no token, no header); no size line"},
         {"name": "Save the on-chain state",
          "if": "always() && steps.verdict.outputs.numbers == '1' && steps.onchain.outputs.updated == '1'", "run": None,
          "env": [], "standby": "build(): the run's state is copied back to onchain/state on the same condition"},
