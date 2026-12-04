@@ -109,3 +109,13 @@ test('no label on the Buyback and Burn page begins with For (the owner, 4 Dec 20
   const usd = CATALOG.find(c => c.id === 'var.burn').controls[0].options.find(o => o.v === 'usd');
   assert.deepEqual(usd.set.series.map(s => s.label), ['Buyback and burn', 'Spent']);
 });
+
+test('no phrase banned on the buyback card anywhere a reader of the token pages sees it (the owner, 4 Dec 2026)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const banned = /revenue directed|directed to (the |Variational's )?Protocol Treasury/i;
+  const texts = CATALOG.filter(c => String(c.tab || '').startsWith('token/var')).flatMap(c => [c.info, c.title, c.titleShort].filter(Boolean));
+  const pages = JSON.parse(readFileSync(new URL('../pipeline/config/pages.json', import.meta.url), 'utf8'));
+  for (const k of Object.keys(pages.pages).filter(k => k.startsWith('token/var'))) texts.push(pages.pages[k], (pages.pages_live || {})[k] || '');
+  assert.deepEqual(texts.filter(t => banned.test(t)), []);
+  assert.equal(pages.pages_live['token/var/buyback'], '$VAR buyback and burn: the amount over 24 hours and since launch, by day, with the latest inflows.');
+});

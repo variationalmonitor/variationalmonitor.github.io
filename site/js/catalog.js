@@ -959,7 +959,7 @@ export const CATALOG = [
   },
   {
     id: 'var.t_inflow', tab: 'token/var', span: 4, form: 'stat', state: 'before', title: 'Treasury inflow to FDV',
-    info: "Annualised Protocol Treasury inflow, based on the last 30 days, as a percentage of Polymarket-implied FDV. Variational's documentation states an intention to use 100% of revenue directed to the treasury to buy and burn $VAR.",
+    info: "Annualised Protocol Treasury inflow, based on the last 30 days, as a percentage of Polymarket-implied FDV. Variational's documentation states an intention to use all of the treasury's inflow to buy and burn $VAR.",
     source: 'Arbitrum, Polymarket', file: 'var',
     figure: { path: 'inflow_fdv', unit: 'pct', label: 'Last 30 days' },
   },
@@ -1030,7 +1030,7 @@ export const CATALOG = [
     // 2026: "erase for"): never inflow, never that a buyback happened; the source and meaning are in the info text. The
     // same title at every width
     id: 'var.t_burn24', tab: 'token/var/buyback', span: 3, form: 'stat', state: 'live', title: 'Buyback and burn, 24h',
-    info: "Revenue directed to Variational's Protocol Treasury on Arbitrum in the 24 hours to the time stated, read from every USDC transfer into its address, with its change against the 24 hours before. Variational states it intends to use 100% of it to buy and burn $VAR.",
+    info: "USDC arriving at the address Variational's docs name for buying and burning $VAR, on Arbitrum, in the 24 hours to the time stated, from every transfer into it, with its change against the 24 hours before. Variational states it intends to use all of it to buy and burn $VAR.",
     source: 'Arbitrum', file: 'var_live', asOfPath: 'treasury.as_of',
     // spec 42: its change against the previous 24 hours
     figure: { path: 'treasury.inflow_24h', unit: 'usd', whole: true, change: 'treasury.change_24h' },
@@ -1038,7 +1038,7 @@ export const CATALOG = [
   {
     // spec 42: the same money added up from the first trade, live; never the same figure as the 24-hour tile beside it
     id: 'var.t_burn_all', tab: 'token/var/buyback', span: 3, form: 'stat', state: 'live', title: 'Buyback and burn, since launch',
-    info: "Revenue directed to Variational's Protocol Treasury from the token's first trade to the time stated, read from every USDC transfer into its address. Variational states it intends to use 100% of it to buy and burn $VAR.",
+    info: "USDC arriving at the address Variational's docs name for buying and burning $VAR, on Arbitrum, from the token's first trade to the time stated, read from every transfer into it. Variational states it intends to use all of it to buy and burn $VAR.",
     source: 'Arbitrum', file: 'var_live', asOfPath: 'treasury.as_of', distinctFrom: 'treasury.inflow_24h',
     figure: { path: 'treasury.since_launch', unit: 'usd', whole: true, hideZero: true },
   },
@@ -1102,7 +1102,7 @@ export const CATALOG = [
     // beside it once buys are on chain: `spend`, USDC sent where the token file's `treasury.buy_to` names) or tokens
     // burned; beside the plot the latest transactions into the treasury, moving live. The days as a table are the next card
     id: 'var.burn', tab: 'token/var/buyback', span: 12, state: 'live', title: 'Buyback and burn',
-    info: 'Tokens sent to the burn address to date, against total supply. USD: revenue directed to the Protocol Treasury per UTC day, which Variational states it intends to use in full to buy and burn $VAR. Tokens: tokens burned per day, once burns occur. The list: its latest incoming transactions.',
+    info: "Tokens sent to the burn address to date, against total supply. USD: the USDC arriving each UTC day at the address Variational's docs name for buying and burning $VAR. Tokens: tokens burned per day, once burns occur. The list: its latest incoming transactions.",
     source: 'On-chain, Arbitrum, Bybit', file: 'var_live', asOfAlso: { path: 'treasury.as_of', label: 'Protocol Treasury' },
     mark: 'bar', agg: 'sum', dailyUpTo: 90, toggles: ['cum'], unitLabel: false, siteEvents: false,
     controls: [BURN_UNIT],
@@ -1116,7 +1116,7 @@ export const CATALOG = [
     // the same days as a table, its own card under the chart (the owner, 4 Dec 2026: "daily buyback table should belong
     // independently"): newest first, today's row moving live, ten rows and the pager; its own Unit, as cards keep theirs
     id: 'var.burn_days', tab: 'token/var/buyback', span: 12, form: 'days', state: 'live', title: 'Buyback and burn, by day', tableOf: 'var.burn',
-    info: 'The amount of each UTC day, newest first. USD: revenue directed to the Protocol Treasury that day, which Variational states it intends to use in full to buy and burn $VAR. Tokens: tokens burned that day, once burns occur.',
+    info: "The amount of each UTC day, newest first. USD: the USDC arriving that day at the address Variational's docs name for buying and burning $VAR. Tokens: tokens burned that day, once burns occur.",
     source: 'On-chain, Arbitrum', file: 'var_live', asOfAlso: { path: 'treasury.as_of', label: 'Protocol Treasury' },
     mark: 'bar', agg: 'sum', dailyUpTo: 90, siteEvents: false,
     controls: [BURN_UNIT],
