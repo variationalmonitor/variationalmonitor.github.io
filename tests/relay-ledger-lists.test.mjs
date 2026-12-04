@@ -74,7 +74,9 @@ test("while a list is absent the parts that need it are null, never 0; given emp
   const w = L.wire(END);
   assert.equal(w.genesis, null); assert.equal(w.did, null); assert.equal(w.bands, null);
   assert.equal(L.lists(END).recipients, null);
-  assert.equal(L.seriesWire(END).claimed_share, null); assert.equal(L.seriesWire(END).held_share, null);
+  // (the series runs from the first claim's hour: without `exclude` the whole series is unknown, round 3)
+  assert.equal(L.seriesWire(END), null);
+  assert.equal(w.holders.at_launch, null); assert.equal(w.holders.since_launch, null);
   assert.equal(L.walletRow(R(1)).row[1], null, "received is unknown without exclude, not 0 (the reviewer's item 5)");
   assert.ok(w.holders.count > 0, "holders need neither");
   assert.equal(w.burn.tokens, 0, "the burn needs neither (given empty: nothing went to 0x…dead)");

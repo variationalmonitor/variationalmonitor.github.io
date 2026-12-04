@@ -239,11 +239,13 @@ export class Ledger {
       holders = false;
       gaps.push({ fact: "token_block", value: c.token_block, first: s.first, figures: "holders, their bands and change, the largest holders and wallets, the burn, the genesis total and every share of it" });
     }
+    if (s.tx_gap && s.tx_gap.length) gaps.push({ fact: s.tx_gap.join("+"), value: "transactions", first: s.first, figures: "the transaction of each burn or claim filed again from the movements (null in `lg.burn.list` and `lgl.claims`)" });
+    if (s.burn_gap && s.burn_gap.length) gaps.push({ fact: "burn", value: s.burn_gap, first: s.first, figures: "the burn (what went to it before the claims window is in no movement the ledger keeps)" });
     if (Number.isFinite(c.flows_from) && c.flows_from > 0 && !(s.first <= c.flows_from && Math.max(s.flows || 0, s.first) === c.flows_from)) {
       claims = false;
       gaps.push({ fact: "from_block", value: c.flows_from, first: s.first, flows: s.flows || null, figures: "every claim figure (genesis, where claimed tokens are, the bands, the largest recipients, the series' shares, a wallet's claim)" });
     }
-    return { holders, claims, gaps };
+    return { holders, claims, burn: !(s.burn_gap && s.burn_gap.length), gaps };
   }
 
   /** The distribution's size, the denominator of every share of it (B02): what the distributor held as the claims window
@@ -315,7 +317,9 @@ export class Ledger {
         // way, so the 7-day change is not given until its starting hour is after now (wallets_top.change_7d null)
         if ((add.exchange.length || add.burn.length) && Number.isFinite(this.s.ts)) this.s.wallets_from = this.s.ts;
         this.refile(add);
-        this.flush(false);
+        // (and the hour in progress taken again from the counters the re-filing moved: round 3, a burn address named in
+        // the last hour left that hour's holders as they were)
+        this.flush();
       });
     } catch (e) {
       this.s = fromText(saved); this.load(); this.useLists(this.s.lists || noLists());
@@ -560,14 +564,16 @@ export class Ledger {
   /** Where tokens sent from `from` to the row `t` went, as the reader's cat_of() says. */
   classify(from, t) {
     const a = t.a;
-    if (this.exchange.has(a) || this.published.has(a) || t.dep) return "exchange";
+    // (a learned deposit address is dep 1; dep 2 is an address that forwarded into a published one before any recipient's
+    // tokens were pending at it: not an exchange's until a recipient's transfer to it would be filed elsewhere, round 3)
+    if (this.exchange.has(a) || this.published.has(a) || t.dep === 1) return "exchange";
     const owner = this.vesting.has(a) ? this.vesting.get(a) : t.kind === "vesting" ? t.owner : undefined;
     if (owner !== undefined) return owner === from ? "locked" : "elsewhere";
     if (this.pools.has(a) || t.kind === "pool") return "pool";
     return "elsewhere";
   }
 
-  isExchange(r) { return this.exchange.has(r.a) || this.published.has(r.a) || !!r.dep; }
+  isExchange(r) { return this.exchange.has(r.a) || this.published.has(r.a) || r.dep === 1; }
 
   /** A movement's kind, as the reader's dest_kind() names where a recipient's tokens went: the exchange's own contract,
    *  a vesting contract it owns (else a contract), a DEX pool, a wallet (no code) or a contract. */
@@ -598,7 +604,13 @@ export class Ledger {
     // rule (b): `from` forwards to an exchange's own published address, so it is that exchange's deposit address from
     // now on, and what recipients sent it so far counts as sent to an exchange (never the zero address: a mint is no
     // forwarding, and recipients' burns to it are no deposits)
-    if (this.published.has(to) && !F.dep && !this.exchange.has(from) && !this.published.has(from) && !this.skip.has(from)) this.learn(F);
+    // Round 3 (the review of B18): an address that forwards with recipients' tokens pending at it is learned at once (the
+    // reader's rule); one with none pending is marked (dep 2) and learned only when a recipient's transfer to it would be
+    // filed elsewhere, so a wallet, a pool or a contract that pays an exchange once is not an exchange's for that alone
+    // (never the distributor: a claim paid to an exchange's address is a claim, not a forwarding)
+    if (this.published.has(to) && F.dep !== 1 && from !== this.dist && !this.exchange.has(from) && !this.published.has(from) && !this.skip.has(from)) {
+      if (!this.learn(F) && F.dep !== 2) { F.dep = 2; F.dirty = true; }
+    }
     const rows = F === T ? [F] : [F, T];
     const before = rows.map((r) => [r.claimed, split(r)]);
     if (isClaim) {
@@ -610,7 +622,10 @@ export class Ledger {
       s.latest = (s.latest || []).concat([{ a: to, block: e.block, index: e.index, amount: N, ts: e.ts, tx: e.tx || null }]).slice(-LATEST_KEPT);
     } else {
       F.sent += N; F.n++;
-      const cls = this.classify(from, T), rc = F.claimed > 0n ? 1 : 0;
+      const rc = F.claimed > 0n ? 1 : 0;
+      let cls = this.classify(from, T);
+      // a recipient's tokens to an address that forwarded to an exchange: learned now, and this transfer is the exchange's
+      if (rc && cls === "elsewhere" && T.dep === 2 && this.published.size) { this.learn(T, true); cls = "exchange"; }
       if (cls === "locked") { F.locked += N; T.lkIn += N; } else if (cls === "exchange") F.ex += N; else if (cls === "pool") F.pool += N;
       if (rc) {
         if (cls === "exchange" || cls === "pool") this.venues(e.ts, N);
@@ -819,7 +834,10 @@ export class Ledger {
     const moves = this.rows("SELECT a, block, idx, amount, c, rc, ts FROM lg_xfer WHERE other = ? AND c >= 0 ORDER BY block, idx", x);
     for (const m of moves) {
       const S = this.get(m.a), cNew = CLS[this.classify(S.a, X)], N = dec(m.amount);
-      if (cNew !== m.c) {
+      // a recipient's transfer filed elsewhere to an address rule (b) learned was moved to exchange by learn() (its pending
+      // row, without a minute to exchanges and DEXs): filed again it would count twice (the review's defect 1, on main too)
+      const learned = X.dep === 1 && m.rc === 1 && m.c === CLS.elsewhere && cNew === CLS.exchange;
+      if (cNew !== m.c && !learned) {
         const before = split(S);
         this.shift(S, m.c, -N); this.shift(S, cNew, N);
         if (m.c === CLS.locked) X.lkIn -= N;
@@ -878,6 +896,7 @@ export class Ledger {
     const before = split(X), c0 = X.claimed;
     X.claimed -= total; X.claimedDirty = true; X.n -= claims.length; s.claims -= claims.length;
     if (s.latest) s.latest = s.latest.filter((c) => c.a !== x);          // no claims: out of the latest (B17)
+    b.reclaims = true;
     this.moved(c0, before, X);
     // the distributor sent them: its flows and movements take them, as a run with the list from the first block files them
     const D = this.get(this.dist), cls = CLS[this.classify(D.a, X)], kind = this.moveKind(D.a, X), rc = D.claimed > 0n ? 1 : 0;
@@ -900,7 +919,18 @@ export class Ledger {
    *  hours' joined and left lose its own (replayed from its history's balance at each hour's start and its movements). */
   refileBurn(x) {
     const X = this.get(x), s = this.s, b = this.batch;
-    const into = this.rows("SELECT a, block, idx, amount, ts FROM lg_xfer WHERE other = ? AND c >= 0 ORDER BY block, idx", x);
+    const into = this.rows("SELECT a, block, idx, amount, ts, c, rc FROM lg_xfer WHERE other = ? AND c >= 0 ORDER BY block, idx", x);
+    // what it received before the flows' window is in its balance but in no movement (the window's own are kept): if any,
+    // those burns cannot be listed or dated, so the burn is null and the operator told until a rebuild (round 3, defect 3)
+    const outOf = this.rows("SELECT amount, c FROM lg_xfer WHERE a = ?", x).reduce((t, m) => t + (m.c === CLAIM ? -dec(m.amount) : dec(m.amount)), 0n);
+    const pre = X.bal + outOf - into.reduce((t, m) => t + dec(m.amount), 0n);
+    if (pre !== 0n) s.burn_gap = (s.burn_gap || []).concat([x]);
+    // a burn address is never looked up on the chain: what it was found to be goes, and its movements' kind with it, as in
+    // a run that had it from the first block (round 3)
+    if (X.kind !== null) { X.kind = null; X.owner = null; X.until = null; X.dirty = true; }
+    for (const m of into) b.recls = (b.recls || []).concat([[m.a, m.block, m.idx, m.c, this.moveKind(m.a, X), m.rc]]);
+    // (their transactions are in no movement: null in the list, and said, until a rebuild)
+    if (into.length) s.tx_gap = [...new Set([...(s.tx_gap || []), "burn"])];
     for (const m of into) {
       const N = dec(m.amount), row = { block: m.block, index: m.idx, ts: m.ts, amount: N, from: m.a, tx: null };
       s.burned += N; s.burns++;
@@ -936,12 +966,13 @@ export class Ledger {
     this.hold(X.bal, -1);
   }
 
-  /** Rule (b), learned: `F` is an exchange's deposit address from this forwarding on, whether or not recipients' tokens
-   *  are pending at it yet (B18: spec 42's rule as written; the reader learned only a forwarder with pending rows, so a
-   *  recipient's later transfer to it was filed elsewhere), and every pending row for it moves to exchange. */
-  learn(F) {
+  /** Rule (b), learned: `F` is an exchange's deposit address from now on and every pending row for it (recipients'
+   *  tokens sent to it, filed elsewhere) moves to exchange. Without `always`, only when such rows exist (false when not):
+   *  a forwarder with none pending is marked (dep 2) and learned when a recipient's transfer to it comes (B18, round 3). */
+  learn(F, always = false) {
     const own = this.batch.pend.filter((p) => p[0] === F.a);
     const stored = this.rows("SELECT sender, amount FROM lg_pending WHERE dest = ?", F.a);
+    if (!always && !own.length && !stored.length) return false;
     F.dep = 1; F.dirty = true;
     this.batch.pend = this.batch.pend.filter((p) => p[0] !== F.a);
     this.batch.learned.push(F.a);
@@ -950,6 +981,7 @@ export class Ledger {
       r.ex += x;
       this.moved(r.claimed, b, r);
     }
+    return true;
   }
 
   venues(ts, N) {
@@ -1002,6 +1034,7 @@ export class Ledger {
       w++;
     }
     for (const x of b.claimsDel || []) { this.run("DELETE FROM lg_xfer WHERE a = ? AND c = ?", x, CLAIM); w++; }
+    if (b.reclaims) this.reclaim();
     for (const [a, h, v] of b.histUpd || []) {
       const set = Object.keys(v).map((k) => `${k} = ?`).join(", ");
       this.run(`UPDATE lg_hist SET ${set} WHERE a = ? AND h = ?`, ...Object.values(v).map(String), a, h); w++;
@@ -1094,7 +1127,7 @@ export class Ledger {
     // first block) need the balances read from that block, claims every block from the facts' `flows_from`
     const c = k.exclude && this.claimsFrom && cov.claims, h = k.holders && cov.holders;
     return { claims: c, held: c && k.vesting, where: c && k.vesting && k.exchange && k.pools, venues: c && k.exchange && k.pools,
-      holders: h, what: k.pools && k.vesting, wallets: h && k.exchange && !!this.cfg.supply, burn: k.burn && h };
+      holders: h, what: k.pools && k.vesting, wallets: h && k.exchange && !!this.cfg.supply, burn: k.burn && h && cov.burn !== false };
   }
 
   /** `lg`, what readers are sent: the figures in the shapes of the page's base file (genesis, did, bands, holders, burn,
@@ -1136,6 +1169,8 @@ export class Ledger {
     const got = this.rows("SELECT * FROM lg_addr WHERE a = ?", a)[0];
     if (!got) return null;
     const r = this.row(got), bal = P.holders ? r2(t(r.bal)) : null;
+    // the zero and the burn addresses are never holders, whatever is known (round 3): no row unless they claimed
+    if (this.skip.has(a) && !(r.claimed > 0n)) return null;
     let row;
     if (r.claimed > 0n && P.claims) {
       const sp = split(r), z = this.sizes, lo = z.atMost(r.claimed);
@@ -1177,6 +1212,9 @@ export class Ledger {
   /** The holders' count 24 hours back and at the first claim's hour's end, from the series (the reader's change_24h,
    *  since_launch and at_launch). */
   holderChange(now) {
+    // anchored at the first claim's hour: unknown while the claims are (round 3, defect 4: a `from_block` given late left
+    // them anchored at a payment filed as a claim under no window)
+    if (!this.parts.claims) return { change_24h: null, since_launch: null, at_launch: null };
     const c = this.hours(now).map((x) => x.holders), n = c.length;
     if (!n) return { change_24h: null, since_launch: null, at_launch: null };
     return { change_24h: n > 24 ? c[n - 1] - c[n - 25] : null, since_launch: c[n - 1] - c[0], at_launch: c[0] };
@@ -1185,7 +1223,8 @@ export class Ledger {
   /** `lgs`: the hourly series in the shape of the base's `hourly` (its market part aside). null before the first claim. */
   seriesWire(now = this.s.ts) {
     const hs = this.hours(now), P = this.parts;
-    if (!hs.length) return null;
+    // every hour from the first claim's: the whole series is unknown while the claims are (round 3, defect 4)
+    if (!hs.length || !P.claims) return null;
     // shares of the distribution: null while its size is unknown (B02)
     const D = this.distribution(), f = D === null ? null : this.tokens(D), sh = (x) => r6(this.tokens(x) / f);
     return { ts: hs.map((x) => isoH(x.h)), claimed_share: P.claims && f ? hs.map((x) => sh(x.claimed)) : null, held_share: P.held && f ? hs.map((x) => sh(x.kept)) : null,
@@ -1246,6 +1285,20 @@ export class Ledger {
       });
     this.walletsShare(now);
     return { recipients, holders };
+  }
+
+  /** After an address leaves the claims (an `exclude` named late): the first claim (the series' and the launch's anchor)
+   *  and the latest claims read again from the movements left (one scan of them, rare: round 3, defects 4 and 7). A claim
+   *  read back this way has no transaction (the movements keep none): its `tx` is null. */
+  reclaim() {
+    const s = this.s, first = this.rows(`SELECT block, ts FROM lg_xfer WHERE c = ${CLAIM} ORDER BY block, idx LIMIT 1`)[0];
+    s.first_claim = first ? { block: first.block, ts: first.ts } : null;
+    if ((s.latest || []).length >= LATEST) return;
+    const keep = new Map((s.latest || []).map((c) => [`${c.block}.${c.index}`, c]));
+    const back = this.rows(`SELECT a, block, idx, amount, ts FROM lg_xfer WHERE c = ${CLAIM} ORDER BY block DESC, idx DESC LIMIT ${LATEST_KEPT}`)
+      .map((m) => keep.get(`${m.block}.${m.idx}`) || { a: m.a, block: m.block, index: m.idx, amount: dec(m.amount), ts: m.ts, tx: null });
+    if (back.some((c) => c.tx === null)) s.tx_gap = [...new Set([...(s.tx_gap || []), "exclude"])];
+    s.latest = back.reverse();
   }
 
   /** The latest LATEST claims, newest first, as the ledger files them (B17: a payment to an address in `exclude` is none,

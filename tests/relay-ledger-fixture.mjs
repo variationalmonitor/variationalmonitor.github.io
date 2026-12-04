@@ -120,12 +120,12 @@ export function compareView(view, base, canon = (a) => a) {
   for (const k of ["joined", "left"]) same(JSON.stringify(ser[k]), JSON.stringify(less(k)), `hourly ${k}`);
   for (const k of ["claimed_share", "held_share"]) ser[k].forEach((v, j) => ratio(v, R.hourly[k][j], `hourly ${k} ${ser.ts[j]}`, 1e-6));
   // rule (b): the deposit addresses learned. The reader learns a forwarder only when recipients' tokens are pending at it
-  // (its `frm in pending`); spec 42's rule, which the ledger applies since the audit's B18, makes every address that
-  // forwards into a published address an exchange's from that transfer on: every address the reader learned, and
-  // exactly the forwarders the fixture's own transfers name (`forwarders()`), when the caller gives them
+  // (its `frm in pending`); the ledger also learns one that forwarded first and received a recipient's tokens after
+  // (the audit's B18 as round 3 left it): every address the reader learned, and exactly the set `forwarders()` replays
+  // from the fixture's own transfers, when the caller gives it
   const learned = view.learned.map(canon).sort();
   if (R.forwarders) {
-    same(JSON.stringify(learned), JSON.stringify([...R.forwarders].sort()), "deposit addresses learned (every forwarder)");
+    same(JSON.stringify(learned), JSON.stringify([...R.forwarders].sort()), "deposit addresses learned (rule (b) replayed)");
     const have = new Set(learned), miss = R.deposit_learned.filter((a) => !have.has(a));
     same(miss.length, 0, "deposit addresses the reader learned and the relay did not");
   } else same(JSON.stringify(learned), JSON.stringify([...R.deposit_learned].sort()), "deposit addresses learned");
@@ -152,19 +152,31 @@ export function selfMoves(fx, upTo, decimals = 18) {
   return out;
 }
 
-/** Spec 42 rule (b) over the fixture's own transfers to block `upTo`: every address that sent tokens, inside the flows'
- *  window, to an address an exchange publishes, other than an exchange's own address, a published one, the zero address
- *  and the burn addresses (the ledger's learn() condition). */
+/** Spec 42 rule (b) as the ledger applies it since round 3, replayed independently over the fixture's own transfers
+ *  to block `upTo`: inside the flows' window, an address that forwards into a published address (other than an
+ *  exchange's own, a published one, the zero address and the burn addresses) is learned at once when a recipient's
+ *  tokens are pending at it (a recipient's transfer to it filed elsewhere: the reader's rule), else marked, and learned
+ *  when a recipient's transfer to it would be filed elsewhere. Filed elsewhere: not an exchange's (its own contracts,
+ *  published, learned), not a DEX pool (the facts' or the chain's), not a vesting contract its sender owns. */
 export function forwarders(fx, upTo) {
-  const I = fx.inputs, pub = new Set(I.published), ex = new Set(I.exchange || []);
+  const I = fx.inputs, pub = new Set(I.published), ex = new Set(I.exchange || []), excl = new Set(I.exclude || []);
   const skip = new Set(["0x0000000000000000000000000000000000000000", "0x000000000000000000000000000000000000dead", ...(I.burn || [])]);
-  const out = new Set();
+  const kinds = edgeKinds(I), pools = new Set(I.pools || []), vest = I.vesting || {};
+  const claimed = new Set(), learned = new Set(), marked = new Set(), pending = new Set();
   for (const t of fx.list) {
     if (t.block > upTo) break;
-    if (t.block < I.flows_from || t.amount <= 0n || !pub.has(t.to) || pub.has(t.from) || ex.has(t.from) || skip.has(t.from)) continue;
-    out.add(t.from);
+    if (t.block < I.flows_from || t.amount <= 0n) continue;
+    if (pub.has(t.to) && !learned.has(t.from) && t.from !== I.distributor && !ex.has(t.from) && !pub.has(t.from) && !skip.has(t.from)) {
+      if (pending.has(t.from)) { learned.add(t.from); pending.delete(t.from); } else marked.add(t.from);
+    }
+    if (t.from === I.distributor && !excl.has(t.to)) { claimed.add(t.to); continue; }
+    if (!claimed.has(t.from)) continue;
+    const owner = t.to in vest ? vest[t.to] : undefined, k = kinds[t.to] && kinds[t.to].kind;
+    const elsewhere = !(ex.has(t.to) || pub.has(t.to) || learned.has(t.to)) && !(owner !== undefined && owner === t.from) && !(pools.has(t.to) || k === "pool");
+    if (!elsewhere) continue;
+    if (marked.has(t.to)) { learned.add(t.to); marked.delete(t.to); } else pending.add(t.to);
   }
-  return [...out];
+  return [...learned];
 }
 
 export function edgeConfig(I) {

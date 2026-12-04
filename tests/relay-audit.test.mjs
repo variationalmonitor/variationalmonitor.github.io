@@ -341,8 +341,9 @@ test("B19: the largest wallets leave out a learned deposit address: 1 of 1,000 i
   const L = new Ledger(st, { key: "t", decimals: 18, distributor: DIST, flows_from: 20, supply: 1000, published: [PUB], exclude: [], exchange: [], pools: [], vesting: {}, burn: [] });
   L.setKinds({ [DEP]: { kind: "wallet" }, [W]: { kind: "wallet" }, [Rc]: { kind: "wallet" }, [DIST]: { kind: "contract" }, [PUB]: { kind: "wallet" } });
   const T = (b, f, to, n) => ({ block: b, index: 0, ts: 1774900000 + b * 12, from: f, to, amount: BigInt(n) * ONE, tx: null });
-  L.apply({ from: 10, to: 10, transfers: [T(10, ZERO, DIST, 900), T(10, ZERO, W, 1), T(10, ZERO, Rc, 99)] });
-  L.apply({ from: 11, to: 30, transfers: [T(25, Rc, DEP, 99), T(26, DEP, PUB, 1)] });                   // DEP learned, holding 98
+  L.apply({ from: 10, to: 10, transfers: [T(10, ZERO, DIST, 900), T(10, ZERO, W, 1)] });
+  // a recipient's 99 to DEP, pending there; DEP forwards 1 to an exchange: learned, holding 98
+  L.apply({ from: 11, to: 30, transfers: [T(22, DIST, Rc, 99), T(25, Rc, DEP, 99), T(26, DEP, PUB, 1)] });
   assert.equal(st.db.prepare("SELECT dep FROM lg_addr WHERE a = ?").get(DEP).dep, 1);
   L.listsExact(L.s.ts);
   assert.equal(L.walletsNow.share, 0.001);
@@ -721,4 +722,26 @@ test("item 3: a venue or chain named like an inherited property (constructor, to
     assert.equal(o.r.token, null, chainName);
     assert.equal(o.r.links.size, 0);
   }
+});
+
+// ---------- round 3, defect 2: rule (b) learns a forwarder only for a recipient's tokens ----------
+test("round 3, defect 2: a pool, the largest wallet or the distributor paying an exchange's address once is no deposit address; a bare forwarder becomes one when a recipient sends to it", () => {
+  const PUB = A(0xbbb), POOL = A(0x9001), W = A(0x7001), R1 = A(0x7002), F = A(0x7003);
+  const run = (steps) => {
+    const { L, st } = ledgerR2({ published: [PUB], pools: [POOL], flows_from: 5 });
+    L.setKinds({ [POOL]: { kind: "pool" }, [PUB]: { kind: "wallet" }, [W]: { kind: "wallet" }, [R1]: { kind: "wallet" }, [F]: { kind: "wallet" }, [DIST]: { kind: "contract" } });
+    let b = 5;
+    for (const s of steps) { L.apply({ from: b, to: b + 9, ts: TS0R2 + (b + 9) * 12, transfers: s }); b += 10; }
+    L.listsExact(L.s.ts);
+    const did = Object.fromEntries(L.exact().did.map((r) => [r.key, r.tokens]));
+    return { did, share: L.walletsNow.share, dep: (a) => st.db.prepare("SELECT dep FROM lg_addr WHERE a = ?").get(a).dep };
+  };
+  const p = run([[TT(5, ZERO, DIST, 500), TT(5, ZERO, POOL, 200, 1)], [TT(16, DIST, R1, 100), TT(18, POOL, PUB, 5)], [TT(25, R1, POOL, 60)]]);
+  assert.deepEqual([p.did.pool, p.did.exchange], [60, 0], "a pool that paid an exchange's address stays a pool");
+  const w = run([[TT(5, ZERO, DIST, 500), TT(5, ZERO, W, 300, 1)], [TT(16, DIST, R1, 100), TT(18, W, PUB, 1)]]);
+  assert.equal(w.share, 0.299 + 0.1, "the largest wallet still counts among the wallets (299 and the recipient's 100 of 1,000)");
+  const d = run([[TT(5, ZERO, DIST, 500)], [TT(16, DIST, R1, 100), TT(17, DIST, PUB, 50)], [TT(25, R1, DIST, 10)]]);
+  assert.deepEqual([d.did.exchange, d.did.elsewhere, d.dep(DIST)], [0, 10, 0], "the distributor paying an exchange's address is no forwarder");
+  const f = run([[TT(5, ZERO, DIST, 500), TT(5, ZERO, F, 50, 1)], [TT(16, DIST, R1, 100), TT(18, F, PUB, 5)], [TT(25, R1, F, 40)]]);
+  assert.deepEqual([f.did.exchange, f.dep(F)], [40, 1], "a bare forwarder: a recipient's 40 to it is the exchange's, and it is learned then");
 });

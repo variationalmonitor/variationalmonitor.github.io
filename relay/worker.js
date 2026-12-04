@@ -1104,7 +1104,9 @@ export class Relay {
       if (r.added) { console.log(`ledger: ${r.added} addresses new to the launch facts' lists, re-filed`); this.toHubLedger(this.ledger, true); }
       if (r.dropped.length && r.dropped.join() !== (this.lgDropped || "")) console.log(`ledger: taken off the launch facts' lists, still in force until a rebuild: ${r.dropped.join(", ")}`);
       this.lgDropped = r.dropped.join();
-      this.ledger.cfg.supply = facts.supply;
+      // a supply given or changed: every share of it, the lists' included, at once (round 3: the lists kept the old
+      // supply's shares until their next ranking, up to LIST_MS)
+      if (this.ledger.cfg.supply !== facts.supply) { this.ledger.cfg.supply = facts.supply; this.toHubLedger(this.ledger, true); }
       // before it has applied anything the facts say where it starts; after, they can only find it short (B01)
       if (this.ledger.cursor === null) this.ledger.start = startOf(facts);
     } catch (e) {
@@ -1125,6 +1127,8 @@ export class Relay {
     const say = (g) => g.fact === "token_block"
       ? `the token's first block is given as ${g.value}, but the ledger read from block ${g.first}, so the balances before it are missing: ${g.figures} stay null`
       : g.fact === "from_block" ? `the claims are to count from block ${g.value}, but the ledger read from block ${g.first} and counted flows from ${g.flows ?? "its first block"}: ${g.figures} stay null`
+        : g.fact === "burn" ? `${[].concat(g.value).join(", ")} was named a burn address after it had received tokens before the claims window: ${g.figures} stays null`
+        : g.value === "transactions" ? `a list named late (${g.fact}) filed burns or claims again from the movements, which keep no transaction: ${g.figures}`
         : `the ledger's first block is not known: ${g.figures} stay null`;
     if (await this.alert(`ledger:uncovered:${key}`, `The token's ledger does not cover the launch facts: ${gaps.map(say).join("; ")}, until a rebuild reads from there (the OPS key \`${this.keys.ledger}\` set to "rebuild" and the time, AGENTS.md).`, now)) this.lgc.uncovered_told = key;
   }
@@ -1413,14 +1417,16 @@ export class Relay {
   /** The ledger's figures and hourly series into the hub on every range; its two lists at most every LIST_MS (each is a
    *  hundred rows, re-ranked from the indexes, about 400 rows read). */
   toHubLedger(l, lists = false) {
+    const now = Date.now();
+    // the lists first: they rank the largest wallets, whose share `lg` carries (round 3: taken after, `lg` sent the share
+    // of the ranking before, null on the first range)
+    if (lists || !this.hub.lgl || !this.listsAt || now - this.listsAt >= this.cfg.LIST_MS) { this.hub.set("lgl", l.lists()); this.listsAt = now; }
+    // the latest claims with every range, not every LIST_MS (B17): a part of its own, sent when it changes
+    else if (this.hub.lgl) this.hub.set("lgl", { ...this.hub.lgl, claims: l.latestClaims() });
     const w = l.wire();
     if (w) { const st = this.lgStatus(); w.status = st.status; w.note = st.note; }
     this.hub.set("lg", w);
     this.hub.set("lgs", l.seriesWire());
-    const now = Date.now();
-    if (lists || !this.hub.lgl || !this.listsAt || now - this.listsAt >= this.cfg.LIST_MS) { this.hub.set("lgl", l.lists()); this.listsAt = now; }
-    // the latest claims with every range, not every LIST_MS (B17): a part of its own, sent when it changes
-    else if (this.hub.lgl) this.hub.set("lgl", { ...this.hub.lgl, claims: l.latestClaims() });
   }
 }
 

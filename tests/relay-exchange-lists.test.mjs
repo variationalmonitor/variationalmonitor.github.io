@@ -70,7 +70,7 @@ test("the relay tells the owner once that the published list changed under its l
   const r = new Relay(ctx, { TREASURY: "off", WATCH: { send: async (x) => { sent.push(x); return true; } } });
   await r.ready;
   r.token = { key: "ethereum:0xt" };
-  r.ledger = { pubChanged: { was: 196, now: 17690 }, setLists: () => ({ added: 0, dropped: [] }), cfg: {} };
+  r.ledger = { pubChanged: { was: 196, now: 17690 }, setLists: () => ({ added: 0, dropped: [] }), cfg: { supply: 1 } };
   await r.ledgerFacts({ lists: {}, supply: 1 }, Date.now());
   await r.ledgerFacts({ lists: {}, supply: 1 }, Date.now() + 60e3);
   assert.equal(sent.filter((x) => x.includes("published addresses changed with this deploy (196 on the token's chain before, 17690 now)")).length, 1);
