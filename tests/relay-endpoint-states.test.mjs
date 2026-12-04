@@ -41,10 +41,13 @@ const cells = [];
 for (let a = 0; a < 7; a++) for (let b = a; b < 7; b++) for (let c = b; c < 7; c++) cells.push([STATES[c], STATES[b], STATES[a]]);
 
 /** The chain and three endpoints in `states`; `w.T` is the chain's head (moved by the test). */
-function world(states, cadence, zero = false) {
-  const w = { T: 1000 };
+function world(states, cadence, zero = false, reach = 6) {
+  const w = { T: 1000, n429: {} };
   const tsOf = (b) => TS0 + Math.round(((b - 1000) * cadence) / PER_POLL);
-  const headOf = (st) => ({ healthy: w.T, behind: w.T - 3, far: w.T - MARGIN - 20, stuck: 1000, ahead: w.T + 100000 })[st];
+  // (item 10) archive: at the head, serving only ranges that start within `reach` blocks of it (publicnode's free tier);
+  // holds: a block under the head, holding its own head; under: four under; *429: the same, every third request HTTP 429
+  const headOf = (st) => ({ healthy: w.T, behind: w.T - 3, far: w.T - MARGIN - 20, stuck: 1000, ahead: w.T + 100000, archive: w.T,
+    holds: w.T - 1, under: w.T - 4, holds429: w.T - 1, under429: w.T - 4 })[st];
   const logsIn = (f, from, to) => {
     const out = [];
     for (let b = Math.max(from, START); b <= to; b++) {
@@ -62,7 +65,11 @@ function world(states, cadence, zero = false) {
       const n = parseInt(params[0], 16);
       return { id, result: n <= held ? { number: params[0], timestamp: h(tsOf(n)), hash: "0x" + n.toString(16).padStart(64, "0") } : null };
     }
-    if (method === "eth_getLogs") { const f = params[0]; return { id, result: logsIn(f, parseInt(f.fromBlock, 16), Math.min(parseInt(f.toBlock, 16), held)) }; }
+    if (method === "eth_getLogs") {
+      const f = params[0];
+      if (st === "archive" && parseInt(f.fromBlock, 16) < head - reach) return { id, error: { code: -32602, message: "Archive requests require a personal token. Get one at: https://www.allnodes.com/publicnode" } };
+      return { id, result: logsIn(f, parseInt(f.fromBlock, 16), Math.min(parseInt(f.toBlock, 16), held)) };
+    }
     if (method === "eth_getCode") return { id, result: "0x" };
     if (method === "eth_blockNumber") return { id, result: h(head) };
     return { id, error: { code: 3, message: "execution reverted" } };
@@ -70,6 +77,8 @@ function world(states, cadence, zero = false) {
   w.fetchImpl = async (u, init) => {
     const st = states[+new URL(u).host.match(/e(\d)/)[1]];
     if (st === "down") return new Response("busy", { status: 503 });
+    // (a fixed pseudo-random draw per endpoint: about one request in eight refused, arb1's share on 4 Dec 2026 was 11%)
+    if (st.endsWith("429") && ((w.n429[st] = ((w.n429[st] ?? (st.length * 7919)) * 1103515245 + 12345) % 2147483648) / 2147483648) < 0.12) return new Response("Too Many Requests", { status: 429 });
     const body = JSON.parse(init.body), out = Array.isArray(body) ? body.map((x) => answer(st, x)) : answer(st, body);
     if (st === "slow") {
       await new Promise((resolve, reject) => {
@@ -86,8 +95,8 @@ const urls = ["https://e0.example", "https://e1.example", "https://e2.example"];
 const names = (msg) => /e[012]\.example/.test(String(msg));
 
 /** One reader (treasury or token) over `polls` polls on a simulated clock: what each poll did. */
-async function runReader(kind, states, polls, variant = "a") {
-  const v = VARIANTS[variant], cadence = kind === "treasury" ? 20 : 5, w = world(states, cadence, v.zero);
+async function runReader(kind, states, polls, variant = "a", reach = 6) {
+  const v = VARIANTS[variant], cadence = kind === "treasury" ? 20 : 5, w = world(states, cadence, v.zero, reach);
   let now = TS0 * 1000;
   const rpc = new Rpc(urls, { fetchImpl: w.fetchImpl, timeoutMs: TIMEOUT });
   const r = new LogReader({ rpc, filters: kind === "treasury" ? treasuryFilters() : tokenFilters({ token: TOKEN, distributor: DIST }), from: v.from,
@@ -225,4 +234,66 @@ test("the relay counts a reader's trouble and tells the owner with its line: a s
   const line = sent.find((x) => x.includes("Protocol Treasury reader"));
   assert.ok(line, `told: ${sent.join(" | ")} (fails ${r.treasury.fails}, ${r.treasury.err}, next ${r.treasury.reader.next})`);
   assert.match(line, /no second endpoint has passed block 1000 .* e0\.example/);
+});
+
+// Item 10 (the deployed treasury reader stood still 3 min 39 s on 4 Dec 2026, 21:10 to 21:13 UTC): a leading endpoint that
+// answers its head but refuses a range starting more than `reach` blocks back ("-32602 Archive requests require a personal
+// token", publicnode's free tier), a second holding its own head a block under, a third four under; with and without
+// HTTP 429s on the two that serve. On 7505444 the range's end was the second head, which only the second held: the third
+// was under it and the first refused, so no endpoint could confirm an empty list and nothing moved until the heads' order
+// changed. Each reader must move every poll while two endpoints serve; with 429s on them it never passes a log over,
+// never stops two polls running and is never reported.
+const ITEM10 = [["archive", "holds", "under"], ["holds", "archive", "under"], ["under", "holds", "archive"], ["archive", "holds429", "under"],
+  ["archive", "holds", "under429"], ["archive", "holds429", "under429"]];
+const has429 = (st) => st.some((x) => x.endsWith("429"));
+
+for (const kind of ["treasury", "token"]) for (const variant of ["a", "b"]) for (const reach of [6, 30]) {
+  test(`item 10: an endpoint that refuses ranges starting more than ${reach} blocks back, the ${kind} reader (${variant === "a" ? "one range a poll" : "catch-ups"}): moves every poll while two serve`, { timeout: 120000 }, async () => {
+    const polls = kind === "treasury" ? 18 : 34;
+    const runs = await Promise.all(ITEM10.map((st) => runReader(kind, st, polls, variant, reach)));
+    ITEM10.forEach((st, i) => {
+      const { out, seen, next } = runs[i], label = `${kind} ${variant} reach ${reach} [${st.join(", ")}]`;
+      for (let b = START; b < next; b++) assert.equal(seen.get(b), 1, `${label}: block ${b} delivered ${seen.get(b) || 0} times`);
+      if (!has429(st)) for (const p of out) assert.ok(p.moved, `${label}: poll ${p.k} did not move (${p.err})`);
+      let run = 0, worst = 0;
+      for (const p of out) { run = p.moved ? 0 : run + 1; worst = Math.max(worst, run); }
+      assert.ok(worst <= 2, `${label}: ${worst} polls in a row without moving (${out.map((p) => (p.moved ? "." : "x")).join("")})`);
+      console.log(`# ${label}: ${out.map((p) => (p.moved ? "." : "x")).join("")}`);
+      assert.ok(out.at(-1).lag <= MARGIN + PER_POLL + 8, `${label}: ${out.at(-1).lag} blocks behind at the end`);
+      for (const p of out) assert.ok(p.ms <= READ + 150, `${label}: poll ${p.k} took ${Math.round(p.ms)} ms`);
+    });
+  });
+}
+
+test("item 10: the ledger's feed with an endpoint that refuses older ranges (one range a poll; catch-ups): moves with the reader every poll while two serve", { timeout: 120000 }, async (t) => {
+  t.mock.method(console, "log", () => {});
+  for (const variant of ["a", "b"]) for (const st of ITEM10) {
+    const w = world(st, 5, VARIANTS[variant].zero, 6), sq = sqlStorage(), store = new Map();
+    const ctx = { storage: { get: async (k) => store.get(k), put: async (k, v) => store.set(k, JSON.parse(JSON.stringify(v))), getAlarm: async () => 1, setAlarm: async () => {}, deleteAlarm: async () => {},
+      sql: sq.sql, transactionSync: sq.transactionSync }, blockConcurrencyWhile: (fn) => fn(), acceptWebSocket() {}, getWebSockets: () => [] };
+    const facts = { chain: "arbitrum", token: TOKEN, distributor: DIST, decimals: 0, from_block: START, token_block: START, supply: 1e9, exclude: [], exchange: [], pools: [], vesting: {}, burn: [] };
+    const r = new Relay(ctx, { TREASURY: "off", LAUNCH: JSON.stringify(facts), READ_MS: String(READ), HEAD_MS: String(HEAD), LAG_S: String(MARGIN * 0.25), LEDGER_MS: "300", LEDGER_LAG_S: "1" });
+    await r.ready;
+    r.rpcs.set("arbitrum", new Rpc(urls, { fetchImpl: w.fetchImpl, timeoutMs: TIMEOUT }));
+    await r.arrange(factsOf(r.operator, null), Date.now());
+    if (variant === "b") { r.token.reader.span = r.token.reader.maxSpan = 25; r.token.reader.maxRanges = 4; }
+    let now = TS0 * 1000;
+    r.token.reader.clock = () => now;
+    const label = `ledger ${variant} [${st.join(", ")}]`, marks = [];
+    let run = 0, worst = 0;
+    for (let k = 0; k < 20; k++) {
+      now = (TS0 + k * 5) * 1000;
+      const before = r.ledger.cursor;
+      await r.pollChain();
+      const moved = r.ledger.cursor !== null && (before === null || r.ledger.cursor > before);
+      marks.push(moved ? "." : "x");
+      if (!has429(st)) { assert.ok(moved, `${label}: poll ${k}: the ledger did not move (${r.token.err || r.ledgerErr})`); assert.equal(r.ledger.cursor, r.token.reader.next - 1, `${label}: poll ${k}: at the reader's place`); }
+      run = moved ? 0 : run + 1; worst = Math.max(worst, run);
+      w.T += PER_POLL;
+    }
+    assert.ok(worst <= 2, `${label}: ${worst} polls in a row without moving (${marks.join("")})`);
+    process.stdout.write(`# ${label}: ${marks.join("")}\n`);
+    assert.equal(r.ledger.s.transfers, r.ledger.cursor - START + 1, `${label}: every transfer once`);
+    assert.ok((r.token.fails || 0) < 12, `${label}: reported`);
+  }
 });

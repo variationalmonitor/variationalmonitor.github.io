@@ -477,7 +477,9 @@ export class Relay {
     // `fails`: polls in a row that failed or reported trouble, `trouble` its line (counted and shown here whether or not
     // it is told: before a launch is in sight nobody is told)
     const rs = (r) => r && { up: r.ok, endpoint: r.rpc.stats.endpoint, requests: r.rpc.stats.requests, failures: r.rpc.stats.failures, last_error: r.rpc.stats.last_error, next: r.reader.next,
-      fails: r.fails || 0, trouble: r.fails ? r.err || null : null };
+      fails: r.fails || 0, trouble: r.fails ? r.err || null : null, note: r.reader.note || null,
+      // how far back each endpoint was found to serve eth_getLogs (item 10): its host and the depth it refused, while remembered
+      reach: Object.fromEntries(Object.keys(r.rpc.reach || {}).map((i) => [r.rpc.host(+i), r.rpc.refusedAt(+i)]).filter(([, d]) => d !== null)) };
     const lg = this.ledger && { block: this.ledger.cursor, at: this.ledger.s.ts ? iso(this.ledger.s.ts * 1000) : null, transfers: this.ledger.s.transfers,
       status: this.lgStatus().status, since: this.lgc.since ? iso(this.lgc.since) : null, queue: this.lgQueue.length, switch: this.lgSwitch,
       tick_ms: this.lgMs || 0, tick_max_ms: this.lgMaxMs || 0, rows: { written: this.ledger.stats.rt_written, read: this.ledger.stats.rt_read },
