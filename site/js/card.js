@@ -1,10 +1,10 @@
 // The generic card renderer. A card is: title, ⓘ, view controls, one headline figure,
 // plot, legend. Source and as-of time live in the ⓘ. Everything is driven by the catalog entry.
 
-import { load, loadScope, frame, windowOf, buckets, aggregate, barGran, sumRange, lastAt, firstIndex, snapshotBlock, sumCols } from './data.js';
+import { load, loadScope, frame, windowOf, buckets, aggregate, barGran, barsOf, intervalsOf, INTERVALS, sumRange, lastAt, firstIndex, snapshotBlock, sumCols } from './data.js';
 import { fmt, fmtDate, fmtDay, fmtPoint, fmtSpan, fmtMonth, fmtStamp, RANGE_LABEL, rangeDays, dayNum, isoDay } from './format.js';
 import { Chart, drawCharts, colorOf, ramp, rampAt, theme } from './chart.js';
-import { VENUE_COLOR, CLASSES } from './catalog.js';
+import { VENUE_COLOR, CLASSES, INTERVAL } from './catalog.js';
 import { h, icon, infoPop, menu, toast, download, copyText } from './ui.js';
 import { renderTable } from './table.js';
 import { parseAmount, perPoint, balanceValue, fdvChoices, pointsChoices } from './calc.js';
@@ -34,10 +34,15 @@ export function periodsIn(ends, range, ref) {
 }
 
 // ---------- per-card view state (kept for the session, restored from deep links) ----------
+// `interval` is the reader's Interval (null: the range's own bar); `ivNow` and `ivOwn` are the interval the card last
+// drew and its range's own, null where it offers no choice and undefined before it has drawn.
 const states = new Map();
+// a card that may draw bars over days, so may carry an Interval: bars on a daily file, not on report periods, months or
+// points weeks
+const barsOverDays = e => e.mark === 'bar' && !/^(periods|monthly|points|ends:)/.test(e.shape || '');
 export function stateOf(entry) {
   if (!states.has(entry.id)) {
-    const st = { share: false, cum: false, venues: false, table: false, iso: null, page: 0, events: entry.span === 12 };
+    const st = { share: false, cum: false, venues: false, table: false, iso: null, page: 0, events: entry.span === 12, interval: null, ivNow: undefined, ivOwn: undefined };
     // a control whose choices come from the files starts at its first choice, known once they arrive
     (entry.controls || []).forEach(c => { st[c.key] = c.choices ? null : c.default || c.options[0].v; });
     Object.assign(st, entry.defaults || {});
@@ -49,11 +54,22 @@ export function applyParams(entry, params) {
   const st = stateOf(entry);
   (entry.controls || []).forEach(c => { const v = params.get(c.key); if (v && (c.options.some(o => o.v === v) || (c.periods && /^\d{4}-\d{2}-\d{2}$/.test(v)) || (c.choices && /^[a-z0-9]{1,24}$/.test(v)))) st[c.key] = v; });
   (entry.toggles || []).forEach(k => { if (params.has(k)) st[k] = params.get(k) === '1'; });
+  const iv = params.get(INTERVAL.key);
+  if (iv && barsOverDays(entry) && INTERVALS.includes(iv)) st.interval = iv;
   st.iso = null;
+}
+/** The Interval a card's link names: what the card draws where that is not its range's own bar (a choice it could not
+ *  draw has fallen back and names nothing), or the reader's choice as it stands before the card has drawn. */
+export function intervalParam(st) {
+  if (!st.interval) return null;
+  if (st.ivNow === undefined) return st.interval;
+  return st.ivNow && st.ivNow !== st.ivOwn ? st.ivNow : null;
 }
 export function paramsOf(entry) {
   const st = stateOf(entry), out = [], d = entry.defaults || {};
   (entry.controls || []).forEach(c => { if (st[c.key] != null && st[c.key] !== (c.choices ? null : c.default || c.options[0].v)) out.push([c.key, st[c.key]]); });
+  const iv = intervalParam(st);
+  if (iv) out.push([INTERVAL.key, iv]);
   (entry.toggles || []).forEach(k => { if (!!st[k] !== !!d[k]) out.push([k, st[k] ? '1' : '0']); });
   return out;
 }
@@ -302,7 +318,7 @@ export function buildTime(cfg, file, st, app) {
   //  3. otherwise every dated value takes its own evenly spaced slot on a category axis, in date order, unbinned.
   // Report periods, months and weeks of a fixed-period file draw the periods that hold a value; half-hourly
   // snapshots are drawn as they are.
-  let bks, sampled = 0;
+  let bks, sampled = 0, interval = null;
   if (fr.grain === 'd') {
     if (!days.length) return null;
     const z = days[days.length - 1];
@@ -315,6 +331,13 @@ export function buildTime(cfg, file, st, app) {
     const filled = b => { for (let i = b.i0; i <= b.i1; i++) if (has(i)) return true; return false; };
     let f = fit(days[0]);
     if (!f.b.every(filled)) f = days.length - run >= THIN ? fit(days[run]) : null;
+    if (f && barLike) {
+      // the Interval: the range's own bar (f) until the reader chooses another this window can draw, at least three bars
+      // of about a pixel and a half each in the plot (`plotW`, the card's measure); a choice it cannot draw falls back
+      const own = f.g, offerAt = w => intervalsOf(fr, days, own, w), offered = offerAt(st.plotW);
+      if (st.interval && st.interval !== own && offered.includes(st.interval)) f = { g: st.interval, b: barsOf(fr, days, st.interval) };
+      interval = { cur: f.g, own, offered, offerAt };
+    }
     if (f) { gran = f.g; bks = f.b; }
     else {
       gran = 'd'; sampled = days.length;
@@ -469,6 +492,8 @@ export function buildTime(cfg, file, st, app) {
     type: 'time', grain: gran, unit, stacked, total, share: shareAxis, absAxis: mirror && !stacked, yMin, yMax,
     // `single`: one series, so no Share view
     paired: !!cfg.paired, single: single || oneBand, tipExtra, range, cat: !!sampled, sampled, scattered, unitLabel,
+    // bars over days: the interval drawn, the range's own, those offered and those a plot of another width would offer
+    interval,
     x: bks.map(b => ({
       key: b.key, from: b.from, to: b.to,
       label: bucketLabel(b, gran, fr) + (approx && b.i0 === b.i1 && approx[b.i0] === true ? ', approximate' : ''),
@@ -1030,8 +1055,18 @@ export class Card {
     // the market map's code loads with the first map drawn (treemap.js)
     if (cfg.form === 'treemap' && !BUILD.treemap) BUILD.treemap = (await import('./treemap.js')).buildTreemap;
     if (this.dead || seq !== this.seq) return;
-    const view = (BUILD[cfg.form || 'time'] || buildTime)(cfg, file, this.cumOff ? { ...st, cum: false } : st, app);
+    // the plot's width as drawn, which decides the intervals a chart of bars can offer (chart.js: the value axis labels
+    // and their 12 px gap take about 48 px of the card's width)
+    const plotW = this.plotWidth();
+    const view = (BUILD[cfg.form || 'time'] || buildTime)(cfg, file, { ...st, plotW, ...(this.cumOff ? { cum: false } : {}) }, app);
     this.view = view;
+    // the interval drawn and its range's own, which the card's link names (paramsOf); a change the address does not yet
+    // carry (a choice the new range cannot draw) is written to it when this card is the one it names
+    const iv = view && view.type === 'time' ? view.interval : null, was = intervalParam(st);
+    st.ivNow = iv && iv.offered.length > 1 ? iv.cur : null;
+    st.ivOwn = iv && iv.offered.length > 1 ? iv.own : null;
+    if (intervalParam(st) !== was && this.app.reparam) this.app.reparam(e);
+    this.watchWidth(iv);
     // a click on the chart opens the drill-down panel only where the card says what it shows (`drill`, inspect-core.js),
     // and never on half-hourly readings (7D), which hold nothing we publish beneath them
     // A panel of days only (`dayOnly`, Deposits) answers no click on a week or a month.
@@ -1094,14 +1129,47 @@ export class Card {
 
   set(patch) { Object.assign(this.st, patch); this.app.onState(this.entry); this.update(); }
 
+  /** The width of the card's plot as drawn, less the value axis's labels; 0 while the card is not laid out. */
+  plotWidth() { const w = this.bodyEl.clientWidth; return w > 0 ? Math.max(0, w - 48) : 0; }
+
+  /** A chart of bars over days offers Daily at All only where each bar gets its pixel and a half: when the card's width
+   *  changes the offer is read again, and the card drawn again where it changed (a choice it can no longer draw falls
+   *  back to the range's own bar). */
+  watchWidth(iv) {
+    this.ivOffer = iv ? iv.offerAt : null;
+    this.ivShown = iv ? iv.offered.join() : '';
+    if (!iv || this.ivWatched || typeof ResizeObserver !== 'function') return;
+    this.ivWatched = true;
+    this.bodyEl.__ivCard = this;
+    widths().observe(this.bodyEl);
+  }
+
+  onWidth() {
+    if (this.dead || !this.ivOffer || !this.view) return;
+    const w = this.plotWidth();
+    if (w > 0 && this.ivOffer(w).join() !== this.ivShown) this.update();
+    else if (w > 0 && w !== this.ivFitW) this.fitControls();
+    this.ivFitW = w;
+  }
+
   renderControls(cfg, shown, view) {
     const e = this.entry, st = this.st, out = [];
-    shown.forEach(({ ctl, opts, cur }) => {
+    const control = (ctl, opts, cur, pick) => {
       const b = h('button', { class: 'ctl', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': `${ctl.label}: ${cur.label}` },
         h('span', { class: 'ctl-k', text: ctl.label }), ' ', h('span', { class: 'ctl-v', text: cur.label }), icon('chev'));
-      b.addEventListener('click', () => menu(b, opts.map(o => ({ label: o.label, value: o.v, kind: 'radio', checked: o.v === cur.v })), it => this.set({ [ctl.key]: it.value, iso: null }), { align: 'right' }));
-      out.push(b);
-    });
+      b.addEventListener('click', () => menu(b, opts.map(o => ({ label: o.label, value: o.v, kind: 'radio', checked: o.v === cur.v })), it => pick(it.value), { align: 'right' }));
+      return b;
+    };
+    shown.forEach(({ ctl, opts, cur }) => out.push(control(ctl, opts, cur, v => this.set({ [ctl.key]: v, iso: null }))));
+    // the Interval, after the card's own controls: the intervals this range and this plot can draw, the one drawn chosen
+    const iv = view && view.type === 'time' ? view.interval : null;
+    if (iv && iv.offered.length > 1) {
+      const opts = INTERVAL.options.filter(o => iv.offered.includes(o.v));
+      // the interval drawn is the one the address names from now on (paramsOf), before the card is drawn again
+      this.ivBtn = control(INTERVAL, opts, opts.find(o => o.v === iv.cur), v => { st.ivNow = v; this.set({ [INTERVAL.key]: v }); });
+      this.ivBtn.classList.add('is-iv');
+      out.push(this.ivBtn);
+    } else this.ivBtn = null;
     const tog = (key, enabled) => {
       if (!(e.toggles || []).includes(key) || !enabled) return;
       out.push(h('button', { class: 'ctl tog', type: 'button', 'aria-pressed': String(!!st[key]), text: TOGGLES[key], onclick: () => this.set({ [key]: !st[key], iso: null }) }));
@@ -1117,6 +1185,22 @@ export class Card {
       out.push(more);
     }
     this.ctlEl.replaceChildren(...out);
+    this.fitControls();
+    // the title's width is final once the page face is in, which the page waits for before it shows the card
+    if (this.ivBtn && document.fonts && !this.fontsFit) { this.fontsFit = true; document.fonts.ready.then(() => this.fitControls()); }
+  }
+
+  /** The Interval names its value alone where its name would give the header another row (a half card with a long
+   *  title on a desktop: `iv-compact`, as `compactCtl` does); where the rows are as many either way, or on a phone, where
+   *  the controls have a row of their own, it keeps its name. */
+  fitControls() {
+    if (this.dead) return;
+    this.el.classList.remove('iv-compact');
+    if (!this.ivBtn || !this.ivBtn.isConnected || window.matchMedia('(max-width: 760px)').matches) return;
+    const head = this.ctlEl.parentElement, named = head.offsetHeight;
+    if (named <= 28 + 4) return;   // one row (components.css .card-head: 28 px)
+    this.el.classList.add('iv-compact');
+    if (head.offsetHeight >= named) this.el.classList.remove('iv-compact');
   }
 
   openMenu(anchor) {
@@ -1348,9 +1432,14 @@ export class Card {
   dispose() {
     this.dead = true;
     if (this.lazyIo) this.lazyIo.disconnect();
+    if (this.ivWatched) widths().unobserve(this.bodyEl);
     this.dropCharts();
   }
 }
+
+// one observer of the plots' widths for every card that offers an Interval (Card.watchWidth)
+let widthObserver = null;
+const widths = () => widthObserver || (widthObserver = new ResizeObserver(list => list.forEach(x => { const c = x.target.__ivCard; if (c) c.onWidth(); })));
 
 // Ink on a coloured cell: white or the page navy, whichever contrasts more (WCAG luminance; they cross at 0.183,
 // where each gives 4.5:1).

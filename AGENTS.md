@@ -726,6 +726,33 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   `listed_markets` and `removed_markets` (`check_markets_extra`); `tradfi.json` `volume_7d` (`check_tradfi_basis`);
   `share_levels.json` (`check_share_levels`).
 
+### The Interval control (preview, branch `interval`; not on `main`)
+
+- The owner (4 Dec 2026): "i need daily, weekly, monthly bar toggle in the charts possible". Every chart of bars over
+  days carries `Interval` with Daily, Weekly and Monthly, in the cards' control form, after the card's own controls
+  (`INTERVAL` in `catalog.js`). `buildTime` decides (`view.interval`), so a card that comes to draw such bars takes it
+  with no catalog entry: today `ov.volume`, `ov.revenue`, `mk.volume`, `mk.oi` (while it draws bars), `tf.classes`,
+  `ac.new`, `dp.flows`, `fin.daily`, `tr.inflow`, `rw.paid` and a market page's volume card. None on report periods,
+  monthly files, points weeks, lines, sampled days, or while Cumulative draws its daily running total.
+- It opens on the range's own bar (`barGran`, stepped down for a young series), so a reader who never touches it sees
+  the site as before. It offers that bar and each other one that draws at least three bars over the days in view, by
+  the rule that keeps a chart free of empty slots (`barsOf` in `data.js`), each at least 1.5 px of the plot as drawn
+  (`MIN_BAR_PX`; the card's width less 48 px for the value axis). With one interval left (7D) it is not shown. The offer
+  is read again when the card's width changes (Daily at All on a wide card, not on a phone). A choice the range or the
+  width cannot draw falls back to the range's own bar and is kept for the session, so it returns where it can be drawn.
+- Weeks run Monday to Sunday and months are calendar months, as `buckets` has always drawn them; the first and last
+  bars of a range hold only its days and are named by them (`5–6 Sep 2026`). A flow adds up over a bar, a level takes
+  its last day. The unit line, the tooltip, the table view, Share and the drill-down panel follow the bar drawn
+  (`grain`); the headline is the range's figure whatever the interval (`headlineOf` does not read it).
+- A card's link carries `interval=d|w|m` when the card draws another bar than its range's own (`intervalParam`); a
+  link opens with it, and one the range or the width cannot draw falls back. When a fallback drops it the address is
+  written again (`app.reparam`). A market page's card links carry no control, as before.
+- On a desktop, where its name would give the header another row, it shows its value alone (`iv-compact`, as
+  `compactCtl`). On a phone it sits on the controls' row under the title and answers a tap 44 px square.
+- Checks: `tests/interval.test.mjs`; `qa/render.mjs` opens a weekly and a monthly view of `ov.volume` and `mk.oi` at the
+  first width and holds each to its unit line, control, address and unchanged headline (`INTERVAL_VIEWS`), outside the
+  residency check.
+
 ## Changes on 4 Dec 2026
 
 - From 01:00 UTC every hourly build was held and the live site stayed on its 00:00 UTC data for hours, on the day

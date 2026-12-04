@@ -1,6 +1,7 @@
 // Shell: left rail, header strip, router, the global Range, deep links.
 // Routes are page ids from the nav config, as paths (`/omni/markets`); a page may open a keyed sub-page
-// (`/omni/markets/<TICKER>`). Deep link: ?range=90d&card=<id>&<control>=<value>. Links are followed in place with the
+// (`/omni/markets/<TICKER>`). Deep link: ?range=90d&card=<id>&<control>=<value> (a chart of bars over days also
+// `interval=d|w|m`). Links are followed in place with the
 // History API; an old `#/...` link is turned into its path (route.js adopt).
 
 import { NAV, FOOT, HOME, CATALOG, cardsOf, pageCard, byId, assertResidency } from './catalog.js';
@@ -30,7 +31,7 @@ const rangeCtx = (page, key) => (key && page.subRange ? `${page.id}/*` : 'main')
 const rangeDefault = (page, key) => (key && page.subRange ? page.subRange : '90d');
 const filtersOf = page => (page && page.filters) || [];
 const scopeKey = () => filtersOf(pageOf(tab)).map(f => G.f[f.key] || f.options[0][0]).join('.');
-const app = { G, meta: null, events: [], link, onState, open, pageOf, scopeKey, crumb, here, write, go, inspector: null };
+const app = { G, meta: null, events: [], link, onState, reparam, open, pageOf, scopeKey, crumb, here, write, go, inspector: null };
 let tab = null, sub = '', cards = [], focus = null, search = null;
 
 // ---------- the inspector: a click on a chart (`vm:pick`, chart.js) opens the next level beside the page. Its code and
@@ -120,6 +121,9 @@ function link(entry) {
 }
 
 function onState(entry) { focus = entry.id; syncUrl(); }
+/** A card's own parameters changed as it was drawn (an Interval the range cannot draw fell back): the address follows
+ *  when it names that card. */
+function reparam(entry) { if (focus === entry.id) syncUrl(); }
 
 /** Open a card on its page, as a link from the summary page does: that page's default filters, the range in view. */
 function openCard(id) {

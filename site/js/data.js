@@ -215,7 +215,8 @@ export function windowOf(fr, range, minPoints = 6) {
 }
 
 // Bars choose their period from the range: daily up to 90D, weekly at 180D and 1Y, monthly at All. Lines stay daily.
-// YTD takes the period a range of as many days gets: daily up to 90 days, weekly beyond.
+// YTD takes the period a range of as many days gets: daily up to 90 days, weekly beyond. A reader may choose another
+// (the Interval control, `intervalsOf` below).
 export const barGran = (range, last) => (range === 'ytd' ? (rangeDays(range, last) <= 90 ? 'd' : 'w') : { '180d': 'w', '1y': 'w', all: 'm' }[range] || 'd');
 
 /** Buckets for a window: [{ key, from, to, i0, i1 }] in frame indices. */
@@ -235,6 +236,40 @@ export function buckets(fr, win, gran) {
     else { cur.to = fr.dates[i]; cur.i1 = i; }
   }
   return out;
+}
+
+// The Interval a reader may give a chart of bars over days: a day, a week or a month, as `buckets` draws them. Until a
+// reader chooses, a chart draws its range's own bar (barGran, stepped down for a young series); a choice the range
+// cannot draw falls back to that bar.
+export const INTERVALS = ['d', 'w', 'm'];
+// the narrowest bar an interval may draw, in pixels of the plot (chart.js: a bar fills its slot below 3 px)
+export const MIN_BAR_PX = 1.5;
+
+/** The bars one interval draws over the days that hold a value (`days`: ascending frame indices of a daily frame): the
+ *  whole window when every bar holds a value, else the trailing run of consecutive days when it holds `thin` days or
+ *  more (as a chart without empty slots draws them); null when that gives fewer than three bars. */
+export function barsOf(fr, days, g, thin = 14) {
+  if (!days || !days.length) return null;
+  const z = days[days.length - 1], held = new Set(days);
+  let run = days.length - 1;
+  while (run > 0 && days[run - 1] === days[run] - 1) run--;
+  const filled = b => { for (let i = b.i0; i <= b.i1; i++) if (held.has(i)) return true; return false; };
+  let b = buckets(fr, { i0: days[0], i1: z }, g);
+  if (!b.every(filled)) {
+    if (days.length - run < thin) return null;
+    b = buckets(fr, { i0: days[run], i1: z }, g);
+  }
+  return b.length >= 3 ? b : null;
+}
+
+/** The intervals a chart offers: its own bar, and each other one that draws at least three bars, each at least
+ *  MIN_BAR_PX of a plot `plotW` pixels wide (no width known: by the count of bars alone). */
+export function intervalsOf(fr, days, own, plotW) {
+  return INTERVALS.filter(g => {
+    if (g === own) return true;
+    const b = barsOf(fr, days, g);
+    return !!b && (!(plotW > 0) || plotW / b.length >= MIN_BAR_PX);
+  });
 }
 
 /** Aggregate one column over buckets: 'sum' for flows, 'last' for stocks. */

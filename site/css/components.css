@@ -69,6 +69,10 @@
   .card.ctl-compact .ctl { padding: 0 var(--sp-2); }
   .card.ctl-compact .card-head { column-gap: var(--sp-3); }
 }
+/* the Interval names its value alone where its name would push the controls under the title (card.js fitControls) */
+.card.iv-compact .ctl.is-iv .ctl-k { display: none; }
+.card.iv-compact .ctl.is-iv { padding: 0 var(--sp-2); }
+.card.iv-compact .card-head { column-gap: var(--sp-3); }
 /* and the camera and the ⋯ never stack on each other while the title wraps */
 .card-head:has(> .card-ctl > .cam):not(:has(> .card-ctl > :not(.cam):not(.more))) > .card-ctl { flex-wrap: nowrap; flex-shrink: 0; }
 .ctl {

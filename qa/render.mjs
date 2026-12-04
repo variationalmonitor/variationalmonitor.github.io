@@ -18,7 +18,10 @@
 // or `page`; the value is a path (omni/markets) or a page id that the exported navigation maps to a path.
 // Pages without catalog cards come from the navigation (Research Library, Data). One more page is derived
 // from the data: one market page (<route of mk.table>/<TICKER>).
-// The sweep is range-only: the site has no granularity control.
+// The sweep is range by range, each card on its range's own bar. The Interval control (card.js) is visited apart, at the
+// first width: a weekly and a monthly view of a flow and a level (INTERVAL_VIEWS), which must draw that bar, name it on
+// the control and the unit line, keep the card's headline as the range's own view printed it, and carry it in the
+// address. Their figures are not added to the residency check, which sees the same headlines as without them.
 //
 // Blocking
 //   catalog     card ids unique, every card names a route and a data file
@@ -81,6 +84,9 @@ const BUDGET = { page: 2, section: 1, title: 7, headline: 3, option: 3, info: 50
 // Layout shift budget per window width (CSS px): the sum of every layout shift of a cold load, from navigation until
 // a second after the page has settled. One place for these numbers.
 const SHIFT_BUDGET = { 390: 0.02, 1440: 0.02 };
+// The Interval's views: [route, card, range, interval], a flow (Overview's volume) and a level (Markets' open interest),
+// each weekly where its range draws days and monthly where it draws weeks.
+const INTERVAL_VIEWS = [['overview', 'ov.volume', '90d', 'w'], ['overview', 'ov.volume', '1y', 'm'], ['omni/markets', 'mk.oi', '90d', 'w'], ['omni/markets', 'mk.oi', '1y', 'm']];
 const routeValue = c => c.route ?? c.tab ?? c.page;
 let pagePath = new Map();                 // page id -> path, from the navigation; filled by staticChecks
 const routeOf = c => { const v = routeValue(c); return v == null ? v : (pagePath.get(v) ?? v); };
@@ -495,8 +501,10 @@ async function main() {
   const server = await serve();
   const base = `http://127.0.0.1:${server.address().port}/`;
   const { browser, label } = await launch();
-  const found = { console: [], empty: [], blank: [], scroll: [], fixture: [], settle: [], missing: [], headline: new Map(), budget: [], inspect: [] };
-  let states = 0, stale = false;
+  const found = { console: [], empty: [], blank: [], scroll: [], fixture: [], settle: [], missing: [], headline: new Map(), budget: [], inspect: [], interval: [] };
+  // the headline figures of the Interval's cards on their range's own bar, for the views that change only the bar
+  const ownFigures = new Map();
+  let states = 0, stale = false, intervalStates = 0, intervalSeconds = 0;
 
   let unsettled = 0;
   visit: for (const width of WIDTHS) {
@@ -552,6 +560,7 @@ async function main() {
           if (s.cards.some(x => (x.id === c.id || (c.page === true && String(x.id).startsWith(c.id + '.'))) && !x.hidden)) continue;
           found.missing.push(`${route}: card ${c.id} is not on the page`);
         }
+        if (width === WIDTHS[0]) for (const [r, id, rg] of INTERVAL_VIEWS) if (r === route && rg === range) { const c = visible.find(x => x.id === id); if (c) ownFigures.set(`${route}|${range}|${id}`, JSON.stringify(c.figures)); }
         for (const c of visible) {
           const entry = byId.get(c.id);
           if (c.empty) {
@@ -586,6 +595,35 @@ async function main() {
         }
       }
     }
+    // the Interval's views, at the first width: a link to the card with its interval, as a reader's copied link opens
+    if (width === WIDTHS[0]) {
+      const t0 = Date.now();
+      for (const [route, id, range, g] of INTERVAL_VIEWS) {
+        if (!routes.includes(route) || notRoutes.has(route) || !RANGES.includes(range)) continue;
+        where = `${route} ${range} @${width}, ${id} interval=${g}`;
+        await page.evaluate(h => { history.pushState(null, '', h); dispatchEvent(new PopStateEvent('popstate', { state: null })); }, `/${route}?range=${range}&card=${id}&interval=${g}`);
+        if (!await settle(page, traffic)) { found.interval.push(`${where}: the page did not settle within 15 seconds`); continue; }
+        intervalStates++;
+        const s = await page.evaluate(inspect, waterfalls);
+        const c = s.cards.find(x => x.id === id && !x.hidden);
+        const v = await page.evaluate(k => {
+          const el = document.querySelector(`section.card[data-card="${k}"]`), m = el && el.__card && el.__card.view;
+          const ctl = el ? [...el.querySelectorAll('.card-ctl .ctl.is-iv')].map(b => b.getAttribute('aria-label')) : [];
+          return { grain: m ? m.grain : null, unit: m ? m.unitLabel : null, ctl, search: location.search };
+        }, id);
+        const name = { w: 'Weekly', m: 'Monthly' }[g], word = { w: 'week', m: 'month' }[g];
+        if (!c) { found.interval.push(`${where}: the card is not on the page`); continue; }
+        if (v.grain !== g) found.interval.push(`${where}: the chart draws ${v.grain} bars`);
+        if (v.ctl.length !== 1 || v.ctl[0] !== `Interval: ${name}`) found.interval.push(`${where}: the control reads ${JSON.stringify(v.ctl)}, not "Interval: ${name}"`);
+        if (!new RegExp(`\\b${word}\\b`).test(v.unit || '')) found.interval.push(`${where}: the unit line reads "${v.unit}"`);
+        if (!c.plots.length || c.plots.some(p => !p.points)) found.interval.push(`${where}: the chart has no point`);
+        if (new URLSearchParams(v.search).get('interval') !== g) found.interval.push(`${where}: the address reads ${v.search}`);
+        const own = ownFigures.get(`${route}|${range}|${id}`);
+        if (own === undefined) found.interval.push(`${where}: no headline of the range's own view to compare with`);
+        else if (own !== JSON.stringify(c.figures)) found.interval.push(`${where}: the headline changed with the interval: ${own} against ${JSON.stringify(c.figures)}`);
+      }
+      intervalSeconds = (Date.now() - t0) / 1000;
+    }
     await context.close();
   }
   const links = await legacySweep(browser, base, legacy, home);
@@ -610,6 +648,8 @@ async function main() {
   check('page: the fixture bar is never shown', collapse(found.fixture));
   check('page: old #/ links land on their path with their parameters, in one history entry', links.problems, { note: links.note });
   check('page: no layout shift over the budget on any route, at a phone and a desktop width', shift.problems, { note: shift.note });
+  check('page: the Interval draws a weekly and a monthly view, named on the control, the unit line and the address, with the headline unchanged', found.interval,
+    { note: `${intervalStates} views (${INTERVAL_VIEWS.map(([, id, r, g]) => `${id} ${r} ${g}`).join(', ')}) at ${WIDTHS[0]} px in ${intervalSeconds.toFixed(1)}s` });
   // qa/accept.json may list pairs of cards whose figures are allowed to coincide: {"headline": [{"cards": ["a.x", "b.y"], "reason": "..."}]}
   let waived = [];
   try { waived = (JSON.parse(readFileSync(path.join(HERE, 'accept.json'), 'utf8')).headline || []).map(w => [...(w.cards || [])].sort().join(' and ')); } catch { /* none */ }

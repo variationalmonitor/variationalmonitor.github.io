@@ -105,6 +105,12 @@ export const TYPES = { perp: 'Perpetual', swap: 'Swap' };
 // venue colours on the execution dot plot, by venue key; Omni is always blue
 export const VENUE_COLOR = { hl: 'teal', lighter: 'sky' };
 
+// The Interval control, in the form of the cards' controls: every card that draws bars over days carries it (card.js
+// buildTime decides, so a card that comes to draw them takes it without an entry here). It offers only the intervals that
+// draw at least three bars of about a pixel and a half each, opens on the range's own bar, and is not shown when one
+// interval is left (7D) or while Cumulative draws the running total.
+export const INTERVAL = { key: 'interval', label: 'Interval', options: [{ v: 'd', label: 'Daily' }, { v: 'w', label: 'Weekly' }, { v: 'm', label: 'Monthly' }] };
+
 const S = (col, label, color, extra) => ({ col, label, color, ...extra });
 const byGroup = prefix => GROUPS.map(([k, l, c]) => S(`${prefix}.${k}`, l, c));
 // the three groups of the whole universe: TradFi is every perpetual or swap on a non-crypto underlying
