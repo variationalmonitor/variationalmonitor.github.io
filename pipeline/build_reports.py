@@ -116,9 +116,10 @@ def build(args) -> int:
         say(spreads.table(rows))
         # the period-by-period verification of the daily figure, written whatever the periods say (never blocking)
         write_json(SITE_DATA / "revenue_check.json", spreads.reconciliation(daily, fin))
-        outside = [r for r in rows if abs(r[4]) > spreads.TOLERANCE]
-        if outside or not rows:
-            raise ValueError("%d period(s) outside %.0f%%" % (len(outside), spreads.TOLERANCE * 100) if rows else "no report period covered")
+        # A period that disagrees with its report no longer stops the build (the owner, 4 Dec 2026: "warning"); only a
+        # series no report period covers does, since nothing would then verify it. ci/report_alert.py warns and alerts.
+        if not rows:
+            raise ValueError("no report period covered")
         write_json(SITE_DATA / "spreads_daily.json", daily)
     except Exception as exc:
         failures.append("spreads_daily.json: %s" % exc)
