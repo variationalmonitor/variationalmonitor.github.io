@@ -407,6 +407,12 @@ How it works:
   Uniswap v4's pool contract on Ethereum is a constant (`relay/classify.js`); pools that answer `token0()` and
   OpenZeppelin vesting contracts are found on the chain. The venues open ten minutes before `at` (at once when there is
   no `at`).
+  Operator's notes on the lists: adding an address to a list, or giving a list that was missing, needs nothing more
+  than the edited `launch` value (the ledger re-files on its next tick). Taking an address off a list does not undo
+  what was filed under it: it stays in force (`src.ledger.dropped` lists it) until the ledger is rebuilt
+  from its first block, about 15 minutes for a fortnight like EDGE's:
+  `wrangler kv key put ledger "rebuild $(date -u +%FT%TZ)" --binding OPS --remote` (the rehearsal's key is
+  `rehearsal_ledger`). The same command repairs a ledger stopped by a replaced block.
 - The operator's reset (`relay2`): a new value in the KV key `reset` (any text, applied once per value and kept across
   restarts) makes the object drop its ticker, bars, events and venue state, close every reader's socket (code 1012; the
   page reconnects and gets a snapshot of the new epoch), open the venues afresh and read the token again from the facts'
@@ -520,9 +526,12 @@ How it works:
   tested to equal a run that had the list from the first block, in every figure, list, hourly point, wallet row,
   movement, minute and history row (`tests/relay-ledger-lists.test.mjs`), and through the relay object with the pool
   named in the launch facts after its range was applied. An address taken off a list stays in force until a rebuild
-  (`src.ledger` says so); the largest wallets' holding kept at past hours' ends is not re-filed (it only reaches the
-  page as `wallets_top.change_7d`, after seven days, for an exchange address named late that was among the 100 largest
-  wallets). The movements (`lg_xfer`, each transfer once: a claim under its recipient, any other under its sender, with
+  (the operator's notes under "The launch facts"). The largest wallets' holding kept at each hour's end is not re-filed
+  when an `exchange` or `burn` address is named late (which addresses count among the wallets changed, and the ranking
+  of past hours is not kept). No chart draws that series: its only use is `lg.holders.wallets_top.change_7d`, which
+  would show a drop that never happened. So from such a re-filing until its starting hour is after it (seven days) the
+  change is null and the page hides it; the share itself is right at once (`tests/relay-ledger-lists.test.mjs`). The
+  movements (`lg_xfer`, each transfer once: a claim under its recipient, any other under its sender, with
   the class it was filed under and whether the sender had claimed then) are what the re-filing and the wallet lookup
   read; an index on the other address costs a row written per transfer.
 - The ledger's agreement test through the door production uses (`tests/relay-ledger-worker.test.mjs`, the bar since the
@@ -534,6 +543,33 @@ How it works:
   (`tests/relay-edge-chain.mjs`; the published addresses and Uniswap's pool contract in full, as the chain has them).
   At 31 Mar 2026 24:00 UTC and 14 Apr 2026 00:00 UTC every figure agrees with the reader as in the test below, the
   wallet rows of the largest recipients with the fixture's own transfers; about a minute.
+- The wallet lookup (step 6): `GET /live/wallet/<address>` (the rehearsal's `/live/r/<secret>/wallet/<address>`). The
+  Worker lets only a well-formed address (`0x` and 40 hex characters) reach the object; anything else is the same 404 as
+  any unknown path, from the Worker. Answers are cached at the edge for 10 s and an unknown address's 404 for a minute,
+  keyed by the address in lower case (the rehearsal's never cached, `noindex`). The object answers from its ledger: the
+  address's row by key and its latest 20 movements (`lg_xfer` by key, newest first), two statements and at most 21 rows,
+  so nothing a caller sends makes it scan; 404 for an address that is neither a recipient nor a holder, or while the
+  ledger is off. The answer: `{address, block, as_of, recipients, cats, kinds, transfers_kept: 20, row}`, the row in the
+  shape of the reader's wallet files (`preview/rehearsal.py` `write_wallets()`): `[rank, received, held (in the address
+  or a vesting contract it owns), where its claim is in thousandths (held, locked, exchange, pool, elsewhere), its
+  movements in all, its latest 20 movements [unix time, tokens, kind code (claim, exchange, pool, wallet, contract,
+  locked), to without 0x], its balance]`, and for a holder that claimed nothing `[null, 0, 0, null, 0, [], balance]`.
+  Differences from the files: claims of equal size share a rank (the reader breaks ties by address, which would need a
+  scan); a movement's time is its block's own (the files place it between hours); 20 movements, not 50; null where a
+  list is missing (`where` without `exchange` and `pools`, a balance without `token_block`).
+- The rebuild (step 7): the operator's word (`ledger` set to a new value starting `rebuild`) empties every ledger table
+  and opens the ledger again, reading from its first block (the token's `token_block`, else `from_block`) with the same
+  agreement, caps and lookups as always; its cursor commits with each range, so an eviction or a deploy mid-way resumes
+  where it was, and the chain reader's queued ranges are applied once it reaches them. Its figures read as of the block
+  it has reached (`lg.status` "behind", `lg.ts`) until it catches up; one line to the owner. Measured on EDGE's
+  fortnight through the relay's own code (the stand-in chain, two endpoints): 178 ticks, so about 15 minutes at the 5 s
+  tick, 2,676 requests (about three a second, kind lookups included), the slowest tick 1.6 s on Node, 2.3 million table
+  rows written, and 293 MB of SQLite at day fourteen (movements 77 MB and their index on the other address 60 MB,
+  addresses 50 MB, history 48 MB, pending rows 23 MB and their index 11 MB, the claim index 22 MB). Kinds are looked up
+  again in a rebuild (keeping them would rewrite every address row).
+- Day fourteen (step 8): the worker-path test above compares every figure at 14 Apr 2026 00:00 UTC too (213,808
+  recipients, 18,544 holders, 625 deposit addresses, 12 burns, the largest wallets' 7-day change); the direct test below
+  stays at day one.
 - The ledger's agreement test (`tests/relay-ledger.test.mjs`): EDGE from the token's deployment (block 24,488,809) to
   31 Mar 2026 24:00 UTC (block 24,781,026: 187,364 transfers, 96,432 addresses), applied in ranges of up to 3,000
   transfers with an eviction half way, against the reader's own `build()` at that block with `round()` the identity

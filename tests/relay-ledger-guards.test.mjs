@@ -214,3 +214,36 @@ test("the hourly check: quiet when all agrees; one plain line with the numbers w
   assert.equal(clean.sent.length, 0, "no message when everything agrees");
   assert.equal(clean.r.status(Date.now()).ledger.audit.ok, true);
 });
+
+test("the operator's rebuild: emptied and read again from its first block, the same figures; an eviction half way resumes from the cursor", async (t) => {
+  t.mock.method(console, "log", () => {});
+  const hashes = {}, e = endpoints({ hashes }), o = object(e, { kv: { ledger: "on" } }), r = await o.start(2);
+  await r.readOperator(Date.now());
+  while (r.ledger.cursor === null || r.ledger.cursor < d.to) await r.pollChain();
+  const before = r.ledger.exact(), lists = r.ledger.listsExact(r.ledger.s.ts);
+  o.kv.ledger = "rebuild 2026-12-04T20:00Z";
+  await r.readOperator(Date.now());
+  const f = factsOf(r.operator, null);
+  await r.arrange(f, Date.now());
+  await r.rebuildLedger(f, Date.now());
+  assert.equal(r.ledger.cursor, null, "emptied");
+  assert.equal(o.st.db.prepare("SELECT count(*) n FROM lg_addr").get().n, 0);
+  assert.match(o.sent.at(-1), /^The token's ledger is being rebuilt from block 24777600 on the operator's word/);
+  r.cfg.LEDGER_READS = 1;                                                 // one range a tick, to stop half way
+  await r.feedLedger(Date.now());
+  assert.ok(r.ledger.cursor >= d.from && r.ledger.cursor < d.to, "part of the way");
+  assert.equal(r.hub.lg.status, "behind");
+  // evicted: a new object on the same storage carries on from the ledger's cursor
+  await r.save(Date.now());
+  const r2 = new Relay(o.ctx, { TREASURY: "off", LAUNCH: JSON.stringify(factsOf(r.operator, null) && JSON.parse(r.env.LAUNCH)), OPS: r.env.OPS, WATCH: r.env.WATCH });
+  await r2.ready;
+  r2.rpcs.set("ethereum", e.rpc);
+  await r2.arrange(factsOf(r2.operator, null), Date.now());
+  r2.token.reader.next = d.to + 1;                                        // its reader past the end: the ledger reads alone
+  const at = r2.ledger.cursor;
+  assert.ok(at >= d.from && at < d.to, "kept its cursor across the eviction");
+  while (r2.ledger.cursor < d.to) await r2.feedLedger(Date.now());
+  assert.deepEqual(r2.ledger.exact(), before);
+  assert.deepEqual(r2.ledger.listsExact(r2.ledger.s.ts), lists);
+  assert.equal(r2.hub.lg.status, "live");
+});
