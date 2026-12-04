@@ -189,6 +189,9 @@ export class Ledger {
       this.storage.transactionSync(() => {
         this.batch = { rows: new Map(), pend: [], learned: [], vmin: new Set(), burns: [], hist: [], hours: new Set(), xfer: [] };
         this.s.lists = merged; this.useLists(merged);
+        // which addresses count among the largest wallets changed: the holdings kept at past hours' ends counted the old
+        // way, so the 7-day change is not given until its starting hour is after now (wallets_top.change_7d null)
+        if ((add.exchange.length || add.burn.length) && Number.isFinite(this.s.ts)) this.s.wallets_from = this.s.ts;
         this.refile(add);
         this.flush(false);
       });
@@ -983,7 +986,8 @@ export class Ledger {
     let change = null;
     if (hs.length > 7 * 24) {
       const b7 = Math.floor((now - 7 * 86400) / 3600), then = hs.find((x) => x.h === b7 - 1);
-      if (then && then.wallets !== null && then.wallets !== undefined) change = share - this.tokens(then.wallets) / supply;
+      const counted = !Number.isFinite(this.s.wallets_from) || b7 * 3600 > this.s.wallets_from;
+      if (counted && then && then.wallets !== null && then.wallets !== undefined) change = share - this.tokens(then.wallets) / supply;
     }
     return (this.walletsNow = { share, change_7d: change });
   }

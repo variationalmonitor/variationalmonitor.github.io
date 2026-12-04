@@ -273,6 +273,7 @@ export class Relay {
     const facts = factsOf(this.operator, this.found, { conflicts: this.conflicts.slice(-10), seen: this.seen.slice(-10) });
     this.hub.set("launch", facts);
     await this.arrange(facts, now);
+    if (this.lgRebuild) await this.rebuildLedger(facts, now);
     await this.ledgerFacts(facts, now);
     if (this.treasury && this.due("treasury", this.cfg.TREASURY_MS, now)) await this.pollTreasury();
     if (this.token && this.due("chain", this.cfg.CHAIN_MS, now)) await this.pollChain();
@@ -332,6 +333,7 @@ export class Relay {
     const rs = (r) => r && { up: r.ok, endpoint: r.rpc.stats.endpoint, requests: r.rpc.stats.requests, failures: r.rpc.stats.failures, last_error: r.rpc.stats.last_error, next: r.reader.next };
     const lg = this.ledger && { block: this.ledger.cursor, at: this.ledger.s.ts ? iso(this.ledger.s.ts * 1000) : null, transfers: this.ledger.s.transfers,
       status: this.lgc.status, since: this.lgc.since ? iso(this.lgc.since) : null, queue: this.lgQueue.length, switch: this.lgSwitch,
+      dropped: this.ledger.dropped && this.ledger.dropped.length ? this.ledger.dropped : null,
       rows_written: this.ledger.stats.rows_written, rows_read: this.ledger.stats.rows_read, audit: this.lgAudit || null, error: this.ledgerErr || null };
     return { venues, chain: rs(this.token), treasury: rs(this.treasury), ledger: lg || null, docs: this.docs, reset: this.resetAt ? { at: this.resetAt } : null,
       role: this.keys === ROLES.rehearsal ? "rehearsal" : "live",
@@ -359,7 +361,14 @@ export class Relay {
       // the operator's switch for the ledger: "off" pauses it; any other value runs it, and a new value tells a stopped
       // ledger to try again at once
       const v = await this.env.OPS.get(k.ledger);
-      if (v !== this.lgc.switch) { if (v !== "off" && this.lgc.status === "stopped") this.lgc.retry_at = 0; this.lgc.switch = v; }
+      if (v !== this.lgc.switch) {
+        if (v !== "off" && this.lgc.status === "stopped") this.lgc.retry_at = 0;
+        // "rebuild ..." (a new value): the ledger emptied and read again from its first block (a removal from a list, a
+        // replaced block)
+        if (this.lgc.seen && typeof v === "string" && v.startsWith("rebuild")) this.lgRebuild = true;
+        this.lgc.switch = v;
+      }
+      this.lgc.seen = true;
       this.lgSwitch = v;
     } catch (e) {
       console.log(`operator's ledger switch could not be read: ${short(e)}`);
@@ -692,6 +701,22 @@ export class Relay {
     }
   }
 
+  /** The operator's rebuild (OPS key `ledger` set to a new value starting "rebuild"): every ledger table emptied and the
+   *  ledger opened again, reading from its first block (the token's, else the facts'); resumable, since its cursor
+   *  commits with each range, and the chain reader's queued ranges are applied once it reaches them. Its figures read
+   *  as of the block it has reached (`lg.ts`, `lg.status` "behind") until it catches up. One line to the owner. */
+  async rebuildLedger(facts, now) {
+    this.lgRebuild = false;
+    if (!this.token || !this.ctx.storage.sql) return;
+    try { Ledger.erase(this.ctx.storage); } catch (e) { console.log(`ledger not erased for the rebuild: ${short(e)}`); return; }
+    this.lgc = { ...this.lgc, status: "behind", since: now, reason: "rebuilding on the operator's word", retry_at: 0, told: false, hash: null, behind_since: now, stopped_at: null };
+    this.ledger = this.openLedger(facts, this.token.key, this.token.decimals);
+    this.lgSpan = null;
+    const from = this.ledger && Number.isInteger(this.ledger.start) ? this.ledger.start : "the chain reader's next range";
+    console.log(`ledger: rebuilding from block ${from}`);
+    await this.alert("ledger:rebuild", `The token's ledger is being rebuilt from block ${from} on the operator's word; its figures read as of the block it has reached, and the page says so, until it catches up.`, now);
+  }
+
   /** The lists the ledger runs under, from the launch facts (each null while absent) and the bundled published addresses:
    *  Uniswap v4's pool contract joins `pools` on its chain once the operator gives `pools`. */
   ledgerLists(facts, chain) {
@@ -707,6 +732,8 @@ export class Relay {
     try {
       const r = this.ledger.setLists({ ...this.ledgerLists(facts, this.token.key.split(":")[0]), supply: facts.supply });
       if (r.added) { console.log(`ledger: ${r.added} addresses new to the launch facts' lists, re-filed`); this.toHubLedger(this.ledger, true); }
+      if (r.dropped.length && r.dropped.join() !== (this.lgDropped || "")) console.log(`ledger: taken off the launch facts' lists, still in force until a rebuild: ${r.dropped.join(", ")}`);
+      this.lgDropped = r.dropped.join();
       this.ledger.cfg.supply = facts.supply;
     } catch (e) {
       await this.stopLedger(now, `re-filing the launch facts' new addresses failed: ${short(e)}`);

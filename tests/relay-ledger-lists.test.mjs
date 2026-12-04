@@ -157,3 +157,22 @@ test("the relay object: a pool the chain cannot tell named in the launch facts a
   assert.deepEqual(b.r.ledger.seriesWire(now), a.r.ledger.seriesWire(now));
   assert.equal(b.r.ledger.walletRow(addr(sale.topics[1])).row[5].find((m) => m[3] === pool.slice(2))[2], 2, "its movement now reads `pool`");
 });
+
+test("an exchange named late: the largest wallets' 7-day change waits until its starting hour is after the re-filing", () => {
+  const big = A("b19"), mk = (lists) => {
+    const st = sqlStorage(), L = new Ledger(st, cfg(lists));
+    L.setKinds({ ...KINDS, [big]: { kind: "wallet" } });
+    let block = 10;
+    const at = (h, to, tokens, from = ZERO) => { const t = { block: block++, index: 0, ts: (H0 + h) * 3600 + 60, from, to, amount: BigInt(tokens) * ONE, tx: null };
+      L.apply({ from: L.cursor === null ? t.block : L.cursor + 1, to: t.block, ts: t.ts, transfers: [t] }); };
+    at(0, DIST, 1000); at(0, R(1), 10, DIST);
+    for (let h = 1; h <= 200; h++) at(h, h === 3 ? big : W(h % 7), h === 3 ? 500000 : 1);
+    return { L, at };
+  };
+  const late = mk(EMPTY), now = (H0 + 201) * 3600;
+  assert.ok(late.L.walletsShare(now).change_7d > 0, "the big wallet arrived nine days back: counted then and now");
+  late.L.setLists({ ...EMPTY, exchange: [big] });
+  assert.equal(late.L.walletsShare(now).change_7d, null, "named an exchange's: no change given that would show a drop that never happened");
+  for (let h = 202; h <= 202 + 7 * 24; h++) late.at(h, W(1), 1);
+  assert.ok(late.L.walletsShare((H0 + 203 + 7 * 24) * 3600).change_7d !== null, "a week on, counted the new way at both ends");
+});
