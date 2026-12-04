@@ -84,9 +84,14 @@ test('the secret goes nowhere but the relay\'s paths: one module takes it, the a
   const app = readFileSync(new URL('../site/js/app.js', import.meta.url), 'utf8');
   const uses = app.split('\n').filter(l => /\bREHEARSAL\b/.test(l) && !/^\s*\/\//.test(l));
   assert.equal(uses.length, 3, uses.join('\n'));
-  assert.ok(uses.some(l => l.includes("import { SECRET as REHEARSAL } from './rehearsal.js';")));
+  assert.ok(uses.some(l => l.includes("import { SECRET as REHEARSAL, secretNow } from './rehearsal.js';")));
   assert.ok(uses.some(l => l.includes("const rehearsing = () => !!REHEARSAL && !previewed('var_live');")));
   assert.ok(uses.some(l => /relayUrls\(undefined, rh \? REHEARSAL : null\)/.test(l)), 'handed only to relayUrls');
+  // the secret read again on close code 4001 (relay5 entry 14) goes the same one way: only to relayUrls
+  const again = app.split('\n').filter(l => /\bsecretNow\b/.test(l) && !/^\s*\/\//.test(l));
+  assert.equal(again.length, 2, again.join('\n'));
+  assert.ok(again.some(l => l.includes("import { SECRET as REHEARSAL, secretNow } from './rehearsal.js';")));
+  assert.ok(again.some(l => /rekey: \(\) => relayUrls\(undefined, secretNow\(\)\)/.test(l)), 'read again only for relayUrls');
   for (const f of ['card.js', 'data.js', 'catalog.js', 'wallet.js', 'route.js']) {
     assert.ok(!/\/rehearsal\.js'|vm\.rh|REHEARSAL/.test(readFileSync(new URL(`../site/js/${f}`, import.meta.url), 'utf8')), `${f} never sees it`);
   }
