@@ -1222,6 +1222,20 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   that exist once the token trades are the group home's page file (its title, description, address and image, noindex)
   and in neither sitemap.xml nor the images to draw (build_pages.py; the gate's page-file check knows it). None of the
   $VAR files can hold the build or the gate (build_reports.py block 3c; the gate's warnings).
+- The dress rehearsal (relay3's door; `site/js/rehearsal.js`, imported first by app.js): `?rehearsal=<secret>` of the
+  relay's shape is kept for the tab (sessionStorage `vm.rh`) and taken out of the address at once; any other value is
+  left as any unknown parameter is. In the mode the page reads `/live/r/<secret>/stream` and `state.json` only, takes the
+  launch facts from that snapshot (no launch file, no base read again, no real base mixed in), carries `robots noindex,
+  nofollow` and `referrer no-referrer`, and the header says `Rehearsal` on every page, `Rehearsal not running` once the
+  path answers 404 (the first snapshot poll comes as soon as the socket has failed twice). Previews ignore it.
+- When the relay's ledger is stopped or off (spec 48; notes for when its wire shape is in, nothing built): it says so
+  with the figures' time. The pages it feeds (Genesis Distribution, Holders, and the token figures elsewhere) then read
+  as they do when the relay cannot be reached: the header's `Live` and its dot give way to `As of` and the figures'
+  time; every figure stays as it was at that time (never blanked, never zero, never an estimate), nothing fades or
+  pulses, `Latest claims` takes no rows, and the wallet panel's row says the same `As of`. Price and Buyback and Burn
+  stay `Live` while their venues and the treasury still stream: the header follows the sources of the page it is on.
+  No new words on any face. While the socket is down the page reads the hourly fallback `var_live.json`, `As of` its
+  time. When the ledger runs again the page is `Live` and the figures move to now once (one fade).
 - `Supply, by holder` (spec 42 item 13) is not built, by decision (4 Dec 2026): it ships only if every segment can be
   named without a rule change, which for $VAR no one can know before its docs or its mint show the addresses. The
   edgeX evaluation for whoever picks it up: edgeX's tokenomics page gives every allocation's address, and on 14 Apr
