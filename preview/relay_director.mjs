@@ -19,7 +19,10 @@ import { startRelay } from './relay_local.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
-const CONFIG = JSON.parse(readFileSync(arg('config'), 'utf8')), PORT = +arg('port', 8796), WORK = arg('work', '/tmp/vm-relays');
+let CONFIG = JSON.parse(readFileSync(arg('config'), 'utf8'));
+const PORT = +arg('port', 8796), WORK = arg('work', '/tmp/vm-relays');
+// the config is read again on every ask, so a site or a default can be added without stopping the relays running
+const reload = () => { try { CONFIG = JSON.parse(readFileSync(arg('config'), 'utf8')); } catch { /* the last one stands */ } };
 const run = promisify(execFile);
 const running = new Map(), busy = new Map();
 const say = s => console.log(`${new Date().toISOString().slice(11, 19)} ${s}`);
@@ -32,6 +35,8 @@ async function startFor(site, name) {
   const r = await startRelay({ name: key.replace('/', '-'), replay: st.replay || null, stubPort: st.ports[0], port: st.ports[1], dir: WORK, speed: st.speed, lead: st.lead ?? 6,
     docsTokenAt: st.docsTokenAt ?? null, launch: st.launch || null, history: st.history || null, chainCache: st.chainCache || cfg.chainCache || null, realTreasury: true, waitTreasury: true });
   running.set(key, r);
+  // a start that stops its relay a while after the page has it (`stopAfter`, seconds): the page's As of, to look at
+  if (st.stopAfter) setTimeout(() => { if (running.get(key) === r) { r.stop(); running.delete(key); console.log(`${key}: relay stopped after ${st.stopAfter} s`); } }, st.stopAfter * 1000);
   // the treasury base from the relay's first look on: its place and the relay's coverage meet, so no gap
   const tr = cfg.treasury;
   await run('/usr/bin/python3', [path.join(ROOT, 'preview/treasury.py'), '--data', path.join(cfg.dir, 'data'), '--out', tr.out, '--cache', tr.cache, ...(tr.since ? ['--since', tr.since] : []), ...(tr.hours_days ? ['--hours-days', String(tr.hours_days)] : [])], { timeout: 180000 });
@@ -42,12 +47,17 @@ async function startFor(site, name) {
 
 http.createServer(async (req, res) => {
   // a site this config does not name (qa/render.mjs serves a copy on a port of its own) takes the `default` site's starts
+  reload();
   const url = new URL(req.url, 'http://x'), asked = url.searchParams.get('site') || '', name = url.searchParams.get('start') || 'main';
   const site = CONFIG[asked] ? asked : (/^\d+$/.test(asked) && CONFIG.default && CONFIG[CONFIG.default] ? CONFIG.default : asked);
   const cors = { 'Access-Control-Allow-Origin': `http://127.0.0.1:${/^\d+$/.test(asked) ? asked : '0'}`, 'Cache-Control': 'no-store', 'Content-Type': 'application/json' };
   if (url.pathname !== '/start' || !CONFIG[site]) { res.writeHead(404, cors); res.end('{}'); return; }
   const key = `${site}/${name}`;
   try {
+    // a start that keeps its relay (`keep`: a day's view, whose ledger reads the token's whole history once) answers with
+    // the one running; any other starts afresh on every load (a dry run plays from its start)
+    const st = CONFIG[site].starts[name];
+    if (st && st.keep && running.has(key) && !busy.has(key)) { const r = running.get(key); res.writeHead(200, cors); res.end(JSON.stringify({ stream: r.stream, state: r.state })); return; }
     // one start at a time per page: a second ask while one starts waits for it
     if (!busy.has(key)) busy.set(key, startFor(site, name).finally(() => busy.delete(key)));
     const r = await busy.get(key);

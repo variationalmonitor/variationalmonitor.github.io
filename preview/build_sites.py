@@ -93,7 +93,8 @@ def place(out: Path, rehearsal: Path = REHEARSAL, start: str = None, treasury: P
         if not relay.startswith("http://127.0.0.1:") or not relay.endswith("/start"):
             sys.exit("the relay director is a local address ending in /start (%s)" % relay)
         tags.append(RELAY % relay)
-        hosts += ["/".join(relay.split("/")[:3]), "ws://127.0.0.1:*"]
+        # the local relays' streams, and their snapshots and wallet answers over HTTP (production's are the site's own)
+        hosts += ["/".join(relay.split("/")[:3]), "ws://127.0.0.1:*", "http://127.0.0.1:*"]
     if start:
         print("second start %s placed in %s" % (start, dest))
         return
