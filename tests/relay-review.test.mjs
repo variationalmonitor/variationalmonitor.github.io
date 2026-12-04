@@ -175,7 +175,8 @@ test("item 7: wallet lookups that miss the edge cache are limited per caller and
   o.r.cfg.WALLET_RPS = 3;
   const s = [];
   for (let i = 0; i < 5; i++) s.push((await o.r.fetch(new Request(`https://relay/wallet/0x${"1".repeat(40)}`))).status);
-  assert.deepEqual(s, [404, 404, 404, 429, 429]);
+  // (no ledger here: unavailable, 503, since the audit's B25; past the ceiling 429 either way)
+  assert.deepEqual(s, [503, 503, 503, 429, 429]);
   forgetWalletLimits();
 });
 
@@ -235,7 +236,8 @@ test("smaller: the ledger's calls wait no longer than its share of the tick, how
   r.token.reader.next = d.to + 1;
   const t0 = Date.now();
   await r.feedLedger(Date.now());
-  assert.ok(Date.now() - t0 < 1500, `the ledger gave up its share after ${Date.now() - t0} ms`);
+  // (twice its share and a request's stopping, for a loaded machine whose timers fire late; an unbounded call is 8 s)
+  assert.ok(Date.now() - t0 < 2 * (400 + 350), `the ledger gave up its share after ${Date.now() - t0} ms`);
   assert.equal(r.hub.lg.status, "behind");
 });
 

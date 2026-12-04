@@ -1,0 +1,478 @@
+// The outside audit of 5 Dec 2026 (.cache/next/codex-audit.md), the relay's findings: each scenario as the audit states
+// it, through the relay object where the fault is the object's, failing on main (7505444) and passing after its fix.
+// The stand-in chain and object are tests/relay-audit-kit.mjs; nothing here calls a network.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { chain, object, tr, A, ZERO, DIST, DEAD, ONE } from "./relay-audit-kit.mjs";
+
+const quiet = (t) => t.mock.method(console, "log", () => {});
+const R = (n) => A(0x7000 + n);
+async function until(o, done, max = 30) { for (let i = 0; i < max && !done(); i++) await o.step(); }
+
+// ---------- B01: what the ledger covered is saved state ----------
+test("B01: a token_block given after the ledger read from a later block leaves holders null and tells the operator; a rebuild covers it (3 holders, not 1)", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, R(1), 100), tr(10, 1, ZERO, R(2), 100), tr(22, 0, ZERO, R(3), 100)]);
+  const o = object(w, { launch: { from_block: 20 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  assert.equal(o.r.ledger.cursor, 100);
+  assert.equal(o.r.hub.lg.holders, null, "no token_block: holders unknown");
+  o.setFacts({ token_block: 10 });
+  await o.step();
+  assert.equal(o.r.hub.lg.holders, null, "the ledger read from block 20: the two mints at block 10 are not in its balances");
+  assert.equal(o.r.hub.lg.burn, null, "nor is a burn total since the token's first block");
+  const u = o.r.status(Date.now()).ledger.uncovered;
+  assert.deepEqual(u.map((g) => [g.fact, g.value, g.first]), [["token_block", 10, 20]]);
+  assert.equal(o.sent.filter((s) => /does not cover the launch facts/.test(s)).length, 1);
+  assert.match(o.sent.at(-1), /first block is given as 10, but the ledger read from block 20/);
+  await o.step();
+  assert.equal(o.sent.filter((s) => /does not cover/.test(s)).length, 1, "told once");
+  o.kv.ledger = "rebuild 2026-12-05T10:00Z";
+  await o.step();
+  await until(o, () => o.r.ledger.cursor === w.head && o.r.lgc.status === "live");
+  assert.equal(o.r.ledger.s.first, 10);
+  assert.equal(o.r.hub.lg.holders.count, 3);
+  assert.equal(o.r.status(Date.now()).ledger.uncovered, null);
+});
+
+test("B01: a from_block given before the ledger applied anything counts the claims from it (not null for good)", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, DIST, 100), tr(30, 0, DIST, R(1), 25)]);
+  const o = object(w, { launch: { token_block: 10 } });
+  await o.start();
+  o.setFacts({ from_block: 25 });
+  await until(o, () => o.r.ledger.cursor === w.head);
+  assert.ok(o.r.hub.lg.genesis, "claims shown");
+  assert.equal(o.r.hub.lg.genesis.claimed, 25);
+  assert.equal(o.r.ledger.s.flows, 25);
+});
+
+test("B01: a from_block given after the ledger applied blocks with no window: claims null, the operator told, a rebuild counts them", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, DIST, 100), tr(12, 0, DIST, R(9), 5), tr(30, 0, DIST, R(1), 25)]);
+  const o = object(w, { launch: { token_block: 10 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  o.setFacts({ from_block: 25 });
+  await o.step();
+  assert.equal(o.r.hub.lg.genesis, null, "the payment at block 12 was filed as a claim before the window was known");
+  assert.match(o.sent.find((s) => /does not cover/.test(s)) || "", /claims are to count from block 25, but the ledger read from block 0 and counted flows from its first block/);
+  o.kv.ledger = "rebuild 2026-12-05T10:00Z";
+  await o.step();
+  await until(o, () => o.r.ledger.cursor === w.head && o.r.lgc.status === "live");
+  assert.equal(o.r.hub.lg.genesis.claimed, 25, "the payment before the window is no claim");
+  assert.equal(o.r.hub.lg.genesis.recipients, 1);
+});
+
+// ---------- B02: the distribution's size ----------
+test("B02: the distributor funded before the claims window: 100 distributed, 25 claimed is 25%, not 0% of 0", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, DIST, 100), tr(30, 0, DIST, R(1), 25)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  const g = o.r.hub.lg.genesis;
+  assert.equal(g.tokens, 100);
+  assert.equal(g.claimed, 25);
+  assert.equal(g.share, 0.25);
+  assert.equal(o.r.hub.lg.bands.rows.find((b) => b.recipients === 1).share, 0.25);
+  assert.equal(o.r.hub.lgs.claimed_share.at(-1), 0.25);
+  assert.equal(o.r.hub.lgl.recipients[0].share, 0.25);
+});
+
+test("B02: without the balances from the token's first block the distribution's size is unknown: its shares are null, never 0", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, DIST, 100), tr(30, 0, DIST, R(1), 25)]);
+  const o = object(w, { launch: { from_block: 25 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  const g = o.r.hub.lg.genesis;
+  assert.equal(g.claimed, 25);
+  assert.equal(g.tokens, null);
+  assert.equal(g.share, null);
+  assert.ok(o.r.hub.lg.bands.rows.every((b) => b.share === null));
+  assert.equal(o.r.hub.lgs.claimed_share, null);
+  assert.equal(o.r.hub.lgl.recipients[0].share, null);
+});
+
+// ---------- B03: the applied boundary's hash is committed with the cursor ----------
+test("B03: an eviction after a range was applied, before the object's state was saved: the next range is still checked against the block applied (a replaced block stops the ledger)", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, DIST, 100), tr(30, 0, DIST, R(1), 25), tr(105, 0, DIST, R(2), 5)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  await o.r.save(Date.now());                              // the object's state saved before the ledger applied anything
+  await until(o, () => o.r.ledger.cursor === w.head);
+  assert.equal(o.r.ledger.cursor, 100);
+  // evicted before its next save; block 100 is then replaced (a reorganisation deeper than the blocks held back)
+  const o2 = o.again();
+  await o2.start();
+  w.hashes[100] = "0x" + "ee".repeat(32);
+  w.head = 110;
+  await o2.step();
+  assert.equal(o2.r.lgc.status, "stopped", `the replaced block was noticed (status ${o2.r.lgc.status}, cursor ${o2.r.ledger.cursor})`);
+  assert.match(o2.r.lgc.reason, /block 100 was replaced after the ledger applied it/);
+  assert.equal(o2.r.ledger.cursor, 100, "nothing applied on top of it");
+});
+
+test("B03: a range cut at LEDGER_CAP keeps the hash of the part's last block; after a restart the rest is checked against it", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, DIST, 100), tr(50, 0, DIST, R(1), 1), tr(51, 0, DIST, R(2), 1), tr(52, 0, DIST, R(3), 1), tr(53, 0, DIST, R(4), 1)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25 }, env: { LEDGER_CAP: "2" } });
+  await o.start();
+  await o.step();
+  const at = o.r.ledger.cursor;
+  assert.ok(at < w.head, `cut short (at ${at})`);
+  assert.deepEqual(o.r.ledger.s.hash, { block: at, hash: "0x" + at.toString(16).padStart(64, "0") }, "the part's own last block and its hash");
+  // a restart (the queue lost), and the part's last block replaced meanwhile
+  const o2 = o.again({ env: { LEDGER_CAP: "2" } });
+  await o2.start();
+  w.hashes[at] = "0x" + "ee".repeat(32);
+  await o2.step();
+  assert.equal(o2.r.lgc.status, "stopped", `noticed (cursor ${o2.r.ledger.cursor})`);
+  assert.equal(o2.r.ledger.cursor, at);
+});
+
+// ---------- B04: two votes are two providers agreeing on the same logs ----------
+const wrongAmount = (result) => result.map((l) => ({ ...l, data: "0x" + (999n * ONE).toString(16).padStart(64, "0") }));
+
+test("B04: logs an empty-list confirmer supplied are its vote, not the first endpoint's: the confirmer cannot agree with itself", async (t) => {
+  quiet(t);
+  // e0 leads and answers the reader's logs empty (its log index behind its head); e1, holding the range, sends them with a
+  // wrong amount; e2 is honest but a block behind
+  const st = { lag: true };
+  const w = chain([tr(10, 0, ZERO, DIST, 100), tr(30, 0, DIST, R(1), 25)], {
+    lie: (i, m, p, res) => (m !== "eth_getLogs" ? undefined : i === 0 && st.lag ? [] : i === 1 ? wrongAmount(res) : undefined) });
+  w.heads = { 0: 100, 1: 100, 2: 99 };
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  for (let k = 0; k < 4; k++) await o.step();
+  assert.ok(!(o.r.ledger.cursor >= 30), `the wrong amount was not applied (cursor ${o.r.ledger.cursor}, claimed ${o.r.hub.lg && o.r.hub.lg.genesis && o.r.hub.lg.genesis.claimed})`);
+  // e0's index catches up and e2 reaches the head: the two honest answers agree
+  st.lag = false; w.heads = null;
+  await until(o, () => o.r.ledger.cursor === w.head);
+  assert.equal(o.r.hub.lg.genesis.claimed, 25);
+});
+
+test("B04: two endpoints with the same block hash but another amount do not agree: the honest two are applied", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, DIST, 100), tr(30, 0, DIST, R(1), 25)], { lie: (i, m, p, res) => (m === "eth_getLogs" && i === 0 ? wrongAmount(res) : undefined) });
+  w.heads = { 0: 101, 1: 100, 2: 100 };                   // e0 leads: the reader reads its (wrong) logs first
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor >= 100);
+  assert.equal(o.r.hub.lg.genesis.claimed, 25, "the amount two honest endpoints agree on");
+  assert.equal(o.r.hub.lg.genesis.tokens, 100);
+});
+
+// ---------- B05: one rule for a burn ----------
+test("B05: 25 tokens sent to the zero address are a burn in the events and in the ledger's total, list and count", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, R(1), 100), tr(40, 0, R(1), ZERO, 25), tr(41, 0, R(1), DEAD, 5)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  const ev = o.r.hub.ring.filter((e) => e.kind === "transfer").map((e) => JSON.parse(e.s)[2]);
+  assert.deepEqual(ev.filter((e) => e.burn).map((e) => e.tokens), [25, 5], "the events mark both");
+  const b = o.r.hub.lg.burn;
+  assert.equal(b.tokens, 30, "the ledger counts both");
+  assert.equal(b.transfers, 2);
+  assert.equal(b.list.length, 2);
+  assert.equal(b.share, 0.03);
+  assert.equal(o.r.hub.lg.holders.count, 1, "the zero address is never a holder");
+});
+
+test("B05: a burn before the claims window counts in the burn, a total since the token's first block", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, R(1), 100), tr(12, 0, R(1), DEAD, 7), tr(40, 0, R(1), DEAD, 3)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  assert.equal(o.r.hub.lg.burn.tokens, 10);
+  assert.equal(o.r.hub.lg.burn.transfers, 2);
+});
+
+// ---------- B08: live means read just now ----------
+test("B08: after the chain reader has failed ALERT_CHAIN_FAILS polls in a row the ledger's figures are not called live; read again, they are", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, R(1), 100)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  assert.equal(o.r.hub.lg.status, "live");
+  w.down = new Set([0, 1, 2]);
+  for (let k = 0; k < 11; k++) await o.step();
+  assert.equal(o.r.hub.lg.status, "live", "eleven failed polls: still within the alert's threshold");
+  await o.step();
+  assert.equal(o.r.token.fails, 12);
+  assert.equal(o.r.hub.lg.status, "behind", "twelve: not live");
+  assert.match(o.r.hub.lg.note, /chain reader has not read cleanly 12 times in a row/);
+  assert.equal(o.r.status(Date.now()).ledger.status, "behind");
+  const frame = o.r.hub.frames().join("");
+  assert.match(frame, /"status":"behind"/, "and readers are sent it");
+  w.down = new Set();
+  w.head += 4;
+  await o.step();
+  assert.equal(o.r.hub.lg.status, "live");
+  assert.equal(o.r.hub.lg.note, null);
+});
+
+test("B08 (the relay's half of the reset): the operator's reset sends a new epoch whose snapshot carries lg, lgl and lgs null, and closes every socket", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, R(1), 100)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  assert.ok(o.r.hub.lg);
+  const closed = [], epoch = o.r.hub.epoch;
+  o.ctx.getWebSockets = () => [{ close: (c) => closed.push(c) }];
+  o.kv.reset = "2026-12-05T11:00Z rehearsal over";
+  await o.r.readOperator(Date.now());
+  assert.deepEqual(closed, [1012]);
+  assert.notEqual(o.r.hub.epoch, epoch);
+  const snap = JSON.parse(o.r.hub.greet({})[0]);
+  assert.equal(snap.lg, null); assert.equal(snap.lgl, null); assert.equal(snap.lgs, null);
+  const state = JSON.parse(o.r.hub.state());
+  assert.equal(state.lg, null);
+});
+
+// ---------- B09: a start that fails is tried again ----------
+test("B09: a ledger whose first open fails (a passing SQLite error) is opened on a later tick, and only then counted as open", async (t) => {
+  quiet(t);
+  const { sqlStorage } = await import("./relay-sql.mjs");
+  const st = sqlStorage();
+  let fail = 1;
+  const sql = { exec: (...a) => { if (fail > 0) { fail--; throw new Error("SQLITE_BUSY: database is locked"); } return st.sql.exec(...a); } };
+  const w = chain([tr(10, 0, ZERO, R(1), 100)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25 }, st, sql });
+  await o.start();
+  assert.equal(o.r.ledger, null, "the first open failed");
+  assert.match(o.r.status(Date.now()).ledger.error, /SQLITE_BUSY/);
+  assert.equal(o.r.status(Date.now()).ledger.status, "unopened");
+  await o.step();
+  assert.ok(o.r.ledger, "opened on the next tick");
+  await until(o, () => o.r.ledger.cursor === w.head);
+  assert.equal(o.r.hub.lg.holders.count, 1);
+  assert.equal(o.r.status(Date.now()).ledger.error, null);
+});
+
+test("B09: a ledger that cannot be opened for LEDGER_BEHIND_MS is told once, and its return", async (t) => {
+  quiet(t);
+  const { sqlStorage } = await import("./relay-sql.mjs");
+  const st = sqlStorage();
+  let broken = true;
+  const sql = { exec: (...a) => { if (broken) throw new Error("SQLITE_IOERR"); return st.sql.exec(...a); } };
+  const w = chain([tr(10, 0, ZERO, R(1), 100)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25, at: new Date(Date.now() + 3600e3).toISOString() }, st, sql });
+  await o.start();
+  const t0 = Date.now();
+  await o.r.checkAlerts(t0);
+  await o.step(t0 + 60e3); await o.r.checkAlerts(t0 + 60e3);
+  assert.equal(o.sent.length, 0);
+  await o.step(t0 + 601e3); await o.r.checkAlerts(t0 + 601e3);
+  assert.equal(o.sent.filter((s) => /ledger could not be opened/.test(s)).length, 1);
+  broken = false;
+  await o.step(t0 + 660e3); await o.r.checkAlerts(t0 + 660e3);
+  assert.ok(o.r.ledger);
+  assert.ok(o.sent.some((s) => /ledger is open/.test(s)));
+});
+
+// ---------- B15: an accepted rebuild survives a restart ----------
+test("B15: a rebuild read from OPS and saved, then an eviction before the ledger's step: the new object rebuilds", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, R(1), 100), tr(40, 0, R(1), R(2), 10)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  o.kv.ledger = "rebuild 2026-12-05T12:00Z";
+  await o.r.readOperator(Date.now());                       // accepted: the switch saved at once
+  const o2 = o.again();                                     // evicted before the tick reached the ledger
+  await o2.start();
+  await o2.step();
+  assert.ok(o2.sent.some((s) => /being rebuilt from block 10/.test(s)), `rebuilt (${o2.sent.join(" | ")})`);
+  await until(o2, () => o2.r.ledger.cursor === w.head && o2.r.lgc.status === "live");
+  assert.equal(o2.r.hub.lg.holders.count, 2);
+  // done once: a third object does not rebuild again
+  const o3 = o2.again();
+  await o3.start();
+  await o3.step();
+  assert.ok(!o3.sent.some((s) => /being rebuilt/.test(s)), "not again");
+});
+
+test("B15: a rebuild accepted while the token is not followed yet waits for it instead of being dropped", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, R(1), 100)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  o.kv.ledger = "rebuild 2026-12-05T12:00Z";
+  const tok = o.r.token;
+  o.r.token = null;                                         // (decimals not read yet after a restart, say)
+  await o.r.readOperator(Date.now());
+  await o.r.rebuildLedger(o.facts(), Date.now());
+  o.r.token = tok;
+  await o.step();
+  assert.ok(o.sent.some((s) => /being rebuilt/.test(s)), "rebuilt once the token is followed");
+});
+
+// ---------- B18: a forwarder is an exchange's deposit address from its forwarding on, pending or not ----------
+test("B18: an address that forwarded to a published exchange before any recipient sent it tokens: a later 99 from a recipient counts as sent to an exchange", async () => {
+  const { Ledger } = await import("../relay/ledger.js");
+  const { sqlStorage } = await import("./relay-sql.mjs");
+  const PUB = A(0xbbb), DEP = A(0xdd1), Rc = R(1), X = A(0x99), st = sqlStorage();
+  const L = new Ledger(st, { key: "t", decimals: 18, distributor: DIST, flows_from: 20, published: [PUB], exclude: [], exchange: [], pools: [], vesting: {}, burn: [] });
+  L.setKinds({ [DEP]: { kind: "wallet" }, [PUB]: { kind: "wallet" }, [Rc]: { kind: "wallet" }, [X]: { kind: "wallet" } });
+  const T = (b, f, to, n) => ({ block: b, index: 0, ts: 1774900000 + b * 12, from: f, to, amount: BigInt(n) * ONE, tx: null });
+  L.apply({ from: 10, to: 10, transfers: [T(10, ZERO, DIST, 1000), T(10, ZERO, X, 50)] });
+  L.apply({ from: 11, to: 30, transfers: [T(25, DIST, Rc, 100), T(26, X, DEP, 50), T(27, DEP, PUB, 50)] });   // DEP forwards; nothing pending at it
+  L.apply({ from: 31, to: 40, transfers: [T(35, Rc, DEP, 99)] });
+  const x = L.exact();
+  assert.equal(x.did.find((r) => r.key === "exchange").tokens, 99);
+  assert.equal(x.did.find((r) => r.key === "elsewhere").tokens, 0);
+  assert.equal(st.db.prepare("SELECT dep FROM lg_addr WHERE a = ?").get(DEP).dep, 1);
+});
+
+// ---------- B19: a learned deposit address is an exchange's in every ranking ----------
+test("B19: the largest wallets leave out a learned deposit address: 1 of 1,000 is 0.1%, not 9.9% with its 98", async () => {
+  const { Ledger } = await import("../relay/ledger.js");
+  const { sqlStorage } = await import("./relay-sql.mjs");
+  const PUB = A(0xbbb), DEP = A(0xdd1), W = R(5), Rc = R(1), st = sqlStorage();
+  const L = new Ledger(st, { key: "t", decimals: 18, distributor: DIST, flows_from: 20, supply: 1000, published: [PUB], exclude: [], exchange: [], pools: [], vesting: {}, burn: [] });
+  L.setKinds({ [DEP]: { kind: "wallet" }, [W]: { kind: "wallet" }, [Rc]: { kind: "wallet" }, [DIST]: { kind: "contract" }, [PUB]: { kind: "wallet" } });
+  const T = (b, f, to, n) => ({ block: b, index: 0, ts: 1774900000 + b * 12, from: f, to, amount: BigInt(n) * ONE, tx: null });
+  L.apply({ from: 10, to: 10, transfers: [T(10, ZERO, DIST, 900), T(10, ZERO, W, 1), T(10, ZERO, Rc, 99)] });
+  L.apply({ from: 11, to: 30, transfers: [T(25, Rc, DEP, 99), T(26, DEP, PUB, 1)] });                   // DEP learned, holding 98
+  assert.equal(st.db.prepare("SELECT dep FROM lg_addr WHERE a = ?").get(DEP).dep, 1);
+  L.listsExact(L.s.ts);
+  assert.equal(L.walletsNow.share, 0.001);
+});
+
+// ---------- B20: each UTC day's burns from every burn ----------
+test("B20: 101 burns of one token in a day: the list carries the latest 100, the day's figure is 101 (and every day from the first covered)", async () => {
+  const { Ledger } = await import("../relay/ledger.js");
+  const { sqlStorage } = await import("./relay-sql.mjs");
+  const st = sqlStorage(), H = R(3), day0 = 20545 * 86400;                    // 2026-04-02 00:00 UTC
+  const L = new Ledger(st, { key: "t", decimals: 18, distributor: DIST, flows_from: 5, supply: 1000, exclude: [], exchange: [], pools: [], vesting: {}, burn: [] });
+  L.apply({ from: 1, to: 9, transfers: [{ block: 1, index: 0, ts: day0 - 86400 - 5, from: ZERO, to: H, amount: 500n * ONE, tx: null }] });
+  const burns = Array.from({ length: 101 }, (_, j) => ({ block: 10 + j, index: 0, ts: day0 + 60 + j * 60, from: H, to: DEAD, amount: ONE, tx: "0x" + j.toString(16) }));
+  L.apply({ from: 10, to: 110, ts: day0 + 60 + 100 * 60, transfers: burns });
+  const b = L.wire().burn;
+  assert.equal(b.list.length, 100);
+  assert.equal(b.tokens, 101);
+  assert.deepEqual(b.days, { from: "2026-03-31", tokens: [0, 0, 101] });
+  assert.equal(b.last_24h, 101);
+  // after a restart, the same from storage
+  assert.deepEqual(new Ledger(st, { key: "t", decimals: 18, distributor: DIST, flows_from: 5, supply: 1000, exclude: [], exchange: [], pools: [], vesting: {}, burn: [] }).wire().burn.days, b.days);
+});
+
+// ---------- B21 (the relay's half): an unobserved net buying is null, an observed zero 0 ----------
+test("B21: a venue that reports sides configured but no minute observed: net buying, buys, sells and their start are null, not 0", async (t) => {
+  quiet(t);
+  const w = chain([]);
+  const o = object(w, { launch: { venues: [{ venue: "bybit", symbol: "VARUSDT" }] } });
+  await o.r.ready;
+  const now = Date.now();
+  o.r.market.add("bybit", "bybit", "VARUSDT", "USDT", { sides: true, now });
+  const n = o.r.net24(now, null);
+  assert.deepEqual([n.net_24h, n.buy_24h, n.sell_24h, n.net_from], [null, null, null, null]);
+  assert.ok(Array.isArray(n.sides), "the coverage label as before");
+  // a minute observed with no taker volume either way: an observed 0
+  o.r.hub.bars.push({ start: Math.floor(now / 60e3) * 60e3 - 60e3, o: 1, h: 1, l: 1, c: 1, v: 0, closed: true, buy: 0, sell: 0, net: 0 });
+  const m = o.r.net24(now, null);
+  assert.deepEqual([m.net_24h, m.buy_24h, m.sell_24h], [0, 0, 0]);
+  assert.ok(Number.isFinite(m.net_from));
+});
+
+// ---------- B25: an unavailable wallet lookup is not a nonexistent wallet ----------
+test("B25: the object's 503 (or no answer) reaches the reader as 503, no-store, never a cached 404; a real 404 stays a 404", async (t) => {
+  const worker = (await import("../relay/worker.js")).default;
+  const puts = [], store = new Map();
+  globalThis.caches = { default: { match: async (req) => store.get(req.url), put: async (req, res) => { puts.push([req.url, res.status]); store.set(req.url, res.clone()); } } };
+  t.after(() => { delete globalThis.caches; });
+  const ctx = { waitUntil: (p) => p };
+  const envWith = (fetch) => ({ OPS: { get: async () => null }, RELAY: { idFromName: (n) => n, get: () => ({ fetch }) } });
+  const a = "0x" + "ab".repeat(20);
+  let r = await worker.fetch(new Request(`https://varmonitor.xyz/live/wallet/${a}`), envWith(async () => new Response("upstream busy", { status: 503 })), ctx);
+  assert.equal(r.status, 503);
+  assert.equal(r.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual(puts, [], "nothing cached");
+  r = await worker.fetch(new Request(`https://varmonitor.xyz/live/wallet/${a}`), envWith(async () => { throw new Error("object unreachable"); }), ctx);
+  assert.equal(r.status, 503);
+  r = await worker.fetch(new Request(`https://varmonitor.xyz/live/wallet/${a}`), envWith(async () => new Response("Not found", { status: 404 })), ctx);
+  assert.equal(r.status, 404);
+  assert.equal(r.headers.get("Cache-Control"), "public, max-age=60");
+});
+
+// ---------- B34: a check that could not run is not a pass ----------
+test("B34: the hourly check with the distributor's balance unreadable records the scan's result and the chain check as unavailable, not ok", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, DIST, 100), tr(30, 0, DIST, R(1), 25)], { lie: (i, m) => (m === "eth_call" ? { error: { code: -32000, message: "header not found" } } : undefined) });
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  await o.r.auditLedger(Date.now());
+  const a = o.r.status(Date.now()).ledger.audit;
+  assert.equal(a.ok, null, "not verified");
+  assert.equal(a.complete, false);
+  assert.equal(a.checks.scan, "ok");
+  assert.match(a.checks.distributor, /^unavailable: /);
+  // three hours in a row unverified: told once
+  await o.r.auditLedger(Date.now() + 3600e3); await o.r.auditLedger(Date.now() + 7200e3);
+  assert.equal(o.sent.filter((s) => /could not verify the distributor/.test(s)).length, 1);
+});
+
+// ---------- B06 (the relay's half): the first trade and the launch price, kept by the relay ----------
+test("B06: the first bar with turnover from a minute before `at` is the first trade; the first five-minute bucket's close the launch price; a restart keeps both, a reset clears them", async (t) => {
+  quiet(t);
+  const w = chain([]), at = Date.parse("2026-12-10T12:00:00Z");
+  const o = object(w, { launch: { at: new Date(at).toISOString() } });
+  await o.r.ready;
+  o.r.hub.set("launch", { at: new Date(at).toISOString() });
+  const bar = (min, v, c) => ({ start: at + min * 60e3, o: c, h: c, l: c, c, v, closed: true, ref: "bybit" });
+  assert.equal(o.r.hub.first, null, "nothing before it has happened");
+  o.r.noteFirst(bar(-1, 0, 1.0));                          // a minute before `at`, no turnover: not a trade
+  assert.equal(o.r.hub.first, null);
+  o.r.noteFirst(bar(2, 500, 1.10));                        // the first trade at 12:02
+  assert.deepEqual(o.r.hub.first, { trade: "2026-12-10T12:02:00Z", launch_price: null, launch_price_at: null });
+  o.r.noteFirst(bar(3, 900, 1.20));
+  o.r.noteFirst(bar(4, 700, 1.25));                        // 12:04 closes the 12:00-12:05 bucket
+  assert.deepEqual(o.r.hub.first, { trade: "2026-12-10T12:02:00Z", launch_price: 1.25, launch_price_at: "2026-12-10T12:05:00Z" });
+  o.r.noteFirst(bar(5, 900, 2.0));
+  assert.equal(o.r.hub.first.launch_price, 1.25, "never changed after");
+  assert.match(o.r.hub.state(), /"first":\{"trade":"2026-12-10T12:02:00Z","launch_price":1.25/, "in state.json (so the hourly file keeps it)");
+  // evicted: the new object has them from storage before any bar
+  const o2 = o.again();
+  await o2.r.ready;
+  assert.deepEqual(o2.r.hub.first, o.r.hub.first);
+  o2.r.noteFirst(bar(30, 100, 9));
+  assert.equal(o2.r.hub.first.trade, "2026-12-10T12:02:00Z");
+  o2.kv.reset = "2026-12-10T13:00Z rehearsal over";
+  await o2.r.readOperator(Date.now());
+  assert.equal(o2.r.hub.first, null, "the operator's reset starts them again");
+  assert.equal(o2.store.get("first"), undefined);
+});
+
+// ---------- B17 (the relay's half): the latest claims as the ledger files them ----------
+test("B17: lgl.claims lists the latest claims newest first; a payment to an address excluded (from the start or late) is none", async (t) => {
+  quiet(t);
+  const X = A(0x5eeb);
+  const w = chain([tr(10, 0, ZERO, DIST, 100), tr(30, 0, DIST, R(1), 25), tr(31, 0, DIST, X, 15), tr(32, 0, DIST, R(2), 8)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25, exclude: [] } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  assert.deepEqual(o.r.hub.lgl.claims.map((c) => [c.address, c.tokens]), [[R(2), 8], [X, 15], [R(1), 25]]);
+  assert.match(o.r.hub.lgl.claims[0].tx, /^0x/);
+  assert.equal(o.r.hub.lgl.claims[0].ts, new Date((1774900000 + 32 * 12) * 1000).toISOString().slice(0, 19) + "Z");
+  o.setFacts({ exclude: [X] });                            // the sweep address named late
+  await o.step();
+  assert.deepEqual(o.r.hub.lgl.claims.map((c) => c.address), [R(2), R(1)]);
+  const e = object(chain(w.transfers), { launch: { token_block: 10, from_block: 25, exclude: [X] } });
+  await e.start();
+  await until(e, () => e.r.ledger.cursor === 100);
+  assert.deepEqual(e.r.hub.lgl.claims, o.r.hub.lgl.claims, "the same as a run that had it from the first block");
+  const n = object(chain(w.transfers), { launch: { token_block: 10, from_block: 25, exclude: undefined } });
+  await n.start();
+  await until(n, () => n.r.ledger.cursor === 100);
+  assert.equal(n.r.hub.lgl.claims, null, "claims unknown without `exclude`");
+});

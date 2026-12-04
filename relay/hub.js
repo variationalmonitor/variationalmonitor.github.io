@@ -4,7 +4,7 @@
 // frames. Pure: no network, no timers, no Cloudflare (tests/relay-hub.test.mjs).
 //
 // Wire format (JSON text frames; readers send nothing):
-//   {"t":"snap","v":1,"epoch","seq","at","launch","tk","bar","bars","heads","market","src","cover","gap","events":[...],"more":k}
+//   {"t":"snap","v":1,"epoch","seq","at","launch","tk","bar","bars","heads","market","src","lg","lgl","lgs","first","cover","gap","events":[...],"more":k}
 //       (connect with ?chain=<block>[.<index>]&treasury=<block>[.<index>]&bar=<minute ms>, and epoch&seq on a reconnect)
 //       on connect, then k frames {"t":"catch","ev":[...]} with the rest of the events the reader asked for
 //   {"t":"resume","epoch","from","seq"} then the missed events as "d" frames, when the reader's epoch and seq are held
@@ -23,7 +23,8 @@
 
 export const CHAIN_KINDS = new Set(["transfer", "claim"]);
 export const TREASURY_KINDS = new Set(["tin", "tout"]);
-const STATE = ["tk", "bar", "heads", "src", "launch", "market", "lg", "lgl", "lgs"];
+// `first` (B06): the launch's first confirmed trade and its launch price, kept by the relay in its own storage
+const STATE = ["tk", "bar", "heads", "src", "launch", "market", "lg", "lgl", "lgs", "first"];
 const PARTS = new Set(["lg", "lgl"]), TAILS = new Set(["lgs"]);
 // A restart (a deploy, an eviction) keeps the epoch (round 2 of the review, 5 Dec 2026): what the instance before issued
 // after its last save is lost, so its seqs and state versions are never issued again: the new instance's seq and version
@@ -54,7 +55,7 @@ export class Hub {
     this.ring = [];                 // {seq, kind, block, index, s}
     this.bytes = 0;
     this.cover = { chain: null, treasury: null };   // the first block from which every event of the domain is held
-    this.tk = null; this.bar = null; this.heads = {}; this.src = {}; this.launch = {}; this.market = null; this.lg = null; this.lgl = null; this.lgs = null;
+    this.tk = null; this.bar = null; this.heads = {}; this.src = {}; this.launch = {}; this.market = null; this.lg = null; this.lgl = null; this.lgs = null; this.first = null;
     this.bars = [];
     this.pending = []; this.dirty = new Set(); this.parts = {}; this.tails = {}; this.version = 0; this.fv = {}; this.memo = new Map();
     this.gaps = [];                 // [{from, to, at}]: seqs from+1..to are never issued (a restore skipped them)
@@ -295,7 +296,7 @@ export class Hub {
     }
     // src too: a state.json that wakes a hibernated object before its next tick shows the last tick's status (the
     // watch reads src.ticks.last_at to tell a stopped clock)
-    return { v: 1, epoch: this.epoch, seq: this.seq, version: this.version, gaps: this.gaps.slice(-4), ring, cover, bars: this.bars, tk: this.tk, bar: this.bar, heads: this.heads, launch: this.launch, src: this.src, market: this.market, lg: this.lg, lgl: this.lgl, lgs: this.lgs };
+    return { v: 1, epoch: this.epoch, seq: this.seq, version: this.version, gaps: this.gaps.slice(-4), ring, cover, bars: this.bars, tk: this.tk, bar: this.bar, heads: this.heads, launch: this.launch, src: this.src, market: this.market, lg: this.lg, lgl: this.lgl, lgs: this.lgs, first: this.first };
   }
 
   /** `keepEpoch`: the saved epoch goes on. `skip`: the save may be older than what the instance before issued (saved
@@ -315,7 +316,7 @@ export class Hub {
     }
     h.cover = { chain: null, treasury: null, ...(saved.cover || {}) };
     h.bars = saved.bars || [];
-    for (const f of ["tk", "bar", "heads", "launch", "src", "market", "lg", "lgl", "lgs"]) if (saved[f] !== undefined && saved[f] !== null) h[f] = saved[f];
+    for (const f of ["tk", "bar", "heads", "launch", "src", "market", "lg", "lgl", "lgs", "first"]) if (saved[f] !== undefined && saved[f] !== null) h[f] = saved[f];
     // every field restored is newer than any version a reader holds from before: it is sent whole on a resume
     for (const f of STATE) h.fv[f] = h.version;
     return h;

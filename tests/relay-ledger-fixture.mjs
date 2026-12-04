@@ -115,10 +115,32 @@ export function compareView(view, base, canon = (a) => a) {
   same(JSON.stringify(ser.ts), JSON.stringify(R.hourly.ts), "hours");
   for (const k of ["holders", "joined", "left"]) same(JSON.stringify(ser[k]), JSON.stringify(R.hourly[k]), `hourly ${k}`);
   for (const k of ["claimed_share", "held_share"]) ser[k].forEach((v, j) => ratio(v, R.hourly[k][j], `hourly ${k} ${ser.ts[j]}`, 1e-6));
-  // rule (b): the same deposit addresses learned
+  // rule (b): the deposit addresses learned. The reader learns a forwarder only when recipients' tokens are pending at it
+  // (its `frm in pending`); spec 42's rule, which the ledger applies since the audit's B18, makes every address that
+  // forwards into a published address an exchange's from that transfer on: every address the reader learned, and
+  // exactly the forwarders the fixture's own transfers name (`forwarders()`), when the caller gives them
   const learned = view.learned.map(canon).sort();
-  same(JSON.stringify(learned), JSON.stringify([...R.deposit_learned].sort()), "deposit addresses learned");
+  if (R.forwarders) {
+    same(JSON.stringify(learned), JSON.stringify([...R.forwarders].sort()), "deposit addresses learned (every forwarder)");
+    const have = new Set(learned), miss = R.deposit_learned.filter((a) => !have.has(a));
+    same(miss.length, 0, "deposit addresses the reader learned and the relay did not");
+  } else same(JSON.stringify(learned), JSON.stringify([...R.deposit_learned].sort()), "deposit addresses learned");
   return bad;
+}
+
+/** Spec 42 rule (b) over the fixture's own transfers to block `upTo`: every address that sent tokens, inside the flows'
+ *  window, to an address an exchange publishes, other than an exchange's own address, a published one, the zero address
+ *  and the burn addresses (the ledger's learn() condition). */
+export function forwarders(fx, upTo) {
+  const I = fx.inputs, pub = new Set(I.published), ex = new Set(I.exchange || []);
+  const skip = new Set(["0x0000000000000000000000000000000000000000", "0x000000000000000000000000000000000000dead", ...(I.burn || [])]);
+  const out = new Set();
+  for (const t of fx.list) {
+    if (t.block > upTo) break;
+    if (t.block < I.flows_from || t.amount <= 0n || !pub.has(t.to) || pub.has(t.from) || ex.has(t.from) || skip.has(t.from)) continue;
+    out.add(t.from);
+  }
+  return [...out];
 }
 
 export function edgeConfig(I) {

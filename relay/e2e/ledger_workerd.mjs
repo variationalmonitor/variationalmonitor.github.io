@@ -21,7 +21,7 @@ import { readFileSync, writeFileSync, mkdirSync, rmSync, cpSync } from "node:fs"
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
-import { loadFixture, compareView } from "../../tests/relay-ledger-fixture.mjs";
+import { loadFixture, compareView, forwarders } from "../../tests/relay-ledger-fixture.mjs";
 import { edgeChain, TOKEN } from "../../tests/relay-edge-chain.mjs";
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
@@ -129,7 +129,7 @@ const out = { blocks: [first, last], transfers: n, wall_s: Math.round(wall), cpu
   ledger_share: src.ledger ? { last_ms: src.ledger.tick_ms, max_ms: src.ledger.tick_max_ms } : null,
   runtime: { rows_written: s.rt_written, rows_read: s.rt_read, per_transfer_written: +(s.rt_written / n).toFixed(2), per_transfer_read: +(s.rt_read / n).toFixed(2),
     schema_on_wake: s.schema, statements: s.statements }, ledger_own: { rows_written: s.rows_written, rows_read: s.rows_read }, database_mb: +(view.size / 1e6).toFixed(1) };
-if (!BLOCKS) out.disagreements = compareView(view, base, chain.canon);
+if (!BLOCKS) out.disagreements = compareView(view, { ...base, forwarders: forwarders(fx, base.block) }, chain.canon);
 else out.view = view;
 console.log(JSON.stringify(out));
 if (OUT) writeFileSync(OUT, JSON.stringify(out, null, 1));

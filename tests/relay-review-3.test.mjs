@@ -42,29 +42,35 @@ test("item 1: a new `ledger` value lifts the day's budget only while a budget st
   assert.equal(r.lgc.rows_lift, new Date().toISOString().slice(0, 10));
 });
 
-function slowWorld(states) {
+function slowWorld(states, signals = []) {
   const chain = recordedChain({ logs: [], head: 1000, headTs: Math.floor(Date.now() / 1000), hashes: {} });
   return async (u, init) => {
     const st = states[+new URL(u).host.match(/e(\d)/)[1]];
-    if (st === "slow") await new Promise((resolve, reject) => { const t = setTimeout(resolve, 20000); init.signal.addEventListener("abort", () => { clearTimeout(t); reject(init.signal.reason); }); });
+    if (st === "slow") { signals.push(init.signal); await new Promise((resolve, reject) => { const t = setTimeout(resolve, 20000); init.signal.addEventListener("abort", () => { clearTimeout(t); reject(init.signal.reason); }); }); }
     return chain(u, init);
   };
 }
+// A bound in real milliseconds holds on a loaded machine (timers fire late: a full rehearsal at load average 4.3 made a
+// 200 ms poll take 385 ms): twice the code's own bound, still more than three times under the 8 s an unbounded request
+// would take.
 
 test("item 2: one endpoint that times out no longer holds a poll for its 8 s timeout: on as soon as two have answered", async () => {
   const urls = ["https://e0.example", "https://e1.example", "https://e2.example"];
   // the production timeout (8 s), the production bounds (a poll 2.5 s, its heads 1.2 s)
-  const rpc = new Rpc(urls, { fetchImpl: slowWorld(["slow", "healthy", "healthy"]) });
+  const signals = [], rpc = new Rpc(urls, { fetchImpl: slowWorld(["slow", "healthy", "healthy"], signals) });
   const r = new LogReader({ rpc, filters: treasuryFilters(), from: 990, confirm: 0, span: 7200 });
   let t0 = performance.now();
   await r.poll();
-  assert.ok(performance.now() - t0 < 1000, `a poll took ${Math.round(performance.now() - t0)} ms (the review saw 8,014)`);
+  // on as soon as two answered, not at the heads' bound (1.2 s) nor the timeout (8 s): told by order, not by the clock,
+  // the slow endpoint's request is still in flight (its abort has not fired) when the poll is over
+  assert.ok(signals.length >= 1 && !signals[0].aborted, "the poll did not wait for the slow endpoint's request to be cut");
+  assert.ok(performance.now() - t0 < 2 * 1200, `a poll took ${Math.round(performance.now() - t0)} ms (the review saw 8,014)`);
   assert.equal(r.next, 1001);
   // two of three timing out: the poll fails at the heads' bound, not after 8 s, and names the one that answered
   const r2 = new LogReader({ rpc: new Rpc(urls, { fetchImpl: slowWorld(["slow", "slow", "healthy"]) }), filters: treasuryFilters(), from: 990, confirm: 0, span: 7200 });
   t0 = performance.now();
   await assert.rejects(r2.poll(), /only e2\.example answered its head/);
-  assert.ok(performance.now() - t0 < 1500, `failed after ${Math.round(performance.now() - t0)} ms`);
+  assert.ok(performance.now() - t0 < 2 * 1200, `failed after ${Math.round(performance.now() - t0)} ms (the heads' bound is 1.2 s, a request's timeout 8 s)`);
 });
 
 test("item 3: one endpoint down and another stuck: the reader's polls count as failures with a line naming the stuck endpoint", async () => {
