@@ -10,7 +10,9 @@
 // while no socket opens it tries again quietly with backoff and reads `/live/state.json` at most every 30 seconds.
 
 const CHAIN = new Set(['transfer', 'claim']), TREASURY = new Set(['tin', 'tout']);
-const STATE = ['tk', 'bar', 'heads', 'src', 'launch', 'market'];
+// `lg` (relay4, spec 48): the ledger's figures, whole in a snapshot and in state.json, by part (its top-level keys) in a
+// `d` frame, merged here as relay/reader.js does (a part gone comes as null; `"lg": null` clears it)
+const STATE = ['tk', 'bar', 'heads', 'src', 'launch', 'market', 'lg'], PARTS = new Set(['lg']);
 const gt = (e, p) => e.block > p.block || (e.block === p.block && e.index > p.index);
 const place = p => {
   if (p == null || p === '') return null;
@@ -59,9 +61,9 @@ export class StreamReader {
     } else if (m.t === 'resume') {
       this.epoch = m.epoch;
     } else if (m.t === 'd') {
-      for (const e of m.ev) this.apply(e, applied);
+      for (const e of m.ev || []) this.apply(e, applied);
       this.seq = Math.max(this.seq, m.seq);
-      for (const f of STATE) if (f in m) this.setState(f, m[f]);
+      for (const f of STATE) if (f in m) this.setState(f, PARTS.has(f) && m[f] && this.state[f] ? { ...this.state[f], ...m[f] } : m[f]);
     }
     return applied;
   }

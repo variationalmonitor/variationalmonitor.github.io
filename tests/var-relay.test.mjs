@@ -170,3 +170,43 @@ test('net buy volume from the relay: the bars move the chart once a minute, the 
   assert.equal(f.market.net_label, 'Bybit spot', 'MEXC reports no sides: only Bybit is counted');
   s.stop();
 });
+
+// Spec 48 (the relay keeps the ledger): the page shows exactly what `lg` carries. Its parts replace the page's own token
+// figures, a `d` frame merges only the parts it names, and while `lg` runs no transfer moves those figures on the page.
+test('the relay\'s ledger: the page shows exactly what lg carries, merged by part, and its own ledger stays quiet', async () => {
+  const { gunzipSync } = await import('node:zlib');
+  const { readFileSync } = await import('node:fs');
+  const fx = JSON.parse(gunzipSync(readFileSync(new URL('./fixtures/var_agree.json.gz', import.meta.url))));
+  const B = fx.base_b;
+  FakeWS.all = [];
+  const f = base();
+  f.burn = { tokens: 0, usd: 0, share: 0, list: [], transfers: 0 };
+  const s = start({ file: f, recipients: recipients(), relay: { stream: 'ws://r/live/stream', state: 'http://r/live/state.json' },
+    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false }), first: 200, quiet: 400, polls: 50 }, redraw: () => {}, status: () => {} });
+  await sleep(5);
+  try {
+  const ws = FakeWS.last();
+  const lg = { block: 24779000, ts: '2026-03-31T13:05:00Z', genesis: B.genesis, did: B.did, bands: B.bands,
+    holders: { count: 28697, bands: [{ label: 'Up to 1', holders: 10, tokens: 3.5, share: 0.000001 }] },
+    burn: { tokens: 1000, usd: 600, share: 0.000001, last_24h: 1000, per_hour: 41.67, per_day: 1000, spent_24h: null, transfers: 1, from: [], treasury: null, list: [{ ts: '2026-03-31T13:00:00Z', tokens: 1000, tx: '0x01' }] } };
+  ws.push(snap({ seq: 0, lg }));
+  const pick = o => JSON.parse(JSON.stringify(o));
+  assert.deepEqual(pick({ ...f.genesis }), pick(B.genesis), 'genesis: every figure lg carries, as it carries it');
+  assert.deepEqual(pick(f.did), pick(B.did));
+  assert.deepEqual(pick(f.bands), pick(B.bands));
+  assert.equal(f.holders.count, 28697);
+  assert.deepEqual(f.holders.bands, lg.holders.bands);
+  assert.equal(f.burn.tokens, 1000);
+  assert.equal(f.daily.burned[f.daily.dates.indexOf('2026-03-31')], 1000, 'the burn chart\'s day from the relay\'s list');
+  // a transfer through the page's own path moves none of them
+  const before = pick({ genesis: f.genesis, did: f.did, bands: f.bands });
+  ws.push({ t: 'd', seq: 1, ev: [tr(1, 24779001, 0, DIST, A(5), 10), tr(2, 24779001, 1, A(5), '0x000000000000000000000000000000000000dead', 5)] });
+  assert.deepEqual(pick({ genesis: f.genesis, did: f.did, bands: f.bands }), before, 'two sources never feed one card');
+  assert.equal(f.burn.tokens, 1000, 'a burn event moves nothing the relay\'s ledger carries');
+  // a d frame with one part: that part changes, the others stay
+  ws.push({ t: 'd', seq: 2, ev: [], lg: { genesis: { ...B.genesis, claimed: B.genesis.claimed + 10, recipients: B.genesis.recipients + 1 } } });
+  assert.equal(f.genesis.claimed, B.genesis.claimed + 10);
+  assert.equal(f.genesis.recipients, B.genesis.recipients + 1);
+  assert.deepEqual(pick(f.did), pick(B.did), 'a part not named stays as it was');
+  } finally { s.stop(); }
+});
