@@ -210,6 +210,10 @@ class Window(Base):
         bad["range_end"] = "2026-11-20"
         self.assertTrue(self.gate_problems(bad))
 
+    def test_no_reading_no_range_end(self):
+        doc = self.build()
+        self.assertEqual((doc["range_end"], doc["markets"]), (None, []))
+
     def test_b40_the_captures_own_verdict_decides_the_window(self):
         # a true gap of 45.0004 s failed the capture's window and is stored as 45.000: it does not count
         write(self.store, "compare", "2026-12-02", [

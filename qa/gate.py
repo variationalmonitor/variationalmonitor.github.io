@@ -2218,7 +2218,7 @@ def check_execution_compare(rep, docs):
         return None if not xs else (xs[len(xs) // 2] if len(xs) % 2 else (xs[len(xs) // 2 - 1] + xs[len(xs) // 2]) / 2)
 
     built = str((docs.get("markets_latest") or {}).get("as_of") or "")[:10]
-    end = max([d for d in (built if re.match(r"^\d{4}-\d\d-\d\d$", built) else None, days[-1] if days else None) if d] or [None])
+    end = max(d for d in (built if re.match(r"^\d{4}-\d\d-\d\d$", built) else None, days[-1]) if d) if days else None
     if doc.get("range_end") != end:
         bad.append("range_end %r, the build's day is %r (the latest table's, or the newest reading's when later)" % (doc.get("range_end"), end))
     n = 0
