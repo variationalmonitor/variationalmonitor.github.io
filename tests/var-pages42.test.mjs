@@ -200,3 +200,14 @@ test('since launch is drawn as soon as the engine starts on a based page', async
   assert.ok(file.treasury.since_launch > 0, `since launch ${file.treasury.since_launch}`);
   assert.ok(drawn.includes('var.t_burn_all'), 'the tile is drawn again with it');
 });
+
+// Found watching the day-one preview (4 Dec 2026): `Recipients that exited` moved in the file but its tile was never
+// drawn again. A recipient leaving redraws it, and each band's still held with it.
+test('a recipient that exits redraws the exited tile and the bands', () => {
+  const f = base(), L = new Ledger(f, rec([EX]));
+  L.transfer({ ts: T('12:36:00'), from: DIST, to: A(1), tokens: 50 });
+  const ids = L.transfer({ ts: T('12:37:00'), from: A(1), to: EX, tokens: 50 });
+  assert.equal(f.genesis.exited, 1);
+  assert.ok(ids.includes('var.t_exited'), 'the tile is drawn again');
+  assert.ok(ids.includes('var.bands'));
+});

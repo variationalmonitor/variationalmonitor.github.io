@@ -1274,6 +1274,14 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   launch facts from that snapshot (no launch file, no base read again, no real base mixed in), carries `robots noindex,
   nofollow` and `referrer no-referrer`, and the header says `Rehearsal` on every page, `Rehearsal not running` once the
   path answers 404 (the first snapshot poll comes as soon as the socket has failed twice). Previews ignore it.
+- The relay's ledger on the page (spec 48, from relay4's steps 1 and 2): the reader takes `lg` whole or merged by part,
+  and `Ledger.applyLg` writes only what a card can take from it today (`LG_TAKES`: genesis tokens, claimed, share and
+  recipients for `Genesis Distribution claimed`; buyback and burn with its chart's days and the first burn); the page's
+  own ledger then writes none of those. The rest waits on the page's own path until the relay carries it exactly: the
+  worker opens its ledger with no exchange, pool or vesting lists yet (through the relay every destination is
+  elsewhere), holders count only from its first block, and the lists and hourly series are not sent. A preview's local
+  relay reads the token from the distributor's funding (`preview/rehearsal.py --history`, the stub's `--history`, the
+  launch facts' `from_block`), as the real launch will.
 - When the relay's ledger is stopped or off (spec 48; notes for when its wire shape is in, nothing built): it says so
   with the figures' time. The pages it feeds (Genesis Distribution, Holders, and the token figures elsewhere) then read
   as they do when the relay cannot be reached: the header's `Live` and its dot give way to `As of` and the figures'

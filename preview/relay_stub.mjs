@@ -54,6 +54,20 @@ for (const r of doc.minutes) {
       blockTimestamp: hex(Math.floor(t / 1000)), removed: false, _block: block, _t: t });
   }
 }
+// the token's history before the recording (--history, preview/rehearsal.py --history): every transfer from the
+// distributor's funding, so the relay's ledger reads the token from its first block, as at the real launch (spec 48)
+if (arg('history')) {
+  const h = JSON.parse(gunzipSync(readFileSync(arg('history'))).toString());
+  const have = new Set(logs.map(l => `${l._block}.${parseInt(l.logIndex, 16)}`));
+  for (const [block, index, from, to, tokens, tx, ts] of h.logs) {
+    if (have.has(`${block}.${index}`)) continue;
+    if (!blockTs.has(block)) blockTs.set(block, ts);
+    const wei = BigInt(Math.round(tokens * 1e6)) * 10n ** BigInt(DECIMALS - 6);
+    logs.push({ address: TOKEN, topics: [TRANSFER, pad(from), pad(to)], data: '0x' + wei.toString(16).padStart(64, '0'), blockNumber: hex(block), logIndex: hex(index),
+      transactionHash: tx, blockTimestamp: hex(ts), removed: false, _block: block, _t: ts * 1000 });
+  }
+  console.log(`stub: history of ${h.logs.length} transfers from block ${h.from_block}`);
+}
 logs.sort((a, b) => a._block - b._block || parseInt(a.logIndex, 16) - parseInt(b.logIndex, 16));
 // blocks with no transfer: their time between their neighbours' (Ethereum makes one every 12 s)
 const known = [...blockTs.keys()].sort((a, b) => a - b);

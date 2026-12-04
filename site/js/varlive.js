@@ -28,6 +28,9 @@ const r2 = v => Math.round(v * 100) / 100;
 const lc = a => String(a || '').toLowerCase();
 // the cards the treasury's money moves: the third tile, the buyback and burn card and its days
 const BURN_CARDS = ['var.t_burn24', 'var.t_burn_all', 'var.burn', 'var.burn_days'];
+// what the page takes from the relay's ledger (applyLg): the figures whose agreement with the reader holds through the
+// relay as it runs today; each further card moves here, and off the page's own path, once it does
+const LG_TAKES = { genesis: ['tokens', 'claimed', 'share', 'recipients'], burn: true };
 // an hour's or a day's own amount, never carried into the next (the levels are)
 const FLOWS = new Set(['net_buy', 'joined', 'left', 'burned', 'burned_usd']);
 
@@ -325,8 +328,10 @@ export class Ledger {
         this.reband(wasV[j], before[j], v ? v[0] : 0, now);
         moved = true;
       });
-      if (isClaim) { this.claimRow(e, to, amt); ['var.t_claimed', 'var.t_held', 'var.claimed', 'var.where', 'var.bands'].forEach(x => ids.add(x)); }
-      if (moved) { this.write(); ['var.t_held', 'var.claimed', 'var.where'].forEach(x => ids.add(x)); }
+      // the exits and each band's still held move with every recipient's holding (the exited tile was never redrawn: fixed
+      // 4 Dec 2026, found by watching the day-one preview)
+      if (isClaim) { this.claimRow(e, to, amt); ['var.t_claimed', 'var.t_held', 'var.t_exited', 'var.claimed', 'var.where', 'var.bands'].forEach(x => ids.add(x)); }
+      if (moved) { this.write(); ['var.t_held', 'var.t_exited', 'var.claimed', 'var.where', 'var.bands'].forEach(x => ids.add(x)); }
       if (this.topRows([from, to], isClaim ? to : null, amt)) ids.add('var.top');
     } else if (from === lc(f.token && f.token.distributor) && !((f.chain && f.chain.exclude) || []).map(lc).includes(to)) {
       // without the recipients file only claims are known: the claimed figures move, still held waits for the next base
@@ -367,7 +372,7 @@ export class Ledger {
 
   venuesAt(t) {
     const g = this.f.genesis;
-    if (!g || this.lgOn) return;
+    if (!g) return;
     const edge = Math.floor(t / MIN) * MIN / 1000 - 1440 * 60;
     let sum = 0;
     for (const [k, v] of this.vmin) { if (k <= edge) this.vmin.delete(k); else sum += v; }
@@ -378,8 +383,7 @@ export class Ledger {
   // a claim moves the allocation sizes: the band it leaves and the band it joins, and the median
   size(old, now) {
     const b = this.f.bands;
-    // the allocation bands and the median are the relay ledger's while it runs
-    if (!b || this.lgOn) return;
+    if (!b) return;
     const band = x => { let i = 0; while (i + 1 < this.edges.length && x >= this.edges[i + 1]) i++; return i; };
     if (old > 0) {
       const i = band(old); b.rows[i].recipients--; b.rows[i].tokens = r2(b.rows[i].tokens - old);
@@ -402,16 +406,16 @@ export class Ledger {
   // the genesis figures, the split of where claimed tokens are, and the hourly lines' last points, from the running sums
   write() {
     const f = this.f, g = f.genesis, held = this.tot[0] + this.tot[1];
-    // the relay's ledger (spec 48) carries the genesis figures, where they are, the bands and the exits: while it runs the
-    // page writes none of them, and the hourly line's last point is its figures
-    if (this.lgOn) { this.hourly({ claimed_share: g.share, held_share: g.tokens ? g.held / g.tokens : null }); return; }
+    // what the relay's ledger carries (applyLg, LG_TAKES) the page does not write while it runs
+    if (!this.lgOn) {
     g.claimed = r2(this.claimedTotal); g.share = g.tokens ? this.claimedTotal / g.tokens : 0; g.recipients = this.count;
+    }
     g.held = r2(held); g.held_share = this.claimedTotal ? held / this.claimedTotal : null;
     if (f.did && f.did.rows) f.did.rows.forEach((r, i) => { r.tokens = r2(this.tot[i]); r.share = this.claimedTotal ? this.tot[i] / this.claimedTotal : 0; });
     if (f.did) f.did.at = this.at || f.did.at;
     if (f.bands && f.bands.rows && this.bandHeld) f.bands.rows.forEach((r, i) => { r.held_share = r.tokens ? this.bandHeld[i] / r.tokens : null; });
     if (this.bandHeld) { g.exited = this.exitedN; g.exited_share = this.count ? this.exitedN / this.count : 0; }
-    if (this.vmin && !this.lgOn) this.venuesAt(Date.parse(this.at || f.as_of));
+    if (this.vmin) this.venuesAt(Date.parse(this.at || f.as_of));
     this.hourly({ claimed_share: g.share, held_share: g.tokens ? held / g.tokens : null });
   }
 
@@ -458,6 +462,7 @@ export class Ledger {
   /** Claims without the recipients file: { tokens, count?, rows } newest first. */
   claims(batch) {
     const f = this.f, g = f.genesis;
+    // without the recipients file: the claimed figures are the relay ledger's while it runs; Latest claims still moves
     if (this.lgOn && batch && batch.rows) { f.claims_latest = batch.rows.concat(f.claims_latest || []).slice(0, 5); return ['var.claimed']; }
     if (!batch || !(batch.tokens > 0) || !g || !g.tokens) return [];
     g.claimed = r2(g.claimed + batch.tokens);
@@ -499,32 +504,25 @@ export class Ledger {
   }
 
   /** The relay's ledger (relay4, spec 48: `lg`, whole or merged by part by the reader): the token's figures as the relay
-   *  keeps them, in the base file's own shapes. While it runs they are the only source of what they carry: the genesis
-   *  figures (claimed, still held, exited, to exchanges and DEXs in 24 hours), where claimed tokens are, the allocation
-   *  bands with what each still holds, the holders' count and balance bands, and buyback and burn. What it does not carry
-   *  yet (the two lists, the hourly series, the holders' changes and largest wallets) stays on the page's own path. */
+   *  keeps them, in the base file's own shapes. A card takes them once what it shows agrees with the reader's exactly,
+   *  and then from nowhere else (LG_TAKES): today the claimed figures (`Genesis Distribution claimed`) and buyback and
+   *  burn (the card, its days, the first burn on the price chart). The rest waits, on the page's own path: where claimed
+   *  tokens are, still held, the exits, to exchanges and DEXs, the allocation bands' still held (the relay's worker opens
+   *  its ledger with no exchange, pool or vesting lists yet, so it files every destination as elsewhere), the holders
+   *  (counted only from its first block until its rebuild), the two lists and the hourly series (not sent yet). */
   applyLg(lg) {
     const f = this.f;
     if (!lg || typeof lg !== 'object') return [];
     this.lgOn = true;
     this.lgLast = lg;
     const ids = new Set();
-    if (lg.genesis) {
-      f.genesis = { ...(f.genesis || {}), ...lg.genesis };
+    if (lg.genesis && f.genesis) {
+      for (const k of LG_TAKES.genesis) if (lg.genesis[k] !== undefined) f.genesis[k] = lg.genesis[k];
       delete f.genesis.counting;
-      ['var.t_claimed', 'var.t_held', 'var.t_venues', 'var.t_exited', 'var.claimed', 'var.bands'].forEach(x => ids.add(x));
-      this.hourly({ claimed_share: f.genesis.share, held_share: f.genesis.tokens ? f.genesis.held / f.genesis.tokens : null });
+      ['var.t_claimed', 'var.claimed'].forEach(x => ids.add(x));
+      this.hourly({ claimed_share: f.genesis.share });
     }
-    if (lg.did) { f.did = { ...lg.did, rows: (lg.did.rows || []).map(r => ({ ...r })) }; ids.add('var.where'); }
-    if (lg.bands) { f.bands = { ...lg.bands, rows: (lg.bands.rows || []).map(r => ({ ...r })) }; ids.add('var.bands'); }
-    if (lg.holders) {
-      // the count and the balance bands; its changes come with them once the relay sends them (until then none is shown)
-      const h = lg.holders, keep = f.holders || {};
-      f.holders = { ...keep, count: h.count, bands: h.bands, change_24h: h.change_24h ?? null, since_launch: h.since_launch ?? null, at_launch: h.at_launch ?? null,
-        ...(h.top ? { top: h.top } : {}), ...(h.wallets_top ? { wallets_top: h.wallets_top } : {}) };
-      ['var.t_holders', 'var.holder_bands'].forEach(x => ids.add(x));
-    }
-    if (lg.burn) {
+    if (LG_TAKES.burn && lg.burn) {
       f.burn = { ...(f.burn || {}), ...lg.burn, list: (lg.burn.list || []).map(r => ({ ...r })) };
       this.burnDays();
       ['var.burn', 'var.burn_days', 'var.price'].forEach(x => ids.add(x));
@@ -675,10 +673,8 @@ export class Ledger {
   tier2(snap) {
     const f = this.f;
     if (!snap || !snap.holders) return [];
-    // a snapshot that does not carry the largest wallets' share keeps the last one (it is read with each base); the count,
-    // the bands and the changes are the relay ledger's while it runs
-    const lgKeys = this.lgOn ? { count: f.holders.count, bands: f.holders.bands, change_24h: f.holders.change_24h, since_launch: f.holders.since_launch, at_launch: f.holders.at_launch } : {};
-    f.holders = { ...snap.holders, wallets_top: snap.holders.wallets_top || (f.holders && f.holders.wallets_top), ...lgKeys };
+    // a snapshot that does not carry the largest wallets' share keeps the last one (it is read with each base)
+    f.holders = { ...snap.holders, wallets_top: snap.holders.wallets_top || (f.holders && f.holders.wallets_top) };
     const hr = f.hourly;
     if (snap.hourly && hr.holders) hr.ts.forEach((h, i) => { if (h in snap.hourly) hr.holders[i] = snap.hourly[h]; else if (i && hr.holders[i] == null) hr.holders[i] = hr.holders[i - 1]; });
     // joined and left per hour (spec 42 item 12), and each day's from its hours: the count at its last hour, the sums

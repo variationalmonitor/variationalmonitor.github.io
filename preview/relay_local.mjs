@@ -25,6 +25,8 @@ export async function startRelay(o) {
     if (o.speed) args.push('--speed', String(o.speed));
     if (o.docsTokenAt != null) args.push('--docs-token-at', String(o.docsTokenAt));
     if (o.treasuryFixture) args.push('--treasury', o.treasuryFixture);
+    // the token's transfers before the recording, from the distributor's funding (the relay's ledger reads from there)
+    if (o.history) args.push('--history', o.history);
     stub = spawn(process.execPath, args, { stdio: ['ignore', log('stub.log'), log('stub.log')], detached: true });
     procs.push(stub);
   }

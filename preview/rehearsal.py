@@ -1149,6 +1149,22 @@ def launch_dry_run(cache: Path, doc: dict, start: datetime, token_after: int = 5
     return doc
 
 
+def history(cache: Path, until: datetime, out: Path):
+    """Every token transfer from the distributor's funding to `until` (the replay's start), for the local relay's stub to
+    serve before the replay's own (preview/relay_stub.mjs --history): the relay's ledger then reads the token from its
+    first block, as at the real launch with `from_block` on the funding (spec 48). [block, index, from, to, tokens, tx, ts]
+    with each block's time between the funding's and the end's (twelve seconds a block)."""
+    probe = transfers(FIRST_BLOCK, FIRST_BLOCK + 2999, cache)
+    fund = next(l for l in probe if l[3] == DISTRIBUTOR)[0]
+    t_end = int(until.timestamp())
+    end = block_at(t_end) - 1
+    t_f = stamp_of(fund, cache)
+    logs = transfers(fund, end, cache)
+    rows = [[l[0], l[1], l[2], l[3], l[4], l[5], int(t_f + (l[0] - fund) * (t_end - t_f) / max(1, end - fund))] for l in logs]
+    out.write_bytes(gzip.compress(json.dumps({"from_block": fund, "until_block": end, "logs": rows}, separators=(",", ":")).encode()))
+    say("history: %d transfers from block %d (the distributor's funding) to %d, %s" % (len(rows), fund, end, out))
+
+
 def holders_snapshots(cache: Path, first, hours, edges, end_block, end, snaps):
     """The holders block at each time in `snaps` (unix seconds), as holders() gives it at the end of a window: for tier
     two, which the browser re-reads rather than keeps."""
@@ -1175,6 +1191,7 @@ def main():
     ap.add_argument("--wallets", help="also write every recipient's lookup row into this folder (<xx>.json by address prefix)")
     ap.add_argument("--replay-until", help="write the replay from --as-of to this UTC time to --out, instead of a page file")
     ap.add_argument("--recipients", help="also write the recipients file the browser applies transfers with, beside the base")
+    ap.add_argument("--history", help="write the token's transfers from the funding to --as-of into this file (the local relay's stub)")
     ap.add_argument("--token-only", action="store_true", help="a base of the token's own blocks at --as-of, no market (a dry run's first base)")
     ap.add_argument("--trades", help="Bybit's public archive of EDGE/USDT spot trades (a folder of EDGEUSDT_<day>.csv.gz): net buy volume")
     ap.add_argument("--launch", action="store_true", help="with --replay-until: the replay is a dry run of the launch (launch file "
@@ -1185,6 +1202,9 @@ def main():
     global TRADES, TOKEN_ONLY
     TRADES, TOKEN_ONLY = args.trades, args.token_only
     as_of = datetime.strptime(args.as_of, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc) if args.as_of else None
+    if args.history:
+        history(cache, as_of, Path(args.history))
+        return
     if args.replay_until:
         until = datetime.strptime(args.replay_until, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)
         doc = replay(cache, as_of, until)
