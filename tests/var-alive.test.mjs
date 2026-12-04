@@ -21,8 +21,8 @@ const base = () => ({
   top: [{ address: A('1'), tokens: 40, held: 40, share: 0.4, exited: false, where: {} }, { address: A('2'), tokens: 30, held: 20, share: 0.3, exited: false, where: {} }],
   hourly: { ts: ['2026-03-31T12:00Z'], claimed_share: [0.7], held_share: [0.6], holders: [10] },
   claims_latest: [{ ts: '2026-03-31T12:34:00Z', tokens: 1, wallet: A('1'), tx: '0x' + 'a'.repeat(64) }],
-  burn: { tokens: 0, usd: 0, share: 0, last_24h: 0, per_hour: 0, per_day: 0, transfers: 0, list: [], treasury: A('3') },
-  daily: { dates: ['2026-03-31'], burned: [0], burned_usd: [0] },
+  burn: { tokens: 0, share: 0, last_24h: 0, per_hour: 0, per_day: 0, transfers: 0, list: [], treasury: A('3') },
+  daily: { dates: ['2026-03-31'], burned: [0] },
   chain: { block: 100, burn: BURN, exclude: [SPOT] },
 });
 // two recipients: 1 claimed 40 and holds it; 2 claimed 30, received 5 from elsewhere and sent 15 to the exchange

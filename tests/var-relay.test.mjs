@@ -30,7 +30,7 @@ const base = () => ({
   genesis: { tokens: 1000, claimed: 0, share: 0, recipients: 0, held: 0, held_share: null, median: null },
   bands: { rows: [0, 1, 2, 3, 4, 5].map(i => ({ label: String(i), recipients: 0, tokens: 0, share: 0 })), median: null, edges: [0, 100, 1000, 10000, 100000, 1000000] },
   did: { at: '2026-03-31T12:35:00Z', rows: ['held', 'locked', 'exchange', 'pool', 'elsewhere'].map(key => ({ key, label: key, tokens: 0, share: 0 })) },
-  top: [], claims_latest: [], hourly: { ts: [], claimed_share: [], held_share: [] }, daily: { dates: [], burned: [], burned_usd: [] },
+  top: [], claims_latest: [], hourly: { ts: [], claimed_share: [], held_share: [] }, daily: { dates: [], burned: [] },
   burn: { tokens: 0, usd: 0, share: 0, list: [], transfers: 0 },
 });
 const recipients = () => ({ prefix: 12, rows: {}, distributor: DIST, burn: '0x000000000000000000000000000000000000dead', exclude: [], exchange: [], pools: [], vesting: {} });
@@ -150,7 +150,7 @@ test('net buy volume from the relay: the bars move the chart once a minute, the 
   const f = base();
   const m0 = Date.parse('2026-03-31T12:34Z');
   f.market.net_minutes = [[m0 / 1000 - 60, 500]];           // 12:33 in the base, before the relay's first minute
-  f.candles.m1.n = [0]; f.hourly = { ts: ['2026-03-31T12:00Z'], claimed_share: [0], held_share: [0], net_buy: [500] }; f.daily = { dates: ['2026-03-31'], burned: [0], burned_usd: [0], net_buy: [500] };
+  f.candles.m1.n = [0]; f.hourly = { ts: ['2026-03-31T12:00Z'], claimed_share: [0], held_share: [0], net_buy: [500] }; f.daily = { dates: ['2026-03-31'], burned: [0], net_buy: [500] };
   const s = start({ file: f, recipients: recipients(), relay: { stream: 'ws://r/live/stream', state: 'http://r/live/state.json' },
     relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false }), first: 200, quiet: 400, polls: 50, random: () => 0.3 }, redraw: () => {}, status: () => {} });
   await sleep(5);
@@ -352,9 +352,9 @@ test('reconnects from the edge: the copy first, snap=edge with its epoch, seq an
 });
 
 // relay4's review: relay3 dated some treasury payments 1970 (a zero block time from Arbitrum endpoints); the page never
-// draws or sums an event dated before 2020, counts it in a console note. A burn with no price has `usd` null: the card
-// reads the tokens (no card draws lg.burn.usd).
-test('an event dated before 2020 is ignored and counted; a burn without a price shows its tokens', async () => {
+// draws or sums an event dated before 2020, counts it in a console note. The burn carries tokens only (relay4 at 10022fb
+// took its dollar value off the wire: nothing drew it).
+test('an event dated before 2020 is ignored and counted; the burn is its tokens', async () => {
   FakeWS.all = [];
   const f = base();
   f.treasury = { as_of: '2026-03-31T12:35:00Z', day: '2026-03-31', today: 0, inflow_24h: 0, latest: [{ ts: '1970-01-01T00:00:00Z', usd: 9, tx: '0xold' }] };
@@ -368,13 +368,13 @@ test('an event dated before 2020 is ignored and counted; a burn without a price 
     await sleep(5);
     const tin = (seq, ts, usd, tx) => [seq, 'tin', { block: 50 + seq, index: 0, ts, usd, n: 1, tx }];
     FakeWS.last().push(snap({ seq: 3, events: [tin(1, '1970-01-01T00:00:00Z', 160.58, '0xa'), tin(2, '2026-03-31T12:40:00Z', 10, '0xb'), tin(3, '1970-01-01T00:00:00Z', 1, '0xc')],
-      lg: { block: 101, ts: '2026-03-31T12:40:00Z', status: 'live', burn: { tokens: 500, usd: null, share: 0.0000005, transfers: 1, list: [{ ts: '2026-03-31T12:39:00Z', tokens: 500, tx: '0xd' }, { ts: '1970-01-01T00:00:00Z', tokens: 1, tx: '0xe' }] } } }));
+      lg: { block: 101, ts: '2026-03-31T12:40:00Z', status: 'live', burn: { tokens: 500, share: 0.0000005, transfers: 1, list: [{ ts: '2026-03-31T12:39:00Z', tokens: 500, tx: '0xd' }, { ts: '1970-01-01T00:00:00Z', tokens: 1, tx: '0xe' }] } } }));
     assert.equal(s.early, 2, 'two counted');
     assert.deepEqual(f.treasury.latest.map(r => r.tx), ['0xb'], 'never listed under 1 Jan 1970');
     assert.equal(f.treasury.inflow_24h, 10, 'nor summed');
     assert.match(notes.join('\n'), /2 events dated before 2020 ignored|1 event dated before 2020 ignored/);
     assert.equal(f.burn.tokens, 500);
-    assert.equal(f.burn.usd, null, 'no dollar figure where the relay has none');
+    assert.equal('usd' in f.burn, false, 'no dollar figure: the relay sends none');
     assert.deepEqual(f.burn.list.map(r => r.tx), ['0xd']);
   } finally { console.info = info; s.stop(); }
 });

@@ -563,14 +563,6 @@ def build(cache: Path, as_of: datetime | None = None) -> dict:
             extra = {c[0]: c[5] for c in bitget(interval, rows[0][0], rows[-1][0] + 60 * int(interval), cache)}
             return [c[:5] + [c[5] + extra.get(c[0], 0.0)] for c in rows]
         m1, m5, h1 = with_bitget(m1, "1"), with_bitget(m5, "5"), with_bitget(h1, "60")
-    price_at = {}
-    for c in h1:
-        price_at[utc(c[0])[:13] + ":00Z"] = c[4]
-
-    def price_in(hh):
-        k = [x for x in sorted(price_at) if x <= hh]
-        return price_at[k[-1]] if k else None
-
     # ---- recipients over time: claimed, where it went, still held (theirs: in their wallet or locked for them)
     recipients = {l[3] for l in claims}
     dests = {l[3] for l in logs if l[2] in recipients}
@@ -656,9 +648,9 @@ def build(cache: Path, as_of: datetime | None = None) -> dict:
                 total_kept += sum(kept(r)) - before[r]
             if to == BURN:
                 burned_h[hh] += amt
-                p = price_in(hh) or launch_price
+                # tokens only: no dollar value of a burn (relay4 at 10022fb took it off the wire, nothing drew it)
                 burn_rows.append({"ts": datetime.fromtimestamp(stamp_of(b, cache), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                                  "tokens": amt, "usd": amt * p, "tx": tx, "day": hh[:10]})
+                                  "tokens": amt, "tx": tx, "day": hh[:10]})
         claimed_h[hh], kept_h[hh] = c_total, total_kept
 
     # ---- what each recipient's claim is now, by where it is
@@ -726,8 +718,7 @@ def build(cache: Path, as_of: datetime | None = None) -> dict:
             net_h[utc(m // 3600 * 3600)[:13] + ":00Z"] += v
     daily = {"net_buy": [round(sum(v for m, v in net.items() if utc(m)[:10] == d and m < t_end), 2) if net else None for d in days],
              "dates": days,
-             "burned": [round(sum(r["tokens"] for r in burn_rows if r["day"] == d), 2) for d in days],
-             "burned_usd": [round(sum(r["usd"] for r in burn_rows if r["day"] == d), 2) for d in days]}
+             "burned": [round(sum(r["tokens"] for r in burn_rows if r["day"] == d), 2) for d in days]}
     burned = sum(r["tokens"] for r in burn_rows)
     since = lambda d: sum(r["tokens"] for r in burn_rows if (end - datetime.strptime(r["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)).total_seconds() <= d * 86400)
 
@@ -770,7 +761,8 @@ def build(cache: Path, as_of: datetime | None = None) -> dict:
                     "exited": exited, "exited_share": round(exited / len(per), 6) if per else 0,
                     "to_venues_24h": round(to_venues, 2), "to_venues_share": round(to_venues / claimed_total, 6) if claimed_total else 0,
                     "to_venues_minutes": sorted([m, round(v, 4)] for m, v in vmin.items())},
-        "burn": {"tokens": round(burned, 2), "usd": round(sum(r["usd"] for r in burn_rows), 2),
+        # no dollar value of burned tokens (relay4 at 10022fb took it off the wire: nothing draws it)
+        "burn": {"tokens": round(burned, 2),
                  "share": round(burned / SUPPLY, 6), "last_24h": round(since(1), 2), "per_hour": round(since(1) / 24, 2),
                  "spent_24h": None, "treasury": burners[0] if burners else None,
                  "per_day": round(since(7) / 7, 2), "transfers": len(burn_rows), "from": burners,

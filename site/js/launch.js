@@ -76,7 +76,7 @@ export function seed(launch, treasury, rehearsal) {
     candles: { m1: bars(1), m5: bars(5), h1: bars(60) },
     // no burn figure while no token is known: an unknown is not drawn as zero (the relay's lg.burn, or a token named, gives one)
     events: [], burn: null,
-    daily: { dates: [], burned: [], burned_usd: [] },
+    daily: { dates: [], burned: [] },
   };
   if (rehearsal) doc.rehearsal = rehearsal;
   if (treasury && treasury.treasury) { doc.treasury = treasury.treasury; doc.treasury_daily = treasury.treasury_daily; }

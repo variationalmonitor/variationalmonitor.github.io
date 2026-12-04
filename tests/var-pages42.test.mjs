@@ -11,8 +11,8 @@ const base = () => ({
   genesis: { tokens: 1000, claimed: 0, share: 0, recipients: 0, held: 0, held_share: null, median: null, to_venues_minutes: [] },
   bands: { rows: [0, 1, 2, 3, 4, 5].map(i => ({ label: String(i), recipients: 0, tokens: 0, share: 0 })), median: null, edges: [0, 100, 1000, 10000, 100000, 1000000] },
   did: { at: '', rows: ['held', 'locked', 'exchange', 'pool', 'elsewhere'].map(key => ({ key, label: key, tokens: 0, share: 0 })) },
-  top: [], claims_latest: [], hourly: { ts: ['2026-03-31T12:00Z'], claimed_share: [0], held_share: [0], net_buy: [0] }, daily: { dates: ['2026-03-31'], burned: [0], burned_usd: [0], net_buy: [0] },
-  burn: { tokens: 0, usd: 0, share: 0, list: [] },
+  top: [], claims_latest: [], hourly: { ts: ['2026-03-31T12:00Z'], claimed_share: [0], held_share: [0], net_buy: [0] }, daily: { dates: ['2026-03-31'], burned: [0], net_buy: [0] },
+  burn: { tokens: 0, share: 0, list: [] },
 });
 const rec = (published = []) => ({ prefix: 12, rows: {}, distributor: DIST, burn: '0x000000000000000000000000000000000000dead', exclude: [], exchange: [], pools: [POOL], vesting: {}, published });
 const T = s => `2026-03-31T${s}Z`;

@@ -1716,7 +1716,8 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   those forwarding to them". A wallet lookup answered 429 keeps what the panel shows (a panel opening shows the
   address, busy) and asks again after its `Retry-After`; received, held and where null draw nothing (no 0, no share
   card). A socket closed with 4000 (told `stale`) reads `state.json` again and resumes. No card, tile, chart, table or
-  tooltip draws `lg.burn.usd` (the buyback card's dollars are the treasury's inflow per day). An event dated before 2020
+  tooltip drew `lg.burn.usd` (the buyback card's dollars are the treasury's inflow per day); since `relay4` at `10022fb`
+  the wire carries none, and the page, the launch file's check and the rehearsal carry no dollar value of a burn. An event dated before 2020
   (relay3's zero Arbitrum block times) is never drawn or summed: ignored, counted in one console note a minute
   (`state.early`); the hourly treasury reader (`pipeline/reports/var_treasury.py`) and the preview's read a zero log
   time from the block, as relay4 does. The
@@ -1737,7 +1738,13 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   addresses (`<meta name="vm-relay">`, `build_sites.py --relay`, honoured only beside the var_live switch): the socket
   direct, the snapshot and the wallet lookup through the director (`/relay/<page port>/<start>/state.json`, with the
   CORS header the relay never sends, since on the site they are the page's own origin). A start with `keep` answers
-  with its running relay; `stopAfter` stops it that many seconds after the page has it. The replay's
+  with its running relay; `stopAfter` stops it that many seconds after the page has it. `/restart?site=<port>&start=<name>`
+  restarts a running relay on its kept state as a deploy does (the stub plays on). Preview relays run with no daily
+  budget of rows written (`LEDGER_ROWS_DAY: 0`: relay4's 60,000 stopped day one's ledger at 05:11 market time). With
+  `relay4` at `10022fb`, (b) restarted under two open pages (5 Dec 2026): each read `state.json`, resumed with
+  `snap=edge` (a `resume`, nothing built for it), read `As of` for 1.5 s and 4.3 s (inside the first back-off), no
+  figure went back, no row of Latest claims or Latest inflows came twice, no console error. A page's first load still
+  takes a snapshot built from its place. The replay's
   transfers carry their block and log index (`preview/rehearsal.py`). Agreement across the relay:
   `preview/agree_relay.mjs` (two bases 30 market minutes apart, the transfers and ten real minutes of treasury inflows
   through a local relay, every figure at the second base equal to it). The page checks stub the relay

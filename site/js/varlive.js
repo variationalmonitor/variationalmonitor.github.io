@@ -21,7 +21,7 @@ const lc = a => String(a || '').toLowerCase();
 // the cards the treasury's money moves: the third tile, the buyback and burn card and its days
 const BURN_CARDS = ['var.t_burn24', 'var.t_burn_all', 'var.burn', 'var.burn_days'];
 // an hour's or a day's own amount, never carried into the next (the levels are)
-const FLOWS = new Set(['net_buy', 'joined', 'left', 'burned', 'burned_usd']);
+const FLOWS = new Set(['net_buy', 'joined', 'left', 'burned']);
 
 // ---------- venues: a ticker (price, the venue's 24-hour turnover) and one-minute klines ----------
 import { baseOf, tokenSymbol, readLaunch, seed as seedDoc, trade, named, isFirstTrade } from './launch.js';
@@ -322,7 +322,7 @@ export class Ledger {
     for (const r of list) sums.set(r.ts.slice(0, 10), (sums.get(r.ts.slice(0, 10)) || 0) + r.tokens);
     for (const day of sums.keys()) if (!d.dates.includes(day)) {
       d.dates.push(day);
-      Object.keys(d).forEach(k => { if (k !== 'dates' && Array.isArray(d[k])) d[k].push(k === 'burned' || k === 'burned_usd' ? 0 : FLOWS.has(k) ? null : d[k][d[k].length - 1] ?? null); });
+      Object.keys(d).forEach(k => { if (k !== 'dates' && Array.isArray(d[k])) d[k].push(k === 'burned' ? 0 : FLOWS.has(k) ? null : d[k][d[k].length - 1] ?? null); });
     }
     const order = d.dates.map((x, i) => [x, i]).sort((a, z) => (a[0] < z[0] ? -1 : 1));
     if (order.some(([, i], k) => i !== k)) Object.keys(d).forEach(k => { if (Array.isArray(d[k])) d[k] = order.map(([, i]) => d[k][i]); });

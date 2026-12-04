@@ -174,7 +174,7 @@ def live_doc():
         "claims_latest": [{"ts": "2026-04-02T23:00:00Z", "tokens": 5.0, "wallet": "0x" + "5" * 40, "tx": "0x" + "c" * 64}],
         "chain": {"block": 100, "decimals": 18, "burn": "0x" + "d" * 40, "exclude": []},
         "genesis": {"tokens": 100.0, "claimed": 80.0, "share": 0.8, "recipients": 2, "held": 50.0, "held_share": 0.625, "median": 40.0},
-        "burn": {"tokens": 30.0, "usd": 33.0, "share": 0.03, "last_24h": 20.0, "per_hour": 20 / 24, "per_day": 30 / 7,
+        "burn": {"tokens": 30.0, "share": 0.03, "last_24h": 20.0, "per_hour": 20 / 24, "per_day": 30 / 7,
                  "transfers": 2, "from": ["0x" + "3" * 40],
                  "list": [{"ts": "2026-04-02T12:00:00Z", "tokens": 20.0, "tx": "0x" + "a" * 64},
                           {"ts": "2026-04-01T12:00:00Z", "tokens": 10.0, "tx": "0x" + "b" * 64}]},
@@ -188,7 +188,7 @@ def live_doc():
         "top": [{"address": "0x" + "4" * 40, "tokens": 60.0, "held": 40.0, "share": 0.6, "exited": False, "where": where(0.5, 1 / 6, 1 / 6, 0, 1 / 6)},
                 {"address": "0x" + "5" * 40, "tokens": 20.0, "held": 10.0, "share": 0.2, "exited": False, "where": where(0.5, 0, 0, 0, 0.5)}],
         "hourly": {"ts": ts, "claimed_share": [0.5] * 24 + [0.8] * 24, "held_share": [0.45] * 24 + [0.5] * 24, "holders": [5] * 24 + [7] * 24},
-        "daily": {"dates": ["2026-04-01", "2026-04-02"], "burned": [10.0, 20.0], "burned_usd": [10.0, 23.0]},
+        "daily": {"dates": ["2026-04-01", "2026-04-02"], "burned": [10.0, 20.0]},
         "holders": {"count": 7, "change_24h": 2, "since_launch": 7, "at_launch": 0,
                     "bands": [{"label": "Up to 1", "holders": 2, "tokens": 1.0, "share": 0.001}, {"label": "Over 1", "holders": 5, "tokens": 90.0, "share": 0.09}],
                     "top": [{"address": "0x" + "4" * 40, "balance": 60.0, "share": 0.06, "change_7d": 60.0, "what": None},
@@ -216,7 +216,7 @@ class LaunchState(unittest.TestCase):
 
     def test_the_ties_catch_a_figure_that_does_not_follow(self):
         cases = [
-            ("burn", "tokens", 31.0), ("burn", "usd", 1.0), ("burn", "share", 0.5), ("burn", "last_24h", 5.0),
+            ("burn", "tokens", 31.0), ("burn", "share", 0.5), ("burn", "last_24h", 5.0),
             ("burn", "per_hour", 1.0), ("burn", "per_day", 1.0), ("genesis", "share", 0.5), ("market", "price", 9.0),
             ("market", "since_launch", 0.5), ("market", "launch_price", 0.5), ("genesis", "held_share", 0.9), ("genesis", "held", 70.0),
             ("bands", "median", 1.0),

@@ -67,6 +67,14 @@ http.createServer(async (req, res) => {
     } catch { res.writeHead(502, hdr); res.end('{}'); }
     return;
   }
+  // a relay restarted under its open pages, as a deploy restarts it (`/restart?site=<port>&start=<name>`)
+  if (url.pathname === '/restart') {
+    const r = running.get(`${site}/${name}`);
+    if (!r || !r.restart) { res.writeHead(404, cors); res.end('{}'); return; }
+    try { const ms = await r.restart(); say(`${site}/${name}: relay restarted, ${ms} ms`); res.writeHead(200, cors); res.end(JSON.stringify({ ms })); }
+    catch (e) { res.writeHead(503, cors); res.end(JSON.stringify({ error: e.message })); }
+    return;
+  }
   if (url.pathname !== '/start' || !CONFIG[site]) { res.writeHead(404, cors); res.end('{}'); return; }
   const key = `${site}/${name}`;
   try {

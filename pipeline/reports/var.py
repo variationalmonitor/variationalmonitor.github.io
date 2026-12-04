@@ -329,7 +329,7 @@ def check_live(live: dict) -> list[str]:
     dates = dy.get("dates") or []
     if not dates or not all(_DAY.fullmatch(d or "") for d in dates) or dates != sorted(set(dates)):
         errors.append("var_live: daily.dates is not ascending UTC days")
-    for k in ("burned", "burned_usd"):
+    for k in ("burned",):
         if len(dy.get(k) or []) != len(dates):
             errors.append("var_live: daily.%s has %d values for %d days" % (k, len(dy.get(k) or []), len(dates)))
     for name, c in (live["candles"] or {}).items():
@@ -355,8 +355,6 @@ def check_live(live: dict) -> list[str]:
         errors.append("var_live: hourly.held_share does not end at genesis.held / tokens")
     if not _close(sum(dy["burned"]), b["tokens"], 1e-6):
         errors.append("var_live: burn.tokens is not the sum of daily.burned")
-    if not _close(sum(dy["burned_usd"]), b["usd"], 1e-6):
-        errors.append("var_live: burn.usd is not the sum of daily.burned_usd")
     if not supply or not _close(b["tokens"] / supply, b["share"], 1e-4):
         errors.append("var_live: burn.share is not burn.tokens / token.supply")
     burns = b.get("list") or []

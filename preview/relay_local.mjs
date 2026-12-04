@@ -36,7 +36,10 @@ export async function startRelay(o) {
   const vars = {
     // the docs from the stub, never Variational's host
     DOCS_URL: o.replay ? `${s}/docs` : 'http://127.0.0.1:9/none',
-    CHAIN_MS: 1000, TICK_MS: 1000, IDLE_TICK_MS: 2000, TREASURY_MS: 2000, DOCS_MS: 2000, OPS_MS: 2000, FRAME_MS: 250, ...(o.cadences || {}),
+    CHAIN_MS: 1000, TICK_MS: 1000, IDLE_TICK_MS: 2000, TREASURY_MS: 2000, DOCS_MS: 2000, OPS_MS: 2000, FRAME_MS: 250,
+    // no daily budget of rows written: a local relay is billed nothing, and a recording's history at a preview's speed
+    // writes more than a day's budget in minutes (relay4's 60,000 stopped day one's ledger at 05:11 market time)
+    LEDGER_ROWS_DAY: 0, ...(o.cadences || {}),
   };
   if (o.replay) {
     vars.VENUE_URLS = JSON.stringify({ bybit: `ws://127.0.0.1:${o.stubPort}/bybit`, bitget: `ws://127.0.0.1:${o.stubPort}/bitget` });
@@ -47,7 +50,8 @@ export async function startRelay(o) {
   const args = ['dev', '-c', path.join(ROOT, 'relay/wrangler.toml'), '--ip', '127.0.0.1', '--port', String(o.port), '--inspector-port', String(o.port + 1000),
     '--persist-to', path.join(dir, 'state'), '--show-interactive-dev-session=false', '--log-level', 'warn'];
   for (const [k, v] of Object.entries(vars)) args.push('--var', `${k}:${v}`);
-  const relay = spawn(WRANGLER, args, { cwd: path.join(ROOT, 'relay'), stdio: ['ignore', log('relay.log'), log('relay.log')], env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' }, detached: true });
+  const spawnRelay = () => spawn(WRANGLER, args, { cwd: path.join(ROOT, 'relay'), stdio: ['ignore', log('relay.log'), log('relay.log')], env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' }, detached: true });
+  let relay = spawnRelay();
   procs.push(relay);
   // each in its own process group (wrangler starts workerd beneath it): the whole group goes
   const stop = () => { for (const p of procs) { try { process.kill(-p.pid, 'SIGTERM'); } catch { /* gone */ } } };
@@ -60,7 +64,19 @@ export async function startRelay(o) {
       if (r.ok) {
         const d = await r.json();
         if (!o.waitTreasury || (d.cover && Number.isFinite(d.cover.treasury))) {
-          return { stream: `ws://127.0.0.1:${o.port}/live/stream`, state, clock: o.replay ? `${s}/clock` : null, stop, dir, cover: d.cover };
+          // a restart as a deploy makes one (the stub keeps playing): the relay's process group goes, then the same relay
+          // starts again on its kept state (`--persist-to`); resolves with the ms until it answers its state again
+          const restart = async () => {
+            const t0 = Date.now();
+            try { process.kill(-relay.pid, 'SIGTERM'); } catch { /* gone */ }
+            for (let k = 0; k < 40; k++) { await sleep(250); try { await fetch(state, { signal: AbortSignal.timeout(500) }); } catch { break; } }
+            const i = procs.indexOf(relay);
+            relay = spawnRelay();
+            if (i >= 0) procs[i] = relay; else procs.push(relay);
+            for (let k = 0; k < 240; k++) { await sleep(250); try { if ((await fetch(state)).ok) return Date.now() - t0; } catch { /* not up yet */ } }
+            throw new Error(`the relay ${o.name} did not come back on ${o.port}`);
+          };
+          return { stream: `ws://127.0.0.1:${o.port}/live/stream`, state, clock: o.replay ? `${s}/clock` : null, stop, restart, dir, cover: d.cover };
         }
       }
     } catch { /* not up yet */ }
