@@ -48,6 +48,9 @@ const DEFAULTS = { TICK_MS: 5000, IDLE_TICK_MS: 20000, CHAIN_MS: 5000, TREASURY_
   HB_MS: 30000, SAVE_MS: 30000, STATUS_MS: 10000, VENUE_LEAD_MS: 600000, LIST_MS: 30000, CODE_MS: 3600000, LEDGER_QUEUE: 360,
   // the ledger: transfers applied a tick at most; a stopped ledger tries again this often; told when behind this long
   LEDGER_CAP: 3000, LEDGER_RETRY_MS: 60000, LEDGER_BEHIND_MS: 600000, AUDIT_MS: 3600000,
+  // the ledger's own reads (what the queue lost, the blocks before the facts' first): at most this many a tick, each up
+  // to LEDGER_SPAN chain spans long (a range refused is halved), so catching up from the token's first block is not a burst
+  LEDGER_READS: 8, LEDGER_SPAN: 20,
   // alerts: a venue down this long; this many failed reads in a row (the treasury every 20 s, the chain every 5 s); the
   // docs unread this long; one message of a kind per cooldown; at most ALERT_CAP messages an hour
   ALERT_VENUE_MS: 300000, ALERT_TREASURY_FAILS: 6, ALERT_CHAIN_FAILS: 12, ALERT_DOCS_MS: 3600000, ALERT_COOLDOWN_MS: 1800000, ALERT_CAP: 10 };
@@ -96,17 +99,23 @@ export function factsOf(operator, found, extra = {}) {
     decimals: Number.isInteger(op.decimals) ? op.decimals : (!op.token && Number.isInteger(f.decimals) ? f.decimals : null),
     from_block: Number.isInteger(op.from_block) ? op.from_block : null,
     claim_topics: Array.isArray(op.claim_topics) ? op.claim_topics.map(lc) : null,
-    // for the ledger: addresses the distributor pays that are not claims (unclaimed tokens returned, say), and the total
-    // supply in whole tokens (the burn's and the balance bands' shares)
-    exclude: Array.isArray(op.exclude) ? op.exclude.map(lc) : [],
+    // for the ledger (AGENTS.md, "The relay", lists every launch fact it reads): the block the token was created in (its
+    // balances, so the holders, run from there), the supply in whole tokens, names for the largest holders' `what`, and
+    // the lists, each null while the operator has not given it (the figures that need it stay null; an empty list is a
+    // list): `exclude` (addresses the distributor pays that are not claims), `exchange` (an exchange's own contracts,
+    // like edgeX's spot contract), `pools` (DEX pools that answer no token0(), another chain's Uniswap v4 pool contract),
+    // `vesting` ({contract: beneficiary}, vesting contracts of another shape than OpenZeppelin's), `burn` (where tokens
+    // are burned, besides 0x…dead)
+    token_block: Number.isInteger(op.token_block) ? op.token_block : null,
     supply: Number.isFinite(op.supply) && op.supply > 0 ? op.supply : null,
-    // what the chain cannot tell the ledger: an exchange's own contracts (counted as sent to an exchange, like edgeX's
-    // spot contract), DEX pools that answer no token0() (another chain's Uniswap v4 pool contract), vesting contracts
-    // of another shape ({contract: beneficiary}), and names for the largest holders' `what` ({address: label})
-    exchange: Array.isArray(op.exchange) ? op.exchange.map(lc) : [],
-    pools: Array.isArray(op.pools) ? op.pools.map(lc) : [],
-    vesting: op.vesting && typeof op.vesting === "object" ? Object.fromEntries(Object.entries(op.vesting).map(([c, o]) => [lc(c), lc(o)])) : {},
     names: op.names && typeof op.names === "object" ? Object.fromEntries(Object.entries(op.names).map(([a, n]) => [lc(a), String(n).slice(0, 60)])) : {},
+    lists: {
+      exclude: Array.isArray(op.exclude) ? op.exclude.map(lc) : null,
+      exchange: Array.isArray(op.exchange) ? op.exchange.map(lc) : null,
+      pools: Array.isArray(op.pools) ? op.pools.map(lc) : null,
+      vesting: op.vesting && typeof op.vesting === "object" && !Array.isArray(op.vesting) ? Object.fromEntries(Object.entries(op.vesting).map(([c, o]) => [lc(c), lc(o)])) : null,
+      burn: op.burn !== undefined && op.burn !== null ? [].concat(op.burn).map(lc) : null,
+    },
     source: { token: op.token ? "operator" : f.token ? "docs" : null },
     found: f.token ? f : null,
     ...extra,
@@ -210,6 +219,11 @@ export class Relay {
       for (const f of this.hub.greet(q)) server.send(f);
       return new Response(null, { status: 101, webSocket: client });
     }
+    const w = url.pathname.match(/^\/wallet\/(0x[0-9a-f]{40})$/);
+    if (w) {
+      const row = this.ledger && this.lgc.status !== "off" ? this.ledger.walletRow(w[1]) : null;
+      return row ? new Response(JSON.stringify(row), { headers: { "Content-Type": "application/json; charset=utf-8" } }) : new Response("Not found", { status: 404 });
+    }
     if (url.pathname === "/state") {
       return new Response(this.hub.state(), { headers: { "Content-Type": "application/json; charset=utf-8" } });
     }
@@ -259,6 +273,7 @@ export class Relay {
     const facts = factsOf(this.operator, this.found, { conflicts: this.conflicts.slice(-10), seen: this.seen.slice(-10) });
     this.hub.set("launch", facts);
     await this.arrange(facts, now);
+    await this.ledgerFacts(facts, now);
     if (this.treasury && this.due("treasury", this.cfg.TREASURY_MS, now)) await this.pollTreasury();
     if (this.token && this.due("chain", this.cfg.CHAIN_MS, now)) await this.pollChain();
     if (this.token && this.ledger && this.ledger.cursor !== null && this.due("code", this.cfg.CODE_MS, now)) await this.recheckWallets();
@@ -648,7 +663,8 @@ export class Relay {
       for (const [kind, e] of tokenEvents(logs, { decimals: t.decimals, burn: t.burn })) this.hub.event(kind, e);
       this.hub.set("heads", { ...this.hub.heads, chain: { chain: t.key.split(":")[0], n: head.n, ts: head.ts } });
       t.ok = true; t.fails = 0;
-      if (this.ledger && to >= (from0 ?? t.reader.start)) await this.toLedger(from0 ?? t.reader.start, to, head, logs);
+      // a new range for the ledger's queue; with none (the reader at the head), the ledger still catches up on its own
+      if (this.ledger) { if (to >= (from0 ?? t.reader.start)) await this.toLedger(from0 ?? t.reader.start, to, head, logs); else await this.feedLedger(); }
     } catch (e) {
       t.ok = false; t.fails = (t.fails || 0) + 1; t.err = short(e);
       console.log(`chain: ${short(e)}`);
@@ -662,10 +678,10 @@ export class Relay {
     if (!this.ctx.storage.sql) return null;
     try {
       const chain = key.split(":")[0];
-      const l = new Ledger(this.ctx.storage, { key, decimals, distributor: facts.distributor, exclude: facts.exclude, burn: facts.burn,
-        flows_from: Number.isInteger(facts.from_block) ? facts.from_block : 0, supply: facts.supply, exchange: facts.exchange,
-        published: publishedOn(EXCHANGES, chain), pools: [...(POOL_MANAGER[chain] ? [POOL_MANAGER[chain]] : []), ...(facts.pools || [])],
-        vesting: facts.vesting, names: facts.names });
+      const l = new Ledger(this.ctx.storage, { key, decimals, distributor: facts.distributor, flows_from: Number.isInteger(facts.from_block) ? facts.from_block : null,
+        supply: facts.supply, published: publishedOn(EXCHANGES, chain), names: facts.names, ...this.ledgerLists(facts, chain) });
+      // the first block it reads: the token's own first block (its balances from there: the holders), else the facts' block
+      l.start = Number.isInteger(facts.token_block) ? Math.min(facts.token_block, facts.from_block ?? Infinity) : facts.from_block;
       this.ledgerErr = null;
       this.toHubLedger(l, true);
       return l;
@@ -673,6 +689,27 @@ export class Relay {
       this.ledgerErr = short(e);
       console.log(`ledger not opened: ${this.ledgerErr}`);
       return null;
+    }
+  }
+
+  /** The lists the ledger runs under, from the launch facts (each null while absent) and the bundled published addresses:
+   *  Uniswap v4's pool contract joins `pools` on its chain once the operator gives `pools`. */
+  ledgerLists(facts, chain) {
+    const L = facts.lists || {};
+    return { exclude: L.exclude, exchange: L.exchange, vesting: L.vesting, burn: L.burn,
+      pools: L.pools ? [...(POOL_MANAGER[chain] ? [POOL_MANAGER[chain]] : []), ...L.pools] : null, holders: Number.isInteger(facts.token_block) };
+  }
+
+  /** The launch facts' lists, read every tick: an address new to one is re-filed by the ledger (in its own step: a
+   *  failure stops the ledger, nothing else). */
+  async ledgerFacts(facts, now) {
+    if (!this.ledger || !this.token) return;
+    try {
+      const r = this.ledger.setLists({ ...this.ledgerLists(facts, this.token.key.split(":")[0]), supply: facts.supply });
+      if (r.added) { console.log(`ledger: ${r.added} addresses new to the launch facts' lists, re-filed`); this.toHubLedger(this.ledger, true); }
+      this.ledger.cfg.supply = facts.supply;
+    } catch (e) {
+      await this.stopLedger(now, `re-filing the launch facts' new addresses failed: ${short(e)}`);
     }
   }
 
@@ -710,12 +747,13 @@ export class Relay {
     if (c.status === "stopped" && now < c.retry_at) { this.toHubLedger(l); return; }
     const t = this.token, filter = tokenFilters({ token: t.key.split(":")[1] })[0], q = this.lgQueue;
     const target = t.reader.next === null || t.reader.next === undefined ? null : t.reader.next - 1;
-    let budget = this.cfg.LEDGER_CAP, err = null, stopped = false;
+    let budget = this.cfg.LEDGER_CAP, reads = this.cfg.LEDGER_READS, err = null, stopped = false;
+    const spanMax = t.reader.maxSpan * this.cfg.LEDGER_SPAN;
     this.lgSpan = this.lgSpan || t.reader.maxSpan;
     try {
       while (budget > 0 && this.ledger === l) {
-        // the block it needs next: after its cursor, or the facts' first block before it has applied anything
-        const next = l.cursor !== null ? l.cursor + 1 : l.flowsFrom > 0 ? l.flowsFrom : null;
+        // the block it needs next: after its cursor, or its first block (the token's, else the facts') before it has applied anything
+        const next = l.cursor !== null ? l.cursor + 1 : Number.isInteger(l.start) ? l.start : null;
         while (q.length && next !== null && q[0].to < next) q.shift();
         let r = q.length && (next === null || q[0].from <= next) ? q[0] : null;
         if (r && !r.agreed) {
@@ -729,7 +767,7 @@ export class Relay {
           }
         }
         if (!r) {
-          if (next === null || target === null || next > target) break;
+          if (next === null || target === null || next > target || reads-- <= 0) break;
           const from = next, to = Math.min(target, from + this.lgSpan - 1, q.length ? q[0].from - 1 : Infinity);
           let g;
           try { g = await agreedRange(t.rpc, filter, from, to, { prev: this.hashPrev(l) }); } catch (e) {
@@ -747,7 +785,7 @@ export class Relay {
           const lastTs = transfers.length ? transfers[transfers.length - 1].ts : null;
           r = { from, to, ts: Number.isFinite(g.toTs) ? g.toTs : lastTs, transfers, price: null, agreed: true, toHash: g.toHash };
           q.unshift(r);
-          this.lgSpan = Math.min(t.reader.maxSpan, this.lgSpan * 2);
+          if (transfers.length < 1000) this.lgSpan = Math.min(spanMax, this.lgSpan * 2);
         }
         const part = cut(r, budget), need = l.needKinds(part.transfers);
         const kinds = need.length ? await kindsOf(t.rpc, t.key.split(":")[1], need) : null;
@@ -893,7 +931,12 @@ function asked(request, path, role) {
 // The rehearsal's path: /live/r/<secret>/stream and /live/r/<secret>/state.json. Only a value shaped like a secret (24 to
 // 128 of A-Z a-z 0-9 _ -) is looked up, and the OPS key is read at most once a minute per isolate; anything else, a wrong
 // secret, or no secret set is the same 404 as any unknown path.
-export const REHEARSAL_PATH = /^\/live\/r\/([A-Za-z0-9_-]{24,128})\/(stream|state\.json)$/;
+export const REHEARSAL_PATH = /^\/live\/r\/([A-Za-z0-9_-]{24,128})\/(stream|state\.json|wallet\/0x[0-9a-fA-F]{40})$/;
+// The wallet lookup (spec 48 amendment 5): only a well-formed address reaches the object (anything else is the same 404
+// as any unknown path, from the Worker); an answer is cached at the edge for 10 s and an unknown address's 404 for a
+// minute, under the address in lower case; the object reads two rows by key and the latest movements, so nothing a caller
+// sends makes it scan.
+export const WALLET_PATH = /^\/live\/wallet\/(0x[0-9a-fA-F]{40})$/;
 let secretSeen = { at: 0, value: null };
 export function forgetSecret() { secretSeen = { at: 0, value: null }; }
 async function rehearsalSecret(env) {
@@ -929,6 +972,20 @@ export default {
       if (cache && res.ok) ctx.waitUntil(cache.put(key, out.clone()));
       return out;
     }
+    const wm = url.pathname.match(WALLET_PATH);
+    if (wm) {
+      if (request.method !== "GET" && request.method !== "HEAD") return notFound();
+      const a = wm[1].toLowerCase(), key = new Request(`${url.origin}/live/wallet/${a}`);
+      const cache = typeof caches !== "undefined" ? caches.default : null;
+      const hit = cache && (await cache.match(key));
+      if (hit) return hit;
+      const res = await relayOf(env).fetch(asked(request, `/wallet/${a}`, "live"));
+      const ok = res.status === 200;
+      const out = new Response(ok ? res.body : "Not found", { status: ok ? 200 : 404, headers: { "Content-Type": ok ? "application/json; charset=utf-8" : "text/plain; charset=utf-8",
+        "Cache-Control": `public, max-age=${ok ? 10 : 60}` } });
+      if (cache && (ok || res.status === 404)) ctx.waitUntil(cache.put(key, out.clone()));
+      return out;
+    }
     const m = url.pathname.match(REHEARSAL_PATH);
     if (m) {
       const secret = await rehearsalSecret(env);
@@ -939,6 +996,11 @@ export default {
         return stub.fetch(asked(request, "/live/stream", "rehearsal"));
       }
       if (request.method !== "GET" && request.method !== "HEAD") return notFound();
+      if (m[2].startsWith("wallet/")) {
+        const res = await stub.fetch(asked(request, `/${m[2].toLowerCase()}`, "rehearsal"));
+        return new Response(res.status === 200 ? res.body : "Not found", { status: res.status === 200 ? 200 : 404, headers: { "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" } });
+      }
       const res = await stub.fetch(asked(request, "/state", "rehearsal"));
       return new Response(res.body, { status: res.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store",
         "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" } });

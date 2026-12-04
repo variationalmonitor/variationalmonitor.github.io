@@ -78,7 +78,7 @@ test("the object: a lookup that fails holds its ranges; they are applied in orde
   const st = sqlStorage(), store = new Map();
   const ctx = { storage: { get: async (k) => store.get(k), put: async (k, v) => { store.set(k, JSON.parse(JSON.stringify(v))); }, getAlarm: async () => 1,
     setAlarm: async () => {}, deleteAlarm: async () => {}, sql: st.sql, transactionSync: st.transactionSync }, blockConcurrencyWhile: (fn) => fn(), acceptWebSocket() {}, getWebSockets: () => [] };
-  const r = new Relay(ctx, { TREASURY: "off", LAUNCH: JSON.stringify({ chain: "ethereum", token: d.token, distributor: d.distributor, decimals: 18, from_block: d.from, supply: 1e9 }) });
+  const r = new Relay(ctx, { TREASURY: "off", LAUNCH: JSON.stringify({ chain: "ethereum", token: d.token, distributor: d.distributor, decimals: 18, from_block: d.from, token_block: d.from, supply: 1e9, exclude: [], exchange: [], pools: [], vesting: {}, burn: [] }) });
   await r.ready;
   r.rpcs.set("ethereum", new Rpc(["https://e.example"], { fetchImpl }));
   await r.arrange(factsOf(r.operator, null), Date.parse("2026-03-31T18:00:00Z"));

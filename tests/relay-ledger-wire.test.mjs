@@ -97,7 +97,7 @@ test("the object applies its chain reader's range to its ledger, sends lg, and t
   const ctx = { storage: { get: async (k) => store.get(k), put: async (k, v) => { store.set(k, JSON.parse(JSON.stringify(v))); }, getAlarm: async () => 1,
     setAlarm: async () => {}, deleteAlarm: async () => {}, sql: st.sql, transactionSync: st.transactionSync },
     blockConcurrencyWhile: (fn) => fn(), acceptWebSocket() {}, getWebSockets: () => [] };
-  const facts = { chain: "ethereum", token: d.token, distributor: d.distributor, decimals: 18, from_block: d.from, supply: 1e9 };
+  const facts = { chain: "ethereum", token: d.token, distributor: d.distributor, decimals: 18, from_block: d.from, token_block: d.from, supply: 1e9, exclude: [], exchange: [], pools: [], vesting: {}, burn: [] };
   const r = new Relay(ctx, { TREASURY: "off", LAUNCH: JSON.stringify(facts) });
   await r.ready;
   const strip = (l) => { const { blockTimestamp, ...rest } = l; return rest; };

@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Ledger, LedgerGap, split, ZERO, DEAD } from "../relay/ledger.js";
 import { sqlStorage } from "./relay-sql.mjs";
-import { loadFixture, ranges } from "./relay-ledger-fixture.mjs";
+import { loadFixture, ranges, disagreements, edgeConfig, edgeKinds } from "./relay-ledger-fixture.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ONE = 10n ** 18n;
@@ -77,7 +77,7 @@ test("rule (b): an address learned as a deposit address after recipients sent to
   assert.equal(d[4].tokens, 0);
   assert.equal(d[0].tokens, 60, "held unchanged");
   assert.equal(st.db.prepare("SELECT count(*) n FROM lg_pending").get().n, 0);
-  assert.equal(st.db.prepare("SELECT kind FROM lg_addr WHERE a = ?").get(D).kind, "deposit");
+  assert.equal(st.db.prepare("SELECT dep FROM lg_addr WHERE a = ?").get(D).dep, 1);
   feed(L, 104, tr(104, R1, D, "10"));
   assert.equal(fig(L).did[2].tokens, 100, "and later transfers to it count as exchange at once");
   assert.ok(fig(L).genesis.to_venues_24h === 10, "the 24 hours to exchanges count only what was sent to a known exchange at the time");
@@ -224,84 +224,6 @@ test("the lists: a recipient's change since the hour a day back began (its claim
   assert.equal(x.holders[0].address, DIST, "largest first (the distributor holds 850)");
   assert.equal(L.listsExact((H + 30) * 3600).recipients[0].change_24h, -40);
 });
-
-/** Every figure of the ledger at `base` against the reader's: [] when they agree. Counts, addresses and labels exactly;
- *  tokens to a thousandth of a token; shares to 1e-12 (the hourly series' to 1e-6, as the reader's base already rounds
- *  them). */
-export function disagreements(L, base, st) {
-  const now = base.as_of_ts, lists = L.listsExact(now), x = L.exact(now), R = base, bad = [];
-  const near = (a, b, what) => { if (!(Math.abs(a - b) <= 0.001 + 1e-12 * Math.abs(b))) bad.push(`${what}: relay ${a}, reader ${b}`); };
-  const same = (a, b, what) => { if (a !== b) bad.push(`${what}: relay ${a}, reader ${b}`); };
-  const ratio = (a, b, what, tol = 1e-12) => { if (!(a === b || Math.abs(a - b) <= tol)) bad.push(`${what}: relay ${a}, reader ${b}`); };
-  same(L.cursor, base.block, "block");
-  for (const k of ["tokens", "claimed", "held", "median", "to_venues_24h"]) near(x.genesis[k], R.genesis[k], `genesis.${k}`);
-  for (const k of ["recipients", "exited"]) same(x.genesis[k], R.genesis[k], `genesis.${k}`);
-  for (const k of ["share", "held_share", "exited_share", "to_venues_share"]) ratio(x.genesis[k], R.genesis[k], `genesis.${k}`);
-  x.did.forEach((r, j) => { same(r.key, R.did.rows[j].key, "did key"); near(r.tokens, R.did.rows[j].tokens, `did.${r.key}`); ratio(r.share, R.did.rows[j].share, `did.${r.key} share`); });
-  x.bands.forEach((r, j) => {
-    const b = R.bands.rows[j];
-    same(r.label, b.label, "band label"); same(r.recipients, b.recipients, `${r.label} recipients`); near(r.tokens, b.tokens, `${r.label} tokens`);
-    ratio(r.share, b.share, `${r.label} share`); ratio(r.held_share, b.held_share, `${r.label} still held`);
-  });
-  for (const k of ["count", "change_24h", "since_launch", "at_launch"]) same(x.holders[k], R.holders[k], `holders.${k}`);
-  x.holders.bands.forEach((r, j) => {
-    const b = R.holders.bands[j];
-    same(r.label, b.label, "holder band label"); same(r.holders, b.holders, `${r.label} holders`); near(r.tokens, b.tokens, `${r.label} tokens`);
-  });
-  for (const k of ["tokens", "last_24h", "per_hour", "per_day"]) near(x.burn[k], R.burn[k], `burn.${k}`);
-  same(x.burn.transfers, R.burn.transfers, "burns"); same(JSON.stringify(x.burn.from), JSON.stringify(R.burn.from), "burners");
-  // the 100 largest wallets' share of supply, and its change over seven days once the series is that long
-  ratio(x.holders.wallets_top.share, R.holders.wallets_top.share, "wallets_top.share");
-  if (R.holders.wallets_top.change_7d === null) same(x.holders.wallets_top.change_7d, null, "wallets_top.change_7d");
-  else ratio(x.holders.wallets_top.change_7d, R.holders.wallets_top.change_7d, "wallets_top.change_7d");
-  // the largest recipients: the same addresses at each claim size, and each one's figures
-  const top = new Map(R.top.map((r) => [r.address, r]));
-  same(lists.recipients.length, R.top.length, "largest recipients");
-  lists.recipients.forEach((r, j) => {
-    near(r.tokens, R.top[j].tokens, `largest recipient ${j + 1}'s claim`);
-    const b = top.get(r.address);
-    if (!b) return bad.push(`largest recipient ${j + 1}: ${r.address} is not in the reader's list`);
-    for (const k of ["held", "held_24h", "claimed_24h", "change_24h"]) near(r[k], b[k], `${r.address} ${k}`);
-    ratio(r.share, b.share, `${r.address} share`);
-    same(r.exited, b.exited, `${r.address} exited`);
-    for (const k of Object.keys(b.where)) ratio(r.where[k], b.where[k], `${r.address} where.${k}`, 1e-9);
-  });
-  const hol = new Map(R.holders.top.map((r) => [r.address, r]));
-  same(lists.holders.length, R.holders.top.length, "largest holders");
-  lists.holders.forEach((r, j) => {
-    near(r.balance, R.holders.top[j].balance, `largest holder ${j + 1}'s balance`);
-    const b = hol.get(r.address);
-    if (!b) return bad.push(`largest holder ${j + 1}: ${r.address} is not in the reader's list`);
-    near(r.change_7d, b.change_7d, `${r.address} change_7d`);
-    ratio(r.share, b.share, `${r.address} share`);
-    same(r.what, b.what, `${r.address} what`);
-  });
-  // the hourly series
-  const ser = L.seriesWire(now);
-  same(JSON.stringify(ser.ts), JSON.stringify(R.hourly.ts), "hours");
-  for (const k of ["holders", "joined", "left"]) same(JSON.stringify(ser[k]), JSON.stringify(R.hourly[k]), `hourly ${k}`);
-  for (const k of ["claimed_share", "held_share"]) ser[k].forEach((v, j) => ratio(v, R.hourly[k][j], `hourly ${k} ${ser.ts[j]}`, 1e-6));
-  // rule (b): the same deposit addresses learned
-  const learned = st.db.prepare("SELECT a FROM lg_addr WHERE kind = 'deposit' ORDER BY a").all().map((r) => r.a);
-  same(JSON.stringify(learned), JSON.stringify([...R.deposit_learned].sort()), "deposit addresses learned");
-  return bad;
-}
-
-export function edgeConfig(I) {
-  return { key: "edge", decimals: I.decimals, distributor: I.distributor, exclude: I.exclude, exchange: I.exchange, published: I.published,
-    pools: I.pools, vesting: I.vesting, burn: I.burn, flows_from: I.flows_from, supply: I.supply,
-    // edgeX's own names for its two contracts (its tokenomics page), as the reader gives them
-    names: { [I.distributor]: "Airdrop Contract", [I.exchange[0]]: "edgeX Spot Contract" } };
-}
-
-/** What the reader knew each address to be, as the chain lookups would have told the ledger: the largest-wallets
- *  candidates' code (no code or a delegation: a wallet) and the largest holders' kinds. */
-export function edgeKinds(I) {
-  const k = {};
-  for (const [a, w] of Object.entries(I.wallet)) k[a] = { kind: w ? "wallet" : "contract" };
-  for (const [a, kind] of Object.entries(I.kind)) k[a] = { kind };
-  return k;
-}
 
 test("agreement: EDGE's first day, relay against the rehearsal reader (unrounded), every figure", { timeout: 120000 }, () => {
   const fx = loadFixture(path.join(HERE, "..", "relay", "fixtures", "ledger", "edge.json.gz"));
