@@ -597,7 +597,7 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   The gate's history check compares only the files `ci/live.py fetch` downloads (`FILES`), which never included the
   two, so their absence holds no deploy. The code is in git history at `b7eb683` for the token launch.
 - The charts' watermark is the site's address, `varmonitor.xyz`, with no mark: the page face at its regular weight
-  (400) with the rail name's tracking, upright, white at 24%, 18 to 30 px (a 28th of the plot's width), medium weight (500), in the plot's lower right
+  (400) with the rail name's tracking, upright, white at 19%, 16 to 26 px (a 31st of the plot's width), medium weight (500), in the plot's lower right
   (86% across, 82% down; 8% at 16 to 22 px and 74%/70% until 4 Dec 2026, when the owner asked for it "more apparent" and named
   Blockworks' watermark as the touch he likes), on every plot at least 220 px wide and drawn over the series (`stamp()`, `watermark()` and
   `WM` in `site/js/chart.js`). It is added to what is beneath it (`blend: 'lighter'`), not laid over it: plain white
