@@ -6,6 +6,7 @@
 //   node qa/render.mjs --no-shift                          skip the layout-shift check, and the controls check only warns
 //                                                          (hourly data publishes)
 //   node qa/render.mjs --probe                             exit 0 if a browser can be launched, 1 if not
+//   node qa/render.mjs --launch-only                       only the $VAR launch states (a local check; the gate runs all)
 //
 // Pages are addresses under the site's root (`/omni/markets?range=30d`), served as the host serves them: a page path
 // from its own file (<path>/index.html, pipeline/build_pages.py, looked for beside the data folder and in --site), any
@@ -50,6 +51,15 @@
 //   shift       layout shift: every route loaded cold in installed Chrome at each width of SHIFT_BUDGET, once as
 //               served and once with its faces, data and chart library held back by different delays, adds up to
 //               no more than the width's budget from navigation until a second after the page has settled
+//   launch      the four $VAR pages after launch, each opened in a fresh tab against a stubbed relay, on every push and
+//               run by hand (not on an hourly publish, --no-shift): the first trade with no token, the token named with
+//               the ledger live on day one and on day fourteen, and a stale feed (neither the relay's socket nor its
+//               snapshot answers: the hourly file, `As of`). The fixtures are outside the deployed tree: the two
+//               rehearsal sites' files (preview/var-rehearsal-day1.json, preview/var-rehearsal.json) as the relay's
+//               snapshot and the hourly fallback file would carry them, and the treasury agreement fixture
+//               (tests/fixtures/var_treasury_agree.json.gz) as data/var_treasury.json. Each page shows its cards, every
+//               chart with points, the header `Live` (`As of` on the stale feed) and never `Live` over no card, with no
+//               console error (audit B14: the Buyback and Burn page opened with no card under `Live`, B07)
 // Warnings: word budgets, banned words, colons in titles, a series drawn on two cards, headline figures printed alike
 // by chance, differences from the plan's catalog.
 //
@@ -143,12 +153,13 @@ function wsText(text) {
   const head = n < 126 ? Buffer.from([0x81, n]) : n < 65536 ? Buffer.from([0x81, 126, n >> 8, n & 255]) : Buffer.concat([Buffer.from([0x81, 127]), Buffer.alloc(4), Buffer.from([n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255])]);
   return Buffer.concat([head, b]);
 }
-function relayStub(server) {
+// `relay`: the snapshot's text the stub sends (RELAY_SNAP by default), or 'down' (the socket refused, state.json 503)
+function relayStub(server, relay = RELAY_SNAP) {
   server.on('upgrade', (req, sock) => {
-    if (new URL(req.url, 'http://x').pathname !== '/live/stream') { sock.destroy(); return; }
+    if (relay === 'down' || new URL(req.url, 'http://x').pathname !== '/live/stream') { sock.destroy(); return; }
     const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
     sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
-    sock.write(wsText(RELAY_SNAP()));
+    sock.write(wsText(relay()));
     const hb = setInterval(() => { try { sock.write(wsText(JSON.stringify({ t: 'hb', at: Date.now(), seq: 0 }))); } catch { /* gone */ } }, 30000);
     sock.on('data', d => { if ((d[0] & 15) === 8) { try { sock.end(Buffer.from([0x88, 0])); } catch { /* gone */ } } });
     sock.on('close', () => clearInterval(hb));
@@ -156,12 +167,20 @@ function relayStub(server) {
   });
 }
 
-function serve() {
+// `files`: data files served in place of the data folder's ({name: document}, data/<name>.json); `relay` as relayStub
+function serve({ files = {}, relay = RELAY_SNAP } = {}) {
   const server = createServer(async (req, res) => {
-    if (new URL(req.url, 'http://x').pathname === '/live/state.json') { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }).end(RELAY_SNAP()); return; }
+    if (new URL(req.url, 'http://x').pathname === '/live/state.json') {
+      if (relay === 'down') { res.writeHead(503, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }).end('down'); return; }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }).end(relay()); return;
+    }
     const send = (status, file) => readFile(file).then(body => res.writeHead(status, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' }).end(body));
     try {
       const rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+      const own = /^\/data\/([a-z_]+)\.json$/.exec(rel);
+      if (own && Object.prototype.hasOwnProperty.call(files, own[1])) {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }).end(JSON.stringify(files[own[1]])); return;
+      }
       if (rel.startsWith('/data/')) {
         const file = path.normalize(path.join(DATA, rel.slice('/data'.length)));
         if (!file.startsWith(DATA + path.sep)) { res.writeHead(403).end(); return; }
@@ -181,7 +200,7 @@ function serve() {
       if (shell) await send(404, shell); else res.writeHead(404, { 'Content-Type': 'text/plain' }).end('not found');
     } catch { res.writeHead(404, { 'Content-Type': 'text/plain' }).end('not found'); }
   });
-  relayStub(server);
+  relayStub(server, relay);
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
@@ -474,6 +493,155 @@ async function settle(page, traffic) {
   return Date.now() < deadline;
 }
 
+// ---------------------------------------------------------------- the $VAR launch states
+
+// The four pages the $VAR group has once the token trades, and what each must show in a launch state where its data is
+// there: cards visible and not empty (the first trade with no token: the token's pages are the group's home until their
+// figures come, so they show the Price page's cards).
+const LAUNCH_PAGES = ['token/var', 'token/var/buyback', 'token/var/genesis', 'token/var/holders'];
+const LAUNCH_CARDS = {
+  'token/var': ['var.t_price', 'var.t_volume', 'var.price'],
+  'token/var/buyback': ['var.t_burn24', 'var.burn', 'var.burn_days'],
+  'token/var/genesis': ['var.t_claimed', 'var.claimed', 'var.where', 'var.bands', 'var.top'],
+  'token/var/holders': ['var.t_holders', 'var.holders', 'var.holder_bands', 'var.holders_top'],
+};
+const iso16 = ms => new Date(ms).toISOString().slice(0, 16) + 'Z';
+
+// The relay's snapshot of a launch as a rehearsal file holds it (relay/hub.js's shape; the ledger's parts are the base
+// file's own shapes, AGENTS.md "The relay"): its launch facts, ticker, exchanges and the last three hours of one-minute
+// bars, and with the token its ledger (`lg`, `lgl`, `lgs`)
+function launchSnapshot(B, { token = true, status = 'live' } = {}) {
+  const m = B.market, sym = m.symbol || `${B.token.symbol}USDT`, asOf = Date.parse(B.as_of);
+  // the finest candles that run to the file's time (the day-fourteen file keeps five-minute ones for the first week only)
+  const c = ['m1', 'm5', 'h1'].map(k => B.candles && B.candles[k]).find(x => x && x.ts.length && Date.parse(x.ts[x.ts.length - 1]) + 2 * x.step * 60e3 >= asOf) || { ts: [] };
+  const bars = c.ts.map((t, i) => ({ start: Date.parse(t), o: c.o[i], h: c.h[i], l: c.l[i], c: c.c[i], v: c.v[i], ref: 'bybit', closed: true }))
+    .filter(b => b.start <= asOf && b.start > asOf - 3 * 3600e3);
+  const launch = { at: m.first_trade, venues: [{ venue: 'bybit', symbol: sym }], chain: token ? 'ethereum' : null, token: token ? B.token.contract : null,
+    distributor: token ? B.token.distributor : null, burn: [B.chain.burn], decimals: 18, from_block: null };
+  const { top, ...holders } = B.holders || {};
+  const hr = B.hourly || { ts: [] };
+  return {
+    t: 'snap', v: 1, epoch: 'gate', seq: 1, ver: 1, at: asOf, launch,
+    tk: { price: m.price, turnover: m.volume_24h, ts: asOf, ref: 'bybit', venues: { bybit: [m.price, m.volume_24h] } },
+    bar: null, bars, heads: {},
+    market: { price: m.price, ref: 'bybit', ts: asOf, venues: { bybit: { venue: 'bybit', symbol: sym, quote: 'USDT', price: m.price, price_usd: m.price, volume_24h_usd: m.volume_24h, fresh: true } } },
+    src: {}, cover: { chain: null, treasury: null }, gap: {}, events: [], more: 0,
+    lg: token ? { block: B.chain.block, ts: B.as_of, status, note: status === 'live' ? null : 'stopped', genesis: B.genesis, did: B.did, bands: B.bands, holders, burn: B.burn } : null,
+    lgl: token ? { at: B.as_of, recipients: B.top, holders: top || [] } : null,
+    lgs: token ? { ts: hr.ts, claimed_share: hr.claimed_share, held_share: hr.held_share, holders: hr.holders, joined: hr.joined, left: hr.left } : null,
+  };
+}
+// var_live.json as the hourly publish job writes it once the token trades (pipeline/reports/var.py fallback_from_state)
+const fallbackOf = snap => ({ as_of: snap.lg.ts, token: { contract: snap.launch.token, chain: snap.launch.chain, distributor: snap.launch.distributor },
+  fallback: { at: snap.lg.ts, ...Object.fromEntries(['lg', 'lgl', 'lgs', 'tk', 'market', 'launch'].map(k => [k, snap[k]])) } });
+
+// The treasury base on a rehearsal's clock: moved back by whole days to the last moment at or before the rehearsal file's
+// time, so its clock and the market's agree as they do at a real launch (the fixture is Variational's real treasury of
+// 3 Dec 2026; EDGE's launch was 31 Mar). Only its times move; its figures are as read.
+function treasuryAt(tb, toIso) {
+  const D = 864e5, delta = Math.floor((Date.parse(toIso) - Date.parse(tb.treasury.as_of)) / D) * D;
+  const at = s => new Date(Date.parse(s) + delta).toISOString().slice(0, 19) + 'Z', day = s => new Date(Date.parse(s) + delta).toISOString().slice(0, 10);
+  const { note, rpc, ...t } = tb.treasury;
+  return { treasury: { ...t, index: null, as_of: at(t.as_of), day: day(t.day), minutes: (t.minutes || []).map(([m, v]) => [m + delta / 1000, v]),
+    hours: (t.hours || []).map(([h, v]) => [h + delta / 1000, v]), latest: (t.latest || []).map(r => ({ ...r, ts: at(r.ts) })), outs: (t.outs || []).map(r => ({ ...r, ts: at(r.ts) })) },
+  treasury_daily: { ...tb.treasury_daily, dates: tb.treasury_daily.dates.map(day) } };
+}
+
+/** The launch states: [{ name, files, relay, header, cards(page) }], from the fixtures outside the deployed tree. */
+async function launchStates() {
+  const { gunzipSync } = await import('node:zlib');
+  const read = f => JSON.parse(readFileSync(path.join(ROOT, f), 'utf8'));
+  const day1 = read('preview/var-rehearsal-day1.json'), day14 = read('preview/var-rehearsal.json');
+  const tb = JSON.parse(gunzipSync(readFileSync(path.join(ROOT, 'tests', 'fixtures', 'var_treasury_agree.json.gz')))).base_b;
+  const t1 = treasuryAt(tb, day1.as_of), t14 = treasuryAt(tb, day14.as_of);
+  const text = o => () => JSON.stringify({ ...o, at: Date.now() });
+  const s1 = launchSnapshot(day1, { token: false }), s2 = launchSnapshot(day1), s3 = launchSnapshot(day14);
+  const all = page => LAUNCH_CARDS[page];
+  return [
+    { name: 'the first trade, no token', relay: text(s1), header: 'Live',
+      files: { var_live: { as_of: iso16(Date.parse(day1.market.first_trade) - 120000).slice(0, 16) + ':00Z', token: null }, var_launch: { at: s1.launch.at, venues: s1.launch.venues }, var_treasury: t1 },
+      cards: page => (page === 'token/var/buyback' ? LAUNCH_CARDS[page] : LAUNCH_CARDS['token/var']) },
+    { name: 'day one, the token named, the ledger live', relay: text(s2), header: 'Live', files: { var_live: fallbackOf(s2), var_launch: {}, var_treasury: t1 }, cards: all },
+    { name: 'day fourteen, the token named, the ledger live', relay: text(s3), header: 'Live', files: { var_live: fallbackOf(s3), var_launch: {}, var_treasury: t14 }, cards: all },
+    // the hourly file carries the relay's ticker but no bars (AGENTS.md "On the relay"): the Price page has its tiles, no chart
+    { name: 'a stale feed: neither the socket nor the snapshot answers', relay: 'down', header: 'As of', files: { var_live: fallbackOf(s3), var_launch: {}, var_treasury: t14 },
+      cards: page => (page === 'token/var' ? ['var.t_price', 'var.t_volume'] : LAUNCH_CARDS[page]) },
+  ];
+}
+
+// one page of a launch state in a fresh tab: what it shows once its live tier has settled
+async function launchVisit(browser, base, route, st) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  const errors = [];
+  // a stale feed refuses the socket and answers the snapshot 503 by design: those two are not faults
+  const expected = t => st.relay === 'down' && (/WebSocket connection to .*\/live\/stream/.test(t) || /\/live\/state\.json/.test(t));
+  page.on('console', msg => { if (msg.type() === 'error' && !/Failed to load resource/.test(msg.text()) && !expected(msg.text())) errors.push(`console error: ${msg.text().slice(0, 160)}`); });
+  page.on('pageerror', e => errors.push(`page error: ${String(e.message).slice(0, 160)}`));
+  page.on('response', r => { if (r.status() >= 400 && !expected(r.url())) errors.push(`HTTP ${r.status()} for ${r.url().replace(base, '')}`); });
+  const traffic = { open: 0 };
+  page.on('request', r => { if (counted(r)) traffic.open++; });
+  const done = r => { if (counted(r)) traffic.open = Math.max(0, traffic.open - 1); };
+  page.on('requestfinished', done);
+  page.on('requestfailed', r => { done(r); if (!expected(r.url())) errors.push(`request failed ${r.url().replace(base, '')}`); });
+  const want = st.cards(route);
+  const look = () => page.evaluate(ids => {
+    const hd = document.querySelector('[data-asof]');
+    const cards = [...document.querySelectorAll('section.card')].map(el => ({ id: el.getAttribute('data-card'), shown: !el.hidden && getComputedStyle(el).display !== 'none' && !el.closest('[hidden]'),
+      empty: el.classList.contains('is-empty') || !!el.querySelector('.nodata'),
+      points: [...el.querySelectorAll('.plot')].map(p => { const host = p.querySelector('.plot-canvas') || p, inst = window.echarts && window.echarts.getInstanceByDom(host);
+        if (!inst) return null; let n = 0; for (const s of inst.getOption().series || []) for (const d of s.data || []) { const v = d && typeof d === 'object' && !Array.isArray(d) ? d.value : d; if (Array.isArray(v) ? v.some(x => typeof x === 'number') : typeof v === 'number') n++; } return n; }) }));
+    return { header: hd ? hd.textContent.replace(/\s+/g, ' ').trim() : '', title: (document.getElementById('title') || {}).textContent || '', cards, path: location.pathname,
+      ready: ids.every(id => cards.some(c => c.id === id && c.shown && !c.empty && c.points.every(n => n === null || n > 0))) };
+  }, want);
+  try {
+    await page.goto(`${base}${route}`, { waitUntil: 'load' });
+    await settle(page, traffic);
+    // the live tier starts after the first paint: wait for the header to name the live tier's state and every card the
+    // state should show to be drawn (a stale feed's hourly copy comes after two refused sockets, within the back-off)
+    const word = st.header === 'Live' ? /^Live\b/ : /^As of .*\d{2}:\d{2}:\d{2} UTC/;
+    const until = Date.now() + (st.relay === 'down' ? 25000 : 15000);
+    let s = await look();
+    while (Date.now() < until && !(word.test(s.header) && s.ready)) { await page.waitForTimeout(250); s = await look(); }
+    await settle(page, traffic);
+    await page.waitForTimeout(500);
+    s = await look();
+    return { ...s, want, errors };
+  } finally { await context.close(); }
+}
+
+async function launchSweep(browser) {
+  const problems = [], seen = [];
+  let states;
+  try { states = await launchStates(); } catch (e) { return { problems: [`the launch fixtures could not be read: ${String(e.message).split('\n')[0]}`], note: null }; }
+  const t0 = Date.now();
+  for (const st of states) {
+    const server = await serve({ files: st.files, relay: st.relay });
+    const base = `http://127.0.0.1:${server.address().port}/`;
+    try {
+      const results = await Promise.all(LAUNCH_PAGES.map(route => launchVisit(browser, base, route, st).then(r => [route, r])));
+      for (const [route, r] of results) {
+        const where = `${st.name}, /${route} in a fresh tab`;
+        const shown = r.cards.filter(c => c.shown);
+        seen.push(`${route.replace('token/var', '') || '/'} ${shown.length}`);
+        r.errors.forEach(e => problems.push(`${where}: ${e}`));
+        if (r.path !== `/${route}`) problems.push(`${where}: the router went to ${r.path}`);
+        if (!shown.length) problems.push(`${where}: no card on the page (header "${r.header}")`);
+        if (!shown.length && /^Live\b/.test(r.header)) problems.push(`${where}: the header reads Live over no card`);
+        if (st.header === 'Live' && !/^Live\b/.test(r.header)) problems.push(`${where}: the header reads "${r.header}", not Live`);
+        if (st.header === 'As of' && !/^As of .*\d{2}:\d{2}:\d{2} UTC/.test(r.header)) problems.push(`${where}: the header reads "${r.header}", not As of the hourly copy's time`);
+        for (const id of r.want) {
+          const c = r.cards.find(x => x.id === id);
+          if (!c || !c.shown) problems.push(`${where}: card ${id} is not on the page`);
+          else if (c.empty) problems.push(`${where}: card ${id} says it has no data`);
+        }
+        for (const c of shown) c.points.forEach((n, i) => { if (n === 0) problems.push(`${where}: card ${c.id} chart ${i + 1} has no point`); });
+      }
+    } finally { server.close(); }
+  }
+  return { problems, note: `${states.length} states x ${LAUNCH_PAGES.length} pages, each a fresh tab, in ${((Date.now() - t0) / 1000).toFixed(1)}s (cards shown: ${seen.join(', ')})` };
+}
+
 // ---------------------------------------------------------------- layout shift
 
 // Held back on the second load of each route, by kind of file: a page must not move whatever arrives first. A data
@@ -550,6 +718,15 @@ async function main() {
   }
   const started = Date.now();
   if (!existsSync(path.join(SITE, 'index.html'))) throw new Error(`no index.html in ${SITE}`);
+  if (argv.includes('--launch-only')) {
+    // the launch states alone (a local check while the $VAR pages change; the gate always runs the whole sweep)
+    const { browser, label } = await launch();
+    const r = await launchSweep(browser);
+    await browser.close();
+    check('page: the $VAR launch states draw every page in a fresh tab, Live over cards, As of on a stale feed', r.problems, { note: `${r.note} in ${label}` });
+    for (const c of checks) { console.log(`${c.problems.length ? 'FAIL' : 'pass'}  ${c.name}${c.note ? '  ·  ' + c.note : ''}`); c.problems.forEach(x => console.log('      ' + x)); }
+    process.exit(checks.some(c => c.problems.length) ? 1 : 0);
+  }
   const { CATALOG, cardRoutes, guessed, derived, waterfalls, tiles, legacy, home, inState } = await staticChecks();
   const byId = new Map(CATALOG.map(c => [c.id, c]));
   const routes = (opt('routes', null) ? opt('routes').split(',') : cardRoutes.concat(guessed, derived.map(d => d.route)));
@@ -709,6 +886,10 @@ async function main() {
     await context.close();
   }
   const links = await legacySweep(browser, base, legacy, home);
+  // the $VAR launch states: on a push and a run by hand, never on an hourly data publish (--no-shift), as the layout shift
+  const launchRes = argv.includes('--no-shift')
+    ? { problems: [], note: 'not run on this publish (--no-shift): it runs on every push and every run by hand' }
+    : await launchSweep(browser);
   await browser.close();
   // The layout-shift check runs when the code changes (a push, a run by hand, a local run). An hourly data publish
   // passes --no-shift: it must never be held by a check that data does not change.
@@ -730,6 +911,7 @@ async function main() {
   check('page: the fixture bar is never shown', collapse(found.fixture));
   check('page: old #/ links land on their path with their parameters, in one history entry', links.problems, { note: links.note });
   check('page: no layout shift over the budget on any route, at a phone and a desktop width', shift.problems, { note: shift.note });
+  check('page: the $VAR launch states draw every page in a fresh tab, Live over cards, As of on a stale feed', launchRes.problems, { note: launchRes.note });
   // an hourly data publish (--no-shift) only warns: a control that changes nothing is a display fault, and the owner has
   // ruled out freezing the site's data over one (4 Dec 2026); a push or a run by hand blocks on it
   check('page: no card control offers two options that draw the same figures', collapse(found.controls),

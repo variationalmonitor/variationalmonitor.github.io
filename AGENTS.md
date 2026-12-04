@@ -1847,7 +1847,10 @@ claim was reproduced with a failing test first (`tests/test_execution_verdict.py
   trade is the venue's one-minute candle with turnover above zero from a minute before `at` (a page opened later gets the relay's closed
   minutes since the first trade). From it the page draws a seed (launch.js `seed`) the engine fills: Price,
   Volume 24h, the price chart from the first trade with its `First trade` marker, the buyback and burn tile and card from
-  the treasury's base (`data/var_treasury.json`, not built: see the treasury). The token's cards are drawn once `token`
+  the treasury's base (`data/var_treasury.json`, read whenever the page's file holds no treasury, whatever else it holds:
+  until 5 Dec 2026 (audit B07) it was read only while the file named no token, so a fresh tab on Buyback and Burn with the
+  hourly copy of the relay's figures, which names the token and carries no treasury, had no card under `Live`; the header
+  reads `Live` only while the page shows a card, else `As of`). The token's cards are drawn once `token`
   is in the file and every transfer since `from_block` has been read (no more than six hours back, `HISTORY_MS`), from
   zero; otherwise they wait for the first base (`var_live.json` with `token`, read every 60 s), which takes over with the
   treasury's live state carried across. Every state-'live' card is hidden while it has nothing true to show; a Unit
@@ -1959,7 +1962,17 @@ claim was reproduced with a failing test first (`tests/test_execution_verdict.py
   `preview/agree_relay.mjs` (two bases 30 market minutes apart, the transfers and ten real minutes of treasury inflows
   through a local relay, every figure at the second base equal to it). The page checks stub the relay
   (`qa/render.mjs`: `/live/stream` and `/live/state.json` answer with an empty snapshot; the socket is not a request in
-  flight). The residency check takes a card declared as another card's table (`tableOf`: `var.burn_days`, the owner's
+  flight). Since 5 Dec 2026 (audit B14) the gate also renders the launch states on every push and run by hand (not on an
+  hourly publish, `--no-shift`; `node qa/render.mjs --launch-only` runs them alone): the four pages, each opened in a
+  fresh tab against a stubbed relay, in four states: the first trade with no token, the token named with the ledger
+  live on day one and on day fourteen, and a stale feed (the socket refused and `state.json` 503: the hourly file, `As
+  of`). The fixtures are outside the deployed tree: the two rehearsal files (`preview/var-rehearsal-day1.json`,
+  `preview/var-rehearsal.json`) as the relay's snapshot and the hourly fallback file carry them, and the treasury
+  agreement fixture's second base, its times moved back by whole days to the rehearsal's clock, as
+  `data/var_treasury.json`. Each page must show its cards (`LAUNCH_CARDS`; on the stale feed the Price page its tiles
+  only: the hourly file carries no bars), every chart with points, `Live` (`As of` the hourly file's time on the stale
+  feed), never `Live` over no card, and no console error. On `main` at `939e807` it fails on B07 (Buyback and Burn: no
+  card, `Live`) and B16 (no claims or holders chart in a fresh tab); about 35 s. The residency check takes a card declared as another card's table (`tableOf`: `var.burn_days`, the owner's
   call of 4 Dec 2026) as that card's copy by design.
 - Launch day, in order: the relay deployed and woken days before (AGENTS.md "The relay"); the time and the venues set in
   its KV `launch` key once public; the token's facts (`token`, `chain`, `distributor`, `burn`, `decimals`, `from_block`:
