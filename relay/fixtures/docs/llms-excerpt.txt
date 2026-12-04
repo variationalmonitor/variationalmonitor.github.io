@@ -1,0 +1,40 @@
+<!-- Excerpt of https://docs.variational.io/llms-full.txt as the publish job kept it on 2 Dec 2026 (sha256 8cfe97b7...,
+     fetched 2026-12-02T08:01:43Z): the Mainnet Contracts page, the $VAR page whole and the first lines of the page
+     after it. For tests/relay-docs.test.mjs. -->
+
+# Mainnet Contracts
+
+## Contracts
+
+* Protocol Treasury: [0x5e91b40467fb8902c46a7b6cb90482363188d645](https://arbiscan.io/address/0x5e91b40467fb8902c46a7b6cb90482363188d645)
+* Core OLP Vault: [0x74bbbb0e7f0bad6938509dd4b556a39a4db1f2cd](https://arbiscan.io/address/0x74bbbb0e7f0bad6938509dd4b556a39a4db1f2cd)
+* Settlement Pool Factory Contract: [0x0F820B9afC270d658a9fD7D16B1Bdc45b70f074C](https://arbiscan.io/address/0x0F820B9afC270d658a9fD7D16B1Bdc45b70f074C)
+* Oracle Contract: [0x84BE56470d45b7f6629A66A219a38681F6BA6172](https://arbiscan.io/address/0x84BE56470d45b7f6629A66A219a38681F6BA6172#code)
+
+
+
+[... pages between left out ...]
+
+# $VAR
+
+{% hint style="info" %}
+The information on this page about the VAR token is provided by and published on behalf of the Variational Foundation or Variational Token Holding Limited, as applicable. The applicable entity is responsible for that information, and MCMC Research Corporation, S.A. is not responsible for the VAR token information on this page.
+{% endhint %}
+
+**The Variational token ($VAR) will be launched in Q4 2026.**
+
+At TGE, $VAR tokens will be split across the following buckets:
+
+* Genesis Distribution \[32%]: Tokens airdropped proportionally to points holdings. 100% of these tokens will be unlocked at TGE.
+* Ecosystem Reserve \[18%]: Tokens reserved by the Variational Foundation for ecosystem growth, allocated at the Foundation's discretion.
+* Team and Investors \[50%]: Tokens reserved for investors and for the current and future team members building Variational. Tokens are locked for 12 months after TGE, unlocking over a minimum of three years. Team members are also subject to individual vesting. The specific breakdown of supply between team and investors will be shared prior to TGE.
+
+We intend to use 100% of revenue directed to the treasury to buy and burn the $VAR token.
+
+
+# VAR Airdrop Program Terms and Conditions
+
+{% hint style="info" %}
+The information on this page about the VAR token is provided by and published on behalf of the Variational Foundation or Variational Token Holding Limited, as applicable. The applicable entity is responsible for that information, and MCMC Research Corporation, S.A. is not responsible for the VAR token information on this page.
+{% endhint %}
+
