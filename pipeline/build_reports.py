@@ -44,6 +44,60 @@ def say(msg: str = "") -> None:
     print(msg, flush=True)
 
 
+def _strict(doc) -> bool:
+    """True when doc is JSON as the gate reads it: no NaN or Infinity (Python's json would write and read them), nothing
+    that is not a JSON type."""
+    try:
+        json.dumps(doc, allow_nan=False)
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def write_optional(name: str, doc, empty, check):
+    """Write site/data/<name>.json, one of the $VAR page's files, which must never hold the site (audit B31): `doc` when
+    it is strict JSON and passes `check` (its contract: a list of errors), else `empty`, its pre-launch state, with a
+    warning naming why. Returns what was written."""
+    try:
+        if not _strict(doc):
+            raise ValueError("it holds a value that is not JSON (NaN, Infinity or another type)")
+        errors = check(doc)
+        if errors:
+            raise ValueError("; ".join(errors))
+    except Exception as exc:  # noqa: BLE001 - never holds the build
+        say("::warning title=%s::%s.json could not be written as built (%s); written in its empty state"
+            % (name, name, str(exc)[:160]))
+        doc = empty
+    write_json(SITE_DATA / ("%s.json" % name), doc)
+    return doc
+
+
+def write_var_live(offline: bool, now):
+    """var_live.json: once the token trades, the relay's current figures (spec 48), read with a short timeout, so that a
+    reader whose socket and snapshot both fail sees them As of their time. Before it, or when the relay does not answer,
+    the last saved figures stay (kept in the store), else the pre-launch state. Figures that are not strict JSON are
+    neither saved nor written: the pre-launch state is, with a warning."""
+    empty = {"as_of": var.iso_z(now), "token": None}
+    try:
+        saved = STORE / "var" / "live_fallback.json"
+        state = None if offline else var.read_relay_state()
+        fb = var.fallback_from_state(state)
+        if fb and not var.check_live(fb) and _strict(fb):
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            saved.write_text(json.dumps(fb, separators=(",", ":"), allow_nan=False), encoding="utf-8")
+            live = fb
+            say("VarLive the relay's figures as of %s saved" % fb["as_of"])
+        else:
+            if fb and not _strict(fb):
+                say("::warning title=var_live::the relay's figures hold a value that is not JSON; not saved")
+            last = read_json_or_none(saved)
+            live = last if last and _strict(last) and not var.check_live(last) and (state is None or (state.get("launch") or {}).get("token")) else var.build_live(now)
+    except Exception as exc:  # noqa: BLE001 - never holds the build
+        say("VarLive could not be built (%s); written in its pre-launch state" % str(exc)[:160])
+        live = empty
+    return write_optional("var_live", live, empty, var.check_live)
+
+
 # ------------------------------------------------------------------ refresh
 
 def refresh_sources(now, clob: bool = False) -> None:
@@ -190,28 +244,7 @@ def build(args) -> int:
     # 3c. the $VAR live page's three files (specs 33 and 36). None of them can hold the build: a file that cannot be
     # made is written in its empty state and the reason said (the page then keeps its pre-launch state, takes the launch
     # facts from the relay, or shows no treasury figure)
-    try:
-        # once the token trades, the relay's current figures (spec 48), read with a short timeout: a reader whose socket
-        # and snapshot both fail sees them As of their time. Before it, or when the relay does not answer, the last saved
-        # figures stay (kept in the store), else the pre-launch state as before
-        saved = STORE / "var" / "live_fallback.json"
-        state = None if args.offline else var.read_relay_state()
-        fb = var.fallback_from_state(state)
-        if fb and not var.check_live(fb):
-            saved.parent.mkdir(parents=True, exist_ok=True)
-            saved.write_text(json.dumps(fb, separators=(",", ":")), encoding="utf-8")
-            live = fb
-            say("VarLive the relay's figures as of %s saved" % fb["as_of"])
-        else:
-            last = read_json_or_none(saved)
-            live = last if last and not var.check_live(last) and (state is None or (state.get("launch") or {}).get("token")) else var.build_live(now)
-        errors = var.check_live(live)
-        if errors:
-            raise ValueError("; ".join(errors))
-    except Exception as exc:  # noqa: BLE001 - never holds the build
-        say("VarLive could not be built (%s); written in its pre-launch state" % str(exc)[:160])
-        live = {"as_of": var.iso_z(now), "token": None}
-    write_json(SITE_DATA / "var_live.json", live)
+    live = write_var_live(args.offline, now)
     try:
         # the launch file the page switches itself on from (spec 33): the config the launch watcher or a person fills
         launch = var.build_launch(read_json_or_none(CONFIG / "var_launch.json"))
@@ -221,7 +254,7 @@ def build(args) -> int:
     except Exception as exc:  # noqa: BLE001 - an operator's typo never holds the build; the relay's facts stand
         say("VarLaunch: pipeline/config/var_launch.json is not usable (%s); written empty" % str(exc)[:160])
         launch = {}
-    write_json(SITE_DATA / "var_launch.json", launch)
+    launch = write_optional("var_launch", launch, {}, var.check_launch)
     try:
         # the Protocol Treasury's base for the $VAR page (spec 36): read on each hour from the stored state; a failed
         # read keeps the state's last base, a missing state an empty file (the page then shows no treasury figure)
@@ -237,7 +270,7 @@ def build(args) -> int:
     except Exception as exc:  # noqa: BLE001 - never holds the build
         say("VarTreasury base not usable (%s); written empty" % str(exc)[:160])
         vt = {}
-    write_json(SITE_DATA / "var_treasury.json", vt)
+    vt = write_optional("var_treasury", vt, {}, lambda d: var_treasury.check(d) if d else [])
     if vt:
         say("VarTreasury block %d, as of %s: 24h $%s, today $%s" % (vt["treasury"]["block"], vt["treasury"]["as_of"],
             "{:,.0f}".format(vt["treasury"]["inflow_24h"]), "{:,.0f}".format(vt["treasury"]["today"])))
