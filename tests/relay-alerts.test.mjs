@@ -72,12 +72,23 @@ test("a flapping venue sends no fifty: one start per half hour, and no back for 
   assert.ok(f.sent.length < 30);
 });
 
-test("no alerts before the venues open (the launch facts name none, or their lead time has not passed)", async () => {
+test("before a launch is in sight a reader's trouble is counted and shown, told to nobody; within 24 hours of `at`, or with the venues open, it is told", async () => {
   const f = fakes(), r = await relayWith(f);
+  const now = Date.parse("2026-12-04T12:00:00Z");
   r.treasury = { fails: 20, err: "HTTP 429" };
   r.docsMeta.ok_at = 1;
-  await r.checkAlerts(Date.parse("2026-12-04T12:00:00Z"));
-  assert.deepEqual(f.sent, []);
+  await r.checkAlerts(now);
+  assert.deepEqual(f.sent, [], "no launch facts: nobody told");
+  r.hub.launch = { at: "2026-12-06T12:00:00Z" };
+  await r.checkAlerts(now);
+  assert.deepEqual(f.sent, [], "a launch 48 hours away: nobody told");
+  r.hub.launch = { at: "2026-12-05T11:00:00Z" };
+  await r.checkAlerts(now);
+  assert.deepEqual(f.sent, ["The Protocol Treasury reader has not read cleanly 20 times in a row: HTTP 429. Buyback and burn figures lag or pause until it does."], "within 24 hours of the launch");
+  r.treasury.fails = 0;
+  await r.checkAlerts(now + 300e3);
+  assert.equal(f.sent[1], "The Protocol Treasury reader is reading again.");
+  assert.equal(f.sent.length, 2, "the docs unread before the venues open: nothing");
 });
 
 test("the readers failing again and again, and the docs unread for an hour", async () => {
@@ -88,10 +99,10 @@ test("the readers failing again and again, and the docs unread for an hour", asy
   r.token = { key: "ethereum:0xabc:", fails: 12, err: "no endpoint answered: HTTP 503" };
   r.docsMeta.ok_at = now - 59 * 60e3; r.docs = { status: "HTTP 503" };
   await r.checkAlerts(now);
-  assert.deepEqual(f.sent, ["The token's ethereum reader has failed 12 times in a row (no endpoint answered: HTTP 503); transfers and claims are paused until it reads again."]);
+  assert.deepEqual(f.sent, ["The token's ethereum reader has not read cleanly 12 times in a row: no endpoint answered: HTTP 503. Transfers, claims and the ledger lag or pause until it does."]);
   r.treasury.fails = 6;
   await r.checkAlerts(now + 120e3);
-  assert.equal(f.sent[1], "The Protocol Treasury reader has failed 6 times in a row (HTTP 429); buyback and burn figures are paused until it reads again.");
+  assert.equal(f.sent[1], "The Protocol Treasury reader has not read cleanly 6 times in a row: HTTP 429. Buyback and burn figures lag or pause until it does.");
   assert.equal(f.sent[2], "Variational's docs have not been read for 1 h 1 min (last try: HTTP 503); a token address published there would not be picked up.");
   r.treasury.fails = 0; r.token.fails = 0; r.docsMeta.ok_at = now + 150e3;
   await r.checkAlerts(now + 180e3);

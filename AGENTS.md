@@ -433,7 +433,9 @@ How it works:
   and sells skip it", and "Bybit's feed is back after 7 minutes"), when the price's reference exchange changes because
   the larger one stopped (not when another grows past it), when the treasury reader fails six reads in a row or the
   token's chain reader twelve (about two minutes and one), and when the docs have gone unread for an hour (each with
-  its "back" line). Rate limits (`alert()`, kept in the object's storage): a kind (venue, reader, docs) starts at most
+  its "back" line). Since the review's third round (5 Dec 2026) the two readers' lines go before the venues open too
+  (the treasury's figure is live before the launch), and a read that finds the endpoints stuck or far apart counts as a
+  failed one; the venues' and the docs' lines still wait for the venues. Rate limits (`alert()`, kept in the object's storage): a kind (venue, reader, docs) starts at most
   once in 30 minutes; a "back" goes only after its own start went; at most ten messages an hour in all, the eleventh
   saying the rest are held until the hour is out. A venue that drops and returns every few minutes for six hours sends
   about a dozen lines, not fifty. `src.alerts` lists the troubles told and the count this hour; `src.ticks.last_at` is
@@ -839,7 +841,8 @@ The review's second round (of `7d88ec6`, 5 Dec 2026; tests in `tests/relay-revie
   `ledger_rows_day` (`rehearsal_ledger_rows_day`; a whole number, 0 for none), else `LEDGER_ROWS_DAY` (60,000 in
   `relay/wrangler.toml` while the account is on the Free plan): set the key the day the plan is Paid, no deploy. Spent,
   the ledger stops ("its budget of N rows written today is spent") and carries on at 00:00 UTC, when the key is set
-  above what is spent, or at once for the rest of the day on a new value of the OPS key `ledger`; each stop is told and
+  above what is spent, or at once for the rest of the day on a new value of the OPS key `ledger` given while that stop
+  is in force (never a "rebuild …" value, never without a stop: third round); each stop is told and
   each return ("applying again"), the alerts' half-hour cooldown aside. What else writes rows a day on the live object
   (Cloudflare counts a `setAlarm` and a put of the saved state as a row written each; not measured locally): its alarm,
   one per tick, 17,280 a day at the 5 s tick a token or venues bring (4,320 idle); its saved state, every 30 s once a
@@ -883,6 +886,116 @@ The review's second round (of `7d88ec6`, 5 Dec 2026; tests in `tests/relay-revie
     block; a block that still does not agree leaves the ledger `behind` ("no two endpoints agree on block N"), told after
     10 minutes behind (`LEDGER_BEHIND_MS`) and when it has caught up; a block replaced after it was applied stops it
     (told once, repaired by a rebuild).
+
+The review's third round (of `10022fb`, 5 Dec 2026; `tests/relay-review-3.test.mjs` and the whole class in
+`tests/relay-endpoint-states.test.mjs`, each failing on `10022fb`):
+- The budget lift: a new value of the OPS key `ledger` lifts the day's budget only while a budget stop is in force today,
+  never for a "rebuild …" value; the amount is the OPS key `ledger_rows_day` and nothing else. (The review saw 488 rows
+  written against 200 with the ledger live.) On the Free plan the 60,000 rows stop the ledger about an hour into a
+  launch the size of EDGE's (about 11,000 transfers): by design; the owner upgrades before the launch and the budget is
+  raised by the key.
+- A reader's poll is bounded: at most `READ_MS` (2.5 s) in all, every request cut at what is left of it (a stamp of the
+  blocks' times gets at least 0.5 s more), its heads' step at most `HEAD_MS` (1.2 s) and over as soon as two endpoints
+  answer within the margin with the lower one able to move the reader; a range cut short by the time is halved for the
+  next poll. Endpoints are asked in the order of the last heads (the last that answered, then those that answered,
+  highest first; one that did not answer its head in time is asked last, or not at all for a confirmation). One endpoint
+  timing out took a poll 8,014 ms and a tick about 16 s; now a poll with one slow endpoint takes under 1 s.
+- Trouble is a failure: a poll that reads but finds the second head more than the margin (`LAG_S`, 60 s of the chain's
+  blocks: Arbitrum 240, Ethereum 5, Base and Optimism 30, BSC 80, HyperEVM 60) behind the leader with no two endpoints
+  agreeing, or its range's end standing for `STUCK_MS` (60 s) while the leader moves, or no endpoint's head moving for
+  60 s, counts as a failed poll with its own line; a leader alone more than the margin ahead of two that agree is a
+  wrong head, left out of the poll and said in the status. The owner hears it after ALERT_TREASURY_FAILS (6) or
+  ALERT_CHAIN_FAILS (12) in a row, before the venues open too (the readers' alerts no longer wait for them).
+- The class, 84 combinations of three endpoints' states (healthy; behind 3 blocks; far, the margin and 20 behind but
+  moving; stuck, its head frozen; slow, answering after the timeout; down, HTTP 503; ahead, a head 100,000 blocks ahead
+  that serves the real blocks honestly), for each of the treasury's reader, the token's reader and the ledger, each run
+  two ways (one range a poll with every log's time; a catch-up of four ranges a poll with every log's time zero, as
+  Arbitrum's newest blocks have): 504 runs (fourth round). In every cell: with two or more healthy (at the head, or
+  behind within the margin) it moves every poll; it never passes over a log an honest endpoint holds; when it stops, or
+  once it has read all it could but stays more than the margin and a poll's blocks behind the real head while an
+  endpoint shows that head, the owner is told within 200 s (the treasury, read every 20 s) or 125 s (the token, every
+  5 s) with a line naming an endpoint and its block; no poll takes longer than its bound (the ledger's share at most
+  `LEDGER_MS`, 1.5 s). The worst tick, both readers and the ledger at their bounds, is about 7.5 s. The cells (the
+  treasury's, one range a poll; the token's and the catch-ups differ only in which of two lines comes first):
+  - moves every poll, nothing to tell (20): two of healthy and behind with a third that is not ahead (16); and two far
+    with far, stuck, slow or down (4): no endpoint shows the real head, so it follows them 40 blocks behind, untold;
+  - moves every poll, told "H has been more than N blocks ahead of … for 1 min while moving, left out" (6): healthy or
+    behind pairs with ahead (3: a wrong head, rightly told); healthy or behind with two far, and two far with ahead (3);
+  - moves every poll, told "the endpoints' heads are N blocks apart" (12): one of healthy, behind or far with far, slow,
+    down or ahead, where no two agree;
+  - moves, but not every poll, told (6): a stuck endpoint between the leader and an honest second (5), and slow with two
+    ahead (it reads what the wrong-headed two serve honestly, a range at a time as the halving finds it);
+  - stops, told "no second endpoint has passed block N … while H moved on", "heads apart" or "left out" (12): one of
+    healthy, behind or far with two stuck, or with stuck and slow or down; stuck with slow or down and ahead; two stuck
+    with ahead;
+  - stops, told "only H answered its head" (15): one answering endpoint with two of slow and down;
+  - stops, told "no endpoint's head has moved past block N" (3): two stuck with stuck, slow or down;
+  - stops, told "no endpoint answered its head" (4): three of slow and down;
+  - stops, told "blocks A to B (to the second head, H's) could not be read" (6): two ahead with any third but slow: the
+    wrong heads are the majority, so the range's end is a block no endpoint serves.
+- Not handled, on purpose: when no endpoint is at the real head (none healthy or behind: 35 of the 84 combinations) no
+  rule can see how far behind the reader is; it is told only when it stops or the heads it sees disagree, and in the 4
+  cells above it follows silently. An endpoint that serves a wrong list for blocks it holds (a non-empty list missing a
+  log: the reader takes a non-empty list from one endpoint; the ledger's agreement catches it for the token, the
+  treasury's reader does not, since confirming every non-empty range would double its requests). Two wrong heads (told,
+  not overcome). One provider whose servers disagree from request to request (not modelled).
+
+The review's fourth round and the deploy (5 Dec 2026; `tests/relay-review-4.test.mjs`, `tests/relay-faults.test.mjs`):
+- A reader's place moves in exactly one statement (`this.next = to + 1` in `LogReader.poll()`), after the range has been
+  read whole (`readRange()`: its logs, the confirmations of empty lists, its blocks' times) and handed over (`hand`: the
+  relay gives the hub the range's events all at once, `Hub.events()`, or none); anything that fails before leaves the
+  place where it was and the range is read again. (A block-time request failing in a catch-up had moved the place past
+  ranges whose payments were never handed over: lost until the hourly base.) Fault injection, 64 points: each
+  endpoint's head, each range's logs, its confirmation, its block times and its hand-over, in a one-range poll (7) and
+  a four-range catch-up (19), for the treasury's reader and the token's (52), each made to throw and, separately, to
+  time out (the hand-over to throw); the ledger's feed (7: its agreement and its lookups on two queued ranges; with the
+  queue lost, its own read's agreement, block times and lookups); the hub's hand-over (5). Asserted: no event lost,
+  none twice, the place at the end of the last range handed over. At `82289f4` the readers fail at "catch-up, block
+  times #2" (the review's case); the ledger's feed passes there too.
+- A leader left out (more than the margin ahead of two that agree) for 60 s while its head moves is trouble, told: two
+  moving endpoints 300 blocks behind no longer hold the reader back unnoticed.
+- Found on the way: the line that starts a reader with no place yet `lookback` blocks back was lost in `82289f4`'s
+  rewrite (a fresh reader would have read from block 0); restored, with a test.
+- Alerts before a launch (the coordinator, 5 Dec 2026): a reader's trouble is told once the launch facts carry `at` and
+  it is within 24 hours, or the venues are open; before that it is counted and shown in `src.treasury` and `src.chain`
+  (`fails`, `trouble`) and told to nobody: before a launch nothing on a page depends on it, and a line the owner cannot
+  act on at night teaches him to ignore the channel. The watch still tells him if the relay itself stops.
+- The write budget on the Paid plan (bought 5 Dec 2026, about 16:25 UTC): `LEDGER_ROWS_DAY` is 4,000,000 in
+  `relay/wrangler.toml` and the OPS key `ledger_rows_day` overrides it. One notice a day at 80%: "The token figures have
+  used 80% of today's write budget (3.2M of 4M); they stop at 100% until 00:00 UTC unless the budget is raised." Cost
+  (Cloudflare's pricing page, read 5 Dec 2026: 50 million rows written a month included, then $1.00 a million; 25
+  billion rows read included, then $0.001 a million; 5 GB-month stored included, then $0.20): a day at the full 4
+  million rows is $4.00 once the month's included 50 million are used (twelve and a half such days a month are
+  covered); the object's own alarms and saved state, about 20,200 rows a day, $0.02; the reads and the storage at
+  EDGE's scale (about 2.9 rows read a transfer, 55 MB on day one) round to nothing.
+- The upgrade, proven on one persisted storage under `wrangler dev`, stand-ins only (repeat it with
+  `git archive b50897b relay watch pipeline | tar -x -C <dir>` then `node relay/e2e/upgrade.mjs --old <dir>`, about
+  four minutes; `--old-s 60 --new-s 40` takes two and a half): relay3 ran 60 s with a reader connected and stopped;
+  relay4 woke on its storage with the same epoch and seq (relay3 saves each tick before a launch, so nothing is
+  skipped), resumed relay3's reader ("resume"), ticked and read the treasury on; it stopped; relay3 woke on what relay4
+  had saved, kept the epoch, resumed relay4's reader and read on. No exception in any of the three logs. This is the
+  state production holds tonight (the treasury only, no launch facts, no venues).
+- The way back (`wrangler rollback`, from `relay/`): before a launch nothing else is needed; relay3 wakes on relay4's
+  state and readers resume. After a launch (venues open, a token followed) relay3 starts a new epoch (relay4 does not
+  save each tick then), so every reader gets a snapshot; the token's ledger figures (`lg`, `lgl`, `lgs`) leave the wire,
+  since relay3 has no ledger, and the page has none from the relay until the roll forward; the ledger's tables stay in
+  storage untouched. Rolling forward again, relay4 keeps relay3's epoch with its seqs skipped past and the ledger reads
+  on from its own block. No operator key is needed either way.
+- The deploy checklist, tonight and on launch day:
+  1. The watch: unchanged since `b50897b` (`git diff b50897b relay4 -- watch/` is empty). Do not deploy it.
+  2. From `relay/`: `wrangler deploy`. Note the version id it prints.
+  3. Read https://varmonitor.xyz/live/state.json twice, 30 s apart. The object woke and ticks: `src.ticks.n` grows and
+     `src.ticks.last_at` is within the last 30 s; `epoch` is the one it had before the deploy. The treasury reader is
+     up: `src.treasury.up` true, `src.treasury.next` grows, `src.treasury.fails` 0. The ledger is dormant with no token:
+     `src.chain` and `src.ledger` are null. `src.role` is "live" and `src.alerts.open` is empty.
+  4. The operator key: `wrangler kv key put ledger_rows_day 4000000 --binding OPS --remote` (the deploy's default too;
+     set it so the budget is the key's to change).
+  5. If the first tick fails (state.json does not answer, or `src.ticks.last_at` does not move within a minute):
+     `wrangler tail` for 30 s to catch the error line, then `wrangler rollback` to the version before (relay3) and read
+     state.json the same way; send the error line to the reviewer.
+  6. On launch day: the launch facts go in the OPS key `launch` as before; from 24 hours before `at` the readers'
+     troubles are told; once the token is followed `src.chain` and `src.ledger` appear (`src.ledger.status` "live");
+     the 80% notice says when to raise `ledger_rows_day`.
 
 The exchanges' published addresses from Binance's and OKX's own archives (item 9, 5 Dec 2026, on the owner's go):
 - `pipeline/config/exchange_addresses.json` keeps its per-address entries and gains bulk lists (`lists`, one per chain
