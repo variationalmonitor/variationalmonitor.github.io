@@ -542,6 +542,21 @@ class States(unittest.TestCase):
         self.assertIn("if gate == 0 and full and commit:", src)
         self.assertNotIn("--shots qa/out/shots --no-shift", src, "no fixed --no-shift left in build()")
 
+    def test_a_first_deployment_is_gated_with_the_flag_only_from_a_rehearsal_by_hand(self):
+        # review of 5 Dec 2026: the way through when no address serves a build (ci/hosting.py, qa/gate.py --first-deploy)
+        s = self.fake(HALF + 8 * MIN, mode=sb.LIVE)
+        plain = s.gate_command("success", "--shots qa/out/shots")
+        self.assertNotIn("--first-deploy", plain)
+        self.assertEqual(s.gate_command("success", "--shots qa/out/shots", first_deploy=True), plain + ["--first-deploy"])
+        import inspect
+        self.assertIn("first_deploy=first_deploy", inspect.getsource(sb.Standby.rehearse))
+        for method in (sb.Standby.takeover_tick, sb.Standby.catch_up, sb.Standby.normal):
+            self.assertNotIn("first_deploy", inspect.getsource(method), "only a rehearsal by hand passes the flag")
+        with mock.patch("sys.argv", ["standby.py", "rehearse", "--deploy", "--first-deploy"]), \
+                mock.patch.object(sb.Standby, "rehearse", return_value=0) as reh, mock.patch.object(sb.Standby, "__init__", return_value=None):
+            sb.main()
+        reh.assert_called_once_with(deploy=True, first_deploy=True)
+
     def test_the_lock_lets_one_run_at_a_time(self):
         s = self.fake(HALF + 8 * MIN, mode=sb.LIVE)
         with s.locked() as got:

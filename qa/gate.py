@@ -3652,8 +3652,9 @@ def check_history(rep, docs, previous, accept, now, first_deploy=False):
         else:
             rep.add("history", "history against the previous deployment", "fail",
                     ["%s serves no Variational Monitor build to compare with (%s). The site has been up since 23 Nov 2026, so "
-                     "this is an error, not a first deployment: check the deployed site and SITE_URL. Only a first "
-                     "deployment to a new address is passed, by hand, with qa/gate.py --first-deploy"
+                     "this is an error, not a first deployment: check the deployed site and SITE_URL (ci/hosting.py takes the "
+                     "address that serves the last build). Only a first deployment, with no build at any address, is passed, "
+                     "by hand: ci/standby.py rehearse --deploy --first-deploy on the owner's Mac (qa/gate.py --first-deploy)"
                      % (status.get("base", "the site"), status.get("why", state))])
         return
     if state != "ok":

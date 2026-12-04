@@ -174,11 +174,14 @@ class History(unittest.TestCase):
 
 
 class Readers(unittest.TestCase):
-    def test_hosting_refuses_cloudflare_on_an_address_with_no_build_or_an_invalid_one(self):
+    def test_hosting_never_points_the_gate_at_an_address_with_no_build_while_another_serves_one(self):
+        # an invalid answer counts as no build, as none does (tests/test_hosting.py SiteUrlFollowsTheBuild)
         for state in ("none", "invalid"):
-            with self.assertRaises(hosting.HostingError, msg=state):
-                hosting.route({"VM_HOST": "cloudflare", "VM_DOMAIN": "example.com"}, read=lambda url: state)
-        self.assertEqual(hosting.route({"VM_HOST": "cloudflare", "VM_DOMAIN": "example.com"}, read=lambda url: "ok")["pages"], "0")
+            read = lambda url, state=state: state if url == "https://example.com" else "ok"
+            r = hosting.route({"VM_HOST": "cloudflare", "VM_DOMAIN": "example.com"}, read=read)
+            self.assertEqual(r["site_url"], hosting.PAGES_URL, state)
+        self.assertEqual(hosting.route({"VM_HOST": "cloudflare", "VM_DOMAIN": "example.com"}, read=lambda url: "ok")["site_url"],
+                         "https://example.com")
 
     def test_the_standby_counts_an_invalid_answer_as_an_answer(self):
         class S(sb.Standby):

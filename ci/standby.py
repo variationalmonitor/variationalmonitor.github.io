@@ -7,6 +7,9 @@ correct when awake and silent otherwise.
     ci/standby.py status                mode, state, store commits not yet on origin/data, last decisions
     ci/standby.py arm | disarm          live, or SHADOW (the mode after install); either puts the state back to NORMAL
     ci/standby.py rehearse [--deploy]   refresh code and store, build, gate, stop before the deploy (or deploy)
+    ci/standby.py rehearse --deploy --first-deploy
+                                        the same, the gate passing an address with no build yet (qa/gate.py
+                                        --first-deploy): by hand only, the one way through for a first deployment
     ci/standby.py prepare               the folders and the two clones (ci/standby/install.sh runs it)
     ci/standby.py plist                 the launchd agent for this Mac, from ci/standby/agent.plist (install.sh)
 
@@ -1004,7 +1007,7 @@ class Standby(object):
             raise RuntimeError("ci/env.sh gave no paths: %s" % last_line(out))
         return base
 
-    def build(self, reason, commit=True):
+    def build(self, reason, commit=True, first_deploy=False):
         """publish.yml's build job as an hourly run. Returns {"gate": exit code, "numbers": bool, "line": the gate's
         RESULT line, "last": its last line, "seconds": n}. commit=False (rehearse): nothing is committed and every
         change in store/ is discarded afterwards."""
@@ -1048,10 +1051,8 @@ class Standby(object):
                             name="previous")
         self.log(last_line(out))
         render_args, full = self.gate_render_args(env)
-        gate, out = self.sh(self.py("qa/gate.py", "--previous", "qa/out/previous", "--render", "--render-args",
-                                    render_args, "--out", "qa/out", "--build-outcome", outcome,
-                                    "--build-log", "qa/out/build.log"), min(20 * 60, self.left()), cwd=self.code,
-                            env=env, name="gate")
+        gate, out = self.sh(self.gate_command(outcome, render_args, first_deploy), min(20 * 60, self.left()),
+                            cwd=self.code, env=env, name="gate")
         if gate == 0 and full and commit:
             self.record_full_pass(env)
         result = {"gate": gate, "numbers": False, "line": last_line(out, "RESULT:"), "last": last_line(out),
@@ -1083,6 +1084,12 @@ class Standby(object):
         shutil.rmtree(work, ignore_errors=True)
         result["seconds"] = round(self.clock() - started_at)
         return result
+
+    def gate_command(self, outcome, render_args, first_deploy=False):
+        """publish.yml's gate command; --first-deploy only when a rehearsal by hand asks for it."""
+        return self.py("qa/gate.py", "--previous", "qa/out/previous", "--render", "--render-args", render_args,
+                       "--out", "qa/out", "--build-outcome", outcome, "--build-log", "qa/out/build.log") + \
+            (["--first-deploy"] if first_deploy else [])
 
     def gate_render_args(self, env):
         """(render.mjs's arguments, full): as an hourly run on GitHub, the layout-shift check is left out (--no-shift) only
@@ -1329,9 +1336,10 @@ class Standby(object):
             print("  " + line)
         return 0
 
-    def rehearse(self, deploy=False):
+    def rehearse(self, deploy=False, first_deploy=False):
         """Regardless of GitHub: refresh code and store, build, gate; stop before the deploy (or deploy). Never
-        commits or pushes; store/ is left as it was found."""
+        commits or pushes; store/ is left as it was found. first_deploy: the gate passes an address that serves no build
+        yet (qa/gate.py --first-deploy), the way through ci/hosting.py names when no address serves one."""
         with self.locked() as got:
             if not got:
                 print("a standby run is active; try again in a few minutes")
@@ -1339,11 +1347,12 @@ class Standby(object):
             self.echo = True
             self.until = self.clock() + 45 * 60
             t0 = self.clock()
-            self.log("rehearsal%s: start" % (" with a deploy" if deploy else ""))
+            self.log("rehearsal%s%s: start" % (" with a deploy" if deploy else "",
+                                                ", as a first deployment (--first-deploy)" if first_deploy else ""))
             self.refresh_code()
             self.refresh_store(push=False, tidy=True)   # never pushes; a reading a cut-short run left is committed
             self.read_vars()
-            result = self.build("rehearsal", commit=False)
+            result = self.build("rehearsal", commit=False, first_deploy=first_deploy)
             print("gate: exit %s, %d s" % (result["gate"], result["seconds"]))
             print("gate line: %s" % result["line"])
             print("gate last line: %s" % result["last"])
@@ -1400,6 +1409,8 @@ def main():
         sub.add_parser(name)
     p = sub.add_parser("rehearse")
     p.add_argument("--deploy", action="store_true", help="also deploy the build to Cloudflare (once, in a safe window)")
+    p.add_argument("--first-deploy", action="store_true",
+                   help="by hand only: no address serves a build yet, so the gate does not compare history (qa/gate.py)")
     p = sub.add_parser("plist")
     p.add_argument("--python", required=True)
     p.add_argument("--path", required=True)
@@ -1417,7 +1428,7 @@ def main():
     if args.cmd in ("arm", "disarm"):
         return standby.set_mode(LIVE if args.cmd == "arm" else SHADOW)
     if args.cmd == "rehearse":
-        return standby.rehearse(deploy=args.deploy)
+        return standby.rehearse(deploy=args.deploy, first_deploy=args.first_deploy)
     if args.cmd == "plist":
         return standby.plist(args.python, args.path)
     return standby.prepare()
