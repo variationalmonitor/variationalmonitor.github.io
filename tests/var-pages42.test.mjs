@@ -181,3 +181,22 @@ test('tier two brings joined and left per hour, and each day\'s from its hours',
   assert.deepEqual(f.daily.left, [3, 1]);
   assert.deepEqual(f.daily.holders, [12, 14]);
 });
+
+// The coordinator (4 Dec 2026): a rehearsal found `Buyback and burn, since launch` missing on a based page. The page's
+// first paint comes before the live engine starts; since launch, computed at the start, must be drawn then, not wait
+// for the next payment or bar.
+test('since launch is drawn as soon as the engine starts on a based page', async () => {
+  const { start } = await import('../site/js/varlive.js');
+  const now = Math.floor(Date.now() / 1000), m0 = now - 2880 * 60;
+  const minutes = []; for (let m = m0 + 60; m <= now; m += 600) minutes.push([m, 25]);
+  const file = { as_of: '2026-04-14T00:00:00Z', rehearsal: 'EDGE (EDGE)', token: { symbol: 'EDGE', contract: '0x' + 'a'.repeat(40) },
+    market: { price: 1, first_trade: '2026-04-13T12:00:00Z' }, candles: {}, hourly: { ts: [] }, daily: { dates: [] },
+    treasury: { as_of: new Date(now * 1000).toISOString().slice(0, 19) + 'Z', minutes, hours: [], inflow_24h: 0, today: 0, day: new Date(now * 1000).toISOString().slice(0, 10), latest: [] },
+    treasury_daily: { dates: [], inflow: [] } };
+  const drawn = [];
+  const s = start({ file, recipients: null, replay: { start: '2026-04-14T00:00:00Z', fields: ['minute'], minutes: [], speed: 60 }, redraw: ids => drawn.push(...(ids || [])), status: () => {} });
+  await new Promise(r => setTimeout(r, 400));
+  s.stop();
+  assert.ok(file.treasury.since_launch > 0, `since launch ${file.treasury.since_launch}`);
+  assert.ok(drawn.includes('var.t_burn_all'), 'the tile is drawn again with it');
+});

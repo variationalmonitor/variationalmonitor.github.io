@@ -938,7 +938,9 @@ export function start({ file, recipients, replay = null, relay = null, relayOpts
     sources.push(src);
     sources.push(baseWatch(reread, sink));
   } else if (replay) sources.push(replaySource(replay, sink));
-  if (based) { since(); if (pending.size) { clearTimeout(timer); timer = 0; pending = new Set(); } }
+  // since launch from the base at once: the page drew its first paint before this, so the tile is drawn again with it
+  // (it stayed hidden until the next payment or bar while this redraw was dropped, 4 Dec 2026)
+  if (based) since();
   state.ledger = ledger;
   state.sink = sink;      // the events' one door (tests drive it)
   state.relay = src;
