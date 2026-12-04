@@ -693,7 +693,8 @@ export class Relay {
     if (this.treasury) this.cursors.treasury = { next: this.treasury.reader.next };
     this.treasury = null; this.token = null; this.cursors.chain = null;
     // the ledger starts again from the facts' block with the chain reader
-    if (this.ctx.storage.sql) { this.carryRows(now); try { Ledger.erase(this.ctx.storage); } catch (e) { console.log(`ledger not erased: ${short(e)}`); } }
+    // (the day's rows carried only once the erase went through: round 3, defect 6)
+    if (this.ctx.storage.sql) { const carry = this.carryOf(now); try { Ledger.erase(this.ctx.storage); this.lgc.rows_carry = carry; } catch (e) { console.log(`ledger not erased: ${short(e)}`); } }
     this.ledger = null; this.lgQueue = [];
     this.lgc = { ...this.lgc, status: "live", since: now, reason: null, retry_at: 0, told: false, behind_since: 0 };
     // the first trade and launch price start again (a rehearsal over): the next first trade is the new epoch's
@@ -1065,8 +1066,11 @@ export class Relay {
     // (the intent stays until the rebuild has started: no token followed yet, or storage refusing the erase, leaves it
     // for a later tick: B15)
     if (!this.token || !this.ctx.storage.sql) return;
-    this.carryRows(now);
+    // the day's rows carried over once the erase has gone through, not on each try (round 3, defect 6: four refused
+    // erases counted the day five times and stopped the ledger on a budget it had not spent)
+    const carry = this.carryOf(now);
     try { Ledger.erase(this.ctx.storage); } catch (e) { console.log(`ledger not erased for the rebuild: ${short(e)}`); return; }
+    this.lgc.rows_carry = carry;
     this.lgc = { ...this.lgc, status: "behind", since: now, reason: "rebuilding on the operator's word", retry_at: 0, told: false, behind_since: now, stopped_at: null, rebuild: null };
     // started: the tables are empty, so the intent is spent; saved at once (an eviction before this save erases again,
     // which is harmless: nothing was read since)
@@ -1342,10 +1346,10 @@ export class Relay {
   /** The rows the ledger wrote today: its own count, and what ledgers erased today had written (a rebuild, a reset). */
   rowsSpent(l, day) { const k = this.lgc.rows_carry; return (l ? l.rowsToday(day) : 0) + (k && k.day === day ? k.written : 0); }
 
-  /** Before the ledger's tables are emptied (a rebuild, a reset): the rows it wrote today, carried over. */
-  carryRows(now) {
+  /** The rows the ledger wrote today, to carry over once its tables are emptied (a rebuild, a reset). */
+  carryOf(now) {
     const day = new Date(now).toISOString().slice(0, 10);
-    this.lgc.rows_carry = { day, written: this.rowsSpent(this.ledger, day) };
+    return { day, written: this.rowsSpent(this.ledger, day) };
   }
 
   async ledgerBack(now) {

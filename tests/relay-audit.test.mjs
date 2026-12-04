@@ -761,3 +761,25 @@ test("round 3, defect 8: relay/reader.js takes `first` from a snapshot and from 
   const { STATE } = await import("../relay/hub.js"), { FIELDS } = await import("../relay/reader.js");
   assert.deepEqual(FIELDS, STATE);
 });
+
+// ---------- round 3, defect 6: the day's rows are carried once, after the erase ----------
+test("round 3, defect 6: a rebuild whose erase is refused four times carries the day's rows once, not five times", async (t) => {
+  quiet(t);
+  const { sqlStorage } = await import("./relay-sql.mjs");
+  const transfers = [tr(10, 0, ZERO, DIST, 1000)];
+  for (let k = 0; k < 40; k++) transfers.push(tr(30 + k, 0, DIST, R(k), 5));
+  const st = sqlStorage();
+  let refuse = 0;
+  const sql = { exec: (q, ...a) => { if (refuse > 0 && /^DELETE FROM lg_meta/.test(q)) { refuse--; throw new Error("storage refused the write"); } return st.sql.exec(q, ...a); } };
+  const o = object(chain(transfers), { launch: { token_block: 10, from_block: 25 }, st, sql });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === 100);
+  const day = new Date().toISOString().slice(0, 10), truly = o.r.ledger.rowsToday(day);
+  o.kv.ledger = "rebuild 2026-12-05T12:00Z";
+  refuse = 4;
+  for (let k = 0; k < 4; k++) { await o.step(); assert.ok(o.r.lgc.rebuild, `tick ${k + 1}: still pending`); }
+  assert.equal(o.r.lgc.rows_carry ? o.r.lgc.rows_carry.written : 0, 0, "nothing carried while the erase is refused");
+  await o.step();
+  assert.equal(o.r.lgc.rebuild, null, "started");
+  assert.equal(o.r.lgc.rows_carry.written, truly, "the day's rows, once");
+});

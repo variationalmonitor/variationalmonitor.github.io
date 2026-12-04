@@ -433,7 +433,9 @@ export class Ledger {
   /** The ledger's tables emptied without opening it (the operator's reset): the next ledger opened starts empty. */
   static erase(storage) {
     storage.sql.exec(SCHEMA);
-    for (const t of TABLES) storage.sql.exec(`DELETE FROM ${t}`);
+    // all of it or none (round 3: a refused write half way left the state row gone and the tables full)
+    const go = () => { for (const t of TABLES) storage.sql.exec(`DELETE FROM ${t}`); };
+    if (typeof storage.transactionSync === "function") storage.transactionSync(go); else go();
   }
 
   // ---------- applying ----------
