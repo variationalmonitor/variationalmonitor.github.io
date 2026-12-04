@@ -362,22 +362,34 @@ function timeOption(m, W, H, small) {
   };
   if (m.pane) {
     // A pane of bars beneath the plot, on the same time axis (the volume of each interval under the price): a fifth of
-    // the height, its own scale from zero to a round top that is its one label, the dates under it.
-    const paneH = clamp(Math.round(H * 0.22), 44, 88), vals = m.pane.values.filter(v => v != null);
-    const sc = scaleOf(0, Math.max(1, ...vals)), pFmt = axisFmt(m.pane.unit, 0, sc.hi, sc.hi);
-    const c = colorOf('grey');
-    const lit = { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: lighten(c, 0.2) }, { offset: 1, color: lighten(c, 0.05) }] };
-    series.push({
-      id: 'pane', name: m.pane.label, type: 'bar', silent: true, z: 3, xAxisIndex: 1, yAxisIndex: 1, barWidth: clamp(band - (band >= 6 ? 2 : band >= 3 ? 1 : 0), 0.5, 24),
-      itemStyle: { color: lit, opacity: 0.85 }, data: m.pane.values.map(v => (v == null ? null : { value: v, itemStyle: { borderRadius: [Math.min(2, band / 4), Math.min(2, band / 4), 0, 0] } })),
-    });
+    // the height, its own scale from zero to a round top that is its one label, the dates under it. A two-sided pane
+    // (`series`, one of them `neg`: the Holders chart's joined and left) is a third of the height, on a scale as deep
+    // below its zero as above it, each side's round top its label.
+    const two = Array.isArray(m.pane.series) && m.pane.series.length > 0;
+    const paneH = two ? clamp(Math.round(H * 0.32), 64, 120) : clamp(Math.round(H * 0.22), 44, 88);
+    const vals = two ? m.pane.series.flatMap(s => s.values).filter(v => v != null) : m.pane.values.filter(v => v != null);
+    const sc = scaleOf(0, Math.max(1, ...vals.map(Math.abs))), pFmt = axisFmt(m.pane.unit, 0, sc.hi, sc.hi), lo = two ? -sc.hi : 0;
+    const bw = clamp(band - (band >= 6 ? 2 : band >= 3 ? 1 : 0), 0.5, 24), rad = Math.min(2, band / 4);
+    const shade = c => ({ type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: lighten(c, 0.2) }, { offset: 1, color: lighten(c, 0.05) }] });
+    if (two) {
+      m.pane.series.forEach(s => series.push({
+        id: 'pane-' + s.id, name: s.label, type: 'bar', silent: true, z: 3, xAxisIndex: 1, yAxisIndex: 1, stack: 'pane', barWidth: bw,
+        itemStyle: { color: colorOf(s.color), opacity: 0.85 },
+        data: s.values.map(v => (v == null ? null : { value: s.neg ? -v : v, itemStyle: { borderRadius: s.neg ? [0, 0, rad, rad] : [rad, rad, 0, 0] } })),
+      }));
+    } else {
+      series.push({
+        id: 'pane', name: m.pane.label, type: 'bar', silent: true, z: 3, xAxisIndex: 1, yAxisIndex: 1, barWidth: bw,
+        itemStyle: { color: shade(colorOf('grey')), opacity: 0.85 }, data: m.pane.values.map(v => (v == null ? null : { value: v, itemStyle: { borderRadius: [rad, rad, 0, 0] } })),
+      });
+    }
     m.paneTop = sc.hi;
     return {
       backgroundColor: 'transparent', textStyle: { fontFamily: t.sans },
       grid: [{ left: labW + 12, right, top, bottom: 24 + paneH + 36, containLabel: false }, { left: labW + 12, right, height: paneH, bottom: 24, containLabel: false }],
       xAxis: [{ ...xAxis, axisLabel: { ...xAxis.axisLabel, show: false } }, { ...xAxis, gridIndex: 1 }],
-      yAxis: [yAxis, { type: 'value', gridIndex: 1, min: 0, max: sc.hi, interval: sc.hi, axisLine: { show: false }, axisTick: { show: false },
-        splitLine: { lineStyle: { color: GRID, width: 1, type: 'solid' } }, axisLabel: { ...baseAxisLabel(t), align: 'left', margin: labW + 12, formatter: v => (v ? pFmt(v) : '') } }],
+      yAxis: [yAxis, { type: 'value', gridIndex: 1, min: lo, max: sc.hi, interval: sc.hi, axisLine: { show: false }, axisTick: { show: false },
+        splitLine: { lineStyle: { color: GRID, width: 1, type: 'solid' } }, axisLabel: { ...baseAxisLabel(t), align: 'left', margin: labW + 12, formatter: v => (v ? pFmt(Math.abs(v)) : '') } }],
       series,
     };
   }
@@ -1124,7 +1136,8 @@ function tipContent(m, i) {
     if (!vis.length) rows.append(tipRow(null, '—', 'No observation'));
     if (m.total && m.total.values[i] != null && vis.length > 1) rows.append(tipRow(null, fmt(m.total.values[i], m.total.unit || m.unit), m.total.label, 'is-total'));
     // figures behind the plotted one (long, short and their difference behind a ratio)
-    (m.tipExtra || []).forEach((x, k) => { if (x.values[i] != null) rows.append(tipRow(null, fmt(x.values[i], x.unit), x.label, k === 0 ? 'is-total' : '')); });
+    // a pane's series (`plain`) are rows of their own with their colour, not a total
+    (m.tipExtra || []).forEach((x, k) => { if (x.values[i] != null) rows.append(x.plain ? tipRow(x.color ? colorOf(x.color) : null, fmt(x.values[i], x.unit), x.label, '', 'sq') : tipRow(null, fmt(x.values[i], x.unit), x.label, k === 0 ? 'is-total' : '')); });
     out.push(rows);
     return out;
   }

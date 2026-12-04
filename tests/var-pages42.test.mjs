@@ -151,14 +151,20 @@ test('the Holders chart: joined and left bars per hour at 24H, per day beyond, a
   const file = { hourly: { ts, holders, joined, left }, daily };
   const at = r => buildTime(entry, file, { share: false, cum: false }, { G: { range: r, f: {} } });
   const h24 = at('24h'), d7 = at('7d');
-  const s = (v, id) => v.series.find(x => x.id === id);
+  // the line on the plot, the bars in the band beneath it on their own scale
+  const s = (v, id) => v.series.concat(v.pane ? v.pane.series : []).find(x => x.id === id);
+  assert.deepEqual(h24.series.map(x => x.id), ['holders']);
+  assert.deepEqual(h24.pane.series.map(x => [x.id, x.neg]), [['joined', false], ['left', true]]);
+  assert.equal(h24.pane.label, 'Joined and left, per hour');
+  assert.equal(d7.pane.label, 'Joined and left, per day');
+  assert.deepEqual(h24.table().cols.map(c => c.label), ['Time, UTC', 'Holders', 'Joined', 'Left'], 'the table keeps the bars');
   assert.equal(s(h24, 'joined').values.length, 24, 'per hour at 24H');
   assert.equal(s(h24, 'joined').values[0], 10);
-  assert.equal(s(h24, 'left').draw[0], -4, 'left is drawn below zero');
+  assert.equal(s(h24, 'left').values[0], 4);
   assert.equal(s(d7, 'joined').values.length, 7, 'per day beyond');
   assert.equal(s(d7, 'joined').values[6], 240);
   assert.equal(s(d7, 'holders').values[6], holders[holders.length - 1], 'the count at the day\'s end');
-  assert.equal(s(d7, 'joined').mark, 'bar');
+  assert.ok(h24.tipExtra.some(x => x.label === 'Left' && x.plain), 'the tooltip names joined and left');
   // young: per hour at every range
   const young = { hourly: { ts: ts.slice(0, 30), holders: holders.slice(0, 30), joined: joined.slice(0, 30), left: left.slice(0, 30) }, daily: { dates: dates.slice(0, 2), holders: daily.holders.slice(0, 2), joined: [240, 60], left: [96, 24] } };
   assert.equal(s(buildTime(entry, young, { share: false, cum: false }, { G: { range: 'all', f: {} } }), 'joined').values.length, 30);

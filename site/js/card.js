@@ -511,8 +511,20 @@ export function buildTime(cfg, file, st, app) {
   // and a day whose day-end reading was not taken at midnight says so
   const years = sampled && bks[0].key.slice(0, 4) !== bks[bks.length - 1].key.slice(0, 4);
   const approx = fr.grain === 'd' ? fr.col('approx') : null;
+  // `pane`: series drawn as bars in a band beneath the plot on their own scale, on the same time axis (the Holders
+  // chart's joined above that band's zero and left below it, as the volume under the price); the table keeps them
+  let pane = null, plotted = series;
+  if (cfg.pane && Array.isArray(cfg.pane.series)) {
+    const ps = series.filter(s => cfg.pane.series.includes(s.id));
+    if (ps.length) {
+      plotted = series.filter(s => !ps.includes(s));
+      const per = gran === 'd' ? 'day' : gran === 'w' ? 'week' : gran === 'm' ? 'month' : 'hour';
+      pane = { label: cfg.pane.label.replace('{per}', per), unit, values: [], series: ps.map(s => ({ id: s.id, label: s.label, color: s.color, neg: !!s.neg, values: s.values })) };
+      tipExtra = (tipExtra || []).concat(ps.map(s => ({ label: s.label, unit, values: s.values, plain: true, color: s.color })));
+    }
+  }
   return {
-    type: 'time', grain: gran, unit, stacked, total, share: shareAxis, absAxis: mirror && !stacked, yMin, yMax,
+    type: 'time', grain: gran, unit, stacked, total, share: shareAxis, absAxis: mirror && !stacked, yMin, yMax, pane,
     // `single`: one series, so no Share view
     paired: !!cfg.paired, single: single || oneBand, tipExtra, range, cat: !!sampled, sampled, scattered, unitLabel,
     // bars over days: the interval drawn, the range's own, those offered and those a plot of another width would offer
@@ -523,7 +535,7 @@ export function buildTime(cfg, file, st, app) {
       tick: sampled ? (years ? fmtDate(b.key) : fmtDay(b.key)) : undefined,
     })),
     // a legend is not drawn when every series already carries its name at the line's end
-    series, legend: legend.length > 1 && !series.every(s => s.endLabel) ? legend : [], iso, events,
+    series: plotted, legend: legend.length > 1 && !series.every(s => s.endLabel) ? legend : [], iso, events,
     table: () => timeTable({ gran, unit, series, total, x: bks }),
     // one date of the file as it is (inspect.js), whatever the view: each series' value, and the whole the tooltip gives
     // (the split's total, the parts added, or the plus side less the minus side)

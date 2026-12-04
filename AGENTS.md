@@ -1087,7 +1087,18 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   The recipients' `24h` is the tokens moved in or out other than the claim. `?start=launch` takes a token-only base at
   the first trade (`rehearsal.py --token-only`, read ahead). The Holders chart has joined and left bars (per hour at
   24H, per day beyond, per hour everywhere while seven days old or less) and the range's joined and left as its
-  header; flows never carry into a new hour or day; an hourly block takes hour slots. No label on Buyback and Burn
+  header; the bars sit in their own band beneath the line on their own scale (`pane`, as the volume under the price);
+  flows never carry into a new hour or day; an hourly block takes hour slots.
+- `Supply, by holder` (spec 42 item 13) is not built, by decision (4 Dec 2026): it ships only if every segment can be
+  named without a rule change, which for $VAR no one can know before its docs or its mint show the addresses. The
+  edgeX evaluation for whoever picks it up: edgeX's tokenomics page gives every allocation's address, and on 14 Apr
+  2026 each held its documented share (Future Reserve 30%, Team & Investors 25%, Foundation 5%, Ecosystem & Community
+  5%, Liquidity 3.25% of its 5%; LP Lock Contract 0%, edgeX Spot Contract 2.04%); Genesis unclaimed 6.96%, Wallets
+  4.84%, Exchanges 1.45%, DEX pools 0.02%, burned 1.11%; `Other contracts` 15.31%, of which 14.08% in 27 OpenZeppelin
+  VestingWallets each owned by one of the largest Genesis recipients and unlocking 31 Mar 2027 (the page's 12-month
+  lock for liquidity partners), 0.85% in two Safe proxies and 0.37% in 14 other contracts. Two rule changes would name
+  all but 0.37%: a segment for vesting wallets read from the chain's own schedule (as Genesis Distribution's `Locked
+  in vesting` already is), and Safe smart wallets counted as wallets. No label on Buyback and Burn
   begins with "For" (the tiles, `Buyback and burn today`, the chart's `Buyback and burn`; the unspent series `Spent`).
 - Wallet lookup (`site/js/wallet.js`): a `Wallet` field in the title row of the live page (a row of its own on a phone)
   and a row of the recipients table open the side panel (`aside.ins.ins-wallet`, the chart panel's parts) for one

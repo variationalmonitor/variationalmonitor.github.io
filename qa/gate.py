@@ -115,6 +115,12 @@ MAX_TELEGRAM_CHECK_H = 3
 MAX_EXTERNAL_AGE_D = 3
 RECONCILE_MAX_SHARE = 1e-4        # on-chain ledger against balanceOf: unexplained USD over all pool balances
 
+# The $VAR live page's files and their keys: checked as warnings, never blocking (none of them may hold the site; the
+# build writes each in its empty state when it cannot make it). var_live: {as_of, token: null} before launch;
+# var_launch: {} until the launch is announced (spec 33); var_treasury: {} until the publish job has read the treasury
+# once (spec 36)
+VAR_FILES = {"var_live": ["as_of", "token"], "var_launch": [], "var_treasury": []}
+
 # Contract keys per file (extra keys are allowed and listed as information).
 REQUIRED = {
     "meta": ["built_at", "code", "data_as_of", "publication_date", "article_url", "split_start", "continuous_start",
@@ -148,11 +154,6 @@ REQUIRED = {
     "share": ["as_of", "sources", "venues", "latest", "dates", "volume_7d", "oi"],
     "var": ["as_of", "points", "genesis_share", "fdv", "per_point", "revenue", "inflow", "fdv_revenue", "inflow_fdv", "history",
             "calc", "unlock"],
-    "var_live": ["as_of", "token"],
-    # the launch file the $VAR page switches itself on from (spec 33): {} until the launch is announced
-    "var_launch": [],
-    # the Protocol Treasury's base for the $VAR page (spec 36): {} until the publish job has read the treasury once
-    "var_treasury": [],
     "flow": ["as_of", "monthly"],
     # the figures behind Market Share's ratios, per day, read only by the drill-down panel (market/share.py)
     "share_levels": ["as_of", "volume_7d", "oi_exchange", "oi_dex", "peers"],
@@ -411,12 +412,22 @@ def load_site(rep):
     # every file a catalog card reads must be produced
     wanted = catalog_files()
     missing += ["%s.json is read by a card in site/js/catalog.js but is not produced" % f
-                for f in wanted if f not in docs and f not in REQUIRED]
+                for f in wanted if f not in docs and f not in REQUIRED and f not in VAR_FILES]
     missing += ["%s.json is still in site/data: the per-piece research files are gone from the contract" % n
                 for n in docs if n.startswith("research/")]
     rep.check("files", "every contract file is present and strict JSON", problems + missing,
               "%d files in %s; the catalog reads %d files" % (len(docs), os.path.relpath(SITE_DATA, ROOT) if SITE_DATA.startswith(ROOT) else SITE_DATA, len(wanted)))
     rep.check("files", "no file carries \"fixture\": true", fixtures)
+    var_missing = ["%s.json is missing" % n for n in VAR_FILES if n not in docs]
+    var_missing += ["%s.json lacks %s" % (n, ", ".join(k for k in keys if k not in docs[n])) for n, keys in VAR_FILES.items()
+                    if isinstance(docs.get(n), dict) and any(k not in docs[n] for k in keys)]
+    # dated: var_live by its as_of, a filled treasury base by its treasury's as_of (the launch facts are the operator's)
+    if isinstance(docs.get("var_live"), dict) and not is_time(docs["var_live"].get("as_of")):
+        var_missing.append("var_live.json: as_of %r is not a UTC time" % docs["var_live"].get("as_of"))
+    vtd = docs.get("var_treasury")
+    if isinstance(vtd, dict) and vtd and not is_time((vtd.get("treasury") or {}).get("as_of")):
+        var_missing.append("var_treasury.json: treasury.as_of is not a UTC time")
+    rep.check("files", "the $VAR page's files are present, with their keys and times (a warning: they never hold the site)", var_missing, warn=True)
     # the $VAR launch rehearsal (preview/var-rehearsal.json) is for preview builds only and must never be in a build
     rehearsal = ["%s.json carries rehearsal data (%r)" % (n, d.get("rehearsal")) for n, d in docs.items() if isinstance(d, dict) and "rehearsal" in d]
     rehearsal += ["site/preview is in the site folder"] if os.path.isdir(os.path.join(ROOT, "site", "preview")) else []
@@ -492,6 +503,9 @@ def check_schema(rep, docs, now):
         # day/<date> file is its date and a month/<YYYY-MM> file its month (day/index carries the as_of)
         if name in ("events", "meta") or name.startswith("market/") or name.startswith("month/") or (name.startswith("day/") and name != "day/index") \
                 or not isinstance(doc, dict):
+            continue
+        # the $VAR page's files are dated in their own warning check (VAR_FILES): they never hold the site
+        if name in VAR_FILES:
             continue
         as_of = doc.get("as_of")
         if not is_time(as_of):
@@ -1009,7 +1023,8 @@ def check_identities(rep, docs):
             bad.append("var_live carries a valuation (%s)" % ", ".join(banned))
         if lv.get("token") is not None or sorted(lv) != ["as_of", "token"]:
             bad.append("var_live is not {as_of, token: null}: no launch indexer is built")
-    rep.check("identities", "var_live: before launch, {as_of, token: null}; never a valuation", bad)
+    # a warning: none of the $VAR page's files can hold the site (the build writes each in its empty state if need be)
+    rep.check("identities", "var_live: before launch, {as_of, token: null}; never a valuation", bad, warn=True)
 
     # var_launch.json: empty, or the time and a venue the page reads, every address well formed, never a valuation
     la, bad = docs.get("var_launch"), []
@@ -1025,7 +1040,7 @@ def check_identities(rep, docs):
             bad.append("var_launch carries a valuation")
     elif not isinstance(la, dict):
         bad.append("var_launch is not an object")
-    rep.check("identities", "var_launch: empty, or a time and a venue the page reads", bad)
+    rep.check("identities", "var_launch: empty, or a time and a venue the page reads", bad, warn=True)
     if soft:
         rep.check("identities", "token: strike probabilities fall as the strike rises", soft, warn=True)
 

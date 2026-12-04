@@ -26,7 +26,8 @@ TREASURY = "0x5e91b40467fb8902c46a7b6cb90482363188d645"
 TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
 PAD = "0x" + "0" * 24 + TREASURY[2:]
 CHUNK = 7200                    # blocks a request (about 30 minutes on Arbitrum)
-STALE_BLOCKS = 86400 * 4        # a state further behind than about a day is rebuilt
+STALE_BLOCKS = 86400 * 4        # a state further behind than about a day is rebuilt (unless it is still catching up)
+BUDGET_S = 150                  # seconds of reading an hour at most: a slow endpoint never holds the publish job
 UA = "variational-monitor (+https://varmonitor.xyz)"
 
 stamp = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -87,17 +88,20 @@ def logs(params):
     return []
 
 
-def inflows(a, b):
-    """USDC transfers into the treasury in blocks a..b: [(block, index, unix time, usd, tx)], in chain order."""
+def inflows(a, b, deadline=None):
+    """USDC transfers into the treasury in blocks a..b: [(block, index, unix time, usd, tx)], in chain order, and the last
+    block read whole (b, or less when `deadline`, a time.time(), comes first: the next hour reads on from there)."""
     out, x = [], a
     while x <= b:
+        if deadline is not None and time.time() > deadline:
+            return sorted(out), x - 1
         y = min(b, x + CHUNK - 1)
         for l in logs({"address": USDC, "topics": [TRANSFER, None, PAD], "fromBlock": hex(x), "toBlock": hex(y)}):
             n = int(l["blockNumber"], 16)
             t = int(l["blockTimestamp"], 16) if l.get("blockTimestamp") else block_ts(n)
             out.append((n, int(l["logIndex"], 16), t, int(l["data"], 16) / 1e6, l["transactionHash"]))
         x = y + 1
-    return sorted(out)
+    return sorted(out), b
 
 
 def empty_state(from_t: int) -> dict:
@@ -220,7 +224,8 @@ def build(store: Path, site_treasury: dict | None, offline: bool, now: float | N
         return base_of(state, site_treasury)
     head_blk = rpc("eth_getBlockByNumber", ["latest", False])
     head, head_t = int(head_blk["number"], 16), int(head_blk["timestamp"], 16)
-    if not state or state.get("block") is None or head - state["block"] > STALE_BLOCKS:
+    deadline = time.time() + BUDGET_S
+    if not state or state.get("block") is None or (head - state["block"] > STALE_BLOCKS and not state.get("catching_up")):
         # from the first day the site's series does not hold (three days back at most), and the 24 hours to the head
         day0 = head_t // 86400 * 86400
         last = (site_treasury or {}).get("dates") or []
@@ -230,9 +235,11 @@ def build(store: Path, site_treasury: dict | None, offline: bool, now: float | N
         first = block_at(from_t, head)
     else:
         first = state["block"] + 1
-    rows = inflows(first, head) if first <= head else []
+    rows, upto = inflows(first, head, deadline) if first <= head else ([], head)
     launch_t = int(datetime.strptime(launch_at[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp()) if launch_at else None
-    state = apply(state, rows, head, head_t, launch_t)
+    # read whole to the head, or to the last block the hour's budget reached (the state carries on from it next hour)
+    state = apply(state, rows, upto, head_t if upto == head else block_ts(upto), launch_t)
+    state["catching_up"] = upto < head
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(state, separators=(",", ":")), encoding="utf-8")
     return base_of(state, site_treasury)

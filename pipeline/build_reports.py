@@ -176,20 +176,41 @@ def build(args) -> int:
         errors = var.check(v, tok)
         if errors:
             raise ValueError("; ".join(errors))
+        write_json(SITE_DATA / "var.json", v)
+        p = v["points"]
+        say("Var        %s points announced (to week %d, through %s; weeks never announced: %s); value per point %s; "
+            "FDV to gross revenue %s; treasury inflow to FDV %s" % (
+                "{:,.2f}".format(p["total"]), p["last_week"], p["through"], ", ".join(map(str, p["unannounced"])) or "none",
+                v["per_point"], v["fdv_revenue"], v["inflow_fdv"]))
+    except Exception as exc:
+        failures.append("var.json: %s" % exc)
+
+    # 3c. the $VAR live page's three files (specs 33 and 36). None of them can hold the build: a file that cannot be
+    # made is written in its empty state and the reason said (the page then keeps its pre-launch state, takes the launch
+    # facts from the relay, or shows no treasury figure)
+    try:
         live = var.build_live(now)
         errors = var.check_live(live)
         if errors:
             raise ValueError("; ".join(errors))
-        write_json(SITE_DATA / "var.json", v)
-        write_json(SITE_DATA / "var_live.json", live)
+    except Exception as exc:  # noqa: BLE001 - never holds the build
+        say("VarLive could not be built (%s); written in its pre-launch state" % str(exc)[:160])
+        live = {"as_of": var.iso_z(now), "token": None}
+    write_json(SITE_DATA / "var_live.json", live)
+    try:
         # the launch file the page switches itself on from (spec 33): the config the launch watcher or a person fills
         launch = var.build_launch(read_json_or_none(CONFIG / "var_launch.json"))
         errors = var.check_launch(launch)
         if errors:
             raise ValueError("; ".join(errors))
-        write_json(SITE_DATA / "var_launch.json", launch)
+    except Exception as exc:  # noqa: BLE001 - an operator's typo never holds the build; the relay's facts stand
+        say("VarLaunch: pipeline/config/var_launch.json is not usable (%s); written empty" % str(exc)[:160])
+        launch = {}
+    write_json(SITE_DATA / "var_launch.json", launch)
+    try:
         # the Protocol Treasury's base for the $VAR page (spec 36): read on each hour from the stored state; a failed
         # read keeps the state's last base, a missing state an empty file (the page then shows no treasury figure)
+        treasury_file = read_json_or_none(SITE_DATA / "treasury.json")
         try:
             vt = var_treasury.build(STORE, treasury_file, args.offline, launch_at=((live or {}).get("market") or {}).get("first_trade"))
         except Exception as e:  # noqa: BLE001 - the treasury's endpoints never hold the build
@@ -198,17 +219,13 @@ def build(args) -> int:
         errors = var_treasury.check(vt)
         if errors:
             raise ValueError("; ".join(errors))
-        write_json(SITE_DATA / "var_treasury.json", vt)
-        if vt:
-            say("VarTreasury block %d, as of %s: 24h $%s, today $%s" % (vt["treasury"]["block"], vt["treasury"]["as_of"],
-                "{:,.0f}".format(vt["treasury"]["inflow_24h"]), "{:,.0f}".format(vt["treasury"]["today"])))
-        p = v["points"]
-        say("Var        %s points announced (to week %d, through %s; weeks never announced: %s); value per point %s; "
-            "FDV to gross revenue %s; treasury inflow to FDV %s" % (
-                "{:,.2f}".format(p["total"]), p["last_week"], p["through"], ", ".join(map(str, p["unannounced"])) or "none",
-                v["per_point"], v["fdv_revenue"], v["inflow_fdv"]))
-    except Exception as exc:
-        failures.append("var.json: %s" % exc)
+    except Exception as exc:  # noqa: BLE001 - never holds the build
+        say("VarTreasury base not usable (%s); written empty" % str(exc)[:160])
+        vt = {}
+    write_json(SITE_DATA / "var_treasury.json", vt)
+    if vt:
+        say("VarTreasury block %d, as of %s: 24h $%s, today $%s" % (vt["treasury"]["block"], vt["treasury"]["as_of"],
+            "{:,.0f}".format(vt["treasury"]["inflow_24h"]), "{:,.0f}".format(vt["treasury"]["today"])))
 
     # 4. research library: the list of pieces from their configs
     try:
@@ -296,24 +313,25 @@ def check() -> int:
             errors += var.check(vf, tok)
             if vf != dict(var.build(tok, fin, treasury_file, posts, text), as_of=vf["as_of"]):
                 errors.append("var.json differs from a rebuild from token.json, financials.json, treasury.json and the store")
-            live = read_json_or_none(SITE_DATA / "var_live.json")
-            if live is None:
-                errors.append("var_live.json missing")
-            else:
-                errors += var.check_live(live)
-                if "rehearsal" in live:
-                    errors.append("var_live.json carries rehearsal data")
-                if live.get("token") is not None:
-                    errors.append("var_live.json is in its launch state, but no launch indexer is built")
-            launch = read_json_or_none(SITE_DATA / "var_launch.json")
-            if launch is None:
-                errors.append("var_launch.json missing")
-            else:
-                errors += var.check_launch(launch)
-                if launch != var.build_launch(read_json_or_none(CONFIG / "var_launch.json")):
-                    errors.append("var_launch.json differs from pipeline/config/var_launch.json")
-            vt = read_json_or_none(SITE_DATA / "var_treasury.json")
-            errors += ["var_treasury.json missing"] if vt is None else var_treasury.check(vt)
+        # the $VAR live page's three files: what is wrong with them is said, never a failed check (they cannot hold the
+        # site; the gate's own checks of them are warnings, and its rehearsal check stands apart)
+        notes = []
+        live = read_json_or_none(SITE_DATA / "var_live.json")
+        if live is None:
+            notes.append("var_live.json missing")
+        else:
+            notes += var.check_live(live)
+            if live.get("token") is not None:
+                notes.append("var_live.json is in its launch state, but no launch indexer is built")
+        launch = read_json_or_none(SITE_DATA / "var_launch.json")
+        if launch is None:
+            notes.append("var_launch.json missing")
+        else:
+            notes += var.check_launch(launch)
+        vt = read_json_or_none(SITE_DATA / "var_treasury.json")
+        notes += ["var_treasury.json missing"] if vt is None else var_treasury.check(vt)
+        for n in notes:
+            say("NOTE  " + n)
 
     errors += research.check(SITE_DATA, utc_now())
 

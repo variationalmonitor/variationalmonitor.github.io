@@ -75,6 +75,29 @@ class TreasuryBase(unittest.TestCase):
         with mock.patch.object(vt, "rpc", return_value=[]), mock.patch.object(vt.urllib.request, "urlopen", side_effect=lambda *a, **k: io.BytesIO(b'{"result": []}')):
             self.assertEqual(vt.logs({"fromBlock": "0x1", "toBlock": "0x2"}), [], "kept empty only when no endpoint has any")
 
+    def test_the_hour_reads_within_its_budget_and_carries_on_from_there(self):
+        # a slow endpoint never holds the publish job: the read stops at its budget, the state is behind and catching up,
+        # and the next hour reads on from the last block read whole
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        calls = []
+        def fake_rpc(method, params, tries=3):
+            if method == "eth_getBlockByNumber":
+                n = 10 ** 6 if params[0] == "latest" else int(params[0], 16)
+                return {"number": hex(n), "timestamp": hex(T("2026-12-04T00:00") + (n - 10 ** 6) // 4)}
+            calls.append(params[0]["fromBlock"])
+            return [{"blockNumber": params[0]["fromBlock"], "logIndex": "0x0", "data": hex(1000000), "transactionHash": "0x%d" % len(calls)}]
+        clock = iter(range(0, 10000, 100))
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(vt, "rpc", side_effect=fake_rpc), mock.patch.object(vt.time, "time", side_effect=lambda: next(clock)):
+            (Path(d) / "var").mkdir()
+            (Path(d) / "var" / "treasury_state.json").write_text(__import__("json").dumps(dict(vt.empty_state(T("2026-12-02T00:00")), block=10 ** 6 - 10 * vt.CHUNK)))
+            vt.build(Path(d), None, False)
+            st = __import__("json").loads((Path(d) / "var" / "treasury_state.json").read_text())
+            self.assertTrue(st["catching_up"])
+            self.assertLess(st["block"], 10 ** 6)
+            self.assertEqual(st["block"] + 1 - (10 ** 6 - 10 * vt.CHUNK + 1), len(calls) * vt.CHUNK, "the state stands at the last block read whole")
+
     def test_a_partial_first_day_is_not_kept_as_a_day(self):
         st = vt.empty_state(T("2026-12-03T06:00"))
         st = vt.apply(st, [(1, 0, T("2026-12-03T07:00"), 3.0, "0xc")], 5, T("2026-12-04T01:00"))

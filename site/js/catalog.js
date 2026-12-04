@@ -1200,8 +1200,10 @@ export const CATALOG = [
     id: 'var.holders', tab: 'token/var/holders', span: 6, state: 'live', thin: false, title: 'Holders',
     info: 'Addresses holding more than a millionth of a token, other than the zero and burn addresses, at the end of each hour or day, from every transfer since deployment. Bars: addresses that joined (a balance from zero) and left (back to zero) in each hour or day.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', shape: 'sub:hourly',
-    // `mirror`: the axis reads counts both ways (left below zero reads 50K, not -50K), as the site's other in and out bars
-    unit: 'count', agg: 'last', mark: 'line', unitLabel: false, mirror: true,
+    // `pane`: the bars in their own band beneath the line on their own scale (a quiet day's fifty an hour stay visible
+    // under eighteen thousand holders), as the volume under the price
+    unit: 'count', agg: 'last', mark: 'line', unitLabel: false,
+    pane: { series: ['joined', 'left'], label: 'Joined and left, per {per}' },
     byRange: { '24h': {}, other: { shape: 'sub:daily' } }, hourlyWhileYoung: true,
     headline: { rule: 'sum', col: 'joined', label: 'Joined', also: [{ col: 'left', label: 'Left' }] },
     series: [S('holders', 'Holders', 'blue'), S('joined', 'Joined', 'up', { mark: 'bar', agg: 'sum' }), S('left', 'Left', 'down', { mark: 'bar', agg: 'sum', neg: true })],
