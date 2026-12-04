@@ -443,6 +443,37 @@ How it works:
 - A second, different VAR address later is never switched to by itself: a docs edit (a mistake, or a takeover of the
   docs) must not be able to point the live page at another contract. It is kept in `launch.conflicts` with where and
   when it was seen, the owner is told once, and the page keeps the first until the owner sets `token` in `OPS`.
+- The token's ledger (`relay4`, spec 48: `relay/ledger.js`; the design and its costs in `relay/LEDGER.md`; built in
+  steps, not deployed). The object applies every transfer once, in order, to tables in its own SQLite: `lg_addr` (per
+  address its balance and the reader's flows: claimed, received from elsewhere, sent, and of what it sent what went to a
+  vesting contract it owns, to an exchange, into a DEX pool; and what the address is), `lg_pending` (recipients' tokens
+  sent to an address not known to be an exchange's), `lg_vmin` (a day of minutes of recipients' tokens to exchanges and
+  DEX pools), `lg_burn`, and `lg_meta` (every counter and the cursor, one row, written in the same transaction as the
+  range). Amounts are integer base units (BigInt; TEXT in SQLite, the balance and the claim zero-padded to 40 digits so
+  their indexes order by size). Each figure means what the rehearsal reader means (`preview/rehearsal.py` `build()`): a
+  claim is the distributor paying anyone but `exclude`; a claim is split as the reader's `contrib()` splits it (tokens
+  received from elsewhere leave first; what left the claim is locked, exchange, pool or elsewhere by where the address
+  sent its tokens), each part rounded down to a base unit and the fifth taking the rest, so the parts sum to the claim;
+  exited is held plus locked under 0.1% of the claim, compared without rounding; a claim paid into a vesting contract
+  credits the contract (the reader's rule, kept); rule (b) moves a destination's pending rows to exchange when it
+  forwards to a published address, and later transfers to it count as exchange. Transfers before `flows_from` (the
+  reader's window: ten blocks before the distributor's first payment) move balances, and so holders, only. Counters are
+  kept by each transfer's difference (both rows' split before and after), never by a scan; the median comes from the
+  claims in order, rebuilt from the claim index on start. A range commits with the cursor or not at all: one that would
+  leave a gap throws, one already applied is skipped, a failed batch rolls back the storage and the memory with it.
+- The ledger's agreement test (`tests/relay-ledger.test.mjs`): EDGE from the token's deployment (block 24,488,809) to
+  31 Mar 2026 24:00 UTC (block 24,781,026: 187,364 transfers, 96,432 addresses), applied in ranges of up to 3,000
+  transfers with an eviction half way, against the reader's own `build()` at that block with `round()` the identity
+  (`relay/e2e/ledger_fixture.py`, run offline on the rehearsal's cache and reproducible byte for byte; the fixture,
+  `relay/fixtures/ledger/edge.json.gz`, 5.2 MB, keeps addresses as their first and last six hex characters). Recipients
+  92,328, exited 65,094 (the one wallet the page's agreement test found off was the recipients file's 1e-4 rounding),
+  holders 28,697, every band's count and the same 388 deposit addresses learned agree exactly; every token sum within a
+  thousandth of a token (the reader's float sums move in the fifth decimal with the order of Python's sets). The same
+  fixture holds 14 Apr 2026 00:00 UTC for the day-fourteen test: run by hand, it agrees too (213,808 recipients, 18,544
+  holders, 625 deposit addresses, 12 burns). Measured on day one (Node's SQLite, one range per block, as a live poll sees
+  them): 1.45 table rows written per transfer (the distributor's row once a block), about 3.3 with the index entries,
+  0.56 rows read, the slowest block 19 ms for 446 transfers, 41.6 MB of SQLite (addresses 17.6 MB, the claim index 9.3,
+  pending rows 7.1 and their index 3.5, the balance index 4.0). `xfer` and the hourly balances come on top (steps 3, 6).
 
 What readers are sent (`relay/hub.js`; `relay/reader.js` is a reader the page can lift):
 - On connect a snapshot: `{"t":"snap","v":1,"epoch","seq","at","launch","tk","bar","bars","heads","market","src",

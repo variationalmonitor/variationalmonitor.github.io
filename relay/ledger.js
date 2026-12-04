@@ -1,0 +1,411 @@
+// The token's ledger (spec 48, relay/LEDGER.md): every transfer the relay reads, applied once and in order to tables in
+// the object's own SQLite, so readers are sent finished figures instead of replaying the chain in the browser. Amounts are
+// integer base units (BigInt here, TEXT in SQLite), so a threshold is exact and a sum does not drift with the order it was
+// added in. Each figure means what the rehearsal reader (preview/rehearsal.py, build()) means by it; the agreement test
+// (tests/relay-ledger.test.mjs) holds the two to the same figures on EDGE's day one.
+//
+// Per address (`lg_addr`): its balance, and from the block the flows count from (`flows_from`, the reader's window) the
+// reader's flows: claimed (from the distributor), received from elsewhere (`inn`), sent, and of what it sent what went to
+// a vesting contract it owns (`locked`), to an exchange (`ex`) and into a DEX pool (`pool`). A recipient's claim is split
+// as the reader's contrib() splits it: tokens received from elsewhere leave first; of what left the claim, the share sent
+// to its own vesting is locked, the rest goes by where the rest was sent. Every counter is the sum over addresses of
+// that split, kept by applying each transfer's difference (both rows' split before and after), never by scanning.
+//
+// Pure apart from the storage it is handed: `sql` (ctx.storage.sql's exec) and `transactionSync`. No network, no clock.
+
+export const ZERO = "0x0000000000000000000000000000000000000000";
+export const DEAD = "0x000000000000000000000000000000000000dead";
+export const BANDS = [0, 100, 1000, 10000, 100000, 1000000];              // allocation size bands, tokens claimed
+export const HOLDER_BANDS = [0, 1, 100, 1000, 10000, 100000, 1000000];    // balance bands (each up to and including its top)
+export const CATS = ["held", "locked", "exchange", "pool", "elsewhere"];
+export const CAT_LABEL = { held: "Held by recipient", locked: "Locked in vesting", exchange: "Sent to an exchange", pool: "Into DEX pools",
+  elsewhere: "Moved elsewhere" };
+const MINUTES = 1440;
+const PAD = 40;                     // digits a balance or a claim is padded to, so the text order of the index is the number order
+const ZPAD = "0".repeat(PAD);
+const lc = (a) => String(a || "").toLowerCase();
+
+/** A non-negative amount as index-ordered text (a negative one sorts below every positive one, and is never listed). */
+export const enc = (x) => (x < 0n ? "-" + (-x).toString().padStart(PAD, "0") : x.toString().padStart(PAD, "0"));
+export const dec = (s) => (s === null || s === undefined || s === "" ? 0n : s[0] === "-" ? -BigInt(s.slice(1)) : BigInt(s));
+
+const fmt = (v) => (v < 1000 ? v.toLocaleString("en-US") : v < 1e6 ? `${Math.floor(v / 1000)}K` : `${Math.floor(v / 1e6)}M`);
+const bandLabels = (edges, under, over, upTo) => edges.map((lo, i) => {
+  const hi = edges[i + 1];
+  if (lo === 0) return `${upTo ? "Up to" : "Under"} ${fmt(hi)}`;
+  return hi === undefined ? (over ? `Over ${fmt(lo)}` : `${fmt(lo)} and over`) : `${fmt(lo)} to ${fmt(hi)}`;
+});
+export const BAND_LABELS = bandLabels(BANDS, true, false, false);
+export const HOLDER_LABELS = bandLabels(HOLDER_BANDS, true, true, true);
+
+/** The reader's split of one address's claim, exactly: [held, locked, exchange, pool, elsewhere] in base units (each
+ *  rounded down but the last, so the five sum to the claim) and whether it exited (held plus locked under 0.1% of the
+ *  claim, compared without rounding). null for an address that claimed nothing. */
+export function split(r) {
+  const C = r.claimed;
+  if (C <= 0n) return null;
+  const S = r.sent, L = r.locked;
+  let M = S - r.inn;
+  if (M < 0n) M = 0n;
+  if (M > C) M = C;
+  const H = C - M, lk = S > 0n ? (M * L) / S : 0n, rest = M - lk, out = S - L;
+  const ex = out > 0n ? (rest * r.ex) / out : 0n, pool = out > 0n ? (rest * r.pool) / out : 0n;
+  // held + M*L/S < C/1000, multiplied out (S > 0; with nothing sent all of the claim is held)
+  const exited = S > 0n ? 1000n * (H * S + M * L) < C * S : false;
+  return [H, lk, ex, pool, rest - ex - pool, exited];
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS lg_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS lg_addr (a TEXT PRIMARY KEY, bal TEXT NOT NULL, claimed TEXT NOT NULL, inn TEXT NOT NULL, sent TEXT NOT NULL,
+  locked TEXT NOT NULL, ex TEXT NOT NULL, pool TEXT NOT NULL, kind TEXT, owner TEXT) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS lg_addr_bal ON lg_addr (bal) WHERE bal > '${ZPAD}';
+CREATE INDEX IF NOT EXISTS lg_addr_claimed ON lg_addr (claimed) WHERE claimed > '${ZPAD}';
+CREATE TABLE IF NOT EXISTS lg_pending (dest TEXT NOT NULL, sender TEXT NOT NULL, amount TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS lg_pending_dest ON lg_pending (dest);
+CREATE TABLE IF NOT EXISTS lg_vmin (m INTEGER PRIMARY KEY, amount TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS lg_burn (block INTEGER NOT NULL, idx INTEGER NOT NULL, ts INTEGER NOT NULL, amount TEXT NOT NULL, usd REAL,
+  sender TEXT NOT NULL, tx TEXT, PRIMARY KEY (block, idx)) WITHOUT ROWID;
+`;
+const TABLES = ["lg_meta", "lg_addr", "lg_pending", "lg_vmin", "lg_burn"];
+
+export class LedgerGap extends Error {}
+
+function fresh(key) {
+  const z = () => 0n;
+  return { v: 1, key, cursor: null, ts: null, transfers: 0, funded: 0n, claimed: 0n, recipients: 0, claims: 0, did: CATS.map(z), exited: 0,
+    bands: BANDS.map(() => ({ n: 0, tokens: 0n, held: 0n })), holders: 0, hbands: HOLDER_BANDS.map(() => ({ n: 0, tokens: 0n })),
+    burned: 0n, burned_usd: 0, burns: 0, first_claim: null };
+}
+// the state as stored (BigInts as text) and back
+const toText = (s) => JSON.stringify(s, (k, v) => (typeof v === "bigint" ? `${v}n` : v));
+const fromText = (t) => JSON.parse(t, (k, v) => (typeof v === "string" && /^-?\d+n$/.test(v) ? BigInt(v.slice(0, -1)) : v));
+
+export class Ledger {
+  /** storage: {sql, transactionSync} (the object's ctx.storage). cfg: {key (what the ledger is of: chain, token,
+   *  distributor), decimals, distributor, exclude (addresses the distributor pays that are not claims), exchange (an
+   *  exchange's own contracts), published (the addresses exchanges publish: rule (a)), pools, vesting ({contract: owner}),
+   *  burn (addresses tokens are burned to, besides 0x…dead), flows_from (the first block whose transfers count in the
+   *  flows; before it only balances), supply (whole tokens)}. */
+  constructor(storage, cfg) {
+    this.storage = storage; this.sql = storage.sql;
+    this.cfg = cfg;
+    this.one = 10n ** BigInt(cfg.decimals);
+    this.scale = 10 ** cfg.decimals;
+    this.dist = lc(cfg.distributor);
+    this.exclude = new Set((cfg.exclude || []).map(lc));
+    this.exchange = new Set((cfg.exchange || []).map(lc));
+    this.published = new Set((cfg.published || []).map(lc));
+    this.pools = new Set((cfg.pools || []).map(lc));
+    this.vesting = new Map(Object.entries(cfg.vesting || {}).map(([c, o]) => [lc(c), lc(o)]));
+    this.burnTo = new Set([DEAD, ...(cfg.burn || []).map(lc)]);
+    this.skip = new Set([ZERO, ...this.burnTo]);              // never holders
+    this.bandEdges = BANDS.map((x) => BigInt(x) * this.one);
+    this.holderEdges = HOLDER_BANDS.map((x) => BigInt(x) * this.one);
+    this.flowsFrom = Number.isFinite(cfg.flows_from) ? cfg.flows_from : 0;
+    this.stats = { rows_read: 0, rows_written: 0, statements: 0 };
+    this.sql.exec(SCHEMA);
+    this.load();
+  }
+
+  exec(q, ...b) {
+    const c = this.sql.exec(q, ...b);
+    this.stats.statements++;
+    return c;
+  }
+
+  rows(q, ...b) {
+    const r = this.exec(q, ...b).toArray();
+    this.stats.rows_read += r.length;
+    return r;
+  }
+
+  /** The counters and the cursor from `lg_meta`, the claims in order from the claim index (the median), the minutes to
+   *  exchanges and DEXs and the burns; a ledger of another token (or none) starts empty. */
+  load() {
+    const m = this.rows("SELECT v FROM lg_meta WHERE k = 'state'")[0];
+    const s = m ? fromText(m.v) : null;
+    if (!s || s.key !== this.cfg.key || s.v !== 1) {
+      if (s) this.wipe();
+      this.s = fresh(this.cfg.key);
+    } else this.s = s;
+    this.sizes = this.rows(`SELECT claimed FROM lg_addr WHERE claimed > '${ZPAD}' ORDER BY claimed`).map((r) => dec(r.claimed));
+    this.vmin = new Map(this.rows("SELECT m, amount FROM lg_vmin").map((r) => [r.m, dec(r.amount)]));
+    this.burnList = this.rows("SELECT block, idx, ts, amount, usd, sender, tx FROM lg_burn ORDER BY block, idx")
+      .map((r) => ({ block: r.block, index: r.idx, ts: r.ts, amount: dec(r.amount), usd: r.usd, from: r.sender, tx: r.tx }));
+  }
+
+  /** Every table emptied (another token, or the operator's reset). */
+  wipe() {
+    for (const t of TABLES) this.exec(`DELETE FROM ${t}`);
+    this.s = fresh(this.cfg.key);
+    this.sizes = []; this.vmin = new Map(); this.burnList = [];
+  }
+
+  get cursor() { return this.s.cursor; }
+
+  // ---------- applying ----------
+  /** One range the chain reader read: blocks `from` to `to` (whole blocks), `ts` the time of block `to` (seconds), and
+   *  its transfers in order: [{block, index, ts (seconds), from, to, amount (BigInt, base units), tx}]. Blocks at or
+   *  before the cursor are skipped (a reader restarted from an older saved block reads some again); a range that starts
+   *  after the block following the cursor throws LedgerGap (blocks would be missing). The range, the counters and the
+   *  cursor commit together or not at all. `price`: the token's price now (USD), for a burn's value. */
+  apply({ from, to, ts = null, transfers = [], price = null }) {
+    const c = this.s.cursor;
+    if (c !== null && from > c + 1) throw new LedgerGap(`the ledger is at block ${c} and the range starts at ${from}`);
+    if (c !== null && to <= c) return 0;
+    const todo = c === null ? transfers : transfers.filter((t) => t.block > c);
+    const saved = toText(this.s);
+    try {
+      this.storage.transactionSync(() => {
+        this.batch = { rows: new Map(), pend: [], learned: [], vmin: new Set(), burns: [] };
+        this.prefetch(todo);
+        for (const t of todo) this.transfer(t, price);
+        this.s.cursor = to;
+        if (ts !== null) this.s.ts = ts;
+        this.flush();
+      });
+    } catch (e) {
+      // the transaction rolled back: the memory follows it
+      this.s = fromText(saved);
+      this.load();
+      throw e;
+    } finally {
+      this.batch = null;
+    }
+    return todo.length;
+  }
+
+  prefetch(todo) {
+    const want = new Set();
+    for (const t of todo) { want.add(lc(t.from)); want.add(lc(t.to)); }
+    const list = [...want];
+    for (let i = 0; i < list.length; i += 90) {
+      const part = list.slice(i, i + 90);
+      for (const r of this.rows(`SELECT * FROM lg_addr WHERE a IN (${part.map(() => "?").join(",")})`, ...part)) this.batch.rows.set(r.a, this.row(r));
+    }
+    for (const a of list) if (!this.batch.rows.has(a)) this.batch.rows.set(a, this.blank(a));
+  }
+
+  row(r) {
+    return { a: r.a, bal: dec(r.bal), claimed: dec(r.claimed), inn: dec(r.inn), sent: dec(r.sent), locked: dec(r.locked), ex: dec(r.ex),
+      pool: dec(r.pool), kind: r.kind, owner: r.owner, isNew: false, dirty: false, claimedDirty: false };
+  }
+
+  blank(a) {
+    return { a, bal: 0n, claimed: 0n, inn: 0n, sent: 0n, locked: 0n, ex: 0n, pool: 0n, kind: null, owner: null, isNew: true, dirty: false, claimedDirty: false };
+  }
+
+  get(a) {
+    let r = this.batch.rows.get(a);
+    if (!r) {
+      const got = this.rows("SELECT * FROM lg_addr WHERE a = ?", a)[0];
+      r = got ? this.row(got) : this.blank(a);
+      this.batch.rows.set(a, r);
+    }
+    return r;
+  }
+
+  /** Where tokens sent from `from` to the row `t` went, as the reader's cat_of() says. */
+  classify(from, t) {
+    const a = t.a;
+    if (this.exchange.has(a) || this.published.has(a) || t.kind === "deposit") return "exchange";
+    const owner = this.vesting.has(a) ? this.vesting.get(a) : t.kind === "vesting" ? t.owner : undefined;
+    if (owner !== undefined) return owner === from ? "locked" : "elsewhere";
+    if (this.pools.has(a) || t.kind === "pool") return "pool";
+    return "elsewhere";
+  }
+
+  transfer(e, price) {
+    const from = lc(e.from), to = lc(e.to), N = e.amount;
+    if (typeof N !== "bigint" || N <= 0n) return;
+    const s = this.s, F = this.get(from), T = this.get(to);
+    s.transfers++;
+    if (e.block < this.flowsFrom) {
+      // before the window: balances (and so holders) only
+      this.balance(F, -N); this.balance(T, N);
+      return;
+    }
+    const isClaim = from === this.dist && !this.exclude.has(to);
+    // rule (b): `from` forwards to an exchange's own published address, so it is that exchange's deposit address from
+    // now on, and what recipients sent it so far counts as sent to an exchange
+    if (this.published.has(to) && F.kind !== "deposit" && !this.exchange.has(from) && !this.published.has(from)) this.learn(F);
+    const rows = F === T ? [F] : [F, T];
+    const before = rows.map((r) => [r.claimed, split(r)]);
+    if (isClaim) {
+      T.claimed += N; T.claimedDirty = true;
+      s.claims++;
+      if (s.first_claim === null) s.first_claim = { block: e.block, ts: e.ts };
+    } else {
+      F.sent += N;
+      const cls = this.classify(from, T);
+      if (cls === "locked") F.locked += N; else if (cls === "exchange") F.ex += N; else if (cls === "pool") F.pool += N;
+      if (F.claimed > 0n) {
+        if (cls === "exchange" || cls === "pool") this.venues(e.ts, N);
+        else if (cls === "elsewhere" && this.published.size) this.batch.pend.push([to, from, N]);
+      }
+      if (from !== this.dist) T.inn += N;
+    }
+    if (to === this.dist) s.funded += N;
+    this.balance(F, -N); this.balance(T, N);
+    rows.forEach((r, j) => this.moved(before[j][0], before[j][1], r));
+    if (this.burnTo.has(to)) {
+      const usd = Number.isFinite(price) ? (Number(N) / this.scale) * price : null;
+      s.burned += N; s.burns++; if (usd !== null) s.burned_usd += usd;
+      const b = { block: e.block, index: e.index, ts: e.ts, amount: N, usd, from, tx: e.tx || null };
+      this.burnList.push(b); this.batch.burns.push(b);
+    }
+  }
+
+  /** A balance change and what it does to the holders and their bands. */
+  balance(r, d) {
+    const was = r.bal;
+    r.bal = was + d; r.dirty = true;
+    if (this.skip.has(r.a)) return;
+    this.hold(was, -1);
+    this.hold(r.bal, 1);
+  }
+
+  hold(b, k) {
+    if (b * 1000000n <= this.one) return;                    // a holder holds more than a millionth of a token
+    const e = this.holderEdges, s = this.s;
+    let i = 0;
+    while (i + 1 < e.length && b > e[i + 1]) i++;
+    s.holders += k; s.hbands[i].n += k; s.hbands[i].tokens += k > 0 ? b : -b;
+  }
+
+  /** One recipient's claim split before and after a transfer: the differences into every counter. */
+  moved(c0, b, r) {
+    r.dirty = true;
+    const a = split(r), s = this.s;
+    if (!b && !a) return;
+    if (b) {
+      for (let i = 0; i < 5; i++) s.did[i] -= b[i];
+      const band = s.bands[this.band(c0)];
+      band.held -= b[0] + b[1];
+      if (b[5]) s.exited--;
+    }
+    if (a) {
+      for (let i = 0; i < 5; i++) s.did[i] += a[i];
+      const band = s.bands[this.band(r.claimed)];
+      band.held += a[0] + a[1];
+      if (a[5]) s.exited++;
+    }
+    if (c0 !== r.claimed) {
+      // the claim's size: its band, the recipients and the claims in order
+      if (c0 > 0n) { const o = s.bands[this.band(c0)]; o.n--; o.tokens -= c0; this.unsize(c0); } else s.recipients++;
+      const n = s.bands[this.band(r.claimed)]; n.n++; n.tokens += r.claimed;
+      s.claimed += r.claimed - c0;
+      this.size(r.claimed);
+    }
+  }
+
+  band(c) {
+    const e = this.bandEdges;
+    let i = 0;
+    while (i + 1 < e.length && c >= e[i + 1]) i++;
+    return i;
+  }
+
+  at(x) {
+    let lo = 0, hi = this.sizes.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (this.sizes[m] < x) lo = m + 1; else hi = m; }
+    return lo;
+  }
+
+  size(x) { this.sizes.splice(this.at(x), 0, x); }
+
+  unsize(x) {
+    const i = this.at(x);
+    if (this.sizes[i] === x) this.sizes.splice(i, 1);
+  }
+
+  /** Rule (b), learned: every pending row for `F` (recipients' tokens sent to it, filed as elsewhere) moves to exchange. */
+  learn(F) {
+    const own = this.batch.pend.filter((p) => p[0] === F.a);
+    const stored = this.rows("SELECT sender, amount FROM lg_pending WHERE dest = ?", F.a);
+    if (!own.length && !stored.length) return;
+    F.kind = "deposit"; F.dirty = true;
+    this.batch.pend = this.batch.pend.filter((p) => p[0] !== F.a);
+    this.batch.learned.push(F.a);
+    for (const [sender, x] of stored.map((r) => [r.sender, dec(r.amount)]).concat(own.map((p) => [p[1], p[2]]))) {
+      const r = this.get(sender), b = split(r);
+      r.ex += x;
+      this.moved(r.claimed, b, r);
+    }
+  }
+
+  venues(ts, N) {
+    const m = Math.floor(ts / 60) * 60;
+    this.vmin.set(m, (this.vmin.get(m) || 0n) + N);
+    this.batch.vmin.add(m);
+  }
+
+  /** The batch's rows, pending transfers, minutes and burns written, the counters and the cursor with them. */
+  flush() {
+    const b = this.batch;
+    let w = 0;
+    for (const r of b.rows.values()) {
+      if (!r.dirty) continue;
+      const v = [enc(r.bal), enc(r.claimed), String(r.inn), String(r.sent), String(r.locked), String(r.ex), String(r.pool), r.kind, r.owner];
+      if (r.isNew) this.exec("INSERT INTO lg_addr (a, bal, claimed, inn, sent, locked, ex, pool, kind, owner) VALUES (?,?,?,?,?,?,?,?,?,?)", r.a, ...v);
+      else if (r.claimedDirty) this.exec("UPDATE lg_addr SET bal = ?, claimed = ?, inn = ?, sent = ?, locked = ?, ex = ?, pool = ?, kind = ?, owner = ? WHERE a = ?", ...v, r.a);
+      else this.exec("UPDATE lg_addr SET bal = ?, inn = ?, sent = ?, locked = ?, ex = ?, pool = ?, kind = ?, owner = ? WHERE a = ?", v[0], ...v.slice(2), r.a);
+      r.isNew = false; r.dirty = false; r.claimedDirty = false;
+      w++;
+    }
+    for (const d of b.learned) { this.exec("DELETE FROM lg_pending WHERE dest = ?", d); w++; }
+    for (const [dest, sender, x] of b.pend) { this.exec("INSERT INTO lg_pending (dest, sender, amount) VALUES (?,?,?)", dest, sender, String(x)); w++; }
+    // the minutes to exchanges and DEXs: a day's, the older ones dropped
+    const last = Math.max(0, ...this.vmin.keys()), edge = last - MINUTES * 60;
+    for (const m of b.vmin) { this.exec("INSERT INTO lg_vmin (m, amount) VALUES (?, ?) ON CONFLICT (m) DO UPDATE SET amount = excluded.amount", m, String(this.vmin.get(m))); w++; }
+    if ([...this.vmin.keys()].some((m) => m <= edge)) {
+      for (const m of [...this.vmin.keys()]) if (m <= edge) this.vmin.delete(m);
+      this.exec("DELETE FROM lg_vmin WHERE m <= ?", edge); w++;
+    }
+    for (const x of b.burns) { this.exec("INSERT INTO lg_burn (block, idx, ts, amount, usd, sender, tx) VALUES (?,?,?,?,?,?,?)", x.block, x.index, x.ts, String(x.amount), x.usd, x.from, x.tx); w++; }
+    this.exec("INSERT INTO lg_meta (k, v) VALUES ('state', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", toText(this.s)); w++;
+    this.stats.rows_written += w;
+  }
+
+  // ---------- figures ----------
+  tokens(x) { return Number(x) / this.scale; }
+
+  /** The median claim, in tokens. */
+  median() {
+    const z = this.sizes, n = z.length;
+    if (!n) return null;
+    return n % 2 ? this.tokens(z[(n - 1) / 2]) : this.tokens(z[n / 2 - 1] + z[n / 2]) / 2;
+  }
+
+  /** Tokens recipients sent to an exchange or a DEX pool in the minutes after `now` less 24 hours (the reader's: the
+   *  minutes later than the as-of minute less 1,440). */
+  venues24(now) {
+    const edge = Math.floor(now / 60) * 60 - MINUTES * 60;
+    let sum = 0n;
+    for (const [m, v] of this.vmin) if (m > edge && m <= now) sum += v;
+    return sum;
+  }
+
+  /** The figures as numbers, nothing rounded: what the agreement test compares and what `lg` is built from. `now`: the
+   *  as-of time (seconds), by default the cursor block's. */
+  exact(now = this.s.ts) {
+    const s = this.s, t = (x) => this.tokens(x), claimed = t(s.claimed), funded = t(s.funded);
+    const did = s.did.map(t), held = t(s.did[0] + s.did[1]), venues = t(this.venues24(now || 0));
+    const supply = this.cfg.supply || null;
+    const since = (days) => this.burnList.filter((b) => now - b.ts <= days * 86400).reduce((a, b) => a + b.amount, 0n);
+    const burners = [...new Set(this.burnList.map((b) => b.from))].sort();
+    return {
+      block: s.cursor, ts: s.ts, transfers: s.transfers,
+      genesis: { tokens: funded, claimed, share: funded ? claimed / funded : 0, recipients: s.recipients, held, held_share: claimed ? held / claimed : null,
+        median: this.median(), exited: s.exited, exited_share: s.recipients ? s.exited / s.recipients : 0, to_venues_24h: venues,
+        to_venues_share: claimed ? venues / claimed : 0 },
+      did: CATS.map((k, i) => ({ key: k, label: CAT_LABEL[k], tokens: did[i], share: claimed ? did[i] / claimed : 0 })),
+      bands: s.bands.map((b, i) => ({ label: BAND_LABELS[i], recipients: b.n, tokens: t(b.tokens), share: funded ? t(b.tokens) / funded : 0,
+        held_share: b.tokens > 0n ? t(b.held) / t(b.tokens) : null })),
+      holders: { count: s.holders, bands: s.hbands.map((b, i) => ({ label: HOLDER_LABELS[i], holders: b.n, tokens: t(b.tokens), share: supply ? t(b.tokens) / supply : null })) },
+      burn: { tokens: t(s.burned), usd: s.burned_usd, share: supply ? t(s.burned) / supply : null, transfers: s.burns, last_24h: t(since(1)),
+        per_hour: t(since(1)) / 24, per_day: t(since(7)) / 7, from: burners, treasury: burners[0] || null },
+    };
+  }
+}

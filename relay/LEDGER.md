@@ -1,4 +1,4 @@
-# The relay keeps the token's ledger (design note, spec 48; nothing built yet)
+# The relay keeps the token's ledger (design note, spec 48; approved 4 Dec 2026 with six amendments, being built on `relay4`)
 
 The object already gets every transfer and claim once, in order. It applies each to tables in its own SQLite and sends
 finished figures, in place of the hourly indexer and the browser's replay. EDGE, from the rehearsal's cached logs: day
