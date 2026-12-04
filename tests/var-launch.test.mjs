@@ -28,7 +28,9 @@ test('the launch file: a time and a venue the page reads, every address well for
   assert.equal(readLaunch({}), null);
   assert.equal(readLaunch(null), null);
   assert.equal(readLaunch({ at: AT, venues: [{ venue: 'nowhere', symbol: 'VARUSDT' }] }), null);
-  assert.equal(readLaunch({ at: '10 Dec', venues: venueOnly.venues }), null);
+  // the time as the relay reads it (Date.parse; tests/launch-facts.test.mjs): a venue it follows is never refused for it
+  assert.equal(Date.parse(readLaunch({ at: '10 Dec', venues: venueOnly.venues }).at), Date.parse('10 Dec'));
+  assert.equal(readLaunch({ at: 'not a time', venues: venueOnly.venues }).at, null, 'no time: the venues are watched at once');
   const l = readLaunch({ ...venueOnly, token: 'not an address', distributor: DIST.toUpperCase().replace('0X', '0x') });
   assert.equal(l.token, undefined);
   assert.equal(l.distributor, DIST);

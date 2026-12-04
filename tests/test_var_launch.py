@@ -57,6 +57,22 @@ class LaunchFile(unittest.TestCase):
         ]:
             self.assertTrue(var.check_launch(bad), why)
 
+    def test_the_launch_file_takes_what_the_relay_follows(self):
+        # the same facts the page and the relay are fed (tests/launch-facts.test.mjs): the check passes wherever the relay
+        # follows a venue, a Hyperliquid-only listing (`@107`) and a launch without a time among them, and fails where it
+        # follows none
+        with open(os.path.join(ROOT, "tests", "fixtures", "launch_facts.json")) as fh:
+            fx = json.load(fh)
+        self.assertEqual(sorted(var.LAUNCH_VENUES), sorted(fx["venues"]))
+        for c in fx["cases"]:
+            doc = var.build_launch(c["facts"])
+            venue_errors = [e for e in var.check_launch(doc) if "`venues`" in e or "`at`" in e]
+            if c["follows"]:
+                self.assertEqual(venue_errors, [], c["name"])
+                self.assertEqual("at" in doc, bool(c["facts"].get("at")), c["name"])
+            else:
+                self.assertTrue(venue_errors, c["name"])
+
 
 if __name__ == "__main__":
     unittest.main()

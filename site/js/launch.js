@@ -22,12 +22,18 @@ const lc = a => String(a || '').toLowerCase();
 // the exchanges the relay reads (relay/venues.js ADAPTERS)
 const VENUE_NAME = { bybit: 'Bybit', binance: 'Binance', okx: 'OKX', upbit: 'Upbit', bithumb: 'Bithumb', coinbase: 'Coinbase', kucoin: 'KuCoin', gate: 'Gate', bitget: 'Bitget', mexc: 'MEXC', hyperliquid: 'Hyperliquid' };
 
-/** The launch file as the page uses it, or null: a time and a venue at least, every address well formed. */
+/** The launch facts as the page uses them (the relay's snapshot, or the launch file while the relay cannot be reached),
+ *  or null: the relay's own rule (relay/worker.js factsOf; tests/launch-facts.test.mjs feeds both the same facts). A
+ *  venue the relay reads with any symbol it is given (Hyperliquid's spot market is an index, `@107`); null when it
+ *  follows none. The time as the relay reads it (Date.parse): without one, or one that is no time, the relay opens the
+ *  venues at once, so the page watches them at once and any minute that trades is the first trade. Every address well
+ *  formed. */
 export function readLaunch(doc) {
-  if (!doc || typeof doc !== 'object' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z$/.test(doc.at || '')) return null;
-  const venues = (Array.isArray(doc.venues) ? doc.venues : []).filter(v => v && VENUE_NAME[v.venue] && /^[A-Z0-9_-]{2,24}$/.test(v.symbol || ''));
+  if (!doc || typeof doc !== 'object') return null;
+  const venues = (Array.isArray(doc.venues) ? doc.venues : []).filter(v => v && Object.prototype.hasOwnProperty.call(VENUE_NAME, v.venue) && v.symbol)
+    .map(v => ({ venue: v.venue, symbol: String(v.symbol) }));
   if (!venues.length) return null;
-  const out = { at: doc.at, venues };
+  const out = { at: Number.isFinite(Date.parse(doc.at || '')) ? doc.at : null, venues };
   const chain = doc.chain && typeof doc.chain === 'object' ? doc.chain : null;
   if (chain && typeof chain.name === 'string') {
     out.chain = { name: chain.name, explorer: /^https:\/\/[a-z0-9.-]+$/.test(chain.explorer || '') ? chain.explorer : null,
@@ -40,11 +46,13 @@ export function readLaunch(doc) {
   return out;
 }
 
-/** Whether the page watches the venue for the first trade: from two minutes before the file's time. */
-export const armed = (launch, now) => !!launch && now >= Date.parse(launch.at) - 120000;
+const atOf = launch => Date.parse((launch && launch.at) || '');
+/** Whether the page watches the venue for the first trade: from two minutes before the file's time; at once without one. */
+export const armed = (launch, now) => !!launch && (!Number.isFinite(atOf(launch)) || now >= atOf(launch) - 120000);
 
-/** A one-minute candle that is the first trade: turnover above zero, no earlier than a minute before the file's time. */
-export const isFirstTrade = (k, launch) => !!launch && Number.isFinite(k.start) && k.start >= Date.parse(launch.at) - 60000 && (k.v > 0);
+/** A one-minute candle that is the first trade: turnover above zero, no earlier than a minute before the file's time (any
+ *  minute without one). */
+export const isFirstTrade = (k, launch) => !!launch && Number.isFinite(k.start) && (!Number.isFinite(atOf(launch)) || k.start >= atOf(launch) - 60000) && (k.v > 0);
 
 const bars = step => ({ step, ts: [], o: [], h: [], l: [], c: [], v: [], n: [] });
 
@@ -71,7 +79,7 @@ export function tokenSymbol(venues) {
 export function seed(launch, treasury, rehearsal) {
   const v = launch.venues[0];
   const doc = {
-    as_of: iso(Date.parse(launch.at) - 120000), seed: true, token: null,
+    as_of: Number.isFinite(atOf(launch)) ? iso(atOf(launch) - 120000) : null, seed: true, token: null,
     market: { exchange: VENUE_NAME[v.venue], symbol: v.symbol, volume_label: `${VENUE_NAME[v.venue]} spot` },
     candles: { m1: bars(1), m5: bars(5), h1: bars(60) },
     // no burn figure while no token is known: an unknown is not drawn as zero (the relay's lg.burn, or a token named, gives one)
@@ -87,7 +95,8 @@ export function seed(launch, treasury, rehearsal) {
  *  the close of the first five minutes of trading, so it comes when they have closed (varlive.js Ledger.kline). */
 export function trade(doc, k, launch) {
   const v = launch.venues[0];
-  doc.token = { symbol: tokenSymbol(launch.venues) || v.symbol.replace(/(USDT|USDC|USD)$/, ''), contract: null };
+  // the symbol the venues' market names give (none from an index such as Hyperliquid's `@107`: never the index itself)
+  doc.token = { symbol: tokenSymbol(launch.venues) || baseOf(v.symbol), contract: null };
   doc.market.first_trade = iso(k.start);
   // the money for buyback and burn since launch starts at zero with the first trade (spec 42; varlive.js sinceAt)
   if (doc.treasury) doc.treasury.since_launch = 0;

@@ -202,7 +202,10 @@ def build_launch(cfg: dict | None) -> dict:
     (that block's time), `supply`. Empty ({}) until the launch is announced: the page is the before-launch page."""
     if not cfg:
         return {}
-    out = {"at": cfg["at"], "venues": [{"venue": v["venue"], "symbol": v["symbol"]} for v in cfg.get("venues", [])]}
+    out = {"venues": [{"venue": v.get("venue"), "symbol": v.get("symbol")} for v in cfg.get("venues", []) if isinstance(v, dict)]}
+    # the time is optional, as for the relay (relay/worker.js factsOf), which opens the venues at once without one
+    if cfg.get("at"):
+        out["at"] = cfg["at"]
     for k in ("chain", "token", "distributor", "burn", "from_block", "from_time", "supply"):
         if cfg.get(k) is not None:
             out[k] = cfg[k].lower() if k in ("token", "distributor", "burn") else cfg[k]
@@ -222,11 +225,12 @@ def check_launch(doc) -> list[str]:
     unknown = sorted(set(doc) - {"at", "venues", "chain", "token", "distributor", "burn", "from_block", "from_time", "supply"})
     if unknown:
         errors.append("var_launch: unknown keys %s" % ", ".join(unknown))
-    if not isinstance(doc.get("at"), str) or not _LAUNCH_AT.fullmatch(doc["at"]):
+    # the relay's rule (relay/worker.js factsOf; tests/fixtures/launch_facts.json): the time may be left out (the venues
+    # open at once), and a venue is followed with any symbol it is given (Hyperliquid's spot market is an index, `@107`)
+    if "at" in doc and (not isinstance(doc["at"], str) or not _LAUNCH_AT.fullmatch(doc["at"])):
         errors.append("var_launch: `at` is not a UTC time (2026-12-10T12:00Z)")
     venues = doc.get("venues")
-    if not isinstance(venues, list) or not venues or any(not isinstance(v, dict) or v.get("venue") not in LAUNCH_VENUES
-                                                         or not re.fullmatch(r"[A-Z0-9_-]{2,24}", str(v.get("symbol", ""))) for v in venues):
+    if not isinstance(venues, list) or not any(isinstance(v, dict) and v.get("venue") in LAUNCH_VENUES and v.get("symbol") for v in venues):
         errors.append("var_launch: `venues` must name a venue the page reads (%s) and its symbol" % ", ".join(sorted(LAUNCH_VENUES)))
     for k in ("token", "distributor", "burn"):
         if k in doc and not (isinstance(doc[k], str) and _ADDR.fullmatch(doc[k])):

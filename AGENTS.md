@@ -1856,7 +1856,15 @@ claim was reproduced with a failing test first (`tests/test_execution_verdict.py
   holds the time and venue at 12:28, the token five market minutes after the first trade, the base (12:45) ten minutes
   after that, at three seconds a market minute. EDGE's claim contract first acted at 01:32, eleven hours before its
   first trade, so in the dry run the token's cards come with the base. Tests: `tests/var-launch.test.mjs` (each order of
-  arrival), `tests/test_var_launch.py`. Since spec 36 the facts come first from the relay's snapshot.
+  arrival), `tests/test_var_launch.py`. Since spec 36 the facts come first from the relay's snapshot. Since 5 Dec 2026
+  (audit B22) the page takes the launch facts by the relay's own rule (`factsOf`): a venue the relay reads with any symbol
+  it is given (Hyperliquid's spot index `@107`, a lowercase symbol; before, only `[A-Z0-9_-]{2,24}`, so a
+  Hyperliquid-only listing left the page before launch), and `at` optional, read with `Date.parse` as the relay reads
+  it: without one the page watches at once and any minute that trades is the first trade (the relay opens the venues at
+  once); a seed with no time has no `as_of`, and an index names no token symbol. The launch file's check
+  (`check_launch`, `build_launch`) takes the same facts. One fixture holds it for the three:
+  `tests/fixtures/launch_facts.json` (`tests/launch-facts.test.mjs`: the relay's factsOf, readLaunch and relayLaunch;
+  `tests/test_var_launch.py`: the file's check).
 - On the relay (spec 36): the page's live tier has one source, the relay's stream on the site's own origin
   (`/live/stream`, `site/js/relay.js`: R's reader lifted, `relaySource`); the page talks to no venue and no chain
   endpoint (the direct Bybit adapter, the browser's chain and treasury readers and the REST history are gone), so the CSP

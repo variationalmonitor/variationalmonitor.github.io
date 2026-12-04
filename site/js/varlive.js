@@ -493,7 +493,7 @@ export function placeOf(doc) {
 }
 
 /** The relay's launch facts as the launch file names them (site/js/launch.js readLaunch): its chain is a name and its
- *  burn a list. Null when they hold no time and no venue. */
+ *  burn a list. Null when the relay follows no venue (the same rule: tests/launch-facts.test.mjs). */
 export function relayLaunch(f) {
   if (!f || typeof f !== 'object') return null;
   const EXPLORER = { ethereum: 'https://etherscan.io', arbitrum: 'https://arbiscan.io', base: 'https://basescan.org', optimism: 'https://optimistic.etherscan.io', bsc: 'https://bscscan.com', hyperevm: 'https://hyperevmscan.io' };

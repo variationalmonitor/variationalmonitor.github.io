@@ -1,0 +1,23 @@
+{
+  "about": "Launch facts fed to the relay (relay/worker.js factsOf, the reference) and to the page (site/js/launch.js readLaunch, and varlive.js relayLaunch for the relay's own copy): both must follow the same venues and read the same time (tests/launch-facts.test.mjs). `follows` is the venues the relay follows; `at` whether it reads a time. The launch file's check (pipeline/reports/var.py check_launch) passes on every case whose venues are followed (tests/test_var_launch.py).",
+  "venues": ["binance", "bitget", "bithumb", "bybit", "coinbase", "gate", "hyperliquid", "kucoin", "mexc", "okx", "upbit"],
+  "cases": [
+    {"name": "a time and one venue", "facts": {"at": "2026-12-10T12:00Z", "venues": [{"venue": "bybit", "symbol": "VARUSDT"}]}, "follows": [["bybit", "VARUSDT"]], "at": true},
+    {"name": "a Hyperliquid-only listing: its spot market is an index", "facts": {"at": "2026-12-10T12:00Z", "venues": [{"venue": "hyperliquid", "symbol": "@107"}]}, "follows": [["hyperliquid", "@107"]], "at": true},
+    {"name": "no time: the relay opens the venues at once", "facts": {"venues": [{"venue": "bybit", "symbol": "VARUSDT"}]}, "follows": [["bybit", "VARUSDT"]], "at": false},
+    {"name": "an empty time", "facts": {"at": "", "venues": [{"venue": "okx", "symbol": "VAR-USDT"}]}, "follows": [["okx", "VAR-USDT"]], "at": false},
+    {"name": "a time with seconds", "facts": {"at": "2026-12-10T12:00:30Z", "venues": [{"venue": "gate", "symbol": "VAR_USDT"}]}, "follows": [["gate", "VAR_USDT"]], "at": true},
+    {"name": "every exchange's own market name", "facts": {"at": "2026-12-10T12:00Z", "venues": [
+      {"venue": "upbit", "symbol": "KRW-VAR"}, {"venue": "bithumb", "symbol": "VAR_KRW"}, {"venue": "coinbase", "symbol": "VAR-USD"},
+      {"venue": "kucoin", "symbol": "VAR-USDT"}, {"venue": "bitget", "symbol": "VARUSDT"}, {"venue": "mexc", "symbol": "VARUSDT"}, {"venue": "binance", "symbol": "VARUSDT"}]},
+      "follows": [["upbit", "KRW-VAR"], ["bithumb", "VAR_KRW"], ["coinbase", "VAR-USD"], ["kucoin", "VAR-USDT"], ["bitget", "VARUSDT"], ["mexc", "VARUSDT"], ["binance", "VARUSDT"]], "at": true},
+    {"name": "a lowercase symbol", "facts": {"at": "2026-12-10T12:00Z", "venues": [{"venue": "hyperliquid", "symbol": "var/usdc"}]}, "follows": [["hyperliquid", "var/usdc"]], "at": true},
+    {"name": "an exchange the relay does not read is left out, the others followed", "facts": {"at": "2026-12-10T12:00Z", "venues": [{"venue": "nowhere", "symbol": "VARUSDT"}, {"venue": "bybit", "symbol": "VARUSDT"}]}, "follows": [["bybit", "VARUSDT"]], "at": true},
+    {"name": "a venue without a symbol is not followed", "facts": {"at": "2026-12-10T12:00Z", "venues": [{"venue": "bybit"}, {"venue": "okx", "symbol": ""}]}, "follows": [], "at": true},
+    {"name": "no venue at all", "facts": {"at": "2026-12-10T12:00Z", "venues": []}, "follows": [], "at": true},
+    {"name": "only an exchange the relay does not read", "facts": {"at": "2026-12-10T12:00Z", "venues": [{"venue": "nowhere", "symbol": "VARUSDT"}]}, "follows": [], "at": true},
+    {"name": "the token named with its time and venue", "facts": {"at": "2026-12-10T12:00Z", "venues": [{"venue": "bybit", "symbol": "VARUSDT"}, {"venue": "hyperliquid", "symbol": "@107"}],
+      "chain": {"name": "ethereum", "explorer": "https://etherscan.io", "rpc": ["https://rpc.example"]}, "token": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "distributor": "0xdddddddddddddddddddddddddddddddddddddddd", "from_block": 123},
+      "follows": [["bybit", "VARUSDT"], ["hyperliquid", "@107"]], "at": true}
+  ]
+}
