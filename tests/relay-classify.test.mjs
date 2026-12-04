@@ -39,7 +39,7 @@ test("kindsOf: wallet, delegated wallet, pool, vesting with its owner and end, c
 test("the published exchange addresses: the reader's, for the token's chain", () => {
   const fx = JSON.parse(gunzipSync(readFileSync(new URL("../relay/fixtures/ledger/edge.json.gz", import.meta.url))).toString());
   const short = (a) => "0x" + a.slice(2, 8) + "0".repeat(28) + a.slice(-6);
-  assert.deepEqual(publishedOn(EXCHANGES, "ethereum").map(short), fx.inputs.published, "the 196 the reader classified EDGE with");
+  assert.deepEqual(publishedOn(EXCHANGES, "ethereum").map(short), fx.inputs.published, "the addresses the reader classified EDGE with (17,690 since Binance's and OKX's archives, 5 Dec 2026)");
   for (const a of publishedOn(EXCHANGES, "ethereum")) assert.match(a, /^0x[0-9a-f]{40}$/);
   assert.deepEqual(publishedOn({ exchanges: { X: { addresses: [{ chain: "base", address: A(7), source: "https://x.example/por.csv" },
     { chain: "base", address: A(8), source: "a forum post" }] } } }, "base"), [A(7)], "only with the exchange's own https source");
@@ -71,7 +71,7 @@ test("the object: a lookup that fails holds its ranges; they are applied in orde
   const times = Object.fromEntries(d.calls[1].res.map((x) => [x.result.number, x.result.timestamp]));
   const strip = (l) => { const { blockTimestamp, ...rest } = l; return rest; };
   const code = {};
-  const good = recordedChain({ logs: [...transfers, ...dist].map(strip), head: d.to + 2, headTs: 1774960000, times, code });
+  const good = recordedChain({ logs: [...transfers, ...dist].map(strip), head: d.to + 2, headTs: 1774960000, times, code, hashes: {} });
   let refuse = true;
   // the logs answer; every eth_getCode fails while `refuse` holds
   const fetchImpl = async (url, init) => (refuse && init.body.includes("eth_getCode") ? new Response("busy", { status: 503 }) : good(url, init));

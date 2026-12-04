@@ -16,12 +16,12 @@ export const isWallet = (code) => !code || code.length <= 2 || (lc(code).startsW
 
 /** {address: {kind: "wallet" | "pool" | "vesting" | "contract", owner?, until?}} for each address. Throws when an
  *  endpoint fails or leaves a code unanswered (the caller tries again later); a call that reverts is an answer (no). */
-export async function kindsOf(rpc, token, addresses, batch = 100) {
+export async function kindsOf(rpc, token, addresses, batch = 100, { deadline = null } = {}) {
   const t = lc(token).slice(2), out = {}, contracts = [];
   const list = [...new Set(addresses.map(lc))];
   for (let i = 0; i < list.length; i += batch) {
     const part = list.slice(i, i + batch);
-    const codes = await rpc.batch(part.map((a) => ["eth_getCode", [a, "latest"]]), { tolerant: true });
+    const codes = await rpc.batch(part.map((a) => ["eth_getCode", [a, "latest"]]), { tolerant: true, deadline });
     part.forEach((a, j) => {
       if (typeof codes[j] !== "string") throw new Error(`no code answered for ${a}`);
       if (isWallet(codes[j])) out[a] = { kind: "wallet" }; else contracts.push(a);
@@ -31,7 +31,7 @@ export async function kindsOf(rpc, token, addresses, batch = 100) {
   for (let i = 0; i < contracts.length; i += per) {
     const part = contracts.slice(i, i + per);
     const calls = part.flatMap((a) => ["token0", "token1", "start", "duration", "end"].map((k) => ["eth_call", [{ to: a, data: SEL[k] }, "latest"]]));
-    const got = await rpc.batch(calls, { tolerant: true });
+    const got = await rpc.batch(calls, { tolerant: true, deadline });
     part.forEach((a, j) => {
       const [t0, t1, s, d, e] = got.slice(j * 5, j * 5 + 5);
       if ([t0, t1].some((v) => word(v) && v.slice(-40).toLowerCase() === t)) { out[a] = { kind: "pool" }; return; }
@@ -41,19 +41,40 @@ export async function kindsOf(rpc, token, addresses, batch = 100) {
   }
   for (let i = 0; i < vest.length; i += batch) {
     const part = vest.slice(i, i + batch);
-    const got = await rpc.batch(part.map((a) => ["eth_call", [{ to: a, data: SEL.owner }, "latest"]]), { tolerant: true });
+    const got = await rpc.batch(part.map((a) => ["eth_call", [{ to: a, data: SEL.owner }, "latest"]]), { tolerant: true, deadline });
     part.forEach((a, j) => { out[a].owner = word(got[j]) ? "0x" + got[j].slice(-40).toLowerCase() : null; });
   }
   return out;
 }
 
-/** The addresses an exchange publishes itself on `chain`, each with the exchange's own page or file it was read from
- *  (the reader's exchange_addresses(): an https source; Ethereum is also written "eth"). */
-export function publishedOn(doc, chain) {
+/** Each exchange's published addresses on `chain`: its per-address entries and its bulk lists (an archive's addresses
+ *  for one chain and one label, tools/exchange_archives.py), each read from the exchange's own page or file
+ *  (an https source; Ethereum is also written "eth"). {exchange: {addresses: Set, snapshots: [dates], sources: [urls]}}. */
+function byExchange(doc, chain) {
   const names = chain === "ethereum" ? ["ethereum", "eth"] : [lc(chain)];
-  const out = new Set();
-  for (const e of Object.values((doc && doc.exchanges) || {})) {
-    for (const a of e.addresses || []) if (names.includes(lc(a.chain)) && String(a.source || "").startsWith("https://")) out.add(lc(a.address));
+  const ok = (x) => names.includes(lc(x.chain)) && String(x.source || "").startsWith("https://");
+  const out = {};
+  for (const [ex, e] of Object.entries((doc && doc.exchanges) || {})) {
+    const got = { addresses: new Set(), snapshots: new Set(), sources: new Set() };
+    for (const a of e.addresses || []) if (ok(a)) { got.addresses.add(lc(a.address)); got.sources.add(a.source); }
+    for (const l of e.lists || []) if (ok(l)) { for (const a of l.addresses || []) got.addresses.add(lc(a)); got.sources.add(l.source); if (l.snapshot) got.snapshots.add(l.snapshot); }
+    if (got.addresses.size) out[ex] = got;
   }
+  return out;
+}
+
+/** The addresses exchanges publish themselves on `chain` (the reader's exchange_addresses()), sorted. */
+export function publishedOn(doc, chain) {
+  const out = new Set();
+  for (const e of Object.values(byExchange(doc, chain))) for (const a of e.addresses) out.add(a);
   return [...out].sort();
+}
+
+/** Which exchanges' published addresses count on `chain`, for the page's coverage line (made from the config, never
+ *  typed): [{exchange, addresses (how many), snapshot (the archive's date, null for addresses read from a page)}], the
+ *  exchange with the most first. */
+export function publishersOn(doc, chain) {
+  return Object.entries(byExchange(doc, chain))
+    .map(([exchange, e]) => ({ exchange, addresses: e.addresses.size, snapshot: [...e.snapshots].sort().pop() || null }))
+    .sort((x, y) => y.addresses - x.addresses || (x.exchange < y.exchange ? -1 : 1));
 }

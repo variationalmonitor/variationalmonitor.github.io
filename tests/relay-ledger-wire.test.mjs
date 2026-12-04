@@ -101,7 +101,7 @@ test("the object applies its chain reader's range to its ledger, sends lg, and t
   const r = new Relay(ctx, { TREASURY: "off", LAUNCH: JSON.stringify(facts) });
   await r.ready;
   const strip = (l) => { const { blockTimestamp, ...rest } = l; return rest; };
-  r.rpcs.set("ethereum", new Rpc(["https://e.example"], { fetchImpl: recordedChain({ logs: [...transfers, ...dist].map(strip), head: d.to + 2, headTs: 1774960000, times }) }));
+  r.rpcs.set("ethereum", new Rpc(["https://e.example"], { fetchImpl: recordedChain({ logs: [...transfers, ...dist].map(strip), head: d.to + 2, headTs: 1774960000, times, hashes: {} }) }));
   const now = Date.parse("2026-03-31T18:00:00Z");
   await r.arrange(factsOf(r.operator, null), now);
   assert.ok(r.ledger, "opened with the token");

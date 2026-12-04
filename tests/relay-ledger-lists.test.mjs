@@ -75,7 +75,7 @@ test("while a list is absent the parts that need it are null, never 0; given emp
   assert.equal(w.genesis, null); assert.equal(w.did, null); assert.equal(w.bands, null);
   assert.equal(L.lists(END).recipients, null);
   assert.equal(L.seriesWire(END).claimed_share, null); assert.equal(L.seriesWire(END).held_share, null);
-  assert.equal(L.walletRow(R(1)).row[1], 0, "no claim known without exclude");
+  assert.equal(L.walletRow(R(1)).row[1], null, "received is unknown without exclude, not 0 (the reviewer's item 5)");
   assert.ok(w.holders.count > 0, "holders need neither");
   assert.equal(w.burn.tokens, 0, "the burn needs neither (given empty: nothing went to 0x…dead)");
   const v = run({ ...EMPTY, vesting: undefined }).L.wire(END);
@@ -139,7 +139,7 @@ test("the relay object: a pool the chain cannot tell named in the launch facts a
       setAlarm: async () => {}, deleteAlarm: async () => {}, sql: st.sql, transactionSync: st.transactionSync }, blockConcurrencyWhile: (fn) => fn(), acceptWebSocket() {}, getWebSockets: () => [] };
     const r = new Relay(ctx, { TREASURY: "off", OPS: { get: async (k) => (k in kv ? kv[k] : null) } });
     await r.ready;
-    r.rpcs.set("ethereum", new Rpc(["https://e.example"], { fetchImpl: recordedChain({ logs: [...transfers, ...dist].map(strip), head: d.to + 2, headTs: 1774960000, times, code: { [pool]: {} } }) }));
+    r.rpcs.set("ethereum", new Rpc(["https://e.example"], { fetchImpl: recordedChain({ logs: [...transfers, ...dist].map(strip), head: d.to + 2, headTs: 1774960000, times, code: { [pool]: {} }, hashes: {} }) }));
     await r.readOperator(Date.now());
     return { r, kv, st, async tick() { const f = factsOf(r.operator, null); await r.arrange(f, Date.now()); await r.ledgerFacts(f, Date.now()); if (r.token) { r.token.reader.span = r.token.reader.maxSpan = 2; r.token.reader.maxRanges = 1; } await r.pollChain(); } };
   }

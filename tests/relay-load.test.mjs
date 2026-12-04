@@ -95,14 +95,15 @@ test("each endpoint's requests counted by how they ended, kept across a wake; th
     hosts.push(h);
     if (h === "busy.example") return new Response("slow down", { status: 429 });
     if (h === "slow.example") { const e = new Error("The operation was aborted due to timeout"); e.name = "TimeoutError"; throw e; }
-    const body = JSON.parse(init.body), one = (b) => ({ jsonrpc: "2.0", id: b.id, result: b.method === "eth_getLogs" ? (h === "lag.example" ? [] : [{ x: 1 }]) : "0x1" });
+    const body = JSON.parse(init.body), one = (b) => ({ jsonrpc: "2.0", id: b.id, result: b.method === "eth_getLogs" ? (h === "lag.example" ? [] : [{ x: 1 }])
+      : b.method === "eth_getBlockByNumber" ? { number: "0x10", hash: "0xh16", timestamp: "0x1" } : "0x1" });
     return new Response(JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)), { status: 200 });
   };
   const rpc = new Rpc(["https://busy.example", "https://slow.example", "https://lag.example", "https://ok.example"], { fetchImpl });
   await rpc.call("eth_blockNumber", []);
-  const empty = await rpc.call("eth_getLogs", [{}]);
+  const empty = await rpc.call("eth_getLogs", [{ toBlock: "0x10" }]);
   assert.deepEqual(empty, []);
-  assert.deepEqual(await rpc.askOthers("eth_getLogs", [{}]), [{ x: 1 }]);
+  assert.deepEqual(await rpc.askOthers("eth_getLogs", [{ toBlock: "0x10" }]), [{ x: 1 }]);
   const by = rpc.stats.by;
   assert.equal(by["busy.example"].http_429 >= 1, true);
   assert.equal(by["slow.example"].timeout >= 1, true);

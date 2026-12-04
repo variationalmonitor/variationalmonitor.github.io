@@ -19,7 +19,7 @@ function treasuryRecording() {
 
 test("the treasury: every USDC transfer in, summed per transaction (a settlement carries one transfer per pool)", async () => {
   const { d, logs, head, headTs } = treasuryRecording();
-  const rpc = new Rpc(["https://a.example"], { fetchImpl: recordedChain({ logs, head, headTs }) });
+  const rpc = new Rpc(["https://a.example"], { fetchImpl: recordedChain({ logs, head, headTs, hashes: {} }) });
   const r = new LogReader({ rpc, filters: treasuryFilters(), from: d.from, confirm: 0, span: 7200 });
   const got = await r.poll();
   assert.equal(got.logs.length, 307);
@@ -41,7 +41,7 @@ test("a transfer out of the treasury is its own event, with where it went", () =
 
 test("a range the endpoint refuses is halved until it answers, and every log still arrives once", async () => {
   const { d, logs, head, headTs } = treasuryRecording();
-  const rpc = new Rpc(["https://a.example"], { fetchImpl: recordedChain({ logs, head, headTs, refuseOver: 100 }) });
+  const rpc = new Rpc(["https://a.example"], { fetchImpl: recordedChain({ logs, head, headTs, refuseOver: 100, hashes: {} }) });
   const r = new LogReader({ rpc, filters: treasuryFilters(), from: d.from, span: 7200, maxRanges: 50 });
   const got = await r.poll();
   assert.equal(got.logs.length, 307);
@@ -51,7 +51,7 @@ test("a range the endpoint refuses is halved until it answers, and every log sti
 
 test("an endpoint that fails passes the call to the next; the one that answered is asked first next time", async () => {
   const { logs, head, headTs } = treasuryRecording();
-  const good = recordedChain({ logs, head, headTs });
+  const good = recordedChain({ logs, head, headTs, hashes: {} });
   const asked = [];
   const fetchImpl = async (url, init) => { asked.push(new URL(url).host); return url.includes("down") ? new Response("busy", { status: 503 }) : good(url, init); };
   const rpc = new Rpc(["https://down.example", "https://up.example"], { fetchImpl });
@@ -70,7 +70,7 @@ test("the token: its transfers and the distributor's own logs, from block times 
   const times = Object.fromEntries(d.calls[1].res.map((r) => [r.result.number, r.result.timestamp]));
   const strip = (l) => { const { blockTimestamp, ...rest } = l; return rest; };
   const calls = [];
-  const fetchImpl = recordedChain({ logs: [...transfers, ...dist].map(strip), head: d.to + 2, headTs: 1774960000, times, calls });
+  const fetchImpl = recordedChain({ logs: [...transfers, ...dist].map(strip), head: d.to + 2, headTs: 1774960000, times, calls, hashes: {} });
   const rpc = new Rpc(["https://e.example"], { fetchImpl });
   const r = new LogReader({ rpc, filters: tokenFilters({ token: d.token, distributor: d.distributor }), from: d.from, confirm: 2, span: 500 });
   const got = await r.poll();
