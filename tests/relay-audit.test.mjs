@@ -192,3 +192,47 @@ test("B05: a burn before the claims window counts in the burn, a total since the
   assert.equal(o.r.hub.lg.burn.tokens, 10);
   assert.equal(o.r.hub.lg.burn.transfers, 2);
 });
+
+// ---------- B08: live means read just now ----------
+test("B08: after the chain reader has failed ALERT_CHAIN_FAILS polls in a row the ledger's figures are not called live; read again, they are", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, R(1), 100)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  assert.equal(o.r.hub.lg.status, "live");
+  w.down = new Set([0, 1, 2]);
+  for (let k = 0; k < 11; k++) await o.step();
+  assert.equal(o.r.hub.lg.status, "live", "eleven failed polls: still within the alert's threshold");
+  await o.step();
+  assert.equal(o.r.token.fails, 12);
+  assert.equal(o.r.hub.lg.status, "behind", "twelve: not live");
+  assert.match(o.r.hub.lg.note, /chain reader has not read cleanly 12 times in a row/);
+  assert.equal(o.r.status(Date.now()).ledger.status, "behind");
+  const frame = o.r.hub.frames().join("");
+  assert.match(frame, /"status":"behind"/, "and readers are sent it");
+  w.down = new Set();
+  w.head += 4;
+  await o.step();
+  assert.equal(o.r.hub.lg.status, "live");
+  assert.equal(o.r.hub.lg.note, null);
+});
+
+test("B08 (the relay's half of the reset): the operator's reset sends a new epoch whose snapshot carries lg, lgl and lgs null, and closes every socket", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, R(1), 100)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  assert.ok(o.r.hub.lg);
+  const closed = [], epoch = o.r.hub.epoch;
+  o.ctx.getWebSockets = () => [{ close: (c) => closed.push(c) }];
+  o.kv.reset = "2026-12-05T11:00Z rehearsal over";
+  await o.r.readOperator(Date.now());
+  assert.deepEqual(closed, [1012]);
+  assert.notEqual(o.r.hub.epoch, epoch);
+  const snap = JSON.parse(o.r.hub.greet({})[0]);
+  assert.equal(snap.lg, null); assert.equal(snap.lgl, null); assert.equal(snap.lgs, null);
+  const state = JSON.parse(o.r.hub.state());
+  assert.equal(state.lg, null);
+});

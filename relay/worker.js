@@ -479,7 +479,7 @@ export class Relay {
     const rs = (r) => r && { up: r.ok, endpoint: r.rpc.stats.endpoint, requests: r.rpc.stats.requests, failures: r.rpc.stats.failures, last_error: r.rpc.stats.last_error, next: r.reader.next,
       fails: r.fails || 0, trouble: r.fails ? r.err || null : null };
     const lg = this.ledger && { block: this.ledger.cursor, at: this.ledger.s.ts ? iso(this.ledger.s.ts * 1000) : null, transfers: this.ledger.s.transfers,
-      status: this.lgc.status, since: this.lgc.since ? iso(this.lgc.since) : null, queue: this.lgQueue.length, switch: this.lgSwitch,
+      status: this.lgStatus().status, since: this.lgc.since ? iso(this.lgc.since) : null, queue: this.lgQueue.length, switch: this.lgSwitch,
       tick_ms: this.lgMs || 0, tick_max_ms: this.lgMaxMs || 0, rows: { written: this.ledger.stats.rt_written, read: this.ledger.stats.rt_read },
       dropped: this.ledger.dropped && this.ledger.dropped.length ? this.ledger.dropped : null, uncovered: this.lgUncovered || null,
       first: this.ledger.s.first ?? null,
@@ -880,6 +880,8 @@ export class Relay {
     } catch (e) {
       t.ok = false; t.fails = (t.fails || 0) + 1; t.err = short(e);
       console.log(`chain: ${short(e)}`);
+      // the figures stay, but past the alert's threshold they are no longer called live (B08)
+      if (this.ledger) this.toHubLedger(this.ledger);
     }
   }
 
@@ -1233,11 +1235,21 @@ export class Relay {
     }
   }
 
+  /** What readers are told of the ledger's figures (B08: live means read just now): its own state, except that once the
+   *  token's chain reader has failed ALERT_CHAIN_FAILS polls in a row (a minute at 5 s: when the owner is told) a ledger
+   *  that is otherwise live is "behind", with the reader's line, until a poll reads cleanly again. */
+  lgStatus() {
+    const c = this.lgc, t = this.token;
+    if (c.status === "live" && t && (t.fails || 0) >= this.cfg.ALERT_CHAIN_FAILS)
+      return { status: "behind", note: `the chain reader has not read cleanly ${t.fails} times in a row (${t.err || "no answer"}): these figures are as of their own time` };
+    return { status: c.status, note: c.status === "live" ? null : c.reason };
+  }
+
   /** The ledger's figures and hourly series into the hub on every range; its two lists at most every LIST_MS (each is a
    *  hundred rows, re-ranked from the indexes, about 400 rows read). */
   toHubLedger(l, lists = false) {
     const w = l.wire();
-    if (w) { w.status = this.lgc.status; w.note = this.lgc.status === "live" ? null : this.lgc.reason; }
+    if (w) { const st = this.lgStatus(); w.status = st.status; w.note = st.note; }
     this.hub.set("lg", w);
     this.hub.set("lgs", l.seriesWire());
     const now = Date.now();
