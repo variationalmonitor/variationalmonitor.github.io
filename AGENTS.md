@@ -443,9 +443,40 @@ How it works:
 - A second, different VAR address later is never switched to by itself: a docs edit (a mistake, or a takeover of the
   docs) must not be able to point the live page at another contract. It is kept in `launch.conflicts` with where and
   when it was seen, the owner is told once, and the page keeps the first until the owner sets `token` in `OPS`.
+- The token's ledger (`relay4`, spec 48: `relay/ledger.js`; the design and its costs in `relay/LEDGER.md`; built in
+  steps, not deployed). The object applies every transfer once, in order, to tables in its own SQLite: `lg_addr` (per
+  address its balance and the reader's flows: claimed, received from elsewhere, sent, and of what it sent what went to a
+  vesting contract it owns, to an exchange, into a DEX pool; and what the address is), `lg_pending` (recipients' tokens
+  sent to an address not known to be an exchange's), `lg_vmin` (a day of minutes of recipients' tokens to exchanges and
+  DEX pools), `lg_burn`, and `lg_meta` (every counter and the cursor, one row, written in the same transaction as the
+  range). Amounts are integer base units (BigInt; TEXT in SQLite, the balance and the claim zero-padded to 40 digits so
+  their indexes order by size). Each figure means what the rehearsal reader means (`preview/rehearsal.py` `build()`): a
+  claim is the distributor paying anyone but `exclude`; a claim is split as the reader's `contrib()` splits it (tokens
+  received from elsewhere leave first; what left the claim is locked, exchange, pool or elsewhere by where the address
+  sent its tokens), each part rounded down to a base unit and the fifth taking the rest, so the parts sum to the claim;
+  exited is held plus locked under 0.1% of the claim, compared without rounding; a claim paid into a vesting contract
+  credits the contract (the reader's rule, kept); rule (b) moves a destination's pending rows to exchange when it
+  forwards to a published address, and later transfers to it count as exchange. Transfers before `flows_from` (the
+  reader's window: ten blocks before the distributor's first payment) move balances, and so holders, only. Counters are
+  kept by each transfer's difference (both rows' split before and after), never by a scan; the median comes from the
+  claims in order, rebuilt from the claim index on start. A range commits with the cursor or not at all: one that would
+  leave a gap throws, one already applied is skipped, a failed batch rolls back the storage and the memory with it.
+- The ledger's agreement test (`tests/relay-ledger.test.mjs`): EDGE from the token's deployment (block 24,488,809) to
+  31 Mar 2026 24:00 UTC (block 24,781,026: 187,364 transfers, 96,432 addresses), applied in ranges of up to 3,000
+  transfers with an eviction half way, against the reader's own `build()` at that block with `round()` the identity
+  (`relay/e2e/ledger_fixture.py`, run offline on the rehearsal's cache and reproducible byte for byte; the fixture,
+  `relay/fixtures/ledger/edge.json.gz`, 5.2 MB, keeps addresses as their first and last six hex characters). Recipients
+  92,328, exited 65,094 (the one wallet the page's agreement test found off was the recipients file's 1e-4 rounding),
+  holders 28,697, every band's count and the same 388 deposit addresses learned agree exactly; every token sum within a
+  thousandth of a token (the reader's float sums move in the fifth decimal with the order of Python's sets). The same
+  fixture holds 14 Apr 2026 00:00 UTC for the day-fourteen test: run by hand, it agrees too (213,808 recipients, 18,544
+  holders, 625 deposit addresses, 12 burns). Measured on day one (Node's SQLite, one range per block, as a live poll sees
+  them): 1.45 table rows written per transfer (the distributor's row once a block), about 3.3 with the index entries,
+  0.56 rows read, the slowest block 19 ms for 446 transfers, 41.6 MB of SQLite (addresses 17.6 MB, the claim index 9.3,
+  pending rows 7.1 and their index 3.5, the balance index 4.0). `xfer` and the hourly balances come on top (steps 3, 6).
 
 What readers are sent (`relay/hub.js`; `relay/reader.js` is a reader the page can lift):
-- On connect a snapshot: `{"t":"snap","v":1,"epoch","seq","at","launch","tk","bar","bars","heads","market","src",
+- On connect a snapshot: `{"t":"snap","v":1,"epoch","seq","at","launch","tk","bar","bars","heads","market","src","lg",
   "cover","gap","events","more"}`, then `more` frames `{"t":"catch","ev"}`. After it, `{"t":"d","seq","ev",...}` frames
   with only what changed, at most every 500 ms; `{"t":"hb"}` after 30 s of nothing. Readers send nothing.
 - `ev` is `[[seq, kind, data], ...]`: `transfer` {block, index, ts, from, to, tokens, tx[, burn]} (the page's
@@ -462,6 +493,21 @@ What readers are sent (`relay/hub.js`; `relay/reader.js` is a reader the page ca
   (`Ledger.treasuryAt(heads.treasury.ts)`), `market` (every venue's figures, basis, fx, freshness, and `sides`: whether
   it reports them), `src` (each source's status: a venue's `sides`, `gaps` (reconnects that lost trades) and `rest`;
   `docs` with the last read's time and status, kept across a wake since `relay2`; `reset`), `launch`.
+- `lg` (`relay4`, spec 48 step 2): the ledger's figures as of its last block, in the shapes of the page's base file
+  (tokens to the cent, shares to six places, as `preview/rehearsal.py` writes them): `{block, ts, genesis: {tokens,
+  claimed, share, recipients, held, held_share, median, exited, exited_share, to_venues_24h, to_venues_share}, did:
+  {at, rows: [{key, label, tokens, share}]}, bands: {rows: [{label, recipients, tokens, share, held_share}], median,
+  edges}, holders: {count, bands: [{label, holders, tokens, share}]}, burn: {tokens, usd, share, last_24h, per_hour,
+  per_day, spent_24h: null, transfers, from, treasury, list: the latest 100, newest first, [{ts, tokens, tx}]}}`. Whole in
+  the snapshot, in `state.json` (what the hourly fallback file is written from) and in a resume's last frame; a `d` frame
+  carries only the parts (top-level keys) that changed, which the reader merges (`relay/reader.js`); a part gone comes
+  as null and `{"lg": null}` clears it. null until the ledger has applied a range. Not sent: `to_venues_minutes` (the
+  relay rolls the 24 hours itself). A burn's dollars are at the relay's price when it applied the burn. `ts` is the time
+  of the range's last block: its last log's where it has one, else the head's less 12 s a block on Ethereum (`slot` in
+  `CHAINS`). `src.ledger` {block, at, transfers, rows_written, rows_read, error}. Two optional launch facts feed it:
+  `exclude` (addresses the distributor pays that are not claims) and `supply` (whole tokens, for the shares of supply).
+  Until the rebuild (step 7) reads the balances from the token's deployment, holders count only what moved since the
+  ledger's first block (`from_block`).
 - The connect address carries the reader's place: `?chain=<block>[.<log index>]&treasury=<block>[.<index>]&bar=<the
   start of its last closed minute, ms>` (its base's on first load), plus `epoch` and `seq` on a reconnect. Same epoch
   and a seq still held: a resume, the missed events in order. Otherwise a snapshot with every chain event after the

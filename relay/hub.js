@@ -10,12 +10,16 @@
 //   {"t":"resume","epoch","from","seq"} then the missed events as "d" frames, when the reader's epoch and seq are held
 //   {"t":"d","seq","ev":[[seq,kind,data],...],"tk"?,"bar"?,"heads"?,"src"?,"launch"?,"market"?}   every change after
 //   {"t":"hb","at","seq"}                                                                       after 30 s of nothing
+// `lg`, the token's ledger's figures (relay/ledger.js wire()), is state sent by part: the snapshot, state.json and the
+// last frame of a resume carry it whole; a "d" frame carries only its parts (top-level keys) that changed, which the
+// reader merges into what it holds ({"lg": null} clears it).
 // Event kinds: transfer {block,index,ts,from,to,tokens,tx[,burn]}, claim {block,index,ts,tx,topics,data},
 // tin {block,index,ts,usd,n,tx}, tout {block,index,ts,usd,tx,to}, bar {start,o,h,l,c,v,closed,ref}.
 
 export const CHAIN_KINDS = new Set(["transfer", "claim"]);
 export const TREASURY_KINDS = new Set(["tin", "tout"]);
-const STATE = ["tk", "bar", "heads", "src", "launch", "market"];
+const STATE = ["tk", "bar", "heads", "src", "launch", "market", "lg"];
+const PARTS = new Set(["lg"]);
 
 /** "123" or "123.45" -> {block, index}; a bare block means the whole block is held. */
 export function keyOf(p) {
@@ -38,9 +42,9 @@ export class Hub {
     this.ring = [];                 // {seq, kind, block, index, s}
     this.bytes = 0;
     this.cover = { chain: null, treasury: null };   // the first block from which every event of the domain is held
-    this.tk = null; this.bar = null; this.heads = {}; this.src = {}; this.launch = {}; this.market = null;
+    this.tk = null; this.bar = null; this.heads = {}; this.src = {}; this.launch = {}; this.market = null; this.lg = null;
     this.bars = [];
-    this.pending = []; this.dirty = new Set();
+    this.pending = []; this.dirty = new Set(); this.parts = {};
     Object.assign(this, { ringMax, ringBytes, chunk, barsKept, recentTreasury, clock });
   }
 
@@ -72,11 +76,24 @@ export class Hub {
 
   /** State: kept, and sent with the next frame when it changed. */
   set(field, value) {
+    if (PARTS.has(field) && value && this[field] && typeof value === "object" && typeof this[field] === "object") return this.setParts(field, value);
     const was = JSON.stringify(this[field]), now = JSON.stringify(value);
     if (was === now) return false;
     this[field] = value === undefined ? null : JSON.parse(now);
     this.dirty.add(field);
     return true;
+  }
+
+  /** A field sent by part: each top-level key compared and kept, the changed ones sent (a key gone is sent as null). */
+  setParts(field, value) {
+    const cur = this[field], ch = this.parts[field] || new Set();
+    for (const [k, v] of Object.entries(value)) {
+      const s = JSON.stringify(v === undefined ? null : v);
+      if (JSON.stringify(cur[k] === undefined ? null : cur[k]) !== s) { cur[k] = JSON.parse(s); ch.add(k); }
+    }
+    for (const k of Object.keys(cur)) if (!(k in value)) { delete cur[k]; ch.add(k); }
+    if (ch.size) this.parts[field] = ch;
+    return ch.size > 0;
   }
 
   stateFields(fields) {
@@ -85,18 +102,30 @@ export class Hub {
     return s;
   }
 
+  /** The state a "d" frame carries: each changed field whole, a field sent by part as its changed parts only. */
+  changedFields() {
+    let s = this.stateFields(STATE.filter((f) => this.dirty.has(f)));
+    for (const [f, keys] of Object.entries(this.parts)) {
+      if (this.dirty.has(f)) continue;
+      const part = {};
+      for (const k of keys) part[k] = this[f] && k in this[f] ? this[f][k] : null;
+      s += `,${JSON.stringify(f)}:${JSON.stringify(part)}`;
+    }
+    return s;
+  }
+
   /** The frames for everything since the last call ("d" frames of at most `chunk` events, state on the last), or []. */
   frames() {
-    if (!this.pending.length && !this.dirty.size) return [];
+    if (!this.pending.length && !this.dirty.size && !Object.keys(this.parts).length) return [];
     const out = [], ev = this.pending;
     let seq = this.seq - ev.length;
     for (let i = 0; i < Math.max(ev.length, 1); i += this.chunk) {
       const part = ev.slice(i, i + this.chunk);
       seq += part.length;
       const last = i + this.chunk >= ev.length;
-      out.push(`{"t":"d","seq":${seq},"ev":[${part.join(",")}]${last ? this.stateFields(STATE.filter((f) => this.dirty.has(f))) : ""}}`);
+      out.push(`{"t":"d","seq":${seq},"ev":[${part.join(",")}]${last ? this.changedFields() : ""}}`);
     }
-    this.pending = []; this.dirty.clear();
+    this.pending = []; this.dirty.clear(); this.parts = {};
     return out;
   }
 
@@ -163,7 +192,7 @@ export class Hub {
     }
     // src too: a state.json that wakes a hibernated object before its next tick shows the last tick's status (the
     // watch reads src.ticks.last_at to tell a stopped clock)
-    return { v: 1, epoch: this.epoch, seq: this.seq, ring, cover, bars: this.bars, tk: this.tk, bar: this.bar, heads: this.heads, launch: this.launch, src: this.src, market: this.market };
+    return { v: 1, epoch: this.epoch, seq: this.seq, ring, cover, bars: this.bars, tk: this.tk, bar: this.bar, heads: this.heads, launch: this.launch, src: this.src, market: this.market, lg: this.lg };
   }
 
   static restore(saved, opts = {}, keepEpoch = false) {
@@ -177,7 +206,7 @@ export class Hub {
     }
     h.cover = { chain: null, treasury: null, ...(saved.cover || {}) };
     h.bars = saved.bars || [];
-    for (const f of ["tk", "bar", "heads", "launch", "src", "market"]) if (saved[f] !== undefined && saved[f] !== null) h[f] = saved[f];
+    for (const f of ["tk", "bar", "heads", "launch", "src", "market", "lg"]) if (saved[f] !== undefined && saved[f] !== null) h[f] = saved[f];
     return h;
   }
 }

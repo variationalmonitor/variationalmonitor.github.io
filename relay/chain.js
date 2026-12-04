@@ -9,20 +9,21 @@ export const DEAD = "0x000000000000000000000000000000000000dead";
 // Public endpoints only, no key (each answered eth_chainId and a batch on 4 Dec 2026). `confirm`: blocks held back from
 // the head (Ethereum reorganises a block or two; the rollups' sequencers do not). `span`: blocks per eth_getLogs, halved
 // when an endpoint refuses the range. `lookback`: about an hour of blocks, where a token found or set without a
-// starting block is read from. `explorer`: the explorer whose links in Variational's docs name the chain.
+// starting block is read from. `explorer`: the explorer whose links in Variational's docs name the chain. `slot`: seconds
+// a block, for the time of a block the reader stopped at short of the head (the ledger's figures are as of that block).
 export const CHAINS = {
   arbitrum: { id: 42161, rpc: ["https://arbitrum.gateway.tenderly.co", "https://arb1.arbitrum.io/rpc", "https://arbitrum-one-rpc.publicnode.com"],
-    confirm: 0, span: 7200, lookback: 14400, explorer: ["arbiscan.io"] },
+    confirm: 0, span: 7200, lookback: 14400, explorer: ["arbiscan.io"], slot: 0.25 },
   ethereum: { id: 1, rpc: ["https://ethereum-rpc.publicnode.com", "https://mainnet.gateway.tenderly.co", "https://eth.drpc.org"],
-    confirm: 2, span: 500, lookback: 300, explorer: ["etherscan.io"] },
+    confirm: 2, span: 500, lookback: 300, explorer: ["etherscan.io"], slot: 12 },
   base: { id: 8453, rpc: ["https://mainnet.base.org", "https://base-rpc.publicnode.com", "https://base.gateway.tenderly.co"],
-    confirm: 0, span: 2000, lookback: 1800, explorer: ["basescan.org"] },
+    confirm: 0, span: 2000, lookback: 1800, explorer: ["basescan.org"], slot: 2 },
   optimism: { id: 10, rpc: ["https://mainnet.optimism.io", "https://optimism-rpc.publicnode.com"],
-    confirm: 0, span: 2000, lookback: 1800, explorer: ["optimistic.etherscan.io"] },
+    confirm: 0, span: 2000, lookback: 1800, explorer: ["optimistic.etherscan.io"], slot: 2 },
   bsc: { id: 56, rpc: ["https://bsc-dataseed.bnbchain.org", "https://bsc-rpc.publicnode.com"],
-    confirm: 2, span: 2000, lookback: 4800, explorer: ["bscscan.com"] },
+    confirm: 2, span: 2000, lookback: 4800, explorer: ["bscscan.com"], slot: 0.75 },
   hyperevm: { id: 999, rpc: ["https://rpc.hyperliquid.xyz/evm", "https://hyperliquid.drpc.org"],
-    confirm: 0, span: 1000, lookback: 3600, explorer: ["hyperevmscan.io", "purrsec.com"] },
+    confirm: 0, span: 1000, lookback: 3600, explorer: ["hyperevmscan.io", "purrsec.com"], slot: 1 },
 };
 
 // The Protocol Treasury (Variational's docs) and native USDC on Arbitrum
@@ -194,6 +195,19 @@ export function tokenEvents(logs, { decimals = 18, burn = [] }) {
     } else if (kind === "claim") {
       out.push(["claim", { ...base, tx: log.transactionHash, topics: log.topics, data: log.data }]);
     }
+  }
+  return out;
+}
+
+/** Token logs -> what the ledger applies (relay/ledger.js): {block, index, ts (seconds), from, to, amount (base units,
+ *  BigInt, exact), tx} for each ERC-20 Transfer. */
+export function ledgerTransfers(logs) {
+  const out = [];
+  for (const { kind, log, ts } of logs) {
+    if (kind !== "transfer" || !log.topics || log.topics.length !== 3 || log.topics[0] !== TRANSFER) continue;
+    const d = typeof log.data === "string" && log.data.length > 2 ? log.data.slice(0, 66) : "0x0";
+    out.push({ block: parseInt(log.blockNumber, 16), index: parseInt(log.logIndex, 16), ts, from: addrOf(log.topics[1]), to: addrOf(log.topics[2]),
+      amount: BigInt(d), tx: log.transactionHash });
   }
   return out;
 }

@@ -36,7 +36,8 @@
 
 import { Hub } from "./hub.js";
 import { Market, VenueLink, ADAPTERS } from "./venues.js";
-import { CHAINS, TREASURY, Rpc, LogReader, tokenFilters, tokenEvents, treasuryFilters, treasuryEvents, erc20 } from "./chain.js";
+import { CHAINS, TREASURY, Rpc, LogReader, tokenFilters, tokenEvents, treasuryFilters, treasuryEvents, erc20, ledgerTransfers } from "./chain.js";
+import { Ledger } from "./ledger.js";
 import { DOCS_URL, SECTIONS, sectionOf, candidates, order, isVar, decide } from "./docs.js";
 
 const UA = "variational-monitor-relay (+https://varmonitor.xyz)";
@@ -91,6 +92,10 @@ export function factsOf(operator, found, extra = {}) {
     decimals: Number.isInteger(op.decimals) ? op.decimals : (!op.token && Number.isInteger(f.decimals) ? f.decimals : null),
     from_block: Number.isInteger(op.from_block) ? op.from_block : null,
     claim_topics: Array.isArray(op.claim_topics) ? op.claim_topics.map(lc) : null,
+    // for the ledger: addresses the distributor pays that are not claims (unclaimed tokens returned, say), and the total
+    // supply in whole tokens (the burn's and the balance bands' shares)
+    exclude: Array.isArray(op.exclude) ? op.exclude.map(lc) : [],
+    supply: Number.isFinite(op.supply) && op.supply > 0 ? op.supply : null,
     source: { token: op.token ? "operator" : f.token ? "docs" : null },
     found: f.token ? f : null,
     ...extra,
@@ -126,7 +131,7 @@ export class Relay {
     // the last copy of the docs: its validators, if the host sends any, and a hash of the sections watched
     this.docsMeta = { read_at: 0, etag: null, last_modified: null, hash: null, changed_at: 0 };
     this.ticks = { n: 0, last_ms: 0, max_ms: 0, total_ms: 0, last_at: 0 };    // wall time per tick: what an object that hibernates between alarms is billed for
-    this.token = null; this.treasury = null;
+    this.token = null; this.treasury = null; this.ledger = null;
     this.ready = ctx.blockConcurrencyWhile(() => this.load());
   }
 
@@ -293,7 +298,9 @@ export class Relay {
     const venues = {};
     for (const [k, l] of this.links) venues[k] = l.status(now);
     const rs = (r) => r && { up: r.ok, endpoint: r.rpc.stats.endpoint, requests: r.rpc.stats.requests, failures: r.rpc.stats.failures, last_error: r.rpc.stats.last_error, next: r.reader.next };
-    return { venues, chain: rs(this.token), treasury: rs(this.treasury), docs: this.docs, reset: this.resetAt ? { at: this.resetAt } : null,
+    const lg = this.ledger && { block: this.ledger.cursor, at: this.ledger.s.ts ? iso(this.ledger.s.ts * 1000) : null, transfers: this.ledger.s.transfers,
+      rows_written: this.ledger.stats.rows_written, rows_read: this.ledger.stats.rows_read, error: this.ledgerErr || null };
+    return { venues, chain: rs(this.token), treasury: rs(this.treasury), ledger: lg || null, docs: this.docs, reset: this.resetAt ? { at: this.resetAt } : null,
       role: this.keys === ROLES.rehearsal ? "rehearsal" : "live",
       alerts: { open: Object.keys(this.alerts.open).filter((k) => this.alerts.open[k].told), last_hour: this.alerts.win.n },
       ticks: { n: this.ticks.n, last_ms: this.ticks.last_ms, max_ms: this.ticks.max_ms, mean_ms: this.ticks.n ? Math.round(this.ticks.total_ms / this.ticks.n) : null,
@@ -350,6 +357,9 @@ export class Relay {
     this.hub = new Hub();
     if (this.treasury) this.cursors.treasury = { next: this.treasury.reader.next };
     this.treasury = null; this.token = null; this.cursors.chain = null;
+    // the ledger starts again from the facts' block with the chain reader
+    if (this.ctx.storage.sql) { try { Ledger.erase(this.ctx.storage); } catch (e) { console.log(`ledger not erased: ${short(e)}`); } }
+    this.ledger = null;
     this.resetDone = value; this.resetAt = iso(now);
     for (const ws of this.ctx.getWebSockets()) { try { ws.close(1012, "reset"); } catch { /* gone */ } }
     await this.save(now);
@@ -539,7 +549,7 @@ export class Relay {
     const key = facts.token && facts.chain && this.cfg.chains[facts.chain] ? `${facts.chain}:${facts.token}:${facts.distributor || ""}` : null;
     if ((this.token && this.token.key) !== key) {
       if (this.token) console.log(`chain reader for ${this.token.key} stopped`);
-      this.token = null;
+      this.token = null; this.ledger = null;
       if (key) {
         const c = this.cfg.chains[facts.chain], rpc = this.rpcFor(facts.chain);
         const saved = this.cursors.chain && this.cursors.chain.key === key ? this.cursors.chain.next : null;
@@ -547,8 +557,9 @@ export class Relay {
         let decimals = facts.decimals;
         if (!Number.isInteger(decimals)) { try { decimals = (await erc20(rpc, facts.token)).decimals; } catch { decimals = null; } }
         if (!Number.isInteger(decimals)) { console.log(`chain reader for ${key}: decimals unknown yet`); return; }
-        this.token = { key, rpc, ok: null, decimals, burn: facts.burn, reader: new LogReader({ rpc, filters: tokenFilters(facts), from, confirm: c.confirm, span: c.span, lookback: c.lookback }) };
+        this.token = { key, rpc, ok: null, decimals, burn: facts.burn, slot: c.slot || 0, reader: new LogReader({ rpc, filters: tokenFilters(facts), from, confirm: c.confirm, span: c.span, lookback: c.lookback }) };
         this.hub.cover.chain = null;
+        this.ledger = this.openLedger(facts, key, decimals);
         console.log(`chain reader for ${key} from ${from === null || from === undefined ? `the head less ${c.lookback} blocks` : `block ${from}`}`);
       }
     }
@@ -603,15 +614,53 @@ export class Relay {
   async pollChain() {
     const t = this.token;
     try {
-      const { head, logs } = await t.reader.poll();
+      const from0 = t.reader.next;
+      const { head, logs, to } = await t.reader.poll();
       this.hub.begin("chain", t.reader.start);
       for (const [kind, e] of tokenEvents(logs, { decimals: t.decimals, burn: t.burn })) this.hub.event(kind, e);
       this.hub.set("heads", { ...this.hub.heads, chain: { chain: t.key.split(":")[0], n: head.n, ts: head.ts } });
       t.ok = true; t.fails = 0;
+      if (this.ledger && to >= (from0 ?? t.reader.start)) this.toLedger(from0 ?? t.reader.start, to, head, logs);
     } catch (e) {
       t.ok = false; t.fails = (t.fails || 0) + 1; t.err = short(e);
       console.log(`chain: ${short(e)}`);
     }
+  }
+
+  // ---------- the ledger ----------
+  /** The token's ledger in the object's SQLite (relay/ledger.js), for the token the chain reader follows. None where the
+   *  storage has no SQL (a test's stand-in). */
+  openLedger(facts, key, decimals) {
+    if (!this.ctx.storage.sql) return null;
+    try {
+      const l = new Ledger(this.ctx.storage, { key, decimals, distributor: facts.distributor, exclude: facts.exclude, burn: facts.burn,
+        flows_from: Number.isInteger(facts.from_block) ? facts.from_block : 0, supply: facts.supply });
+      this.ledgerErr = null;
+      this.hub.set("lg", l.wire());
+      return l;
+    } catch (e) {
+      this.ledgerErr = short(e);
+      console.log(`ledger not opened: ${this.ledgerErr}`);
+      return null;
+    }
+  }
+
+  /** One range the chain reader read, applied to the ledger; its figures into the hub as `lg`. The range ends at block
+   *  `to`, whose time is its last log's where it has one there, else the head's less a slot a block. */
+  toLedger(from, to, head, logs) {
+    const transfers = ledgerTransfers(logs);
+    let ts = head.ts - Math.round(this.token.slot * (head.n - to));
+    const last = logs.length ? logs[logs.length - 1] : null;
+    if (last && Number.isFinite(last.ts)) ts = parseInt(last.log.blockNumber, 16) === to ? last.ts : Math.max(ts, last.ts);
+    const tk = this.market.ticker(Date.now());
+    try {
+      this.ledger.apply({ from, to, ts, transfers, price: tk ? tk.price : null });
+      this.ledgerErr = null;
+    } catch (e) {
+      this.ledgerErr = short(e);
+      console.log(`ledger: ${this.ledgerErr}`);
+    }
+    this.hub.set("lg", this.ledger.wire());
   }
 }
 
