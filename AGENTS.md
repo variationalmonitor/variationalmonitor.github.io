@@ -343,12 +343,18 @@ How it works:
   `decimals`, `from_block`, `claim_topics`), the names of the page's launch file. The operator sets them from the
   owner's Mac in the KV namespace bound as `OPS`, key `launch`, a JSON object; the object reads it once a minute and the
   operator's facts win over what the docs gave. The venues open ten minutes before `at` (at once when there is no `at`).
-- Found by itself (`relay/docs.js`): once a minute it reads `https://docs.variational.io/llms-full.txt` (the address
-  `pipeline/sources/docs.py` reads, about 1 MB, 170 KB gzipped) and looks for addresses in the `$VAR` section and, in
-  case the token is listed there instead, `Mainnet Contracts`. An address counts only once a chain (the one its
+- Found by itself (`relay/docs.js`): it reads `https://docs.variational.io/llms-full.txt` (the address
+  `pipeline/sources/docs.py` reads, about 1 MB, 170 KB gzipped) every ten minutes; every minute only from 24 hours
+  before `at` until a token is accepted, and for an hour after the sections it watches change (no `at`: ten minutes).
+  Variational's team reads this dashboard and the relay names itself in its User-Agent, so the footprint stays small.
+  It asks conditionally (`If-None-Match`, `If-Modified-Since` from the last copy's `ETag` and `Last-Modified`; a 304
+  changes nothing), but their host sends neither validator and answered `If-Modified-Since` with a full 200 (4 Dec
+  2026), so in practice each read is a whole copy and a SHA-256 of the two watched sections tells a change. It looks
+  for addresses in the `$VAR` section and, in case the token is listed there instead, `Mainnet Contracts`. An address counts only once a chain (the one its
   explorer link names first) shows an ERC-20 there whose symbol is exactly `VAR`; it is stored with the docs' address,
   section, line and time, and the owner is told once through the watch Worker's Telegram path: a service binding to
-  its `Notify` entrypoint (`watch/entry.js`), no new secret. A failed message is tried again on the next four rounds.
+  its `Notify` entrypoint (`watch/entry.js`), no new secret. A failed message is tried again on the next four docs
+  rounds.
   Addresses that are not VAR ERC-20s (the four on Mainnet Contracts) are listed as seen and checked again hourly.
 - A second, different VAR address later is never switched to by itself: a docs edit (a mistake, or a takeover of the
   docs) must not be able to point the live page at another contract. It is kept in `launch.conflicts` with where and
@@ -369,7 +375,13 @@ What readers are sent (`relay/hub.js`; `relay/reader.js` is a reader the page ca
   and a seq still held: a resume, the missed events in order. Otherwise a snapshot with every chain event after the
   reader's position (all held, when it gives none: a page without a base starts from the relay's first block), the
   treasury's after its own (the last 50 transactions without one) and the closed bars after its minute (up to a day's
-  without one); `gap` names a domain whose position is older than what is held. The ring holds 150,000 events (EDGE's first six hours had
+  without one); `gap` names a domain whose position is older than what is held.
+- The base the page carries on from is built by the existing hourly publish job, no new job, so the ring must hold at
+  least an hour and a half of launch-day events. EDGE's busiest 90 minutes (31 Mar 2026, to 19:15 UTC, from its
+  transfer logs) had 34,464 transfers and 19,987 claims, each claim also a distributor log: about 54,500 events (plus
+  90 bars and some 180 treasury transactions) of the 150,000 the ring holds, and about 18 MB (276 bytes a transfer, 443
+  a claim log) of its 40 MB. The size cap binds first: at that pace the ring holds about 3.3 hours. Its busiest single
+  hour, to 18:54 UTC, had 22,969 transfers and 16,402 claims. The ring holds 150,000 events (EDGE's first six hours had
   76,103 transfers). A reader applies an event only past its last position, so nothing is applied twice.
 - Before the venues open (no outbound socket, no timer) the object may hibernate between alarms; its state is saved
   before each frame goes out, so the epoch and readers' places survive. With venues open it never hibernates and saves
@@ -379,8 +391,8 @@ What readers are sent (`relay/hub.js`; `relay/reader.js` is a reader the page ca
 Cost, from Cloudflare's published prices (4 Dec 2026): an object in memory is billed 128 MB of wall time, so one
 always on is 0.125 GB x 86,400 s = 10,800 GB-s a day: the Free plan gives 13,000 a day, the Paid plan 400,000 a month
 (37 such days). Before the venues open it hibernates between 20 s alarms and is billed only while a tick runs: measured
-locally, 0.85 to 0.98 s a tick and 2.5 to 3.7 s for the one a minute that reads the docs, so about 7,200 s and 900
-GB-s a day. Alarms
+locally, 0.85 to 0.98 s a tick and 2.5 to 3.7 s for a tick that reads the docs: with the docs every ten minutes about
+4,200 s and 530 GB-s a day. Alarms
 are requests (4,320 a day at 20 s, 17,280 at 5 s) and each `setAlarm` a row written. A page open is one Worker request
 and one Durable Object request (the socket); readers send nothing, outgoing messages are free, and readers add no
 duration. A launch day of 50,000 page opens: about 50,000 Worker requests and 67,000 Durable Object requests (with the
@@ -393,7 +405,8 @@ a Worker request even when the cache answers.
 
 Local runs only, never deployed (`wrangler dev --var`): `VENUE_URLS` {"venue": "ws://..."}, `CHAIN_RPC` {"chain":
 ["http://..."]}, `DOCS_URL`, `LAUNCH` (the operator's facts without KV), `TREASURY=off`, and the cadences `TICK_MS`,
-`IDLE_TICK_MS`, `CHAIN_MS`, `TREASURY_MS`, `DOCS_MS`, `FRAME_MS`, `LOOKBACK`. `relay/e2e/stub.mjs` plays the page's EDGE
+`IDLE_TICK_MS`, `CHAIN_MS`, `TREASURY_MS`, `DOCS_MS` and `DOCS_SLOW_MS` (the docs' fast and slow cadence; the end-to-end
+run sets both to 2000), `FRAME_MS`, `LOOKBACK`. `relay/e2e/stub.mjs` plays the page's EDGE
 replay at sixty times speed as a Bybit stream, a synthetic Upbit (a quarter of the volume, in KRW), a JSON-RPC chain
 (one block per market second, every seventh request a 503) and the docs (the address appears at market minute 2);
 `relay/e2e/readers.mjs` connects two readers, drops one and brings it back, opens a third late, and fails unless all
@@ -409,8 +422,12 @@ Deploying, from the owner's Mac (the reviewer's call; nothing here has been crea
     curl -s https://varmonitor.xyz/live/state.json               # wakes the object; it sets its own alarm
     wrangler kv key put launch '{"at":"...","venues":[{"venue":"bybit","symbol":"VARUSDT"}]}' --binding OPS --remote
 
-`LOCATION_HINT` (a var) can place the object (`apac`, `weur`, ...); without it Cloudflare places it near the first
-request. Every named export of `relay/worker.js` must be a function.
+Before the first deploy the reviewer sets `LOCATION_HINT` (a var in `relay/wrangler.toml`: `apac`, `weur`, ...) to a
+region where the configured venues answer: Binance refuses connections from some countries, and without a hint
+Cloudflare places the object near the first request, which it then keeps. After deploying, read
+`https://varmonitor.xyz/live/state.json` and check `src.venues`: every configured venue `up`, its `messages` rising and
+no `last_error`; a venue refused from the object's region shows there. Every named export of `relay/worker.js` must be
+a function.
 
 State: built and tested locally on 4 Dec 2026; not deployed, nothing created in any account. End to end (`wrangler dev`,
 the EDGE day-one replay, 360 market minutes at 60x, 76,103 transfers, Bybit and the synthetic Upbit): the docs gave the

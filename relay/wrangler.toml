@@ -26,13 +26,18 @@ new_sqlite_classes = ["Relay"]
 #     wrangler kv key put launch '<json>' --binding OPS --remote
 [[kv_namespaces]]
 binding = "OPS"
-id = "00000000000000000000000000000000"
+id = "4dfdba4847144d8b880c2d064d390144"
 
 # the watch Worker's Telegram path, for "the $VAR contract is in the docs" and "a second address"
 [[services]]
 binding = "WATCH"
 service = "variational-monitor-watch"
 entrypoint = "Notify"
+
+# where the object is made on its first request, and stays: a region where every configured venue answers (Binance
+# refuses connections from some countries). Set before the first deploy; then check `src.venues` in /live/state.json.
+[vars]
+LOCATION_HINT = "apac"
 
 # its log lines in the dashboard, 3 days; included in the Free plan
 [observability]

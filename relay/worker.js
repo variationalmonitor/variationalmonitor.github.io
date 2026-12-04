@@ -7,7 +7,8 @@
 //   anything else          404
 //
 // The object runs on its alarm: every tick it reads the operator's launch facts (KV namespace OPS, key `launch`, written
-// from the owner's Mac with wrangler; there is no public write path), once a minute Variational's docs, the treasury
+// from the owner's Mac with wrangler; there is no public write path), Variational's docs (every ten minutes; every
+// minute from 24 hours before `at` until a token is accepted and for an hour after the sections it reads change), the treasury
 // every 20 s (it is paid about once a minute, a few transactions at a time), the token's chain every 5 s once there is a
 // token, and it keeps the venues' sockets open from ten minutes before `at`. Venue messages arrive between ticks and go
 // out at most every FRAME_MS. Before the venues open (no outbound socket, no timer) the object may hibernate between
@@ -15,7 +16,7 @@
 //
 // Local runs only (wrangler dev --var ...): VENUE_URLS {"bybit": "ws://..."}, CHAIN_RPC {"arbitrum": ["http://..."]},
 // DOCS_URL, LAUNCH (launch facts, as the operator's KV value), TREASURY=off, and the cadences TICK_MS, IDLE_TICK_MS,
-// CHAIN_MS, TREASURY_MS, DOCS_MS, FRAME_MS, LOOKBACK (blocks). The deployed Worker sets none of them.
+// CHAIN_MS, TREASURY_MS, DOCS_MS, DOCS_SLOW_MS, FRAME_MS, LOOKBACK (blocks). The deployed Worker sets none of them.
 
 import { Hub } from "./hub.js";
 import { Market, VenueLink, ADAPTERS } from "./venues.js";
@@ -23,12 +24,17 @@ import { CHAINS, TREASURY, Rpc, LogReader, tokenFilters, tokenEvents, treasuryFi
 import { DOCS_URL, SECTIONS, sectionOf, candidates, order, isVar, decide } from "./docs.js";
 
 const UA = "variational-monitor-relay (+https://varmonitor.xyz)";
-const DEFAULTS = { TICK_MS: 5000, IDLE_TICK_MS: 20000, CHAIN_MS: 5000, TREASURY_MS: 20000, DOCS_MS: 60000, OPS_MS: 60000, FRAME_MS: 500,
+const DEFAULTS = { TICK_MS: 5000, IDLE_TICK_MS: 20000, CHAIN_MS: 5000, TREASURY_MS: 20000, DOCS_MS: 60000, DOCS_SLOW_MS: 600000,
+  DOCS_LEAD_MS: 86400000, DOCS_HOT_MS: 3600000, OPS_MS: 60000, FRAME_MS: 500,
   HB_MS: 30000, SAVE_MS: 30000, STATUS_MS: 10000, VENUE_LEAD_MS: 600000 };
 const iso = (ms) => new Date(ms).toISOString().slice(0, 19) + "Z";
 const lc = (a) => String(a || "").toLowerCase();
 const parse = (s) => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
 const short = (e) => String((e && e.message) || e).slice(0, 160);
+async function sha256(text) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 /** The relay's settings: the constants, and in a local run the overrides wrangler dev passes. */
 export function settings(env = {}) {
@@ -84,6 +90,8 @@ export class Relay {
     this.timer = 0; this.lastSent = 0; this.lastSave = 0; this.lastStatus = 0;
     this.operator = this.cfg.launchVar; this.found = null; this.conflicts = []; this.seen = []; this.notified = {}; this.checked = {};
     this.docs = { at: null, status: null };
+    // the last copy of the docs: its validators, if the host sends any, and a hash of the sections watched
+    this.docsMeta = { read_at: 0, etag: null, last_modified: null, hash: null, changed_at: 0 };
     this.ticks = { n: 0, last_ms: 0, max_ms: 0, total_ms: 0 };    // wall time per tick: what an object that hibernates between alarms is billed for
     this.token = null; this.treasury = null;
     this.ready = ctx.blockConcurrencyWhile(() => this.load());
@@ -102,6 +110,7 @@ export class Relay {
       this.cursors = saved.cursors || {};
       // an object that hibernated between alarms keeps its cadences: the docs once a minute, not on every wake
       this.next = saved.next || {}; this.checked = saved.checked || {}; if (saved.ticks) this.ticks = saved.ticks;
+      if (saved.docsMeta) this.docsMeta = saved.docsMeta;
     } else this.cursors = {};
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + 1000);
   }
@@ -115,7 +124,7 @@ export class Relay {
     await this.ctx.storage.put("state", {
       v: 1, clean, saved_at: iso(now), hub: this.hub.save(clean ? 600 : 1000), market: this.market.toJSON(), cursors,
       facts: { operator: this.cfg.launchVar ? null : this.operator, found: this.found, conflicts: this.conflicts, seen: this.seen.slice(-20), notified: this.notified },
-      next: this.next, ticks: this.ticks,
+      next: this.next, ticks: this.ticks, docsMeta: this.docsMeta,
       checked: Object.fromEntries(Object.entries(this.checked).filter(([, v]) => v.var || now - v.at < 3600e3).slice(-50)),
     });
     this.lastSave = now;
@@ -175,7 +184,7 @@ export class Relay {
 
   async tick(now) {
     if (this.due("ops", this.cfg.OPS_MS, now)) await this.readOperator();
-    if (this.due("docs", this.cfg.DOCS_MS, now)) await this.watchDocs(now);
+    if (now - this.docsMeta.read_at >= this.docsEvery(now, factsOf(this.operator, this.found)) - 1000) await this.watchDocs(now);
     const facts = factsOf(this.operator, this.found, { conflicts: this.conflicts.slice(-10), seen: this.seen.slice(-10) });
     this.hub.set("launch", facts);
     await this.arrange(facts, now);
@@ -236,20 +245,48 @@ export class Relay {
     return this.rpcs.get(chain);
   }
 
+  /** How often the docs are read: every DOCS_SLOW_MS (ten minutes); every DOCS_MS (a minute) from DOCS_LEAD_MS (24 hours)
+   *  before `at` until a token is accepted, and for DOCS_HOT_MS (an hour) after the sections watched change. */
+  docsEvery(now, facts) {
+    const at = Date.parse(facts.at || "");
+    const soon = Number.isFinite(at) && now >= at - this.cfg.DOCS_LEAD_MS && !facts.token;
+    const changed = this.docsMeta.changed_at > 0 && now - this.docsMeta.changed_at < this.cfg.DOCS_HOT_MS;
+    return soon || changed ? this.cfg.DOCS_MS : this.cfg.DOCS_SLOW_MS;
+  }
+
   async watchDocs(now) {
-    const at = iso(now);
-    let text;
+    const at = iso(now), m = this.docsMeta;
+    m.read_at = now;
+    const every = Math.round(this.docsEvery(now, factsOf(this.operator, this.found)) / 1000);
+    // asked conditionally: a 304 costs nothing and changes nothing. Variational's host (GitBook) sent neither an ETag
+    // nor a Last-Modified for llms-full.txt and answered If-Modified-Since with a full 200 (4 Dec 2026), so there the
+    // copy is read whole and only a hash of the watched sections tells a change.
+    const headers = { "User-Agent": UA };
+    if (m.etag) headers["If-None-Match"] = m.etag;
+    if (m.last_modified) headers["If-Modified-Since"] = m.last_modified;
+    let text, res;
     try {
-      const res = await fetch(this.cfg.docsUrl, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(15000) });
-      if (!res.ok) { this.docs = { at, status: `HTTP ${res.status}` }; return; }
+      res = await fetch(this.cfg.docsUrl, { headers, signal: AbortSignal.timeout(15000) });
+      if (res.status === 304) {
+        this.docs = { ...this.docs, at, status: "not modified", every_s: every };
+        await this.retryNotices(new Set(), at);
+        return;
+      }
+      if (!res.ok) { this.docs = { at, status: `HTTP ${res.status}`, every_s: every }; return; }
       text = await res.text();
     } catch (e) {
-      this.docs = { at, status: short(e) };
+      this.docs = { at, status: short(e), every_s: every };
       return;
     }
+    m.etag = res.headers.get("etag") || null;
+    m.last_modified = res.headers.get("last-modified") || null;
+    const validators = [m.etag && "etag", m.last_modified && "last-modified"].filter(Boolean).join(", ") || "none";
     const sections = {};
     for (const h of SECTIONS) { const t = sectionOf(text, h); if (t !== null) sections[h] = t; }
-    if (!("$VAR" in sections)) { this.docs = { at, status: "no $VAR section" }; return; }
+    if (!("$VAR" in sections)) { this.docs = { at, status: "no $VAR section", validators, every_s: every }; return; }
+    const hash = await sha256(JSON.stringify(sections));
+    if (m.hash && m.hash !== hash) { m.changed_at = now; console.log("docs: the watched sections changed"); }
+    m.hash = hash;
     const cands = candidates(sections, this.cfg.chains), found = [];
     let asked = 0;
     for (const c of cands) {
@@ -273,10 +310,15 @@ export class Relay {
     const d = decide({ token: facts.token, chain: facts.chain, conflicts: this.conflicts }, found, at, this.cfg.docsUrl);
     if (d.accept) { this.found = d.accept; console.log(`docs: found ${d.accept.token} on ${d.accept.chain}`); }
     if (d.conflicts.length) { this.conflicts.push(...d.conflicts); console.log(`docs: second address ${d.conflicts.map((c) => c.address).join(", ")}`); }
-    const fresh = new Set(d.notes.map((n) => n.key));
     for (const n of d.notes) await this.notify(n.key, n.text, at);
-    for (const [key, v] of Object.entries(this.notified)) if (!fresh.has(key) && !v.ok && v.tries < 5 && v.text) await this.notify(key, v.text, at);
-    this.docs = { at, status: "read", addresses: cands.length, found: this.found ? this.found.token : null, conflicts: this.conflicts.length };
+    await this.retryNotices(new Set(d.notes.map((n) => n.key)), at);
+    this.docs = { at, status: "read", validators, every_s: Math.round(this.docsEvery(now, factsOf(this.operator, this.found)) / 1000),
+      changed_at: m.changed_at ? iso(m.changed_at) : null, addresses: cands.length, found: this.found ? this.found.token : null, conflicts: this.conflicts.length };
+  }
+
+  // a message the owner could not be sent is tried again on the next docs rounds, at most five times in all
+  async retryNotices(skip, at) {
+    for (const [key, v] of Object.entries(this.notified)) if (!skip.has(key) && !v.ok && v.tries < 5 && v.text) await this.notify(key, v.text, at);
   }
 
   /** The owner is told through the watch Worker's Telegram path (service binding WATCH, entrypoint Notify). Once per
