@@ -159,8 +159,10 @@ export class Rpc {
    *  counts, empty or not, only from an endpoint that returns the range's last block (`toBlock`) itself in the same
    *  request (spec 49, the reviewer's item 1): the first such list that is not empty, else [] once a second such endpoint
    *  has answered empty too. When no other endpoint can show the range's last block, it throws: the range is read again
-   *  on the next poll rather than passed over. The page builder's treasury readers hold the same rule. */
-  async askOthers(method, params, { deadline = null } = {}) {
+   *  on the next poll rather than passed over. The page builder's treasury readers hold the same rule. `source`: the
+   *  answer as {logs, i, toHash}, naming the endpoint whose list it is (B04: logs a confirmer supplied are its vote,
+   *  never the first endpoint's), or null for an empty list confirmed. */
+  async askOthers(method, params, { deadline = null, source = false } = {}) {
     const to = params[0].toBlock, n = parseInt(to, 16);
     // only endpoints whose head, read this poll, is at or past the range's end (a slow or down one is not waited for)
     const others = this.order().filter((i) => i !== this.at && (!this.headOf || (this.headOf.has(i) && this.headOf.get(i) >= n)));
@@ -169,10 +171,10 @@ export class Rpc {
       let got;
       try { got = await this.batchAt(i, [[method, params], ["eth_getBlockByNumber", [to, false]]], { deadline }); } catch { continue; }
       if (!got[1] || !got[1].hash || !Array.isArray(got[0])) continue;          // it does not hold the range yet: no vote
-      if (got[0].length) { this.stats.recovered = (this.stats.recovered || 0) + 1; this.count(this.at, "empty"); return got[0]; }
-      return [];                                                                  // a second endpoint, holding the range, answered empty too
+      if (got[0].length) { this.stats.recovered = (this.stats.recovered || 0) + 1; this.count(this.at, "empty"); return source ? { logs: got[0], i, toHash: got[1].hash } : got[0]; }
+      return source ? { logs: [], i: null, toHash: null } : [];                   // a second endpoint, holding the range, answered empty too
     }
-    if (this.urls.length === 1) return [];
+    if (this.urls.length === 1) return source ? { logs: [], i: null, toHash: null } : [];
     throw new Error(`no second endpoint holds block ${n} yet: the range waits`);
   }
 
@@ -320,16 +322,26 @@ export class LogReader {
     // the range's last block in the same request: an endpoint that does not hold it yet answers it null, which counts as
     // no answer (the next endpoint is asked), so an empty list from an endpoint behind the head never counts
     const got = await this.rpc.batch([...params.map((p) => ["eth_getLogs", p]), ["eth_getBlockByNumber", [hex(to), false]]], { deadline });
-    const header = got.pop(), at = this.rpc.at;
-    this.lastAt = at;                          // the endpoint that gave these logs (the ledger's agreement asks another)
+    const header = got.pop(), first = this.rpc.at;
+    // who supplied each list, with its block `to` (B04): the first endpoint, unless its list was empty and another sent
+    // the logs, which are then that endpoint's (the ledger's agreement must not count them as the first one's vote)
+    const src = got.map(() => ({ i: first, toHash: header.hash }));
     // an empty list is kept only once a second endpoint holding the range answers empty too
-    for (let j = 0; j < got.length; j++) if (Array.isArray(got[j]) && !got[j].length && this.rpc.urls.length > 1) got[j] = await this.rpc.askOthers("eth_getLogs", params[j], { deadline });
+    for (let j = 0; j < got.length; j++) {
+      if (!Array.isArray(got[j]) || got[j].length || this.rpc.urls.length <= 1) continue;
+      const o = await this.rpc.askOthers("eth_getLogs", params[j], { deadline, source: true });
+      got[j] = o.logs;
+      if (o.logs.length) src[j] = { i: o.i, toHash: o.toHash };
+    }
+    // the provenance the ledger votes with: the token's Transfer list (the first filter elsewhere)
+    const k = Math.max(0, this.filters.findIndex((f) => f.kind === "transfer")), at = src[k].i, toHash = src[k].toHash;
+    this.lastAt = at;                          // the endpoint that gave these logs (the ledger's agreement asks another)
     const batch = [];
     got.forEach((list, j) => list.forEach((log) => { if (!log.removed) batch.push({ kind: this.filters[j].kind, log }); }));
     await stampLogs(this.rpc, batch, { deadline: Math.max(deadline, Date.now() + 500) });
     if (batch.some((x) => !Number.isFinite(x.ts))) throw new Error(`a block time in blocks ${from} to ${to} was not answered`);
     batch.sort((a, b) => parseInt(a.log.blockNumber, 16) - parseInt(b.log.blockNumber, 16) || parseInt(a.log.logIndex, 16) - parseInt(b.log.logIndex, 16));
-    return { from, to, toHash: header.hash, at, logs: batch };
+    return { from, to, toHash, at, logs: batch };
   }
 
   // the block's time: on the log where the endpoint puts it (blockTimestamp), else from the block, 100 to a batch
@@ -353,8 +365,12 @@ export async function stampLogs(rpc, batch, { deadline = null } = {}) {
   return batch;
 }
 
-/** What identifies a list of logs for the agreement: each log's block, index and block hash, in order. */
-export const logsKey = (logs) => logs.filter((l) => !l.removed).map((l) => `${parseInt(l.blockNumber, 16)}.${parseInt(l.logIndex, 16)}.${l.blockHash || ""}`).join(",");
+/** What identifies a list of logs for the agreement: each log's block, index and block hash, and its content (the
+ *  contract, the topics: sender and recipient, the data: the amount, and the transaction), in order (B04: two answers
+ *  that agree on the blocks but not on an amount or a recipient do not agree). */
+export const logsKey = (logs) => logs.filter((l) => !l.removed).map((l) => [parseInt(l.blockNumber, 16), parseInt(l.logIndex, 16), l.blockHash || "",
+  String(l.address || "").toLowerCase(), (l.topics || []).map((x) => String(x).toLowerCase()).join("/"), String(l.data || "").toLowerCase(),
+  String(l.transactionHash || "").toLowerCase()].join(".")).join(",");
 
 /** The logs of `filter` in blocks `from` to `to` as two different endpoints give them (spec 48: a range is taken only
  *  when two endpoints agree on it, empty included). Each endpoint is asked in turn, in one request, for the logs, block

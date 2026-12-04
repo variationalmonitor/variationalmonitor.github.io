@@ -133,3 +133,35 @@ test("B03: a range cut at LEDGER_CAP keeps the hash of the part's last block; af
   assert.equal(o2.r.lgc.status, "stopped", `noticed (cursor ${o2.r.ledger.cursor})`);
   assert.equal(o2.r.ledger.cursor, at);
 });
+
+// ---------- B04: two votes are two providers agreeing on the same logs ----------
+const wrongAmount = (result) => result.map((l) => ({ ...l, data: "0x" + (999n * ONE).toString(16).padStart(64, "0") }));
+
+test("B04: logs an empty-list confirmer supplied are its vote, not the first endpoint's: the confirmer cannot agree with itself", async (t) => {
+  quiet(t);
+  // e0 leads and answers the reader's logs empty (its log index behind its head); e1, holding the range, sends them with a
+  // wrong amount; e2 is honest but a block behind
+  const st = { lag: true };
+  const w = chain([tr(10, 0, ZERO, DIST, 100), tr(30, 0, DIST, R(1), 25)], {
+    lie: (i, m, p, res) => (m !== "eth_getLogs" ? undefined : i === 0 && st.lag ? [] : i === 1 ? wrongAmount(res) : undefined) });
+  w.heads = { 0: 100, 1: 100, 2: 99 };
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  for (let k = 0; k < 4; k++) await o.step();
+  assert.ok(!(o.r.ledger.cursor >= 30), `the wrong amount was not applied (cursor ${o.r.ledger.cursor}, claimed ${o.r.hub.lg && o.r.hub.lg.genesis && o.r.hub.lg.genesis.claimed})`);
+  // e0's index catches up and e2 reaches the head: the two honest answers agree
+  st.lag = false; w.heads = null;
+  await until(o, () => o.r.ledger.cursor === w.head);
+  assert.equal(o.r.hub.lg.genesis.claimed, 25);
+});
+
+test("B04: two endpoints with the same block hash but another amount do not agree: the honest two are applied", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, DIST, 100), tr(30, 0, DIST, R(1), 25)], { lie: (i, m, p, res) => (m === "eth_getLogs" && i === 0 ? wrongAmount(res) : undefined) });
+  w.heads = { 0: 101, 1: 100, 2: 100 };                   // e0 leads: the reader reads its (wrong) logs first
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor >= 100);
+  assert.equal(o.r.hub.lg.genesis.claimed, 25, "the amount two honest endpoints agree on");
+  assert.equal(o.r.hub.lg.genesis.tokens, 100);
+});
