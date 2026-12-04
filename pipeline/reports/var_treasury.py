@@ -28,26 +28,39 @@ PAD = "0x" + "0" * 24 + TREASURY[2:]
 CHUNK = 7200                    # blocks a request (about 30 minutes on Arbitrum)
 STALE_BLOCKS = 86400 * 4        # a state further behind than about a day is rebuilt (unless it is still catching up)
 BUDGET_S = 150                  # seconds of reading an hour at most: a slow endpoint never holds the publish job
+TIMEOUT_S = 20                  # a request: an hour of the treasury's logs answers in about a second
 UA = "variational-monitor (+https://varmonitor.xyz)"
 
 stamp = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 dayof = lambda t: stamp(t)[:10]
 
 
+_answered = 0                   # the endpoint that answered last is asked first, as the relay does
+
+
 def rpc(method, params, tries=3):
+    """One call. The endpoint that answered last is asked first and a refusal goes to the next at once, so a throttled
+    endpoint costs one refused request and not three tries with their pauses on every call (4 Dec 2026: the first one
+    answered HTTP 429 and each call then took about seven seconds). A null result (a block the endpoint does not hold
+    yet) is a refusal too. Every endpoint is asked up to `tries` times, with a pause between the rounds."""
+    global _answered
     last = None
-    for url in RPCS:
-        for i in range(tries):
+    for attempt in range(tries):
+        for k in range(len(RPCS)):
+            i = (_answered + k) % len(RPCS)
             try:
-                req = urllib.request.Request(url, data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode(),
+                req = urllib.request.Request(RPCS[i], data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode(),
                                              headers={"Content-Type": "application/json", "User-Agent": UA})
-                d = json.loads(urllib.request.urlopen(req, timeout=60).read())
+                d = json.loads(urllib.request.urlopen(req, timeout=TIMEOUT_S).read())
                 if "error" in d:
                     raise RuntimeError(d["error"])
+                if d.get("result") is None:
+                    raise RuntimeError("no result")
+                _answered = i
                 return d["result"]
-            except Exception as e:     # the next try, then the next endpoint
+            except Exception as e:     # the next endpoint, then the next round
                 last = e
-                time.sleep(1 + i)
+        time.sleep(1 + attempt)
     raise RuntimeError("no Arbitrum endpoint answered %s: %s" % (method, last))
 
 
@@ -80,7 +93,7 @@ def logs(params):
         try:
             req = urllib.request.Request(url, data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_getLogs", "params": [params]}).encode(),
                                          headers={"Content-Type": "application/json", "User-Agent": UA})
-            d = json.loads(urllib.request.urlopen(req, timeout=60).read())
+            d = json.loads(urllib.request.urlopen(req, timeout=TIMEOUT_S).read())
             if d.get("result"):
                 return d["result"]
         except Exception:      # noqa: BLE001 - the next endpoint
@@ -91,17 +104,36 @@ def logs(params):
 def inflows(a, b, deadline=None):
     """USDC transfers into the treasury in blocks a..b: [(block, index, unix time, usd, tx)], in chain order, and the last
     block read whole (b, or less when `deadline`, a time.time(), comes first: the next hour reads on from there)."""
-    out, x = [], a
+    out, x, times, asked = [], a, {}, 0
     while x <= b:
         if deadline is not None and time.time() > deadline:
             return sorted(out), x - 1
         y = min(b, x + CHUNK - 1)
-        for l in logs({"address": USDC, "topics": [TRANSFER, None, PAD], "fromBlock": hex(x), "toBlock": hex(y)}):
+        got = logs({"address": USDC, "topics": [TRANSFER, None, PAD], "fromBlock": hex(x), "toBlock": hex(y)})
+        rows, whole = [], y
+        for l in sorted(got, key=lambda l: (int(l["blockNumber"], 16), int(l["logIndex"], 16))):
             n = int(l["blockNumber"], 16)
-            # Arbitrum endpoints answer blockTimestamp "0x0" for their newest blocks (relay4's review): a zero or absent
-            # time is read from the block itself, never taken as 1970
-            t = int(l.get("blockTimestamp") or "0x0", 16) or block_ts(n)
-            out.append((n, int(l["logIndex"], 16), t, int(l["data"], 16) / 1e6, l["transactionHash"]))
+            # Arbitrum endpoints answer blockTimestamp "0x0" for their newest blocks (relay4's review), and one of them for
+            # every log (arb1.arbitrum.io, 4 Dec 2026: an hour's 8,734 transfers in 121 blocks, all zero): a zero or
+            # absent time is read from the block itself, never taken as 1970, and a block is asked for once however many
+            # transfers it holds. The hour's budget holds here too: when it runs out the blocks before this one are
+            # kept and the next hour reads on from it (the first block that needs its time is always read, so a read
+            # moves on by a block at least).
+            t = int(l.get("blockTimestamp") or "0x0", 16)
+            if t:
+                times.setdefault(n, t)
+            else:
+                if n not in times:
+                    if asked and deadline is not None and time.time() > deadline:
+                        whole = n - 1
+                        break
+                    times[n] = block_ts(n)
+                    asked += 1
+                t = times[n]
+            rows.append((n, int(l["logIndex"], 16), t, int(l["data"], 16) / 1e6, l["transactionHash"]))
+        out += [r for r in rows if r[0] <= whole]
+        if whole < y:
+            return sorted(out), whole
         x = y + 1
     return sorted(out), b
 

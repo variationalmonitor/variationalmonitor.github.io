@@ -1860,6 +1860,16 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   a day old; `{}` offline with no state). Not built: the token's own base in the hourly job (the chain indexer that
   reads every transfer since the launch, lists pools and vesting contracts and builds candles on the relay's basis);
   until one exists the token's cards rest on the relay's ring (150,000 events, about EDGE's first twelve hours).
+  Its requests (4 Dec 2026, after a standby rehearsal on the owner's Mac stood in this step for 17 minutes): a block's
+  time is asked for once a block, not once a transfer (`arb1.arbitrum.io` answers `blockTimestamp` 0 on every log, and
+  an hour's 8,734 transfers sat in 121 blocks); the hour's budget (`BUDGET_S`, 150 s) also holds inside a range: the
+  blocks read whole are kept and the next hour reads on, one block at least every run; the endpoint that answered last
+  is asked first and a refusal, or a null result, goes to the next endpoint at once (a throttled first endpoint used to
+  cost three tries and their pauses on every call); a request gives up after 20 s (`TIMEOUT_S`). Measured on the Mac
+  with the first endpoint answering 429: an hour to the head, 8,362 transfers in 117 blocks, in 34.6 s with 2 range
+  requests and 117 block requests. On GitHub the build step took 32 to 47 s in the six hourly runs before this, which
+  an hour's 8,000 block requests could not fit: there the logs came with their times. The slow path was waiting for the
+  first hour the endpoint that sends them refused.
 - Previews on the relay: `preview/relay_director.mjs` (port 8796) starts, for each page load, a fresh local relay for
   that page's start (`preview/relay_local.mjs`: R's `relay/worker.js` under `wrangler dev`, fed by
   `preview/relay_stub.mjs` from the start's recording with the chain's real blocks, the treasury real from Arbitrum, the

@@ -111,6 +111,92 @@ class TreasuryBase(unittest.TestCase):
             self.assertLess(st["block"], 10 ** 6)
             self.assertEqual(st["block"] + 1 - (10 ** 6 - 10 * vt.CHUNK + 1), len(calls) * vt.CHUNK, "the state stands at the last block read whole")
 
+    def test_a_block_s_time_is_asked_for_once_however_many_transfers_it_holds(self):
+        # arb1.arbitrum.io answered blockTimestamp "0x0" on every log (4 Dec 2026: an hour's 8,734 transfers in 121 blocks),
+        # and the reader asked for the block once a transfer: one request a block, and none where a log of it has a time
+        from unittest import mock
+        block_t = T("2026-12-04T21:00")
+        rows = [{"blockNumber": hex(100 + i // 70), "logIndex": hex(i % 70), "data": hex(1000000), "transactionHash": "0x%x" % (i // 70),
+                 "blockTimestamp": "0x0"} for i in range(700)]
+        rows[-1]["blockTimestamp"] = hex(block_t + 109)          # block 109: one of its logs carries the time
+        rows = rows[-70:] + rows[:-70]                             # in any order the endpoint likes
+        asked = []
+        with mock.patch.object(vt, "logs", return_value=rows), mock.patch.object(vt, "block_ts", side_effect=lambda n: asked.append(n) or block_t + n):
+            out, upto = vt.inflows(100, 109)
+        self.assertEqual((len(out), upto), (700, 109))
+        self.assertEqual(len(asked), len(set(asked)), "never twice for one block")
+        self.assertLessEqual(set(asked), set(range(100, 110)))
+        self.assertGreaterEqual(len(asked), 9)
+        self.assertEqual({r[2] - r[0] for r in out}, {block_t}, "every transfer carries its own block's time")
+        self.assertEqual(out, sorted(out))
+
+    def test_the_budget_holds_inside_a_range_and_no_transfer_is_lost_or_read_twice(self):
+        # the budget runs out while block times are being read: the blocks read whole are kept, the place stands at the
+        # last of them, and the next hour reads on from the block after it
+        from unittest import mock
+        block_t = T("2026-12-04T21:00")
+        rows = [{"blockNumber": hex(100 + i // 3), "logIndex": hex(i % 3), "data": hex((i + 1) * 1000000), "transactionHash": "0x%x" % i,
+                 "blockTimestamp": "0x0"} for i in range(30)]     # ten blocks, three transfers each
+        def logs(p):
+            a, b = int(p["fromBlock"], 16), int(p["toBlock"], 16)
+            return [r for r in rows if a <= int(r["blockNumber"], 16) <= b]
+        clock = iter([0, 0, 0, 0] + [200] * 60)                   # past the budget once four blocks' times were read
+        with mock.patch.object(vt, "logs", side_effect=logs), mock.patch.object(vt, "block_ts", side_effect=lambda n: block_t + n), \
+                mock.patch.object(vt.time, "time", side_effect=lambda: next(clock)):
+            first, upto = vt.inflows(100, 109, deadline=100)
+        self.assertEqual((upto, len(first)), (103, 12), "four blocks read whole")
+        self.assertTrue(all(r[0] <= upto for r in first))
+        with mock.patch.object(vt, "logs", side_effect=logs), mock.patch.object(vt, "block_ts", side_effect=lambda n: block_t + n):
+            rest, end = vt.inflows(upto + 1, 109)
+        self.assertEqual(end, 109)
+        both = first + rest
+        self.assertEqual(len(both), 30)
+        self.assertEqual(len({(r[0], r[1]) for r in both}), 30, "no transfer twice")
+        self.assertAlmostEqual(sum(r[3] for r in both), sum(range(1, 31)))
+        # the budget spent as soon as the range is read: the first block that needs its time is still read, so the place
+        # moves on by a block at least and a slow hour never leaves the reader where it was
+        late = iter([0] + [200] * 60)
+        with mock.patch.object(vt, "logs", side_effect=logs), mock.patch.object(vt, "block_ts", side_effect=lambda n: block_t + n), \
+                mock.patch.object(vt.time, "time", side_effect=lambda: next(late)):
+            one, at = vt.inflows(100, 109, deadline=100)
+        self.assertEqual((len(one), at), (3, 100))
+
+    def test_a_refusing_endpoint_costs_one_request_and_the_one_that_answered_is_asked_first(self):
+        # 4 Dec 2026: the first endpoint answered HTTP 429 and every call tried it three times with pauses before the
+        # next one, about seven seconds a call. A refusal goes to the next endpoint at once, without a pause, and the
+        # endpoint that answered is asked first from then on. A null result (a block not held yet) is a refusal too.
+        import io, json as _json
+        from unittest import mock
+        asked, slept = [], []
+        def urlopen(req, timeout=None):
+            host = req.full_url.split("/")[2]
+            asked.append(host)
+            self.assertEqual(timeout, vt.TIMEOUT_S)
+            if host == vt.RPCS[0].split("/")[2]:
+                raise OSError("HTTP Error 429: Too Many Requests")
+            if host == vt.RPCS[1].split("/")[2] and _json.loads(req.data)["method"] == "eth_getBlockByNumber":
+                return io.BytesIO(b'{"jsonrpc":"2.0","id":1,"result":null}')
+            return io.BytesIO(b'{"jsonrpc":"2.0","id":1,"result":{"timestamp":"0x10"}}')
+        hosts = [u.split("/")[2] for u in vt.RPCS]
+        with mock.patch.object(vt, "_answered", 0), mock.patch.object(vt.urllib.request, "urlopen", side_effect=urlopen), \
+                mock.patch.object(vt.time, "sleep", side_effect=slept.append):
+            self.assertEqual(vt.rpc("eth_blockNumber", []), {"timestamp": "0x10"})
+            self.assertEqual(asked, hosts[:2], "the refusal, then the next endpoint")
+            del asked[:]
+            self.assertEqual(vt.rpc("eth_blockNumber", []), {"timestamp": "0x10"})
+            self.assertEqual(asked, hosts[1:2], "the one that answered is asked first")
+            del asked[:]
+            self.assertEqual(vt.block_ts(5), 16)
+            self.assertEqual(asked, hosts[1:3], "a null result is a refusal: the next endpoint has the block")
+        self.assertEqual(slept, [], "no pause while another endpoint is still to be asked")
+        # every endpoint refusing: each is asked `tries` times, a pause between the rounds, then the error names the call
+        with mock.patch.object(vt, "_answered", 0), mock.patch.object(vt.urllib.request, "urlopen", side_effect=OSError("down")), \
+                mock.patch.object(vt.time, "sleep", side_effect=slept.append):
+            with self.assertRaises(RuntimeError) as err:
+                vt.rpc("eth_blockNumber", [])
+        self.assertIn("eth_blockNumber", str(err.exception))
+        self.assertEqual(slept, [1, 2, 3])
+
     def test_a_partial_first_day_is_not_kept_as_a_day(self):
         st = vt.empty_state(T("2026-12-03T06:00"))
         st = vt.apply(st, [(1, 0, T("2026-12-03T07:00"), 3.0, "0xc")], 5, T("2026-12-04T01:00"))
