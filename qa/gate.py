@@ -2065,7 +2065,7 @@ def check_market_cost(rep, docs):
     """market_cost/<TICKER>.json (a market page's cost card) recomputed from the sample store, as execution_compare is,
     one UTC day at a time: a venue counts when its book is within window_s of Omni's quote; Omni's median over the
     samples where it quoted and a venue counts; a venue's column carries its median book cost plus two taker fees
-    (`<venue>`, null on a day whose fees are not all verified rates) or the book cost alone (`<venue>_book`); n is the
+    (`<venue>`, null on a day with no fee reading or with one that is not a verified rate) or the book cost alone (`<venue>_book`); n is the
     most any of them counts. Files: every market page with a day on which a venue counts, and the index lists them."""
     bad, n = [], 0
     try:
@@ -2126,9 +2126,11 @@ def check_market_cost(rep, docs):
             cols = doc["cost"][size]
             every = [r for rs in rows.values() for r in rs]
             for v in ("hl", "lighter"):
-                feed = [d for d, rs in rows.items() if [r for r in rs if counts(r, v)]
-                        and all(any(abs((r.get(v + "_fee_side_bps") if r.get(v + "_fee_side_bps") is not None else -1) - x) < 1e-6
-                                    for x in rates(t, v, every)) for r in rs if counts(r, v))]
+                # a day carries the fee when a counted sample read one and every reading is a verified rate; a sample
+                # that priced the book without reading the fee withholds nothing (pipeline/compare.py fee, 4 Dec 2026)
+                read = lambda rs: [r[v + "_fee_side_bps"] for r in rs if counts(r, v) and r.get(v + "_fee_side_bps") is not None]
+                feed = [d for d, rs in rows.items() if read(rs)
+                        and all(any(abs(f - x) < 1e-6 for x in rates(t, v, every)) for f in read(rs))]
                 if (v in cols) != bool(feed) and (v in cols or v + "_book" in cols):
                     bad.append("market_cost/%s %s: %s carried %s fees, the store has a verified fee on %d days"
                                % (t, size, v, "with" if v in cols else "without", len(feed)))
@@ -2140,8 +2142,8 @@ def check_market_cost(rep, docs):
                     vr = [r for r in rs if counts(r, v)]
                     cnt.append(len(vr))
                     book = med([r[v + "_book_bps"] for r in vr])
-                    fees = [r.get(v + "_fee_side_bps") for r in vr]
-                    ok = bool(fees) and all(f is not None and any(abs(f - x) < 1e-6 for x in rates(t, v, every)) for f in fees)
+                    fees = [r[v + "_fee_side_bps"] for r in vr if r.get(v + "_fee_side_bps") is not None]
+                    ok = bool(fees) and all(any(abs(f - x) < 1e-6 for x in rates(t, v, every)) for f in fees)
                     if v in cols:
                         exp[v] = round(book + 2 * med(fees), 2) if book is not None and ok else None
                     elif v + "_book" in cols:
