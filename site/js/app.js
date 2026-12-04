@@ -593,6 +593,8 @@ async function route(first) {
   syncUrl();
   if (changed) liveFor(pageOf(tab));
   if (!await present(seq, set, !!target)) return;
+  // the cards have drawn: whether the header may read Live (a page whose every card is hidden reads As of)
+  if (pageOf(tab).state && !sub) drawAsOf();
   if (changed && pageOf(tab).state && !sub) startLive(seq);
   // a wallet link opens the panel once the relay's ledger can answer (its state arrives after the page is drawn)
   pendingWallet = null;
