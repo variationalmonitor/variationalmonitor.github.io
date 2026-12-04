@@ -2032,13 +2032,29 @@ def _jsonl(path):
                     continue
 
 
+COMPARE_FLOOR = 8      # a published median or funding mean rests on this many samples or readings at least (spec 46)
+
+
+def compare_wider():
+    """The publish switch of the wider comparison, read here on its own: VM_COMPARE_PUBLISH `on` or `off` for this run,
+    else pipeline/config/compare.json `publish`, off by default."""
+    value = os.environ.get("VM_COMPARE_PUBLISH", "").strip().lower()
+    if value in ("on", "off"):
+        return value == "on"
+    try:
+        return strict_load(os.path.join(ROOT, "pipeline", "config", "compare.json")).get("publish") == "on"
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def compare_samples(cfg):
     """The comparison samples of the store, one per reading, market and size: ({(ticker, size): {snap: (day, row,
-    folder)}}, {ticker: {snap: (day, funding row)}}). compare/ readings; the nine pairs' exec/ samples where a reading
-    has no compare line (of two exec lines for one reading, the matched one)."""
+    folder)}}, {ticker: {snap: (day, funding row)}}). compare/ readings while the publish switch is on (compare_wider);
+    the nine pairs' exec/ samples where a reading has no compare line (of two exec lines for one reading, the matched
+    one)."""
     pairs = {m["key"]: m for m in cfg["markets"]}
     cost, fund = {}, {}
-    for path in sorted(glob.glob(os.path.join(STORE, "compare", "*.jsonl*"))):
+    for path in sorted(glob.glob(os.path.join(STORE, "compare", "*.jsonl*"))) if compare_wider() else []:
         day = os.path.basename(path)[:10]
         for r in _jsonl(path):
             if not r.get("key") or not r.get("snap"):
@@ -2064,7 +2080,8 @@ def check_execution_compare(rep, docs):
     """execution_compare recomputed from the sample store: compare/ readings, the nine pairs' exec/ samples where a
     reading has no compare line; rows ranked by the latest table's 24-hour volume; medians per venue over the samples
     whose book is within window_s of Omni's quote, Omni's over those where it quoted and a venue counts; Hyperliquid's
-    rounding (hl_round, the median of hl_round_bps over the samples its cost counts); funding means.
+    rounding (hl_round, the median of hl_round_bps over the samples its cost counts); funding means; each only from 8
+    samples or readings (the floor), and compare/ only while the publish switch is on.
     Rows: at most 50 in each group (crypto perpetuals, TradFi perpetuals, swaps)."""
     doc, bad = docs.get("execution_compare") or {}, []
     try:
@@ -2112,12 +2129,14 @@ def check_execution_compare(rep, docs):
                 for size in COMPARE_SIZES:
                     rs = [r for d, r, _ in (cost.get((t, size)) or {}).values() if start is None or d >= start]
                     c = got.get(size) or {}
-                    exp = {"omni": med([r["omni_bps"] for r in rs if r.get("omni_bps") is not None and (counts(r, "hl") or counts(r, "lighter"))])}
+                    # each median only from the floor's samples: below it the figure is absent
+                    floor = lambda xs: med(xs) if len(xs) >= COMPARE_FLOOR else None
+                    exp = {"omni": floor([r["omni_bps"] for r in rs if r.get("omni_bps") is not None and (counts(r, "hl") or counts(r, "lighter"))])}
                     for v in ("hl", "lighter"):
-                        exp[v] = med([r[v + "_book_bps"] for r in rs if counts(r, v)])
+                        exp[v] = floor([r[v + "_book_bps"] for r in rs if counts(r, v)])
                     # how much Hyperliquid's aggregated book can overstate its cost, over the same samples (0 on the finest
                     # book): the page counts a market Omni's only where Omni is below the venue's cost less this
-                    exp["hl_round"] = med([r.get("hl_round_bps") or 0.0 for r in rs if counts(r, "hl")])
+                    exp["hl_round"] = floor([r.get("hl_round_bps") or 0.0 for r in rs if counts(r, "hl")])
                     for k, x in exp.items():
                         n += 1
                         if (x is None) != (c.get(k) is None) or (x is not None and abs(x - c[k]) > 0.011):
@@ -2126,7 +2145,7 @@ def check_execution_compare(rep, docs):
                 fu = got.get("funding") or {}
                 for k in ("omni", "hl", "lighter"):
                     xs = [r[k + "_funding"] for r in fl if r.get(k + "_funding") is not None]
-                    x = sum(xs) / len(xs) if xs else None
+                    x = sum(xs) / len(xs) if len(xs) >= COMPARE_FLOOR else None
                     n += 1
                     if (x is None) != (fu.get(k) is None) or (x is not None and abs(x - fu[k]) > 2e-6):
                         bad.append("%s %s funding %s: %r, the store gives %r" % (label, t, k, fu.get(k), x))

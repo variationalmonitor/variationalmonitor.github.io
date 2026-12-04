@@ -731,7 +731,10 @@ function buildDots(cfg, file, st, app) {
     const omni = c.omni ?? null;
     const n = funding ? (c.n ?? null) : Math.max(c.omni_n || 0, ...venues.map(v => c[`${v.key}_n`] || 0));
     return { label: String(m.key), title: m.name ? `${m.key}, ${m.name}` : String(m.key), omni, other, ok: omni != null || other.some(o => o.value != null), n };
-  });
+    // a market with no figure here is not drawn at all: the file publishes a figure only from enough samples (compare.py
+    // FLOOR), so a market enters the chart, and the count, once it has them
+  }).filter(r => r.ok);
+  if (!all.length) return null;
   // cost only: markets where Omni's cost is below every venue's that has one less that venue's rounding (a difference the
   // rounding could explain is not Omni's), of the markets where both sides have one
   const good = all.filter(r => r.omni != null && r.other.some(o => o.value != null));
@@ -886,6 +889,9 @@ function buildRows(cfg, file) {
     type: 'rows', list, legend: [], fit: true,
   };
 }
+
+/** The rows a ranked list draws: those a control keeps (`rowsWhere`: Holding, Exited), all of them otherwise. */
+const rowsKept = (cfg, list) => (cfg.rowsWhere ? list.filter(r => r[cfg.rowsWhere.field] === cfg.rowsWhere.is) : list);
 
 // Two dots per row with no figures on the plot (values live in the tooltip and the table view).
 function pairModel(cfg, labels, titles, points, values, extra) {
@@ -1467,7 +1473,9 @@ export class Card {
         const st = { ...base, ...patch, iso: null };
         const { cfg, cumOff, cumLock } = this.compose(d.file, st, d.app);
         const view = this.viewOf(cfg, d.file, st, d.app, cumOff, d.plotW);
-        return figuresOf(view, view ? this.headlineFor(view, cfg, d.file, st, d.app, cumLock && !view.scattered, d.extra) : null);
+        // a ranked list draws the rows its control keeps (renderRows), so they are what is compared
+        const drawn = view && view.type === 'rows' ? { ...view, list: rowsKept(cfg, view.list) } : view;
+        return figuresOf(drawn, view ? this.headlineFor(view, cfg, d.file, st, d.app, cumLock && !view.scattered, d.extra) : null);
       } catch (err) { return `error: ${err && err.message}`; }
     };
     const out = now.shown.map(({ ctl, opts }) => ({ key: ctl.key, label: ctl.label, options: opts.map(o => ({ v: o.v, label: o.label, sig: sig({ [ctl.key]: o.v }) })) }));
@@ -1774,7 +1782,7 @@ export class Card {
   renderRows(cfg, view) {
     const st = this.st;
     // `rowsWhere`: the rows a control keeps (Holding, Exited); `sortable`: a column marked `sort` orders the rows
-    let list = cfg.rowsWhere ? view.list.filter(r => r[cfg.rowsWhere.field] === cfg.rowsWhere.is) : view.list;
+    let list = rowsKept(cfg, view.list);
     if (cfg.sortable && st.sort) {
       const k = st.sort.key, d = st.sort.dir;
       list = [...list].sort((a, b) => ((a[k] ?? -Infinity) - (b[k] ?? -Infinity)) * d);

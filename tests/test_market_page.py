@@ -10,6 +10,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "pipeline"))
@@ -103,6 +104,9 @@ def write(store, folder, day, rows):
 
 class Daily(unittest.TestCase):
     def setUp(self):
+        patch = mock.patch.dict(os.environ, {"VM_COMPARE_PUBLISH": "on"})       # these read compare/: the switch on
+        patch.start()
+        self.addCleanup(patch.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.store = self.tmp.name
         write(self.store, "compare", "2026-12-01", [

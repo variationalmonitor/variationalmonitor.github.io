@@ -126,3 +126,18 @@ test('cheapest on Omni only beyond the rounding of a coarser book, and the toolt
   Object.values(plain.range['90D']).forEach(m => { delete m['1m'].hl_round; });
   assert.equal(buildDots({ ...venue, group: 'crypto', metric: 'cost', size: '1m', fees: '1' }, plain, {}, { G: { range: '90d' }, open() {} }).headline.text, '3 of 3');
 });
+
+test('a market without a figure in view is absent, not a grey row, and the count leaves it out', async () => {
+  const { buildDots } = await cardModule();
+  // the file holds a figure only from eight samples (compare.py FLOOR): B-PERP has none at $100K yet
+  const file = {
+    venues: [{ key: 'hl', label: 'Hyperliquid' }],
+    markets: [{ key: 'A-PERP', group: 'crypto' }, { key: 'B-PERP', group: 'crypto' }],
+    range: { '90D': { 'A-PERP': { '100k': cell(3, 4) }, 'B-PERP': { '100k': { ...cell(null, null), omni_n: 5, hl_n: 5 } } } },
+  };
+  const view = buildDots({ ...venue, group: 'crypto', metric: 'cost', size: '100k', fees: '0' }, file, {}, { G: { range: '90d' }, open() {} });
+  assert.deepEqual(view.cats, ['A-PERP']);
+  assert.equal(view.headline.text, '1 of 1');
+  assert.ok(view.rowOk.every(Boolean));
+  assert.equal(buildDots({ ...venue, group: 'crypto', metric: 'funding' }, file, {}, { G: { range: '90d' }, open() {} }), null);
+});

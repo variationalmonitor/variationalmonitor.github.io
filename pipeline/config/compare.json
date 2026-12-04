@@ -1,0 +1,4 @@
+{
+  "note": "The publish switch of Execution's wider comparison (pipeline/compare.py publish_wider). `off`: execution_compare.json, market_cost/ and the cards stay on the nine pairs of pipeline/config/venues.json from exec/, whatever compare/ holds in the store. `on`: they take every market compare/ holds (the collector writes it while the repository variable VM_COMPARE is `on`), each figure from 8 samples. A build may set VM_COMPARE_PUBLISH to `on` or `off` for itself alone (a private preview); the builder's check and the gate follow the same setting. Switched by the owner after he has seen the real card.",
+  "publish": "off"
+}

@@ -560,7 +560,7 @@ export const CATALOG = [
     // TradFi perpetuals where hl_pairs.json does. The title says what is drawn: it follows the Metric control (`set.title`);
     // the Data page lists the card once, under this cost title
     id: 'ex.venue', tab: 'omni/execution', span: 12, form: 'dots', dots: 'venue', title: 'Round-trip cost, Omni and other venues',
-    info: "Round-trip cost: basis points to open and immediately close a position of the selected size, from Omni's quoted spread and the other venues' order books, with base taker fees when included. Funding, when offered: the annualised rate longs pay. Markets Omni shares with either venue, ranked by Omni volume.",
+    info: "Round-trip cost: basis points to open and immediately close a position of the selected size, from Omni's quoted spread and other venues' order books, with taker fees when included. Funding: the annualised rate longs pay. Markets shared with either venue, ranked by Omni volume, appear once they have enough samples.",
     // a row's market name opens that market's page (`opens`), as a row of the Markets table does
     source: 'Omni API and venue order books', file: 'execution_compare', unit: 'bps', keys: ['range'], showFirst: 15, compactCtl: true, opens: 'omni/markets',
     controls: [

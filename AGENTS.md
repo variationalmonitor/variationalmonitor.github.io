@@ -1066,14 +1066,28 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   2026 this hid only the waterfall's latest report date.
 - `qa/render.mjs` tries every option of every card control, the Interval and the toggles, on every route and range it
   visits at the first width, in the page by the card's own code (`Card.probe`, `figuresOf`: the numbers, rows, buckets
-  and headline a choice would draw, never its labels), without drawing, and reports two options that draw the same
-  figures. It blocks on a push and on a run by hand and warns on an hourly publish (`--no-shift`), which must not freeze
+  and headline a choice would draw, never its labels; a ranked list on the rows its control keeps), without drawing, and
+  reports two options that draw the same figures. On 4 Dec 2026 it held on every page, the token pages dormant and in
+  both launch rehearsals (`preview/build_sites.py`). It blocks on a push and on a run by hand and warns on an hourly publish (`--no-shift`), which must not freeze
   the site over a display fault. It adds well under a second to a run.
 - Page descriptions carry two or three of the page's own headline figures as of the latest complete UTC day (the day
   before `data_as_of`): `described` and `market_described` in `pipeline/config/pages.json` name each figure's file and
   field, `build_pages.py` formats them as `format.js` does and keeps the plain sentence when a figure is missing or the
   text would run to 160 characters; `check_pages` recomputes every description from the data files with its own code.
-  Execution, Research Library and Data keep their sentences; the $VAR page carries points only, never a valuation figure.
+  Execution, Research Library and Data keep their sentences; the $VAR page carries points only, never a valuation figure,
+  and only while it is dormant (`dormant_only`); its group's live pages keep their sentences.
+- The floor (the coordinator, from the numbers above): a median in `execution_compare.json` (Omni's, a venue's, with its
+  fee and rounding) is published only from 8 samples in the range (`compare.FLOOR`, about five hours of readings), a
+  venue's funding mean only from 8 readings that hold one; below that it is null and the card draws no row for a market
+  with no figure in view (absent, not greyed; the headline's denominator follows). The builder's check and the gate's
+  tie hold it. On the nine pairs (4 Dec 2026, fresh `data`): 630 figures before and after, rows and counts the same in
+  all 84 states; the thinnest figure rests on 9 samples. `market_cost/` has no floor.
+- The publish switch: `pipeline/config/compare.json` `publish` (`off`) decides whether `execution_compare.json` and
+  `market_cost/` read `compare/` at all (`compare.publish_wider`, the gate's `compare_wider`). Off, they are the nine
+  pairs from `exec/` whatever the store holds, so the collector's `VM_COMPARE=on` changes nothing public. A build may set
+  `VM_COMPARE_PUBLISH=on` (or `off`) for itself: a private preview of the wider set; the builder's check and the gate
+  follow the same setting, so a preview's gate must be run with the variable too. The owner switches `publish` after
+  seeing the real card.
 
 ## The $VAR page after launch (preview, branch `tge2` from `panel2`, 3 Dec 2026; not on `main`)
 
