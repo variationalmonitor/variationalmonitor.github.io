@@ -25,13 +25,21 @@ const isoS = ms => new Date(ms).toISOString().slice(0, 19) + 'Z';
 const hourOf = s => String(s).slice(0, 13) + ':00Z';
 const r2 = v => Math.round(v * 100) / 100;
 const lc = a => String(a || '').toLowerCase();
+// the cards the treasury's money moves: the third tile, the buyback and burn card and its days
+const BURN_CARDS = ['var.t_burn24', 'var.burn', 'var.burn_days'];
 
 // ---------- venues: a ticker (price, the venue's 24-hour turnover) and one-minute klines ----------
+import { readLaunch, seed as seedDoc, trade, named, adopt, isFirstTrade, nearHistory, dueSteps } from './launch.js';
+
 export const VENUES = {
   // Bybit v5 public spot: tickers.<SYMBOL> (pushed as it trades) and kline.1.<SYMBOL> (`confirm` once the minute closed)
   bybit: {
     hosts: ['wss://stream.bybit.com/v5/public/spot', 'wss://stream.bytick.com/v5/public/spot'],
     subscribe: sym => ({ op: 'subscribe', args: [`tickers.${sym}`, `kline.1.${sym}`] }),
+    // the candles since a time, for a page opened after the first trade with no base yet (newest first, 1,000 a call)
+    rest: ['https://api.bybit.com', 'https://api.bytick.com'],
+    history: (sym, interval, startMs) => `/v5/market/kline?category=spot&symbol=${sym}&interval=${interval}&start=${startMs}&limit=1000`,
+    rows: d => (d && d.result && Array.isArray(d.result.list) ? d.result.list : []).map(k => ({ start: +k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[6], closed: true })).reverse(),
     ping: () => ({ op: 'ping' }),
     parse: m => {
       if (!m || typeof m.topic !== 'string' || !m.data) return [];
@@ -137,6 +145,12 @@ export class Ledger {
       m.low = Number.isFinite(m.low) ? Math.min(m.low, k.l) : k.l;
     }
     Object.entries(f.candles || {}).forEach(([name, b]) => this.bar(name, b, k, first));
+    // a launch drawn from nothing (launch.js): the launch price once the first five minutes of trading have closed
+    const m5 = f.candles && f.candles.m5;
+    if (f.seed && !Number.isFinite(m.launch_price) && m5 && m5.ts.length && k.closed && k.start + MIN >= Date.parse(m5.ts[0]) + 5 * MIN) {
+      m.launch_price = m5.c[0];
+      this.change(k.start + MIN);
+    }
     // a closed minute is as of its end; one still forming as of when it was pushed
     this.stamp(k.closed ? k.start + MIN : (k.ts || k.start));
     return ['var.t_price', 'var.price'];
@@ -199,6 +213,8 @@ export class Ledger {
         if (cls === 'locked') s[3] += amt; else if (cls === 'exchange') s[4] += amt; else if (cls === 'pool') s[5] += amt;
         if (from !== this.dist) this.state(to)[1] += amt;
       }
+      // a launch read from zero (launch.js `named`): the tokens the distributor receives are the distribution's size
+      if (to === this.dist && f.genesis && f.genesis.counting) { f.genesis.tokens = r2(f.genesis.tokens + amt); this.write(); ['var.t_claimed', 'var.claimed', 'var.bands'].forEach(x => ids.add(x)); }
       let moved = false;
       keys.forEach((k, j) => {
         const v = this.st.get(k), now = v && v[0] > 0 ? contrib(v) : null;
@@ -324,7 +340,7 @@ export class Ledger {
     const ev = f.events || (f.events = []), first = b.list[b.list.length - 1];
     if (first && !ev.some(e => e.label === 'First burn')) ev.push({ ts: first.ts.slice(0, 16) + 'Z', label: 'First burn', on: 'price' });
     this.stamp(end);
-    return ['var.burn', 'var.price'];
+    return ['var.burn', 'var.burn_days', 'var.price'];
   }
 
   /** A transfer of USDC into the Protocol Treasury: { ts, usd, tx, block }. It adds to its minute of the 24-hour figure,
@@ -338,14 +354,22 @@ export class Ledger {
     const m = Math.floor(t / 60) * 60;
     this.tmin.set(m, (this.tmin.get(m) || 0) + e.usd);
     T.inflow_24h = this.tsum + e.usd; this.tsum = T.inflow_24h;
-    T.today += e.usd;
-    const d = this.f.treasury_daily;
-    if (d && d.dates[d.dates.length - 1] === T.day) d.inflow[d.inflow.length - 1] = r2(T.today);
+    this.today(this.tday + e.usd);
     const top = (T.latest || [])[0];
     if (top && e.tx && top.tx === e.tx) top.usd += e.usd;
     else T.latest = [{ ts: e.ts, usd: e.usd, tx: e.tx || null }].concat(T.latest || []).slice(0, 5);
     if (Number.isFinite(e.block)) T.block = Math.max(T.block || 0, e.block);
-    return ['var.t_burn24', 'var.burn'];
+    return BURN_CARDS;
+  }
+
+  /** Today's money for buyback and burn: one value, written in one place, that the card's figure beside its headline,
+   *  its chart's last bar and the first row of the days card all read (`treasury.today`, today's `treasury_daily`). */
+  today(v) {
+    // the running total is kept exact; what the cards read is that total to the cent, one value in both places
+    const T = this.f.treasury, d = this.f.treasury_daily, x = r2(v);
+    this.tday = v;
+    T.today = x;
+    if (d && d.dates[d.dates.length - 1] === T.day) d.inflow[d.inflow.length - 1] = x;
   }
 
   /** USDC the treasury sent: { ts, usd, tx, to }. A transfer out, listed as such; buyback and burn spend (today's spend
@@ -360,7 +384,7 @@ export class Ledger {
     if (!d.spend) d.spend = d.dates.map(() => null);
     const i = d.dates.length - 1;
     d.spend[i] = r2((d.spend[i] || 0) + e.usd);
-    return ['var.burn'];
+    return BURN_CARDS.filter(x => x !== 'var.t_burn24');
   }
 
   /** The treasury's clock at unix time t (a transfer's block, or the head block a poll read): minutes before the 24 hours
@@ -368,7 +392,7 @@ export class Ledger {
   treasuryAt(t) {
     const T = this.f.treasury;
     if (!T || !Number.isFinite(t)) return [];
-    if (!this.tmin) { this.tmin = new Map((T.minutes || []).map(([m, v]) => [m, v])); this.tsum = T.inflow_24h || 0; }
+    if (!this.tmin) { this.tmin = new Map((T.minutes || []).map(([m, v]) => [m, v])); this.tsum = T.inflow_24h || 0; this.today(T.today || 0); }
     const m = Math.floor(t / 60) * 60;
     let sum = 0;
     for (const [k, v] of this.tmin) { if (k <= m - 1440 * 60) this.tmin.delete(k); else sum += v; }
@@ -376,9 +400,10 @@ export class Ledger {
     T.inflow_24h = this.tsum = sum;
     const day = isoS(t * 1000).slice(0, 10), d = this.f.treasury_daily;
     if (day > T.day) {
-      T.day = day; T.today = 0;
+      T.day = day;
       if (d) { d.dates.push(day); d.inflow.push(0); if (d.spend) d.spend.push(null); }
-      ids.push('var.t_burn24', 'var.burn');
+      this.today(0);
+      ids.push(...BURN_CARDS);
     }
     if (isoS(t * 1000) > (T.as_of || '')) T.as_of = isoS(t * 1000);
     // a rehearsal's token figures keep their own clock: the treasury's, Variational's real one, runs beside it
@@ -430,7 +455,7 @@ function venueSource(cfg, sink) {
 
 // The chain: every Transfer log of the token from the base's block on, from the first RPC endpoint that answers, every
 // `every` ms; a recipient's transfer to an address none of the lists names is classified as the reader would, once
-function chainSource(cfg, chain, ledger, sink, every = 4000) {
+function chainSource(cfg, chain, ledger, sink, every = 4000, caught = null) {
   const rpcs = (cfg.rpc || []).filter(u => /^https:\/\//.test(u));
   if (!rpcs.length || !Number.isFinite(chain.block)) return null;
   let from = chain.block + 1, timer = 0, dead = false, busy = false, at = 0;
@@ -478,6 +503,7 @@ function chainSource(cfg, chain, ledger, sink, every = 4000) {
         if (ledger.R) for (const r of rows) { const v = ledger.st.get(ledger.key(r.from)); if (v && v[0] > 0) await learn(lc(r.from), lc(r.to)).catch(() => {}); }
         rows.forEach(r => sink.transfer(r));
         from = to + 1;
+        if (caught && to === head) { caught(); caught = null; }
       }
       sink.up('chain');
     } catch { sink.down('chain'); }
@@ -566,13 +592,18 @@ export function playMinute(doc, r, sink, when = (ms, fn) => fn()) {
 
 function replaySource(doc, sink) {
   const tier2 = (doc.tier2 || []).slice(), minute = doc.fields.indexOf('minute');
-  let i = 0, timer = 0;
+  const steps = (doc.launch || []).slice();
+  let i = 0, timer = 0, based = !doc.base_at;
   const pending = new Set();
   const when = (ms, fn) => { const t = setTimeout(() => { pending.delete(t); fn(); }, ms); pending.add(t); };
   const tick = () => {
     const r = doc.minutes[i++];
     if (!r) { clearInterval(timer); sink.down('replay'); return; }
     const t = Date.parse(r[minute]);
+    sink.clock(t);
+    // a dry run of the launch (`?start=launch`): the launch file as it would be re-read, and the first base's arrival
+    while (steps.length && dueSteps([steps[0]], t).length) sink.launch(steps.shift().doc);
+    if (!based && Date.parse(doc.base_at) <= t) { based = true; sink.base(null); }
     while (tier2.length && Date.parse(tier2[0].at) <= t) sink.tier2(tier2.shift());
     playMinute(doc, r, sink, when);
     sink.up('replay');
@@ -585,43 +616,141 @@ function replaySource(doc, sink) {
 // Tier two in production: a newer base on a short timer; only the holders block is taken from it
 function baseWatch(reread, sink, every = 60000) {
   if (!reread) return null;
-  const timer = setInterval(async () => { const next = await reread(); if (next) sink.tier2({ holders: next.holders, hourly: next.hourly && Object.fromEntries(next.hourly.ts.map((h, i) => [h, next.hourly.holders[i]])) }); }, every);
+  const timer = setInterval(async () => {
+    const next = await reread();
+    if (!next || !next.token) return;
+    if (sink.seeded()) { sink.base(next); return; }
+    sink.tier2({ holders: next.holders, hourly: next.hourly && Object.fromEntries(next.hourly.ts.map((h, i) => [h, next.hourly.holders[i]])) });
+  }, every);
   return { stop() { clearInterval(timer); } };
 }
 
+// The launch file read again on a short timer (every 30 s; every 10 s from ten minutes before its time to an hour after)
+function launchWatch(reread, sink) {
+  if (!reread) return null;
+  let timer = 0, dead = false;
+  const next = () => { if (dead) return; const at = sink.launchAt(), near = Number.isFinite(at) && Date.now() > at - 600000 && Date.now() < at + 3600000; timer = setTimeout(go, near ? 10000 : 30000); };
+  const go = async () => { const doc = await reread().catch(() => null); if (doc && !dead) sink.launch(doc); next(); };
+  next();
+  return { stop() { dead = true; clearTimeout(timer); } };
+}
+
+// A page opened after the first trade with no base: the venue's candles since the launch file's time, once, so the price
+// chart begins at the first trade (and the trade is told from them)
+async function venueHistory(cfg, launch, sink) {
+  const V = VENUES[cfg.venue];
+  if (!V || !V.rest || typeof fetch !== 'function') return;
+  const at = Date.parse(launch.at) - 60000, read = async iv => {
+    for (const host of V.rest) { try { const r = await fetch(host + V.history(cfg.symbol, iv, at)); if (r.ok) return V.rows(await r.json()); } catch { /* the next host */ } }
+    return [];
+  };
+  const m1 = await read('1');
+  const first = m1.find(k => isFirstTrade(k, launch));
+  if (!first) return;
+  // the minutes in order through the page's own path: the first trade, the candles, high and low as the reader keeps them
+  m1.filter(k => k.start >= first.start).forEach((k, i, all) => sink.kline({ ...k, closed: i < all.length - 1 }));
+}
+
 /** Start the page's live sources (or a preview's replay) on the file the cards read. `redraw(ids)` redraws those cards
- *  at most four times a second, `status()` is told when the header changes. Returns { stop, at, on }. */
-export function start({ file, recipients, replay, redraw, status, reread }) {
-  const ledger = new Ledger(file, recipients), up = new Set();
-  const state = { on: false, at: null, stop() {} };
-  let pending = new Set(), timer = 0, last = 0;
-  const flush = () => { timer = 0; last = performance.now(); const ids = [...pending]; pending = new Set(); state.at = ledger.at; redraw(ids); status(); };
+ *  at most four times a second, `status()` is told when the header changes. Returns { stop, at, on, stage, file }.
+ *
+ *  The launch (spec 33, launch.js): with no base (`file.token` null) and a launch file, the page starts from a seed and
+ *  `onStage(stage, file)` tells the page when to show it: 'trading' at the first trade, 'token' when the token cards
+ *  have something true to show, 'base' when the first base takes over (`loadBase()` reads it in a preview's replay; in
+ *  production the base's own reread finds it). */
+export function start({ file, recipients, replay, launch = null, redraw, status, reread, rereadLaunch = null, loadBase = null, recipientsFor = null, onStage = () => {} }) {
+  // a base is a file the launch build wrote (`token`); a seed the page made from the launch file is not one
+  const based = !!file.token && !file.seed;
+  // a dry run's launch file is the replay's own, as it stood at the replay's first minute
+  let L = launch || (replay && replay.launch && replay.launch.length ? readLaunch(replay.launch[0].doc) : null);
+  if (!based && !L) return null;
+  let doc = based ? file : seedDoc(L, { treasury: file.treasury, treasury_daily: file.treasury_daily }, file.rehearsal || null);
+  const ledger = new Ledger(doc, based ? recipients : null), up = new Set();
+  const state = { on: false, at: null, stage: based ? 'base' : 'before', file: doc, stop() {} };
+  const sources = [];
+  let pending = new Set(), timer = 0, last = 0, clock = null, chain = null, treasury = null, held = false, buffer = [], lastTicker = null;
+  // the token cards wait while their history is read (`held`): nothing partial is drawn
+  const TOKEN_CARDS = ['var.t_claimed', 'var.t_held', 'var.claimed', 'var.where', 'var.bands', 'var.top'];
+  const flush = () => { timer = 0; last = performance.now(); let ids = [...pending]; pending = new Set(); if (held) ids = ids.filter(x => !TOKEN_CARDS.includes(x)); state.at = ledger.at; redraw(ids); status(); };
   const mark = ids => {
+    if (state.stage === 'before') return;
     ids.forEach(x => pending.add(x));
     if (!ids.length || timer) return;
     timer = setTimeout(flush, Math.max(0, 250 - (performance.now() - last)));
   };
+  const go = (stage, ids = null) => { state.stage = stage; state.file = doc; onStage(stage, doc); if (ids === null) { clearTimeout(timer); timer = 0; pending = new Set(); state.at = ledger.at; redraw(null); status(); } };
+  const startTreasury = () => { if (!treasury && doc.treasury && state.stage !== 'before') { treasury = treasurySource(doc.treasury, sink); sources.push(treasury); } };
+  // the token named in the launch file: from zero where its history is near enough to read, else the base's to bring
+  const learnToken = () => {
+    if (based || state.stage === 'before' || !L || !L.token || (doc.token && doc.token.contract)) return;
+    const fromMs = L.from_time ? Date.parse(L.from_time) : NaN, now = clock != null ? clock : Date.now();
+    const zero = nearHistory(L, fromMs, now) && (!replay || fromMs >= Date.parse(replay.start));
+    const rec = named(doc, L, zero);
+    if (!rec) return;
+    ledger.index(rec);
+    held = true;
+    const done = () => { held = false; go('token'); };
+    if (replay) { buffer.filter(e => Date.parse(e.ts) >= fromMs).forEach(e => ledger.transfer(e)); buffer = []; done(); }
+    else { chain = chainSource(doc.live, doc.chain, ledger, sink, 4000, done); sources.push(chain); }
+  };
   const sink = {
-    ticker: t => mark(ledger.ticker(t)),
-    kline: k => mark(ledger.kline(k)),
-    transfer: e => mark(ledger.transfer(e)),
-    tier2: s => mark(ledger.tier2(s)),
+    clock: t => { clock = t; if (state.stage === 'before') { state.at = new Date(t).toISOString().slice(0, 19) + 'Z'; status(); } },
+    seeded: () => !based && state.stage !== 'base',
+    launchAt: () => (L ? Date.parse(L.at) : NaN),
+    // before the first trade a ticker is kept, not shown: the one pushed in the first trade's own minute is applied with it
+    ticker: t => { if (state.stage !== 'before') mark(ledger.ticker(t)); else lastTicker = t; },
+    kline: k => {
+      // a replay's clock is its market time (the minute a candle closes), never the reader's own
+      if (replay && Number.isFinite(k.start)) clock = Math.max(clock || 0, k.start + 60000);
+      if (state.stage === 'before') {
+        if (!isFirstTrade(k, L)) return;
+        trade(doc, k, L);
+        ledger.kline(k);
+        if (lastTicker && lastTicker.ts >= k.start) ledger.ticker(lastTicker);
+        go('trading');
+        startTreasury();
+        learnToken();
+        return;
+      }
+      mark(ledger.kline(k));
+    },
+    transfer: e => {
+      // before the token is known the browser could not have read it: a replay keeps it for a history read from zero
+      if (!based && !(doc.token && doc.token.contract && ledger.R)) { if (replay && buffer.length < 200000) buffer.push(e); return; }
+      mark(ledger.transfer(e));
+    },
+    tier2: s => { if (state.stage === 'base') mark(ledger.tier2(s)); },
     treasury: e => mark(ledger.treasuryIn(e)),
     treasuryOut: e => mark(ledger.treasuryOut(e)),
     treasuryAt: t => mark(ledger.treasuryAt(t)),
+    launch: raw => { const next = readLaunch(raw); if (!next) return; L = next; learnToken(); },
+    base: async next => {
+      const b = next || (loadBase ? await loadBase() : null);
+      if (!b || !b.token || state.stage === 'base') return;
+      const rec = replay ? recipients : recipientsFor ? await recipientsFor(b.live) : null;
+      if (state.stage === 'base') return;
+      doc = adopt(b, doc);
+      ledger.reset(doc, rec);
+      held = false;
+      if (chain) { chain.stop(); chain = null; }
+      if (!replay && doc.live) { chain = chainSource(doc.live, doc.chain || {}, ledger, sink); sources.push(chain); }
+      go('base');
+    },
     // in a rehearsal the treasury's real clock does not make the token's page Live: only its own sources do
-    up: name => { if (name === 'treasury' && file.rehearsal) return; const was = !!up.size; up.add(name); if (!was) { state.on = true; status(); } },
+    up: name => { if (name === 'treasury' && doc.rehearsal) return; const was = !!up.size; up.add(name); if (!was) { state.on = true; status(); } },
     down: name => { up.delete(name); if (!up.size && state.on) { state.on = false; status(); } },
   };
-  const sources = [];
-  if (file.treasury) sources.push(treasurySource(file.treasury, sink));
+  if (based) startTreasury();
   if (replay) sources.push(replaySource(replay, sink));
-  else if (file.live) {
-    sources.push(venueSource(file.live, sink));
-    sources.push(chainSource(file.live, file.chain || {}, ledger, sink));
+  else {
+    const v = based ? doc.live : L && { venue: L.venues[0].venue, symbol: L.venues[0].symbol };
+    if (v) sources.push(venueSource(v, sink));
+    if (based && doc.live) sources.push(chainSource(doc.live, doc.chain || {}, ledger, sink));
     sources.push(baseWatch(reread, sink));
+    if (!based) { sources.push(launchWatch(rereadLaunch, sink)); if (v) venueHistory(v, L, sink); }
   }
   state.ledger = ledger;
+  state.sink = sink;      // the events' one door (tests drive it)
   state.stop = () => { sources.forEach(s => s && s.stop()); clearTimeout(timer); state.on = false; };
   return state;
 }

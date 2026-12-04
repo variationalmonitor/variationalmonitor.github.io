@@ -124,6 +124,16 @@ const TOP = prefix => [S(`${prefix}.crypto_majors`, 'Crypto majors', 'blue'), S(
 // the card's tooltip already gives, nor what another page already shows. A card whose points hold nothing we publish
 // (accounts, levels such as TVL and the treasury, a market's own page, Operating Results, whose page carries the
 // statement by period and the daily chart) has none and is not clickable.
+// The buyback and burn cards' Unit (`var.burn`, `var.burn_days`): USD, the money for buyback and burn per day (the
+// treasury's inflow, with spend once buys are on chain), or tokens burned per day; each offered only with its series.
+// Not keyed `unit`: a control's key takes the chosen value, which would stand in for the unit
+const BURN_UNIT = {
+  key: 'measure', label: 'Unit', default: 'usd', options: [
+    { v: 'usd', label: 'USD', needs: 'treasury_daily.inflow', set: { shape: 'sub:treasury_daily', unit: 'usd', series: [S('inflow', 'For buyback and burn', 'blue'), S('spend', 'Buyback and burn', 'teal')] } },
+    { v: 'tokens', label: 'Tokens', needs: 'daily.burned', set: { shape: 'sub:daily', unit: 'tokens', series: [S('burned', 'Burned', 'blue')] } },
+  ],
+};
+
 export const CATALOG = [
   // ------------------------------------------------------------------ Overview: all products
   // The summary page, and the one page allowed to repeat (owner, 23 Nov 2026). Four totals, then the headline
@@ -1011,21 +1021,25 @@ export const CATALOG = [
     // lands. The owner's edits (4 Dec 2026): burned to date against supply, today's money for buyback and burn beside it
     // (live), no pace figures, no line over the plot, no list of burns; per day in USD (the treasury's inflow, with spend
     // beside it once buys are on chain: `spend`, USDC sent where the token file's `treasury.buy_to` names) or tokens
-    // burned, and beside the plot the same days as a table (`dayTable`), today's row moving live
+    // burned; beside the plot the latest transactions into the treasury, moving live. The days as a table are the next card
     id: 'var.burn', tab: 'token/var', span: 12, state: 'live', title: 'Buyback and burn',
-    info: 'Tokens sent to the burn address to date, against total supply. USD: revenue directed to the Protocol Treasury per UTC day, which Variational states it intends to use in full to buy and burn $VAR. Tokens: tokens burned per day, once burns occur.',
+    info: 'Tokens sent to the burn address to date, against total supply. USD: revenue directed to the Protocol Treasury per UTC day, which Variational states it intends to use in full to buy and burn $VAR. Tokens: tokens burned per day, once burns occur. The list: its latest incoming transactions.',
     source: 'On-chain, Arbitrum, Bybit', file: 'var_live', asOfAlso: { path: 'treasury.as_of', label: 'Protocol Treasury' },
-    mark: 'bar', agg: 'sum', dailyUpTo: 90, toggles: ['cum'], unitLabel: false, siteEvents: false, dayTable: true,
-    controls: [{
-      // not keyed `unit`: a control's key takes the chosen value, which would stand in for the unit
-      key: 'measure', label: 'Unit', default: 'usd', options: [
-        { v: 'usd', label: 'USD', set: { shape: 'sub:treasury_daily', unit: 'usd', series: [S('inflow', 'For buyback and burn', 'blue'), S('spend', 'Buyback and burn', 'teal')] } },
-        { v: 'tokens', label: 'Tokens', set: { shape: 'sub:daily', unit: 'tokens', series: [S('burned', 'Burned', 'blue')] } },
-      ],
-    }],
+    mark: 'bar', agg: 'sum', dailyUpTo: 90, toggles: ['cum'], unitLabel: false, siteEvents: false,
+    controls: [BURN_UNIT],
     headline: { rule: 'value', path: 'burn.tokens', unit: 'tokens', label: '{n} of supply', n: 'burn.share', nUnit: 'pct' },
     progress: 'burn.share',
     rates: [{ path: 'treasury.today', unit: 'usd', whole: true, label: 'For buyback and burn today' }],
+    tape: { list: 'treasury.latest', n: 5, title: 'Latest inflows', field: 'usd', unit: 'usd', explorer: 'treasury.explorer' },
+  },
+  {
+    // the same days as a table, its own card under the chart (the owner, 4 Dec 2026: "daily buyback table should belong
+    // independently"): newest first, today's row moving live, ten rows and the pager; its own Unit, as cards keep theirs
+    id: 'var.burn_days', tab: 'token/var', span: 12, form: 'days', state: 'live', title: 'Buyback and burn, by day',
+    info: 'The amount of each UTC day, newest first. USD: revenue directed to the Protocol Treasury that day, which Variational states it intends to use in full to buy and burn $VAR. Tokens: tokens burned that day, once burns occur.',
+    source: 'On-chain, Arbitrum', file: 'var_live', asOfAlso: { path: 'treasury.as_of', label: 'Protocol Treasury' },
+    mark: 'bar', agg: 'sum', dailyUpTo: 90, siteEvents: false,
+    controls: [BURN_UNIT],
   },
   {
     // lines from the first hours on (`thin: false`): a launch's first day has fewer than 14 hours

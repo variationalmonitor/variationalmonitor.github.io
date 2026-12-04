@@ -187,6 +187,62 @@ _STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
+# ------------------------------------------------------------------ the launch file (var_launch.json, spec 33)
+
+LAUNCH_VENUES = {"bybit"}            # the venues the page reads (site/js/varlive.js VENUES)
+_LAUNCH_AT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z")
+_ADDR = re.compile(r"0x[0-9a-fA-F]{40}")
+
+
+def build_launch(cfg: dict | None) -> dict:
+    """The launch file the page switches itself on from (site/js/launch.js), from pipeline/config/var_launch.json, which
+    the launch watcher or a person fills: `at` (UTC), `venues` [{venue, symbol}], and when known `chain` {name,
+    explorer, rpc, decimals}, `token`, `distributor`, `burn`, `from_block` (where the token's history starts), `from_time`
+    (that block's time), `supply`. Empty ({}) until the launch is announced: the page is the before-launch page."""
+    if not cfg:
+        return {}
+    out = {"at": cfg["at"], "venues": [{"venue": v["venue"], "symbol": v["symbol"]} for v in cfg.get("venues", [])]}
+    for k in ("chain", "token", "distributor", "burn", "from_block", "from_time", "supply"):
+        if cfg.get(k) is not None:
+            out[k] = cfg[k].lower() if k in ("token", "distributor", "burn") else cfg[k]
+    return out
+
+
+def check_launch(doc) -> list[str]:
+    """The launch file's contract (empty = pass): what the page reads, well formed, and never a valuation."""
+    if not isinstance(doc, dict):
+        return ["var_launch: not an object"]
+    if not doc:
+        return []
+    errors = []
+    banned = sorted(_keys(doc, set()) & VALUATION_KEYS)
+    if banned:
+        errors.append("var_launch: carries a valuation (%s)" % ", ".join(banned))
+    unknown = sorted(set(doc) - {"at", "venues", "chain", "token", "distributor", "burn", "from_block", "from_time", "supply"})
+    if unknown:
+        errors.append("var_launch: unknown keys %s" % ", ".join(unknown))
+    if not isinstance(doc.get("at"), str) or not _LAUNCH_AT.fullmatch(doc["at"]):
+        errors.append("var_launch: `at` is not a UTC time (2026-12-10T12:00Z)")
+    venues = doc.get("venues")
+    if not isinstance(venues, list) or not venues or any(not isinstance(v, dict) or v.get("venue") not in LAUNCH_VENUES
+                                                         or not re.fullmatch(r"[A-Z0-9]{2,20}", str(v.get("symbol", ""))) for v in venues):
+        errors.append("var_launch: `venues` must name a venue the page reads (%s) and its symbol" % ", ".join(sorted(LAUNCH_VENUES)))
+    for k in ("token", "distributor", "burn"):
+        if k in doc and not (isinstance(doc[k], str) and _ADDR.fullmatch(doc[k])):
+            errors.append("var_launch: `%s` is not an address" % k)
+    if ("token" in doc) != ("chain" in doc):
+        errors.append("var_launch: `token` and `chain` come together")
+    c = doc.get("chain")
+    if c is not None and (not isinstance(c, dict) or not isinstance(c.get("name"), str)
+                          or not all(isinstance(u, str) and u.startswith("https://") for u in c.get("rpc", []))):
+        errors.append("var_launch: `chain` needs a name and https endpoints")
+    if "from_block" in doc and not (isinstance(doc["from_block"], int) and doc["from_block"] > 0):
+        errors.append("var_launch: `from_block` is not a block number")
+    if "from_time" in doc and not (isinstance(doc["from_time"], str) and _LAUNCH_AT.fullmatch(doc["from_time"])):
+        errors.append("var_launch: `from_time` is not a UTC time")
+    return errors
+
+
 def build_live(now=None) -> dict:
     """The launch state before launch: the page stays in its before-launch state."""
     return {"as_of": iso_z(now or utc_now()), "token": None}

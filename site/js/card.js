@@ -536,7 +536,14 @@ function buildPrice(cfg, file, st, app) {
     b = blk; idx = blk.ts.map((_, i) => i).filter(i => Date.parse(blk.ts[i]) >= from);
     if (idx.length <= PRICE_MAX) break;
   }
-  if (!b || idx.length < 2) return null;
+  if (!b || !idx.length) return null;
+  // a launch's first minute (one candle, launch.js): the line runs from its open at its start to its close at its end,
+  // so the chart is on the page from the first trade and nothing below it moves when the second minute arrives
+  if (idx.length === 1) {
+    const i = idx[0], t = Date.parse(b.ts[i]), next = new Date(t + b.step * 6e4).toISOString().slice(0, 16) + 'Z';
+    b = { step: b.step, ts: [b.ts[i], next], o: [b.o[i], b.c[i]], h: [b.h[i], b.c[i]], l: [b.l[i], b.c[i]], c: [b.o[i], b.c[i]], v: [b.v[i], null] };
+    idx = [0, 1];
+  }
   const at = k => idx.map(i => b[k][i]), close = at('c'), vol = at('v'), step = b.step;
   const per = step === 1 ? 'minute' : step === 5 ? '5 minutes' : step === 60 ? 'hour' : `${step} minutes`;
   const x = idx.map(i => ({ key: b.ts[i], from: b.ts[i], to: b.ts[i], label: fmtPoint(b.ts[i]) }));
@@ -682,7 +689,8 @@ function buildStat(cfg, file) {
     : (f.label || '').replace('{date}', when ? fmtDate(String(when).slice(0, 10)) : '').replace('{n}', count == null ? '' : f.nUnit ? fmt(count, f.nUnit) : String(count));
   // `change`: the file's own change of the figure, a share (a price against 24 hours earlier)
   let ch = f.change ? pick(file, f.change) : null, lab = label;
-  if (!Number.isFinite(ch) && f.or) { ch = pick(file, f.or.change); lab = f.or.label; }
+  // the fallback's label only with its figure: a launch's first five minutes have no launch price yet, so no change at all
+  if (!Number.isFinite(ch) && f.or) { const alt = pick(file, f.or.change); if (Number.isFinite(alt)) { ch = alt; lab = f.or.label; } else lab = ''; }
   return {
     type: 'stat', legend: [], fit: true,
     headline: { value: v, text: f.of ? `${fmt(v, 'count')} of ${fmt(n, 'count')}` : null, unit: f.unit, whole: !!f.whole, label: lab, delta: Number.isFinite(ch) ? { v: ch, unit: 'pct' } : null },
@@ -878,7 +886,9 @@ function buildUnlock(cfg, file) {
   };
 }
 
-const BUILD = { time: buildTime, price: buildPrice, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
+// `days`: a time chart's periods as a table (renderDays)
+const buildDays = (cfg, file, st, app) => { const v = buildTime({ ...cfg, form: 'time' }, file, { ...st, cum: false }, app); return v && v.type === 'time' ? { type: 'days', grain: v.grain, unit: v.unit, x: v.x, series: v.series, legend: [], fit: true } : null; };
+const BUILD = { days: buildDays, time: buildTime, price: buildPrice, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
 
 // ---------- headline figures ----------
 export function change(v, p, kind) {
@@ -1164,7 +1174,6 @@ export class Card {
     this.renderNote(cfg, file, view);
     this.renderLegend(view);
     this.renderTape(file);
-    this.renderDays(cfg, view);
   }
 
   /** `plotNote`: a second clock, named top right of the plot where an as-of goes, while the file carries the text (the
@@ -1177,30 +1186,22 @@ export class Card {
     if (this.noteEl.parentNode !== this.bodyEl) this.bodyEl.append(this.noteEl);
   }
 
-  /** `dayTable`: beside the plot, the amount of each period the chart draws, newest first, ten rows a page with the
-   *  site's pager: Date and Amount in the card's unit (whole dollars in USD, so today's row moves with each transfer). */
-  renderDays(cfg, view) {
-    if (!this.entry.dayTable) return;
-    const s = view && view.type === 'time' && !this.st.table ? view.series[0] : null;
-    if (!this.daysEl) {
-      this.daysEl = h('div', { class: 'tapes days' });
-      this.el.classList.add('has-tape');
-      this.el.append(this.daysEl);
-    }
-    this.daysEl.hidden = !s;
-    if (!s) return;
-    const rows = view.x.map((b, i) => ({ key: b.key, label: view.grain === 'd' ? fmtDate(b.key) : b.label, v: (s.raw || s.values)[i] }))
-      .filter(r => r.v != null).reverse();
+  /** `form: 'days'`: the amount of each period a time chart of the same entry draws, newest first, ten rows a page with
+   *  the site's pager: Date and Amount in the card's unit (whole dollars in USD, so today's row moves with each
+   *  transfer). The buyback and burn card's days (`var.burn_days`), the same days its chart draws. */
+  renderDays(view) {
+    const s = view.series[0];
+    const rows = view.x.map((b, i) => ({ label: view.grain === 'd' ? fmtDate(b.key) : b.label, v: (s.raw || s.values)[i] })).filter(r => r.v != null).reverse();
     const size = 10, pages = Math.max(1, Math.ceil(rows.length / size));
     this.dayPage = Math.min(this.dayPage || 0, pages - 1);
     const from = this.dayPage * size, unit = view.unit;
     const cols = [{ key: 'date', label: 'Date', cell: r => r.row.label }, { key: 'amount', label: 'Amount', num: true, cell: r => fmt(r.row.v, unit, { whole: true }) }];
-    const table = renderTable({ cols, rows: rows.slice(from, from + size).map(row => ({ row })), caption: `${this.title()}, by day` });
+    const table = renderTable({ cols, rows: rows.slice(from, from + size).map(row => ({ row })), caption: this.title() });
     const pager = rows.length > size ? h('div', { class: 'pager' },
       h('span', { class: 'pager-t', text: `${fmt(from + 1, 'count')}–${fmt(Math.min(rows.length, from + size), 'count')} of ${fmt(rows.length, 'count')}` }),
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Previous page', disabled: this.dayPage === 0, onclick: () => { this.dayPage--; this.renderDays(cfg, this.view); } }, icon('prev')),
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Next page', disabled: this.dayPage >= pages - 1, onclick: () => { this.dayPage++; this.renderDays(cfg, this.view); } }, icon('next'))) : null;
-    this.daysEl.replaceChildren(...[h('div', { class: 'tscroll' }, table), pager].filter(Boolean));
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Previous page', disabled: this.dayPage === 0, onclick: () => { this.dayPage--; this.renderDays(this.view); } }, icon('prev')),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Next page', disabled: this.dayPage >= pages - 1, onclick: () => { this.dayPage++; this.renderDays(this.view); } }, icon('next'))) : null;
+    this.bodyEl.replaceChildren(...[h('div', { class: 'tscroll' }, table), pager].filter(Boolean));
   }
 
   /** Tapes beside the plot (`tape`: one, or a list of them, each the latest entries of a list, newest first): time,
@@ -1260,8 +1261,9 @@ export class Card {
 
   empty(keepControls) {
     this.el.classList.add('is-empty');
-    // a card may stay off the page until its series exists (`hideEmpty`), instead of showing an empty frame
-    this.el.hidden = !!this.entry.hideEmpty;
+    // a card may stay off the page until its series exists (`hideEmpty`), instead of showing an empty frame; so does every
+    // card of a page's live state, which a launch fills from nothing (launch.js): a card appears when it has something true
+    this.el.hidden = !!(this.entry.hideEmpty || this.entry.state === 'live');
     this.el.classList.remove('is-stat', 'is-fit');
     this.dropCharts();
     if (!keepControls) this.ctlEl.replaceChildren();
@@ -1445,6 +1447,8 @@ export class Card {
       this.bodyEl.replaceChildren(statementTable(view, this.title()));
     } else if (view.type === 'rows') {
       this.renderRows(cfg, view);
+    } else if (view.type === 'days') {
+      this.renderDays(view);
     } else {
       this.bodyEl.replaceChildren();
     }

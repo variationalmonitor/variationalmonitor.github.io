@@ -14,7 +14,8 @@ Optionally also a replay of the launch (preview/var-replay.json, <meta name="vm-
 browser applies transfers with (preview/var-recipients.json, <meta name="vm-recipients">) and the wallet lookup files
 (preview/var-wallets/, <meta name="vm-wallets">), each written by preview/rehearsal.py. With --start <name> the same
 files go under preview/<name>/ instead, a second start of the rehearsal that `?start=<name>` in the address reads; the
-page files' switches are left as the first placing set them.
+page files' switches are left as the first placing set them. With --base (a dry run of the launch, `?start=launch`) the
+start's own file is the empty before-launch file and the base its replay brings in is placed as var-base.json.
 
 With --treasury <base> (written by preview/treasury.py) the Protocol Treasury's figures, Variational's real ones read
 from Arbitrum, go into each placed rehearsal file (`treasury`, `treasury_daily`), and the page files' Content Security
@@ -71,7 +72,7 @@ def refresh_treasury(out: Path, base: Path):
 
 
 def place(out: Path, rehearsal: Path = REHEARSAL, replay: Path = None, recipients: Path = None, wallets: Path = None,
-          start: str = None, treasury: Path = None):
+          start: str = None, treasury: Path = None, base: Path = None):
     out, rehearsal = out.resolve(), rehearsal.resolve()
     try:
         is_rehearsal = bool(json.loads(rehearsal.read_text(encoding="utf-8")).get("rehearsal"))
@@ -89,6 +90,11 @@ def place(out: Path, rehearsal: Path = REHEARSAL, replay: Path = None, recipient
     dest = out / "preview" / start if start else out / "preview"
     dest.mkdir(parents=True, exist_ok=True)
     shutil.copy2(rehearsal, dest / REHEARSAL.name)
+    if base:
+        # a dry run of the launch (spec 33): the first base, which its replay brings in ten market minutes after the token
+        if not json.loads(base.read_text(encoding="utf-8")).get("rehearsal"):
+            sys.exit("the base must be one preview/rehearsal.py wrote (%s)" % base)
+        shutil.copy2(base, dest / "var-base.json")
     hosts = []
     if treasury:
         t, d = treasury_of(treasury)
@@ -131,6 +137,7 @@ def main():
     ap.add_argument("--recipients", help="the recipients file written by preview/rehearsal.py --recipients, beside the base")
     ap.add_argument("--wallets", help="the folder of wallet lookup files written by preview/rehearsal.py --wallets")
     ap.add_argument("--start", help="place these files as a second start of the rehearsal, read with ?start=<name>")
+    ap.add_argument("--base", help="a dry run's first base (preview/rehearsal.py --as-of), placed as var-base.json beside its replay")
     ap.add_argument("--treasury", help="the Protocol Treasury base written by preview/treasury.py, put into the rehearsal file")
     ap.add_argument("--treasury-only", action="store_true", help="with --treasury: only rewrite the treasury in the files placed")
     args = ap.parse_args()
@@ -140,7 +147,7 @@ def main():
             sys.exit("--treasury-only needs --treasury")
         refresh_treasury(Path(args.into).resolve(), Path(args.treasury))
         return
-    place(Path(args.into), Path(args.file), opt(args.replay), opt(args.recipients), opt(args.wallets), args.start, opt(args.treasury))
+    place(Path(args.into), Path(args.file), opt(args.replay), opt(args.recipients), opt(args.wallets), args.start, opt(args.treasury), opt(args.base))
 
 
 if __name__ == "__main__":

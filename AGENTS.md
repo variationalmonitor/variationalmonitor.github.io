@@ -714,9 +714,12 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   volume per interval as bars in a pane beneath, chart.js `pane`; one-minute candles on day one, five-minute while they
   fit, hourly otherwise; `Candles`; High, Low and Since launch as `rates`, never the price; the file's `events` whose `on`
   is price as markers: the first trade, the first burn as it arrives); `Buyback and burn` (second, from the first minute
-  so nothing shifts when the first burn lands; headline burned to date against supply, 0 until the first burn, with its
-  pace and `Protocol Treasury inflow today` beside it; `Unit` USD: the treasury's inflow per day with buyback and burn
-  spend beside it once buys are on chain, Tokens: burned per day; tapes `Latest inflows` and `Latest burns`); claimed and still held by hour (two rows tall, claiming opened marked,
+  so nothing shifts when the first burn lands; the owner's edits of 4 Dec 2026: headline burned to date against supply,
+  0 until the first burn, with `For buyback and burn today` beside it; no pace figures, no line over the plot, no list of
+  burns, no "Protocol Treasury" on any face; `Unit` USD: the treasury's inflow per day with buyback and burn spend beside
+  it once buys are on chain, Tokens: burned per day; `Latest inflows` beside the plot); `Buyback and burn, by day` under
+  it (`form: 'days'`: the days its chart draws as Date and Amount, newest first, ten rows and the pager, its own Unit).
+  Today's figure is one value (Ledger `today`): the card's figure, its last bar and the days card's first row; claimed and still held by hour (two rows tall, claiming opened marked,
   `fileEvents`) beside where claimed tokens are over recipients by allocation size; the largest recipients; `Holders`
   (hourly, from every transfer since deployment), `Holders, by balance`, `Largest holders` (a contract named only where
   the chain shows what it is or the project documents it). `$VAR supply unlocks` is on the before-launch page only; the
@@ -765,6 +768,27 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   ⓘ, and they never move a rehearsal's own clock or its `Live` dot. Agreement: `tests/var-agree.test.mjs` with
   `tests/fixtures/var_treasury_agree.json.gz` (two real bases ten minutes apart). Not built: the launch build writing
   the treasury base (the hourly build would need the minute buckets from the store).
+- The launch switch (spec 33; `site/js/launch.js`, the engine's stages in varlive.js `start`): one launch file,
+  `data/var_launch.json`, written every build from `pipeline/config/var_launch.json` (`var.build_launch`, `check_launch`,
+  the gate): `{}` until the launch is announced, then `at` (UTC) and `venues` [{venue: bybit, symbol}], later `chain`
+  {name, explorer, rpc, decimals} with `token`, `distributor`, `burn`, `from_block` and `from_time` (where the token's
+  history starts), `supply`. The launch watcher (another builder) or a person fills the config; a push publishes it.
+  The page reads it on opening and every 30 s (10 s from ten minutes before `at` to an hour after) and switches itself in
+  the browser, no deploy: before `at` and until the first trade it is the before-launch page with `Not Live`; the first
+  trade is the venue's one-minute candle with turnover above zero from a minute before `at` (a page opened later reads the
+  candles since `at` from Bybit's REST API). From it the page draws a seed (launch.js `seed`) the engine fills: Price,
+  Volume 24h, the price chart from the first trade with its `First trade` marker, the buyback and burn tile and card from
+  the treasury's base (`data/var_treasury.json`, not built: see the treasury). The token's cards are drawn once `token`
+  is in the file and every transfer since `from_block` has been read (no more than six hours back, `HISTORY_MS`), from
+  zero; otherwise they wait for the first base (`var_live.json` with `token`, read every 60 s), which takes over with the
+  treasury's live state carried across. Every state-'live' card is hidden while it has nothing true to show; a Unit
+  option is offered only with its series. The page's file is pinned in memory (data.js `pin`) while the page holds it;
+  leaving the page lets it go. Dry run: `?start=launch` on the day-one preview (`preview/rehearsal.py --launch`): the file
+  holds the time and venue at 12:28, the token five market minutes after the first trade, the base (12:45) ten minutes
+  after that, at three seconds a market minute. EDGE's claim contract first acted at 01:32, eleven hours before its
+  first trade, so in the dry run the token's cards come with the base. Tests: `tests/var-launch.test.mjs` (each order of
+  arrival), `tests/test_var_launch.py`. Launch day also needs connect-src for the venue's WebSocket and REST hosts and the
+  chain's endpoints in `site/index.html`.
 - Wallet lookup (`site/js/wallet.js`): a `Wallet` field in the title row of the live page (a row of its own on a phone)
   and a row of the recipients table open the side panel (`aside.ins.ins-wallet`, the chart panel's parts) for one
   address: rank, Received and Held (with their value at the latest price), its bar of where its tokens are, its

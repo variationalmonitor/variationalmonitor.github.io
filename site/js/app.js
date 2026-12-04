@@ -4,7 +4,7 @@
 // History API; an old `#/...` link is turned into its path (route.js adopt).
 
 import { NAV, FOOT, HOME, CATALOG, PAGES, cardsOf, pageCard, byId, assertResidency } from './catalog.js';
-import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture, previewed, previewStart, loadReplay, loadRecipients, rereadLive, walletsAt, forget, ROOT } from './data.js';
+import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture, previewed, previewStart, loadReplay, loadRecipients, rereadLive, walletsAt, forget, ROOT, loadLaunch, loadTreasury, loadPreviewBase, pin, unpin, isPinned } from './data.js';
 import { Card, applyParams, paramsOf } from './card.js';
 import { MarketsTable, MarketPage } from './markets.js';
 import { LibraryPage } from './research.js';
@@ -172,8 +172,13 @@ const tooShort = (page, v) => !!page.minRange && RANGES.findIndex(x => x[0] === 
 const rangesOf = page => (!sub && liveOf(page) ? RANGES_LIVE.filter(([v]) => page.state.ranges.includes(v)) : RANGES);
 function beyond(page, v) {
   if (sub || !liveOf(page) || !page.state.span) return false;
-  const ts = pick(peek(page.state.file), page.state.span), days = RANGE_DAYS[v];
-  if (!Array.isArray(ts) || ts.length < 2 || !Number.isFinite(days)) return false;
+  const f = peek(page.state.file), ts = pick(f, page.state.span), days = RANGE_DAYS[v];
+  if (!Number.isFinite(days)) return false;
+  // a launch drawn from nothing yet (launch.js) has no hourly series: its life runs from the first trade
+  if (!Array.isArray(ts) || ts.length < 2) {
+    const first = f && f.market && Date.parse(f.market.first_trade);
+    return Number.isFinite(first) ? days >= (Date.parse(f.live_at || f.as_of) - first) / 86400000 : false;
+  }
   return days >= (Date.parse(ts[ts.length - 1]) - Date.parse(ts[0])) / 86400000;
 }
 const unoffered = (page, v) => tooShort(page, v) || beyond(page, v) || !rangesOf(page).some(x => x[0] === v);
@@ -199,14 +204,17 @@ function setRange(v) {
 // A preview's rehearsal of the $VAR launch on another token says so where the data time is, and nowhere else.
 function rehearsalLine() {
   const page = tab && !sub ? pageOf(tab) : null;
-  if (!page || !page.state || !previewed(page.state.file) || !liveOf(page)) return null;
-  const f = peek(page.state.file), sym = f && f.rehearsal && f.token && f.token.symbol;
+  if (!page || !page.state || !previewed(page.state.file) || !(liveOf(page) || (app.live && livePage === page))) return null;
+  const f = peek(page.state.file), m = f && typeof f.rehearsal === 'string' && f.rehearsal.match(/\(([A-Z0-9]+)\)/);
+  const sym = f && f.rehearsal && ((f.token && f.token.symbol) || (m && m[1]));
   return sym ? `Rehearsal on ${sym}, not $VAR` : null;
 }
 
 function drawAsOf() {
   const m = app.meta, els = document.querySelectorAll('[data-asof]');
-  const rh = rehearsalLine(), lv = app.live;
+  // before the launch's first trade the page is the before-launch page: no Live, only a dry run's market time
+  const pg = tab && !sub ? pageOf(tab) : null, isLive = !!(pg && pg.state && liveOf(pg));
+  const rh = rehearsalLine(), lv = app.live && (isLive || rh) ? { at: app.live.at, on: app.live.on && isLive } : null;
   // a page whose live sources are connected: Live and the time of the last event; once they stop, As of that time
   // (a phone gives the time alone: the title, the rehearsal's note and the time share one line)
   const sec = s => `${s.slice(11, 19)} UTC`;
@@ -280,7 +288,8 @@ function drawFilters() {
 let tuck = 0;
 function fitHead() {
   const head = $('head'), row = $('subhead'), range = $('range'), small = phone();
-  const page = tab && pageOf(tab), wants = !!(page && page.state && !sub && liveOf(page) && walletsAt());
+  // the lookup reads a base's files: not while a launch is drawn from nothing (launch.js seed)
+  const page = tab && pageOf(tab), wants = !!(page && page.state && !sub && liveOf(page) && walletsAt() && !(peek(page.state.file) || {}).seed);
   if (wants) {
     const w = walletField(), spot = small ? $('wallet-row') || (() => { const r = h('div', { class: 'wallet-row', id: 'wallet-row' }); $('page').before(r); return r; })() : $('head-in');
     if (w.parentElement !== spot) spot.append(w);
@@ -545,22 +554,61 @@ async function route(first) {
 // ---------- the live page ($VAR once the token trades): real events added to its file (varlive.js, loaded with it) ----------
 // A preview's replay of a past launch runs through the same code. Leaving the page stops the sources and drops the file
 // from memory, so a return reads it afresh.
-let livePage = null;
+let livePage = null, armTimer = 0;
 function liveFor(page) {
-  if (livePage && livePage !== page) { if (app.live) app.live.stop(); app.live = null; forget(livePage.state.file); livePage = null; drawAsOf(); }
+  clearTimeout(armTimer);
+  if (livePage && livePage !== page) {
+    if (app.live) app.live.stop();
+    app.live = null;
+    // the file the page made (a launch seed, a base it took over) goes with it: a return starts from the file on disk
+    unpin(livePage.state.file);
+    forget(livePage.state.file); livePage = null; drawAsOf();
+  }
 }
 async function startLive(seq) {
   const page = pageOf(tab), f = peek(page.state.file);
-  if (!liveOf(page) || app.live || !f) return;
-  // after the first paint: the replay (a preview's) or the live file's sources, and the recipients file the transfers need
-  const [replay, recipients] = await Promise.all([loadReplay(), loadRecipients(f.live)]);
-  if (seq !== routing || (!replay && !f.live && !f.treasury)) return;
+  if (app.live || !f) return;
+  // after the first paint: the replay (a preview's), the recipients file the transfers need, the launch file (spec 33)
+  // and, for a page with no base yet, the treasury's own base
+  const [replay, recipients, launchRaw] = await Promise.all([loadReplay(), loadRecipients(f.live), f.token ? null : loadLaunch()]);
+  if (seq !== routing) return;
   const { start } = await import('./varlive.js');
+  const { readLaunch, armed } = await import('./launch.js');
+  const launch = readLaunch(launchRaw);
+  if (seq !== routing || (!replay && !f.live && !f.treasury && !launch)) return;
+  // a launch whose time has not come: the launch file is read again every 30 s (its time may move) until it is near
+  if (launch && !replay && !armed(launch, Date.now())) {
+    clearTimeout(armTimer);
+    armTimer = setTimeout(() => { if (seq === routing && !app.live) startLive(seq); }, Math.max(1000, Math.min(30000, Date.parse(launch.at) - 120000 - Date.now())));
+    return;
+  }
+  const treasury = !f.token && !f.treasury && (launch || (replay && replay.launch)) ? await loadTreasury() : null;
   if (seq !== routing) return;
   livePage = page;
   cards.forEach(c => { c.live = true; });
+  const file = treasury && !f.token ? { ...f, treasury: treasury.treasury, treasury_daily: treasury.treasury_daily } : f;
   const reread = async () => { const next = await rereadLive(); return next && next.as_of > f.as_of ? next : null; };
-  app.live = start({ file: f, recipients, replay, redraw, status: drawAsOf, reread });
+  app.live = start({ file, recipients, replay, launch, redraw, status: drawAsOf, reread, rereadLaunch: loadLaunch, loadBase: loadPreviewBase,
+    recipientsFor: live => loadRecipients(live),
+    // the launch's stages: the page shows the file the engine keeps (the seed, then the base) and switches state
+    onStage: (stage, doc) => { pin(page.state.file, doc); if (livePage === page) restate(); } });
+  if (!app.live) { livePage = null; return; }
+  if (!f.token && app.live.stage !== 'before') pin(page.state.file, app.live.file);
+}
+/** The $VAR page changed state in place (the launch switched it on, a first base took over): its cards, rail and range
+ *  are built again for the new state, without a reload; a change within a state redraws every card. */
+async function restate() {
+  const page = pageOf(tab);
+  drawNav();
+  if (!page.state || sub) return;
+  if (stateOf(page) !== builtState) {
+    const ctx = rangeCtx(page, sub);
+    if (unoffered(page, G.range)) G.range = chosen[ctx] = rangeDefault(page, sub);
+    build(); drawRange(); drawFilters();
+    await present(++routing, faces(FACES.sans));
+    cards.forEach(c => { c.live = true; });
+  } else redraw(null);
+  drawAsOf();
 }
 /** Redraw the cards a live event changed (null: every card, a base file read afresh). */
 function redraw(ids) {
@@ -617,8 +665,12 @@ async function refresh() {
           await layoutFile(page);
           if (fewOf(page) !== builtFew || stateOf(page) !== builtState) { build(); drawNav(); drawRange(); await present(++routing, faces(FACES.sans)); }
         }
-        // a live page's sources start again on the new file, from its own as-of and block
-        if (app.live && livePage === page) { app.live.stop(); app.live = null; startLive(routing); }
+        // a live page's sources start again on the new file, from its own as-of and block; a launch drawn from nothing
+        // keeps its own file until a base is built (the engine's own reread takes the base over)
+        if (app.live && livePage === page && !(isPinned(page.state.file) && app.live.stage !== 'base')) {
+          if (isPinned(page.state.file)) { unpin(page.state.file); await load(page.state.file); }
+          app.live.stop(); app.live = null; startLive(routing);
+        }
       }
     }
   } catch { /* offline: keep what is on screen */ }

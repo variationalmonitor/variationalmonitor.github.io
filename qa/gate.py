@@ -148,6 +148,8 @@ REQUIRED = {
     "var": ["as_of", "points", "genesis_share", "fdv", "per_point", "revenue", "inflow", "fdv_revenue", "inflow_fdv", "history",
             "calc", "unlock"],
     "var_live": ["as_of", "token"],
+    # the launch file the $VAR page switches itself on from (spec 33): {} until the launch is announced
+    "var_launch": [],
     "flow": ["as_of", "monthly"],
     # the figures behind Market Share's ratios, per day, read only by the drill-down panel (market/share.py)
     "share_levels": ["as_of", "volume_7d", "oi_exchange", "oi_dex", "peers"],
@@ -1005,6 +1007,22 @@ def check_identities(rep, docs):
         if lv.get("token") is not None or sorted(lv) != ["as_of", "token"]:
             bad.append("var_live is not {as_of, token: null}: no launch indexer is built")
     rep.check("identities", "var_live: before launch, {as_of, token: null}; never a valuation", bad)
+
+    # var_launch.json: empty, or the time and a venue the page reads, every address well formed, never a valuation
+    la, bad = docs.get("var_launch"), []
+    if isinstance(la, dict) and la:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z", str(la.get("at", ""))):
+            bad.append("var_launch.at is not a UTC time")
+        if not la.get("venues") or any(v.get("venue") != "bybit" for v in la["venues"]):
+            bad.append("var_launch.venues names no venue the page reads")
+        for k in ("token", "distributor", "burn"):
+            if k in la and not re.fullmatch(r"0x[0-9a-f]{40}", str(la[k])):
+                bad.append("var_launch.%s is not a lowercase address" % k)
+        if {"market_cap", "fdv", "polymarket", "valuation", "multiple", "mcap", "implied"} & {str(k).lower() for k in la}:
+            bad.append("var_launch carries a valuation")
+    elif not isinstance(la, dict):
+        bad.append("var_launch is not an object")
+    rep.check("identities", "var_launch: empty, or a time and a venue the page reads", bad)
     if soft:
         rep.check("identities", "token: strike probabilities fall as the strike rises", soft, warn=True)
 

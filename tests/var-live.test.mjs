@@ -27,7 +27,7 @@ test('the page has two states, and the before-launch page is what it was', () =>
   assert.deepEqual(cards('before'), ['var.t_points', 'var.t_fdvrev', 'var.t_inflow', 'var.fdv', 'var.launch', 'var.alloc', 'var.calc', 'var.unlock', 'var.multiples']);
   // five tiles, the buyback third; $VAR price, then the buyback and burn, the Genesis Distribution and the holders; the
   // unlocks and the perp DEX tokens are not in the live state (the owner, 4 Dec 2026: "useless after tge")
-  assert.deepEqual(cards('live'), ['var.t_price', 'var.t_volume', 'var.t_burn24', 'var.t_claimed', 'var.t_held', 'var.price', 'var.burn',
+  assert.deepEqual(cards('live'), ['var.t_price', 'var.t_volume', 'var.t_burn24', 'var.t_claimed', 'var.t_held', 'var.price', 'var.burn', 'var.burn_days',
     'var.claimed', 'var.where', 'var.bands', 'var.top', 'var.holders', 'var.holder_bands', 'var.holders_top']);
   assert.equal(CATALOG.find(c => c.id === 'var.price').title, '$VAR price');
   assert.equal(CATALOG.find(c => c.id === 'var.burn').title, 'Buyback and burn');

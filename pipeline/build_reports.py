@@ -31,7 +31,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from reports import account_revenue, collect, financials, research, spreads, token, var, xposts   # noqa: E402
-from reports.util import (SITE_DATA, STORE, TELEGRAM_CACHE, parse_time,  # noqa: E402
+from reports.util import (CONFIG, SITE_DATA, STORE, TELEGRAM_CACHE, parse_time,  # noqa: E402
                           read_json_or_none, utc_now, write_json)
 from sources import docs, polymarket, telegram                           # noqa: E402
 
@@ -179,6 +179,12 @@ def build(args) -> int:
             raise ValueError("; ".join(errors))
         write_json(SITE_DATA / "var.json", v)
         write_json(SITE_DATA / "var_live.json", live)
+        # the launch file the page switches itself on from (spec 33): the config the launch watcher or a person fills
+        launch = var.build_launch(read_json_or_none(CONFIG / "var_launch.json"))
+        errors = var.check_launch(launch)
+        if errors:
+            raise ValueError("; ".join(errors))
+        write_json(SITE_DATA / "var_launch.json", launch)
         p = v["points"]
         say("Var        %s points announced (to week %d, through %s; weeks never announced: %s); value per point %s; "
             "FDV to gross revenue %s; treasury inflow to FDV %s" % (
@@ -279,6 +285,13 @@ def check() -> int:
                     errors.append("var_live.json carries rehearsal data")
                 if live.get("token") is not None:
                     errors.append("var_live.json is in its launch state, but no launch indexer is built")
+            launch = read_json_or_none(SITE_DATA / "var_launch.json")
+            if launch is None:
+                errors.append("var_launch.json missing")
+            else:
+                errors += var.check_launch(launch)
+                if launch != var.build_launch(read_json_or_none(CONFIG / "var_launch.json")):
+                    errors.append("var_launch.json differs from pipeline/config/var_launch.json")
 
     errors += research.check(SITE_DATA, utc_now())
 

@@ -93,7 +93,7 @@ test('a burn moves the buyback and burn card, and the first one is marked on the
   const f = base(), L = new Ledger(f, recipients());
   f.market.price = 2;
   const ids = L.transfer({ ts: '2026-04-01T12:00:00Z', from: A('3'), to: BURN, tokens: 10, tx: '0x' + 'd'.repeat(64) });
-  assert.deepEqual(ids.sort(), ['var.burn', 'var.price']);
+  assert.deepEqual(ids.sort(), ['var.burn', 'var.burn_days', 'var.price']);
   assert.equal(f.burn.tokens, 10);
   assert.equal(f.burn.usd, 20);
   assert.equal(f.burn.last_24h, 10);
@@ -152,7 +152,7 @@ const treasuryBase = () => ({
 
 test('a transfer into the treasury moves the third tile and the card; a transaction is one row', () => {
   const f = treasuryBase(), L = new Ledger(f, null), tx = '0x' + '2'.repeat(64);
-  assert.deepEqual(L.treasuryIn({ ts: '2026-12-03T23:59:24Z', usd: 5, tx, block: 101 }).sort(), ['var.burn', 'var.t_burn24']);
+  assert.deepEqual(L.treasuryIn({ ts: '2026-12-03T23:59:24Z', usd: 5, tx, block: 101 }).sort(), ['var.burn', 'var.burn_days', 'var.t_burn24']);
   L.treasuryIn({ ts: '2026-12-03T23:59:24Z', usd: 7, tx, block: 101 });
   assert.equal(f.treasury.inflow_24h, 42);
   assert.equal(f.treasury.today, 32);
@@ -183,7 +183,7 @@ test('USDC out is a transfer out, and buyback and burn spend only where the toke
   assert.equal(f.treasury.outs.length, 1);
   assert.equal(f.treasury_daily.spend, undefined, 'no spend series while nothing names where buys happen');
   f.treasury.buy_to = [venue];
-  assert.deepEqual(L.treasuryOut({ ts: '2026-12-03T23:59:30Z', usd: 40, tx: '0x' + '5'.repeat(64), to: venue }), ['var.burn']);
+  assert.deepEqual(L.treasuryOut({ ts: '2026-12-03T23:59:30Z', usd: 40, tx: '0x' + '5'.repeat(64), to: venue }), ['var.burn', 'var.burn_days']);
   assert.deepEqual(f.treasury_daily.spend, [null, 40]);
 });
 
@@ -191,16 +191,45 @@ test('the buyback and burn card is on the page from the first minute, and nothin
   const c = CATALOG.find(x => x.id === 'var.burn'), t = CATALOG.find(x => x.id === 'var.t_burn24');
   assert.ok(!c.hideEmpty && !c.needs, 'drawn before the first burn');
   assert.equal(t.title, 'For buyback and burn, 24h');
-  // the owner's edits (4 Dec 2026): no pace, no lists, no line over the plot, a table of days; the face never says
-  // inflow or Protocol Treasury (the info text carries the source and meaning)
-  assert.equal(c.tape, undefined);
-  assert.equal(c.dayTable, true);
+  // the owner's edits (4 Dec 2026): no pace, no list of burns, no line over the plot; the latest inflows stay beside the
+  // plot, and the days are a table of their own card; no face says Protocol Treasury
+  assert.equal([].concat(c.tape).length, 1);
+  assert.equal(c.tape.title, 'Latest inflows');
+  assert.equal(c.dayTable, undefined);
   assert.equal(c.unitLabel, false);
   assert.deepEqual(c.rates.map(r => r.label), ['For buyback and burn today']);
+  const days = CATALOG.find(x => x.id === 'var.burn_days');
+  assert.equal(days.form, 'days');
+  assert.equal(days.title, 'Buyback and burn, by day');
+  assert.equal(CATALOG.indexOf(days), CATALOG.indexOf(c) + 1, 'directly under the chart');
+  assert.deepEqual(days.controls, c.controls, 'the same Unit, its own control');
   // what a reader sees: titles and labels (file paths and column names are not on the face)
-  const face = JSON.stringify([t.title, t.titleShort, t.figure, c.title, c.rates, c.controls, c.headline], (k, v) => (['path', 'col', 'shape', 'n'].includes(k) ? undefined : v));
-  assert.ok(!/inflow|protocol treasury/i.test(face), face);
+  const face = JSON.stringify([t.title, t.titleShort, t.figure, c.title, c.rates, c.controls, c.headline], (k, v) => (['path', 'col', 'shape', 'n', 'needs'].includes(k) ? undefined : v));
+  assert.ok(!/protocol treasury/i.test(face), face);
   assert.equal(t.figure.label, undefined);
   const words = JSON.stringify([c, t]).toLowerCase();
   for (const w of ['would buy', 'projected', 'estimate', 'implied', 'market cap', 'fdv']) assert.ok(!words.includes(w), w);
+});
+
+// One figure for today (the coordinator, 4 Dec 2026: the card read $8,533 while the days card's first row read $8,372):
+// the card's `For buyback and burn today`, its chart's last bar and the days card's first row are one value written in one
+// place, and every live event that moves it redraws all three cards.
+test('today prints one figure everywhere: the card, its last bar and the days card move together on every event', () => {
+  const f = treasuryBase(), L = new Ledger(f, null);
+  const days = CATALOG.find(x => x.id === 'var.burn_days'), card = CATALOG.find(x => x.id === 'var.burn');
+  const usd = days.controls[0].options.find(o => o.v === 'usd').set;
+  assert.equal(usd.shape, 'sub:treasury_daily');
+  assert.equal(card.rates[0].path, 'treasury.today');
+  const same = () => assert.equal(f.treasury.today, f.treasury_daily.inflow[f.treasury_daily.inflow.length - 1]);
+  L.treasuryAt(Date.parse('2026-12-03T23:58:40Z') / 1000);
+  same();
+  for (const [ts, usdv] of [['2026-12-03T23:59:24Z', 1.004], ['2026-12-03T23:59:24Z', 2.333], ['2026-12-03T23:59:50Z', 0.4999]]) {
+    const ids = L.treasuryIn({ ts, usd: usdv, tx: '0x' + ts.slice(-3, -1).repeat(32) });
+    for (const id of ['var.burn', 'var.burn_days', 'var.t_burn24']) assert.ok(ids.includes(id), `${id} redrawn`);
+    same();
+  }
+  const roll = L.treasuryAt(Date.parse('2026-12-04T00:00:05Z') / 1000);
+  for (const id of ['var.burn', 'var.burn_days']) assert.ok(roll.includes(id), `${id} redrawn at the new day`);
+  same();
+  assert.equal(f.treasury.today, 0);
 });

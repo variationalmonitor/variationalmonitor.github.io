@@ -51,6 +51,8 @@ const metaPath = (name, re) => {
 };
 const REPLAY = metaPath('vm-replay', /^preview\/[a-z0-9-]+\.json$/), WALLETS = metaPath('vm-wallets', /^preview\/[a-z0-9-]+\/$/);
 const RECIPIENTS = metaPath('vm-recipients', /^preview\/[a-z0-9-]+\.json$/);
+// the Protocol Treasury's base, Variational's real one read from Arbitrum (<meta name="vm-treasury" content="preview/var-treasury.json">)
+const TREASURY = metaPath('vm-treasury', /^preview\/[a-z0-9-]+\.json$/);
 const fetchPath = async path => { try { const r = await fetch(`${ROOT}${path}`, { cache: 'no-cache' }); return r.ok ? await r.json() : null; } catch { return null; } };
 /** A preview's replay of a past launch, or null (never outside a preview build). */
 export const loadReplay = () => (REPLAY ? fetchPath(REPLAY) : Promise.resolve(null));
@@ -61,6 +63,20 @@ export const loadRecipients = live => (RECIPIENTS ? fetchPath(RECIPIENTS)
 export const rereadLive = () => (PREVIEW.var_live ? Promise.resolve(null) : fetchPath('data/var_live.json'));
 /** Where the wallet lookup files are (one per first two hex characters of an address), or null where there are none. */
 export const walletsAt = () => WALLETS;
+/** The launch file (spec 33, launch.js), read afresh: the time, the venue and what else is known; null where there is
+ *  none. A preview's dry run carries its own inside its replay, so a preview never reads one. */
+export const loadLaunch = () => (PREVIEW.var_live ? Promise.resolve(null) : fetchPath('data/var_launch.json'));
+/** The treasury's base for a page with no base of its own yet: a preview's, or data/var_treasury.json. */
+export const loadTreasury = () => (TREASURY ? fetchPath(TREASURY) : PREVIEW.var_live ? Promise.resolve(null) : fetchPath('data/var_treasury.json'));
+/** A preview's dry run: the first base, which arrives ten market minutes after the token (preview/<start>/var-base.json). */
+export const loadPreviewBase = () => (PREVIEW.var_live && START ? fetchPath(`preview/${START}/var-base.json`) : Promise.resolve(null));
+
+// A file the page made itself (the launch's seed, a base the live page took over) stands in for the one on disk while
+// the page holds it, across a new build's reload of the data (pin), until the page lets it go (unpin).
+const pinned = new Map();
+export const pin = (name, doc) => { pinned.set(name, doc); ready.set(name, doc); cache.set(name, Promise.resolve(doc)); };
+export const unpin = name => { pinned.delete(name); cache.delete(name); ready.delete(name); };
+export const isPinned = name => pinned.has(name);
 
 async function fetchJson(name) {
   try {
@@ -105,11 +121,12 @@ export function peekScope(name, key) {
 }
 
 /** Drop one file from memory, so it is read afresh (a live page's file, which its live sources change in place). */
-export function forget(name) { cache.delete(name); ready.delete(name); }
+export function forget(name) { if (pinned.has(name)) return; cache.delete(name); ready.delete(name); }
 
 export function reset() {
   cache.clear();
   ready.clear();
+  pinned.forEach((doc, name) => { ready.set(name, doc); cache.set(name, Promise.resolve(doc)); });
   fixtures.clear();
   listeners.forEach(fn => fn(false));
 }

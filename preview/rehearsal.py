@@ -858,6 +858,31 @@ def replay(cache: Path, start: datetime, until: datetime, every: int = 600) -> d
             "minutes": minutes, "tier2": tier2}
 
 
+def launch_dry_run(cache: Path, doc: dict, start: datetime, token_after: int = 5, base_after: int = 10, speed: int = 20) -> dict:
+    """A replay as a dry run of the launch (spec 33, `?start=launch`): the launch file as the page would re-read it, and
+    the first base's arrival, by market time. At the start the file holds the time and the venue only (the first trade's
+    minute, Bybit, EDGEUSDT); `token_after` market minutes after the first trade it gains the chain, the token, the
+    Genesis Distribution contract, the burn address and where the token's history starts (the block of the distributor's
+    funding, and its time); `base_after` minutes after that the first base arrives (preview/<start>/var-base.json, written
+    by this reader as of that minute). EDGE's claim contract first acted at 01:32 UTC, eleven hours before its first
+    trade (12:30), so its history is too far back to read in a browser (site/js/launch.js HISTORY_MS): the token's cards
+    wait for the base. Played at `speed` (20: three seconds a market minute)."""
+    bars = {c[0]: c for c in bybit("1", int(start.timestamp()), int(start.timestamp()) + 3600, cache)}
+    first_trade = min(t for t, c in bars.items() if c[5] > 0)
+    probe = transfers(FIRST_BLOCK, FIRST_BLOCK + 2999, cache)
+    funding = next(l for l in probe if l[3] == DISTRIBUTOR)
+    at = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    first = {"at": utc(first_trade), "venues": [{"venue": "bybit", "symbol": SYMBOL + "USDT"}]}
+    token_t = first_trade + token_after * 60
+    named = dict(first, chain={"name": "Ethereum", "explorer": EXPLORER, "rpc": [], "decimals": DECIMALS}, token=TOKEN,
+                 distributor=DISTRIBUTOR, burn=BURN, from_block=funding[0], from_time=at(stamp_of(funding[0], cache)), supply=SUPPLY)
+    doc.update(speed=speed, launch=[{"at": doc["start"], "doc": first}, {"at": at(token_t), "doc": named}],
+               base_at=at(token_t + base_after * 60))
+    say("dry run: launch file at %s (time and venue), the token at %s (history from block %d, %s), the base at %s" % (
+        doc["start"], at(token_t), funding[0], named["from_time"], doc["base_at"]))
+    return doc
+
+
 def holders_snapshots(cache: Path, first, hours, edges, end_block, end, snaps):
     """The holders block at each time in `snaps` (unix seconds), as holders() gives it at the end of a window: for tier
     two, which the browser re-reads rather than keeps."""
@@ -883,6 +908,8 @@ def main():
     ap.add_argument("--wallets", help="also write every recipient's lookup row into this folder (<xx>.json by address prefix)")
     ap.add_argument("--replay-until", help="write the replay from --as-of to this UTC time to --out, instead of a page file")
     ap.add_argument("--recipients", help="also write the recipients file the browser applies transfers with, beside the base")
+    ap.add_argument("--launch", action="store_true", help="with --replay-until: the replay is a dry run of the launch (launch file "
+                    "steps and the first base's arrival, `?start=launch`); its base is this reader's page file as of the time it names")
     args = ap.parse_args()
     cache = Path(args.cache)
     cache.mkdir(parents=True, exist_ok=True)
@@ -890,6 +917,8 @@ def main():
     if args.replay_until:
         until = datetime.strptime(args.replay_until, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)
         doc = replay(cache, as_of, until)
+        if args.launch:
+            doc = launch_dry_run(cache, doc, as_of)
         Path(args.out).write_text(json.dumps(doc, separators=(",", ":")) + "\n", encoding="utf-8")
         say("replay file %.1f MB" % (Path(args.out).stat().st_size / 1e6))
         return

@@ -134,7 +134,8 @@ def base(rows, outs, head, head_t, site, start_day):
     dates.append(today)
     inflow.append(round(by_day.get(today, 0.0), 2))
     live = {"address": TREASURY, "usdc": USDC, "rpc": RPCS, "explorer": "https://arbiscan.io", "block": head, "as_of": stamp(head_t),
-            "inflow_24h": round(sum(minutes.values()), 6), "today": round(by_day.get(today, 0.0), 6), "day": today,
+            # today: the same rounded value as today's entry of the per-day series, so the page prints one figure
+            "inflow_24h": round(sum(minutes.values()), 6), "today": inflow[-1], "day": today,
             "minutes": sorted([m, round(v, 6)] for m, v in minutes.items()), "latest": per_tx(rows),
             "outs": [{"ts": stamp(r[2]), "usd": round(r[3], 6), "tx": r[4], "to": r[5]} for r in sorted(outs, reverse=True)[:5]],
             "buy_to": [], "note": NOTE}
