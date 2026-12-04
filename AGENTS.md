@@ -1231,7 +1231,8 @@ alarms (its constructor ran again before each) and the reader's socket and frame
 - The site can be served from Cloudflare under the owner's own domain, so a flag on the GitHub organisation cannot
   take the address down. Nothing changes until the repository variables are set: `VM_HOST` unset is GitHub Pages
   only, `both` deploys to Pages and Cloudflare, `cloudflare` deploys to Cloudflare only and the gate reads
-  `https://<VM_DOMAIN>` (`ci/hosting.py`, `ci/cf_deploy.py`, `hosting/`).
+  `https://<VM_DOMAIN>` (`ci/hosting.py`, `ci/cf_deploy.py`, `hosting/`). Since 5 Dec 2026 the gate reads whichever
+  address serves the last build, the run's own first (see "Changes on 5 Dec 2026").
 - The Cloudflare deploy also carries the store's files under `/store/` (`ci/store_copy.py`), and
   `ci/store_copy.py restore` rebuilds a store folder from the site. A store copy problem is a warning and never
   holds the site.
@@ -1805,7 +1806,14 @@ claim was reproduced with a failing test first (`tests/test_execution_verdict.py
   `market/index.json` or `day/index.json` and on any market or day file those indexes list that is not served. The gate
   fails on `none` and `invalid` (before, both passed as a first deploy), on a compared file the deployment did not
   serve, on a folder without `_status.json`, and when it compared no series. `qa/gate.py --first-deploy` is by hand
-  only. The standby still counts an `invalid` answer as internet; `ci/hosting.py` refuses `cloudflare` on it.
+  only. The standby still counts an `invalid` answer as internet. `ci/hosting.py route` sets `SITE_URL` to the first
+  address that serves a v2 build (the run's own first: unset and `both` Pages then `https://<VM_DOMAIN>`, `cloudflare`
+  the reverse), since after `forward.yml` Pages serves only the forwarder (an independent review, 5 Dec 2026); with no
+  build anywhere it warns and the gate holds every deploy until a first deployment by hand:
+  `ci/standby.py rehearse --deploy --first-deploy` on the owner's Mac, the only path that passes `--first-deploy`.
+- A file `ci/confidential.py` refuses stays in its checkout: named once per run in an error line, never committed, never
+  counted by the collector's settling as an unpushed reading (`datastore.refused_paths`), so it neither delays the
+  hourly dispatch nor reddens a run whose reading is on `data`. The publish job's commit step still exits 1 on it.
 - The layout-shift check on hourly runs (B13): see rule 1 and `ci/full_check.py`. The record is
   `checks/full_check.json` on `data`; the standby reads and writes its own `store/` copy of it.
 - The $VAR page's optional files (B31): `build_reports.write_optional` writes `var_live.json`, `var_launch.json` and
@@ -2152,8 +2160,8 @@ claim was reproduced with a failing test first (`tests/test_execution_verdict.py
 To rehearse a build against real data without touching anything live: clone the `data` branch to a scratch folder,
 `. ci/env.sh <clone>`, set `VM_SITE_DATA` to a scratch folder, run `pipeline/build.py --offline`, then
 `ci/live.py fetch --out <prev>` and `qa/gate.py --previous <prev> --render`. A previous deployment that cannot be read,
-or whose `meta.json` is not a v2 build's, fails the history check; only a first deployment to a new address passes, by
-hand, with `--first-deploy`.
+or whose `meta.json` is not a v2 build's, fails the history check; only a first deployment, with no build at any
+address, passes, by hand, with `--first-deploy` (`ci/standby.py rehearse --deploy --first-deploy`).
 
 Push between minutes 06 and 22 or 36 and 52 of the hour, so the publish does not meet a reading being saved. Then
 watch the run to the end and read `https://varmonitor.xyz/data/meta.json`: a pass in rehearsal is not a pass on the
