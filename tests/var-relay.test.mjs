@@ -51,7 +51,7 @@ test('a state.json joins the place only with no hole between', () => {
   assert.ok(joins(r, { events: [tr(1, 99, 0, A(1), A(2), 1), tr(2, 101, 0, A(1), A(2), 1)] }));
   assert.ok(!joins(r, { events: [tr(1, 105, 0, A(1), A(2), 1)] }), 'its first event after the place: a hole may lie between');
   assert.ok(!joins(new StreamReader({}), { events: [tr(1, 105, 0, A(1), A(2), 1)] }), 'no place: a partial history is not taken');
-  assert.deepEqual(relayUrls({ protocol: 'https:', host: 'varmonitor.xyz' }), { stream: 'wss://varmonitor.xyz/live/stream', state: 'https://varmonitor.xyz/live/state.json' });
+  assert.deepEqual(relayUrls({ protocol: 'https:', host: 'varmonitor.xyz' }), { stream: 'wss://varmonitor.xyz/live/stream', state: 'https://varmonitor.xyz/live/state.json', rehearsal: false });
 });
 
 test('a drop and a resume: the page carries on from its place, and every transfer counts once', async () => {

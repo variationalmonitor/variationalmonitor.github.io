@@ -87,11 +87,14 @@ export class StreamReader {
   }
 }
 
-/** The relay's stream on the page's own origin (`wss://varmonitor.xyz/live/stream`), and its snapshot over plain HTTP. */
-export const relayUrls = loc => {
+/** The relay's stream on the page's own origin (`wss://varmonitor.xyz/live/stream`), and its snapshot over plain HTTP; with
+ *  a rehearsal's secret (rehearsal.js) the rehearsal object's own two, `/live/r/<secret>/...`, and never the real ones. */
+export const relayUrls = (loc, secret = null) => {
   const o = loc || (typeof location !== 'undefined' ? location : null);
   if (!o || !/^https?:$/.test(o.protocol)) return null;
-  return { stream: `${o.protocol === 'https:' ? 'wss' : 'ws'}://${o.host}/live/stream`, state: `${o.protocol}//${o.host}/live/state.json` };
+  if (secret !== null && !/^[A-Za-z0-9_-]{24,128}$/.test(String(secret))) return null;
+  const at = secret ? `/live/r/${secret}` : '/live';
+  return { stream: `${o.protocol === 'https:' ? 'wss' : 'ws'}://${o.host}${at}/stream`, state: `${o.protocol}//${o.host}${at}/state.json`, rehearsal: !!secret };
 };
 
 /** Whether a state.json's events (the last 100) join the reader's place with no hole: for each domain, the reader has a
@@ -126,7 +129,7 @@ export function relaySource(urls, base, on, { WS = typeof WebSocket === 'functio
     ws.onmessage = e => {
       let m;
       try { m = JSON.parse(e.data); } catch { return; }
-      if (!greeted) { greeted = true; fails = 0; wait = 2000; stopPoll(); if (on.up) on.up(); }
+      if (!greeted) { greeted = true; fails = 0; wait = 2000; stopPoll(); if (on.missing) on.missing(false); if (on.up) on.up(); }
       alive();
       reader.frame(m);
       if (m.t === 'snap' && m.gap && (m.gap.chain || m.gap.treasury) && on.gap) on.gap(m.gap);
@@ -147,6 +150,8 @@ export function relaySource(urls, base, on, { WS = typeof WebSocket === 'functio
     if (dead || !fetchImpl || !urls || !urls.state) return;
     try {
       const r = await fetchImpl(urls.state, { cache: 'no-store' });
+      // a rehearsal's path that answers 404 (its secret wrong or removed): not running; nothing else is asked instead
+      if (on.missing) on.missing(r.status === 404);
       if (r.ok) {
         const doc = await r.json();
         if (doc && doc.t === 'snap') {
@@ -160,7 +165,10 @@ export function relaySource(urls, base, on, { WS = typeof WebSocket === 'functio
     } catch { /* quiet: the files stay on the page with their As of */ }
     schedulePoll();
   };
-  const schedulePoll = () => { if (!pollTimer && !dead) pollTimer = setTimeout(poll, fails <= 2 && !opened ? 0 : polls); };
+  // the first poll as soon as the socket has failed twice (a rehearsal's missing path is then said within seconds), then
+  // every `polls` ms
+  let polled = false;
+  const schedulePoll = () => { if (!pollTimer && !dead) { pollTimer = setTimeout(poll, polled ? polls : 0); polled = true; } };
   const stopPoll = () => { clearTimeout(pollTimer); pollTimer = 0; };
   open();
   return {

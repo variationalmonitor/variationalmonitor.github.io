@@ -4,6 +4,8 @@
 // `interval=d|w|m`). Links are followed in place with the
 // History API; an old `#/...` link is turned into its path (route.js adopt).
 
+// first: a rehearsal's secret is taken out of the address before anything reads it (rehearsal.js)
+import { SECRET as REHEARSAL } from './rehearsal.js';
 import { NAV, FOOT, HOME, CATALOG, PAGES, cardsOf, pageCard, byId, assertResidency } from './catalog.js';
 import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture, previewed, previewStart, loadReplay, loadRecipients, rereadLive, walletsAt, forget, ROOT, loadLaunch, loadTreasury, loadPreviewBase, pin, unpin, isPinned, relayFor, rereadPreviewLive } from './data.js';
 import { Card, applyParams, paramsOf } from './card.js';
@@ -205,8 +207,17 @@ function setRange(v) {
   if (inspecting) drawn.then(() => inspector()).then(p => p.refresh());
 }
 
-// A preview's rehearsal of the $VAR launch on another token says so where the data time is, and nowhere else.
+// The dress rehearsal on the relay (rehearsal.js): outside a preview build only
+const rehearsing = () => !!REHEARSAL && !previewed('var_live');
+let rehearsalGone = false;      // its path answered 404 when last asked: said on every page until it answers
+
+// A preview's rehearsal of the $VAR launch on another token says so where the data time is, and nowhere else. The dress
+// rehearsal on the relay says `Rehearsal` on every page, and `Rehearsal not running` where its path answers 404.
 function rehearsalLine() {
+  if (rehearsing()) {
+    if (app.live && app.live.missing !== undefined) rehearsalGone = !!app.live.missing;
+    return rehearsalGone ? 'Rehearsal not running' : 'Rehearsal';
+  }
   const page = tab && !sub ? pageOf(tab) : null;
   if (!page || !page.state || !previewed(page.state.file) || !(liveOf(page) || (app.live && livePage === page))) return null;
   const f = peek(page.state.file), m = f && typeof f.rehearsal === 'string' && f.rehearsal.match(/\(([A-Z0-9]+)\)/);
@@ -601,8 +612,12 @@ async function startLive(seq) {
   // local relay), the recipients file the transfers need, the launch file (read only while the relay cannot be reached)
   // and, for a page with no base yet, the treasury's own base
   const [{ start }, { readLaunch, armed }, { relayUrls }] = await Promise.all([import('./varlive.js'), import('./launch.js'), import('./relay.js')]);
-  const [relay, replay, recipients, launchRaw] = await Promise.all([relayFor(() => relayUrls()), loadReplay(), loadRecipients(f.live), f.token ? null : loadLaunch()]);
+  // a rehearsal (rehearsal.js) reads the rehearsal object only: its launch facts from its own snapshot, never the launch
+  // file, and never the real relay, whatever answers
+  const rh = rehearsing();
+  const [relay, replay, recipients, launchRaw] = await Promise.all([relayFor(() => relayUrls(undefined, rh ? REHEARSAL : null)), loadReplay(), loadRecipients(f.live), f.token || rh ? null : loadLaunch()]);
   if (seq !== routing) return;
+  if (rh && !relay) return;
   const launch = readLaunch(launchRaw);
   if (!relay && !replay && !f.live && !f.treasury && !launch) return;
   // with no relay, a launch whose time has not come: the launch file is read again every 30 s until it is near
@@ -611,11 +626,14 @@ async function startLive(seq) {
     armTimer = setTimeout(() => { if (seq === routing && !app.live) startLive(seq); }, Math.max(1000, Math.min(30000, Date.parse(launch.at) - 120000 - Date.now())));
     return;
   }
-  const treasury = !f.token && !f.treasury ? await loadTreasury() : null;
+  const treasury = (!f.token || rh) && !f.treasury ? await loadTreasury() : null;
   if (seq !== routing) return;
   livePage = page;
   cards.forEach(c => { c.live = true; });
-  const file = treasury && !f.token ? { ...f, treasury: treasury.treasury, treasury_daily: treasury.treasury_daily } : f;
+  // a rehearsal starts from the before-launch state: no real base is mixed with its figures (the real treasury is the
+  // rehearsal object's own, read from the same chain)
+  const file = rh ? { as_of: f.as_of, token: null, treasury: (treasury || f).treasury, treasury_daily: (treasury || f).treasury_daily }
+    : treasury && !f.token ? { ...f, treasury: treasury.treasury, treasury_daily: treasury.treasury_daily } : f;
   const preview = previewed(page.state.file);
   const reread = preview ? null : async () => { const next = await rereadLive(); return next && next.as_of > f.as_of ? next : null; };
   // a base read again (after a gap): production the live file and the treasury's base afresh; a preview its own file,
@@ -626,7 +644,7 @@ async function startLive(seq) {
     if (b && t && !b.treasury) Object.assign(b, { treasury: t.treasury, treasury_daily: t.treasury_daily });
     return b || (t ? { as_of: '', token: null, treasury: t.treasury, treasury_daily: t.treasury_daily } : null);
   };
-  app.live = start({ file, recipients, replay: relay ? null : replay, relay, launch, redraw, status: drawAsOf, reread, rereadLaunch: loadLaunch, rereadBase,
+  app.live = start({ file, recipients, replay: relay ? null : replay, relay, launch, redraw, status: drawAsOf, reread: rh ? null : reread, rereadLaunch: rh ? null : loadLaunch, rereadBase: rh ? null : rereadBase,
     baseAt: preview && replay && replay.base_at ? replay.base_at : null, loadBaseAt: preview ? loadPreviewBase : null,
     // a preview's net buy volume comes the production way: the recording's buys and sells reach the local relay as the
     // venue's trades (preview/relay_stub.mjs) and come back on its bars and ticker

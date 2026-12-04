@@ -931,6 +931,8 @@ export function start({ file, recipients, replay = null, relay = null, relayOpts
         });
       },
       up: () => { sink.up('relay'); if (fallback) { fallback.stop(); fallback = null; } },
+      // a rehearsal's path answering 404: the header says it is not running (app.js drawAsOf)
+      missing: v => { if (state.missing !== v) { state.missing = v; status(); } },
       down: () => { sink.down('relay'); if (!fallback && rereadLaunch && !based) { fallback = launchWatch(rereadLaunch, sink); sources.push(fallback); } },
     }, relayOpts);
     sources.push(src);
