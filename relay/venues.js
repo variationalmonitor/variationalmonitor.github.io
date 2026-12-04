@@ -185,7 +185,8 @@ export const ADAPTERS = {
   kucoin: {
     // `rest`: a local run's stand-in for the bullet-public address (VENUE_REST in relay/worker.js)
     async prepare(s, fetchImpl, rest) {
-      const r = await fetchImpl(rest || "https://api.kucoin.com/api/v1/bullet-public", { method: "POST" });
+      // (its own timeout: a request never left pending, round 2 item 4)
+      const r = await fetchImpl(rest || "https://api.kucoin.com/api/v1/bullet-public", { method: "POST", signal: AbortSignal.timeout(8000) });
       const d = await r.json();
       const srv = d && d.data && d.data.instanceServers && d.data.instanceServers[0];
       if (!srv || !d.data.token) throw new Error("kucoin: no connect token");

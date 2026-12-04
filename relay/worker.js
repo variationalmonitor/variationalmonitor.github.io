@@ -72,7 +72,12 @@ const DEFAULTS = { TICK_MS: 5000, IDLE_TICK_MS: 20000, CHAIN_MS: 5000, TREASURY_
   FRAME_READERS: 2000, FRAME_MAX_MS: 5000, MAX_READERS: 20000, LEDGER_LAG_S: 36,
   // alerts: a venue down this long; this many failed reads in a row (the treasury every 20 s, the chain every 5 s); the
   // docs unread this long; one message of a kind per cooldown; at most ALERT_CAP messages an hour
-  ALERT_VENUE_MS: 300000, ALERT_TREASURY_FAILS: 6, ALERT_CHAIN_FAILS: 12, ALERT_DOCS_MS: 3600000, ALERT_COOLDOWN_MS: 1800000, ALERT_CAP: 10 };
+  ALERT_VENUE_MS: 300000, ALERT_TREASURY_FAILS: 6, ALERT_CHAIN_FAILS: 12, ALERT_DOCS_MS: 3600000, ALERT_COOLDOWN_MS: 1800000, ALERT_CAP: 10,
+  // a tick ends TICK_SPARE_MS before the next is due (round 2, item 4): every call it awaits waits no longer than what is
+  // left of that, and each kind no longer than its own bound: the OPS keys (read together), the docs, the ERC-20 checks,
+  // a message to the owner (at least 500 ms however late), the venues' sockets, the largest wallets' code, the
+  // distributor's balance; the readers and the ledger take their READ_MS and LEDGER_MS out of what is left
+  TICK_SPARE_MS: 1500, OPS_WAIT_MS: 1000, DOCS_WAIT_MS: 4000, ERC20_WAIT_MS: 1500, SEND_WAIT_MS: 2000, VENUES_WAIT_MS: 1500, CODE_WAIT_MS: 1500, CHECK_WAIT_MS: 1500 };
 // the two objects: the launch's own, and the dress rehearsal's (its facts, reset and secret under their own OPS keys)
 export { SYMBOL };
 export const ROLES = {
@@ -86,6 +91,12 @@ const iso = (ms) => new Date(ms).toISOString().slice(0, 19) + "Z";
 const lc = (a) => String(a || "").toLowerCase();
 const parse = (s) => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
 const short = (e) => String((e && e.message) || e).slice(0, 160);
+/** `p`, waited for at most `ms` (round 2, item 4): what it does carries on, the tick does not wait for it. */
+async function within(p, ms, what) {
+  let t;
+  try { return await Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(new Error(`${what} took longer than ${Math.round(ms)} ms`)), Math.max(0, ms)); })]); }
+  finally { clearTimeout(t); }
+}
 async function sha256(text) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -153,7 +164,9 @@ export function factsOf(operator, found, extra = {}) {
 
 /** A WebSocket to a venue from inside the Worker: fetch with Upgrade (the runtime's outbound socket). */
 export async function openSocket(url) {
-  const res = await fetch(url.replace(/^ws(s?):\/\//, "http$1://"), { headers: { Upgrade: "websocket", "User-Agent": UA } });
+  // (a socket that does not open in 10 s is a failed attempt, tried again later: never a request left pending, so a
+  // venue's leg cannot stay "connecting" for good; round 2, item 4)
+  const res = await fetch(url.replace(/^ws(s?):\/\//, "http$1://"), { headers: { Upgrade: "websocket", "User-Agent": UA }, signal: AbortSignal.timeout(10000) });
   const ws = res.webSocket;
   if (!ws) throw new Error(`${new URL(url).host} refused the WebSocket: HTTP ${res.status}`);
   ws.accept();
@@ -375,7 +388,7 @@ export class Relay {
       }
       if (first && (!this.clockToldAt || Date.now() - this.clockToldAt > this.cfg.ALERT_COOLDOWN_MS)) {
         this.clockToldAt = Date.now();
-        try { await this.env.WATCH?.send(`${this.keys.tag}The relay could not set its next alarm (${short(e)}): storage refuses writes. It keeps time from its venue sockets while they are open; with none open it stops until a request wakes it. https://varmonitor.xyz/live/state.json`); } catch { /* the watch's own check sees a stopped relay */ }
+        try { await this.send(`${this.keys.tag}The relay could not set its next alarm (${short(e)}): storage refuses writes. It keeps time from its venue sockets while they are open; with none open it stops until a request wakes it. https://varmonitor.xyz/live/state.json`); } catch { /* the watch's own check sees a stopped relay */ }
       }
       return false;
     }
@@ -404,6 +417,20 @@ export class Relay {
     return this.cfg.IDLE_TICK_MS;
   }
 
+  /** What is left of this tick (round 2, item 4), or without a tick (a request, a test) no limit. */
+  left() { return Number.isFinite(this.tickEnd) ? Math.max(0, this.tickEnd - Date.now()) : Infinity; }
+  /** A bound of `ms`, never past the tick's end. */
+  waitFor(ms) { return Math.min(ms, this.left()); }
+  /** A message to the owner through the watch, waited for at most SEND_WAIT_MS (at least 500 ms, however late the tick). */
+  async send(text) {
+    if (!this.env.WATCH) return false;
+    // one message that did not go in time: the rest of this tick's are not sent (they are tried again as each kind
+    // allows), so several never add up past the tick
+    if (this.sendStuck && Number.isFinite(this.tickEnd)) throw new Error("the watch did not answer this tick");
+    try { return !!(await within(this.env.WATCH.send(text), Math.min(this.cfg.SEND_WAIT_MS, Math.max(500, this.left())), "the message to the owner")); }
+    catch (e) { if (Number.isFinite(this.tickEnd)) this.sendStuck = true; throw e; }
+  }
+
   due(name, ms, now) {
     if (this.next[name] !== undefined && now < this.next[name]) return false;
     this.next[name] = now + ms - 1000;      // a tick that comes a little early still counts
@@ -411,9 +438,16 @@ export class Relay {
   }
 
   async tick(now) {
+    // (on the wall clock: `now` is the tick's own time, which a test may set)
+    this.tickEnd = Date.now() + this.period() - this.cfg.TICK_SPARE_MS; this.sendStuck = false;
+    try { await this.tickSteps(now); } finally { this.tickEnd = undefined; this.sendStuck = false; }
+  }
+
+  async tickSteps(now) {
     if (this.due("ops", this.cfg.OPS_MS, now)) await this.readOperator(now);
     if (this.dormant) { await this.sleep(now); return; }
-    if (now - this.docsMeta.read_at >= this.docsEvery(now, factsOf(this.operator, this.found)) - 1000) await this.watchDocs(now);
+    // (the docs only with time left for them: otherwise the next tick)
+    if (now - this.docsMeta.read_at >= this.docsEvery(now, factsOf(this.operator, this.found)) - 1000 && this.left() > 1500) await this.watchDocs(now);
     const facts = factsOf(this.operator, this.found, { conflicts: this.conflicts.slice(-10), seen: this.seen.slice(-10) });
     this.hub.set("launch", facts);
     await this.arrange(facts, now);
@@ -424,7 +458,15 @@ export class Relay {
     const lgOn = this.token && this.ledger && this.ledger.cursor !== null && this.lgSwitch !== "off" && this.lgc.status !== "off" && this.lgc.status !== "stopped";
     if (lgOn && this.due("code", this.cfg.CODE_MS, now)) await this.recheckWallets();
     if (lgOn && this.due("audit", this.cfg.AUDIT_MS, now)) await this.auditLedger(now);
-    for (const link of this.links.values()) await link.ensure(Date.now());
+    // the venues' sockets, one after another (at most six may wait for headers), for at most VENUES_WAIT_MS of the tick;
+    // a request of a venue has its own timeout, and the next tick starts with the venue after the last one served
+    const links = [...this.links.values()], end = Date.now() + this.waitFor(this.cfg.VENUES_WAIT_MS), start = this.venueTurn || 0;
+    let served = 0;
+    for (; served < links.length && Date.now() < end; served++) {
+      const link = links[(start + served) % links.length];
+      try { await within(link.ensure(Date.now()), end - Date.now(), "a venue"); } catch { /* it carries on; the next tick sees it */ }
+    }
+    this.venueTurn = links.length ? (start + served) % links.length : 0;
     await this.checkAlerts(now);
     this.readers = this.ctx.getWebSockets().length;
     const ms = Date.now() - now, t = this.ticks;
@@ -543,11 +585,19 @@ export class Relay {
   async readOperator(now = Date.now()) {
     if (!this.env.OPS) return;
     const k = this.keys;
+    // every key this object reads, at once, waited for at most OPS_WAIT_MS (round 2, item 4: five reads one after another
+    // could each hang); a key not answered in time reads as failed, and what was read before stands
+    const names = [k.secret, k.reset, k.ledger, k.rows, this.cfg.launchVar ? null : k.launch].filter(Boolean);
+    let got;
+    try { got = await within(Promise.allSettled(names.map((n) => this.env.OPS.get(n))), this.waitFor(this.cfg.OPS_WAIT_MS), "the OPS keys"); }
+    catch (e) { got = names.map(() => ({ status: "rejected", reason: e })); }
+    const kv = Object.fromEntries(names.map((n, i) => [n, got[i]]));
+    const ops = { get: async (n) => { const r = kv[n]; if (!r) return null; if (r.status === "rejected") throw r.reason; return r.value; } };
     if (k.secret) {
       // a rehearsal object exists only while its secret does (S03): unreadable for a minute since its last successful
       // read, it sleeps too; and when the secret changes, every reader's socket (opened with the old one) is closed
       try {
-        const v = await this.env.OPS.get(k.secret);
+        const v = await ops.get(k.secret);
         this.secretOkAt = now;
         this.dormant = v === null;
         if (v !== null) {
@@ -566,7 +616,7 @@ export class Relay {
       if (this.dormant) return;
     }
     try {
-      const r = await this.env.OPS.get(k.reset);
+      const r = await ops.get(k.reset);
       if (r !== null && r !== this.resetDone) await this.reset(r, now);
     } catch (e) {
       console.log(`operator reset could not be read: ${short(e)}`);
@@ -574,7 +624,7 @@ export class Relay {
     try {
       // the operator's switch for the ledger: "off" pauses it; any other value runs it, and a new value tells a stopped
       // ledger to try again at once
-      const v = await this.env.OPS.get(k.ledger);
+      const v = await ops.get(k.ledger);
       if (v !== this.lgc.switch) {
         if (v !== "off" && this.lgc.status === "stopped") this.lgc.retry_at = 0;
         // and, while a budget stop is in force today, lifts it for the rest of the UTC day (the stop message says so);
@@ -597,7 +647,7 @@ export class Relay {
     try {
       // the day's budget of the ledger's rows written, set by the operator without a deploy (item 3): a whole number
       // overrides LEDGER_ROWS_DAY (0: no budget); absent or not a number, LEDGER_ROWS_DAY stands
-      const v = await this.env.OPS.get(k.rows);
+      const v = await ops.get(k.rows);
       const n = v !== null && /^\s*\d+\s*$/.test(v) ? parseInt(v, 10) : null;
       if (n !== this.rowsDayOps) {
         if (v !== null && n === null) console.log(`the OPS key \`${k.rows}\` is not a whole number; LEDGER_ROWS_DAY stands`);
@@ -609,7 +659,7 @@ export class Relay {
     }
     if (this.cfg.launchVar) return;
     try {
-      const v = await this.env.OPS.get(k.launch);
+      const v = await ops.get(k.launch);
       const op = parse(v);
       if (v !== null && !op) { console.log("operator facts: the KV value `launch` is not JSON; ignored"); return; }
       if (JSON.stringify(op) !== JSON.stringify(this.operator)) console.log(`operator facts changed: ${v === null ? "none" : v.slice(0, 300)}`);
@@ -684,7 +734,9 @@ export class Relay {
     if (m.last_modified) headers["If-Modified-Since"] = m.last_modified;
     let text, res;
     try {
-      res = await fetch(this.cfg.docsUrl, { headers, signal: AbortSignal.timeout(15000) });
+      // (at most DOCS_WAIT_MS of the tick, the body included: round 2, item 4)
+      const wait = this.waitFor(this.cfg.DOCS_WAIT_MS);
+      res = await within(fetch(this.cfg.docsUrl, { headers, signal: AbortSignal.timeout(Math.max(1, wait)) }), wait, "the docs");
       if (res.status === 304) {
         m.ok_at = now;
         this.docs = { ...this.docs, at, status: "not modified", every_s: every };
@@ -692,7 +744,7 @@ export class Relay {
         return;
       }
       if (!res.ok) { this.docs = { at, status: `HTTP ${res.status}`, every_s: every }; return; }
-      text = await res.text();
+      text = await within(res.text(), Math.max(1, this.left() === Infinity ? this.cfg.DOCS_WAIT_MS : this.left()), "the docs' text");
     } catch (e) {
       this.docs = { at, status: short(e), every_s: every };
       return;
@@ -709,16 +761,20 @@ export class Relay {
     m.hash = hash;
     const cands = candidates(sections, this.cfg.chains), found = [];
     let asked = 0;
+    // the ERC-20 checks of addresses new to it: at most ERC20_WAIT_MS of the tick in all (round 2, item 4: an endpoint
+    // timing out held a docs round for 8 s an endpoint); one not reached waits for the next round
+    const checksEnd = Date.now() + this.waitFor(this.cfg.ERC20_WAIT_MS);
     for (const c of cands) {
       const prev = this.checked[c.address];
       if (prev && prev.var) { found.push({ ...prev.var, section: c.section, line: c.line }); continue; }
       if (prev && now - prev.at < 60 * 60e3) continue;           // not a VAR ERC-20 within the hour
-      if (asked >= 3) break;                                     // at most three new addresses a minute
+      if (asked >= 3 || Date.now() >= checksEnd) break;          // at most three new addresses a minute, within the bound
       asked++;
       let hit = null;
       for (const chain of order(c, this.cfg.chains)) {
         try {
-          const f = await erc20(this.rpcFor(chain), c.address);
+          if (Date.now() >= checksEnd) throw new Error("out of time");
+          const f = await erc20(this.rpcFor(chain), c.address, { deadline: checksEnd });
           if (isVar(f)) { hit = { address: c.address, chain, decimals: f.decimals, name: f.name }; break; }
         } catch { /* that chain did not answer: the next */ }
       }
@@ -748,7 +804,7 @@ export class Relay {
     if (prev && (prev.ok || prev.tries >= 5)) return;
     let ok = false;
     try {
-      ok = !!(this.env.WATCH && (await this.env.WATCH.send(this.keys.tag + text)));
+      ok = await this.send(this.keys.tag + text);
     } catch (e) {
       console.log(`notify failed: ${short(e)}`);
     }
@@ -775,7 +831,7 @@ export class Relay {
       text = `More than ${this.cfg.ALERT_CAP} relay alerts within the hour; the rest are held until ${iso(w.start + 3600e3).slice(11, 16)} UTC. Live state: https://varmonitor.xyz/live/state.json`;
     } else w.n++;
     let ok = false;
-    try { ok = !!(this.env.WATCH && (await this.env.WATCH.send(this.keys.tag + text))); } catch (e) { console.log(`alert not sent: ${short(e)}`); }
+    try { ok = await this.send(this.keys.tag + text); } catch (e) { console.log(`alert not sent: ${short(e)}`); }
     console.log(`alert${ok ? "" : " (not sent)"}: ${text}`);
     return own;
   }
@@ -868,7 +924,7 @@ export class Relay {
         const saved = this.cursors.chain && this.cursors.chain.key === key ? this.cursors.chain.next : null;
         const from = Number.isFinite(saved) ? saved : facts.from_block;
         let decimals = facts.decimals;
-        if (!Number.isInteger(decimals)) { try { decimals = (await erc20(rpc, facts.token)).decimals; } catch { decimals = null; } }
+        if (!Number.isInteger(decimals)) { try { decimals = (await erc20(rpc, facts.token, { deadline: Date.now() + this.waitFor(this.cfg.ERC20_WAIT_MS) })).decimals; } catch { decimals = null; } }
         if (!Number.isInteger(decimals)) { console.log(`chain reader for ${key}: decimals unknown yet`); return; }
         this.token = { key, rpc, ok: null, decimals, burn: facts.burn, slot: c.slot || 0, reader: new LogReader({ rpc, filters: tokenFilters(facts), from, confirm: c.confirm, span: c.span, lookback: c.lookback, ...this.readTimes(c) }) };
         this.hub.cover.chain = null;
@@ -933,6 +989,8 @@ export class Relay {
 
   async pollTreasury() {
     const t = this.treasury;
+    // its READ_MS out of what is left of the tick; too little left, and it is polled next tick instead (round 2, item 4)
+    if (!this.pollTime(t.reader, "treasury")) return;
     try {
       // each range handed over whole before the reader's place moves past it (relay/chain.js LogReader.poll)
       const { head } = await t.reader.poll({ hand: (g) => { this.hub.begin("treasury", t.reader.start); this.hub.events(treasuryEvents(g.logs, this.cfg.treasury)); } });
@@ -947,6 +1005,7 @@ export class Relay {
 
   async pollChain() {
     const t = this.token;
+    if (!this.pollTime(t.reader, "chain")) return;
     try {
       const from0 = t.reader.next;
       // each range handed over whole before the reader's place moves past it (relay/chain.js LogReader.poll)
@@ -967,6 +1026,16 @@ export class Relay {
   /** Where the token's events mark a burn: the ledger's own list in force (B05: the same rule as its totals; an address
    *  the facts named stays until a rebuild, as in the ledger), else the facts' as they stand now. */
   burnsTo(t) { return this.ledger && this.ledger.burnTo ? [...this.ledger.burnTo] : this.factsBurn || t.burn; }
+
+  /** A reader's bounds for this poll from what is left of the tick: READ_MS and HEAD_MS at most; false (and due again
+   *  next tick) when less than 300 ms is left. */
+  pollTime(reader, name) {
+    const ms = this.left();
+    if (ms < 300) { this.next[name] = 0; return false; }
+    reader.readMs = Math.min(this.cfg.READ_MS, ms);
+    reader.headMs = Math.min(this.cfg.HEAD_MS, reader.readMs);
+    return true;
+  }
 
   // ---------- the ledger ----------
   /** The token's ledger in the object's SQLite (relay/ledger.js), for the token the chain reader follows. None where the
@@ -1100,7 +1169,8 @@ export class Relay {
     const t = this.token, filter = tokenFilters({ token: t.key.split(":")[1] })[0], q = this.lgQueue;
     const target = t.reader.next === null || t.reader.next === undefined ? null : t.reader.next - 1;
     let budget = this.cfg.LEDGER_CAP, reads = this.cfg.LEDGER_READS, err = null, stopped = false;
-    const began = Date.now(), deadline = began + this.cfg.LEDGER_MS;
+    // its share: LEDGER_MS at most, never past the tick's end (round 2, item 4)
+    const share = this.waitFor(this.cfg.LEDGER_MS), began = Date.now(), deadline = began + share;
     // the day's budget of rows written (item 3): counted by the ledger in its own saved state with the UTC day (a restart
     // keeps it; a rebuild or reset carries it over), the budget from the OPS key `ledger_rows_day` else LEDGER_ROWS_DAY.
     // Spent: the ledger stops itself until 00:00 UTC, a higher budget in OPS, or a new value of the OPS key `ledger`
@@ -1126,7 +1196,7 @@ export class Relay {
     const spanMax = t.reader.maxSpan * this.cfg.LEDGER_SPAN;
     this.lgSpan = this.lgSpan || t.reader.maxSpan;
     try {
-      while (budget > 0 && this.ledger === l && Date.now() - began < this.cfg.LEDGER_MS) {
+      while (budget > 0 && this.ledger === l && Date.now() - began < share) {
         // the block it needs next: after its cursor, or its first block (the token's, else the facts') before it has applied anything
         const next = l.cursor !== null ? l.cursor + 1 : Number.isInteger(l.start) ? l.start : null;
         while (q.length && next !== null && q[0].to < next) q.shift();
@@ -1171,7 +1241,10 @@ export class Relay {
         // ledger's share of the tick is not asked again
         const memo = this.lgKinds && this.lgKinds.l === l && this.lgKinds.m.kind.size < 10 * this.cfg.LEDGER_KINDS ? this.lgKinds.m : kindsMemo();
         this.lgKinds = { l, m: memo };
-        let part = cut(r, budget), need = l.needKinds(part.transfers);
+        // (no more transfers than fit in what is left of its share at about 0.3 ms each: applying a part is one synchronous
+        // step that cannot be cut short; 3,000 took 0.73 s on workerd; round 2, item 4)
+        const fit = Math.max(1, Math.floor((deadline - Date.now()) / 0.3));
+        let part = cut(r, Math.min(budget, fit)), need = l.needKinds(part.transfers);
         // a range that brings more new addresses than a tick should look up: cut it at a block boundary, the rest waits
         while (need.filter((a) => !memo.kind.has(a)).length > this.cfg.LEDGER_KINDS && part.transfers.length > 1) {
           const smaller = cut(part, Math.floor(part.transfers.length / 2));
@@ -1298,7 +1371,8 @@ export class Relay {
     const checks = { scan: a.bad.length ? "fail" : "ok", distributor: "skipped: no distributor" };
     if (dist && l.cursor !== null) {
       try {
-        const v = await t.rpc.call("eth_call", [{ to: t.key.split(":")[1], data: "0x70a08231" + pad(dist).slice(2) }, "0x" + l.cursor.toString(16)]);
+        const v = await t.rpc.call("eth_call", [{ to: t.key.split(":")[1], data: "0x70a08231" + pad(dist).slice(2) }, "0x" + l.cursor.toString(16)],
+          { deadline: Date.now() + this.waitFor(this.cfg.CHECK_WAIT_MS) });
         const chain = BigInt(v);
         if (chain !== a.distributor) { bad.push(`the distributor holds ${l.tokens(chain).toLocaleString("en-US")} on the chain and ${l.tokens(a.distributor).toLocaleString("en-US")} in the ledger`); checks.distributor = "fail"; }
         else checks.distributor = "ok";
@@ -1318,7 +1392,7 @@ export class Relay {
   async recheckWallets() {
     const l = this.ledger, token = this.token.key.split(":")[1];
     try {
-      const cand = l.walletTop(true), kinds = await kindsOf(this.token.rpc, token, cand), changed = {};
+      const cand = l.walletTop(true), kinds = await kindsOf(this.token.rpc, token, cand, 100, { deadline: Date.now() + this.waitFor(this.cfg.CODE_WAIT_MS) }), changed = {};
       for (const [a, k] of Object.entries(kinds)) if (k.kind !== "wallet") changed[a] = k;
       if (Object.keys(changed).length && this.ledger === l) { l.setKinds(changed); console.log(`ledger: ${Object.keys(changed).length} of the largest wallets now have code`); }
     } catch (e) {

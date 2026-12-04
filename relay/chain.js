@@ -163,7 +163,7 @@ export class Rpc {
     throw mark(new Error(`no endpoint answered: ${last ? safeText(last) : "none asked"}`));
   }
 
-  async call(method, params) { return (await this.batch([[method, params]]))[0]; }
+  async call(method, params, { deadline = null } = {}) { return (await this.batch([[method, params]], { deadline }))[0]; }
 
   /** The order endpoints are asked in: the last one that answered, then those that answered the last heads (the highest
    *  first), then the rest (an endpoint that did not answer its head in time, slow or down, is asked last). */
@@ -598,14 +598,14 @@ export function abiString(h) {
 }
 
 /** {code, symbol, decimals, name} of an address on one chain, in one batch. */
-export async function erc20(rpc, address) {
+export async function erc20(rpc, address, { deadline = null } = {}) {
   const a = lc(address);
   const [code, symbol, decimals, name] = await rpc.batch([
     ["eth_getCode", [a, "latest"]],
     ["eth_call", [{ to: a, data: SEL.symbol }, "latest"]],
     ["eth_call", [{ to: a, data: SEL.decimals }, "latest"]],
     ["eth_call", [{ to: a, data: SEL.name }, "latest"]],
-  ], { tolerant: true });
+  ], { tolerant: true, deadline });
   const d = typeof decimals === "string" && decimals.length > 2 ? parseInt(decimals, 16) : NaN;
   return { code: typeof code === "string" && code.length > 2, symbol: abiString(symbol), decimals: Number.isInteger(d) && d >= 0 && d <= 36 ? d : null, name: abiString(name) };
 }
