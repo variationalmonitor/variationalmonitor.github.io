@@ -96,7 +96,8 @@ const state = async () => { try { const r = await fetch(`${rel}/live/state.json`
 async function up() { for (let i = 0; i < 90; i++) { const s = await state(); if (s && s.t === "snap") return s; await sleep(1000); } return null; }
 /** A reader on the socket: its epoch and seq as frames come; `first` the type of its first frame. */
 function reader(q = "") {
-  const r = { epoch: null, seq: null, first: null, frames: 0, closed: null };
+  // `tin`: the blocks of the treasury payments it was sent (snapshot, catch-up and d frames), to tell a gap
+  const r = { epoch: null, seq: null, first: null, frames: 0, closed: null, tin: [] };
   const ws = new WebSocket(`ws://127.0.0.1:${RP}/live/stream${q}`);
   ws.onmessage = (m) => {
     const x = JSON.parse(m.data);
@@ -104,6 +105,10 @@ function reader(q = "") {
     if (!r.first) r.first = x.t;
     if (x.t === "snap" || x.t === "resume" || x.t === "stale") { r.epoch = x.epoch; if (Number.isFinite(x.seq)) r.seq = x.seq; }
     if (x.t === "d" && Number.isFinite(x.seq)) r.seq = Math.max(r.seq || 0, x.seq);
+    for (const e of [].concat(x.events || [], x.ev || [])) {
+      const [, kind, data] = typeof e === "string" ? JSON.parse(e) : e;
+      if (kind === "tin" && data && Number.isFinite(data.block)) r.tin.push(data.block);
+    }
   };
   ws.onclose = (e) => { r.closed = e.code; };
   r.close = () => { try { ws.close(); } catch { /* gone */ } };
@@ -131,11 +136,20 @@ check("old relay's log has no exception", !faults(run.log).length, faults(run.lo
 run = start("new", ROOT);
 s = await up();
 check("new relay wakes on the old relay's storage", s, s && { epoch: s.epoch, seq: s.seq, ver: s.ver });
-check("new relay keeps the epoch (the old state was saved each tick) or replaces it cleanly", s && (s.epoch === before.epoch ? s.seq >= before.seq : true), s && { old: before.epoch, now: s.epoch });
+// (the brief of 4 Dec 2026, item 9: the epoch must be kept, not replaced: the old relay saves each tick before a launch)
+check("new relay keeps the epoch and goes on from the old relay's seq", s && s.epoch === before.epoch && s.seq >= before.seq, s && { old: before.epoch, now: s.epoch, old_seq: before.seq, seq: s.seq });
 const r2 = reader(`?epoch=${r1.epoch}&seq=${r1.seq}&snap=edge`);
 await sleep(NEW_S * 1000);
 const mid = await state();
-check("new relay resumes the old relay's reader", r2.first === "resume" || (s.epoch !== before.epoch && r2.first === "stale"), { first: r2.first, frames: r2.frames, seq: r2.seq });
+check("new relay resumes the old relay's reader", r2.first === "resume", { first: r2.first, frames: r2.frames, seq: r2.seq });
+// the treasury reader starts at the cursor the old relay saved, not at the head: the payments (one every 40 blocks) the
+// old relay's reader was sent and those the new relay sent the resumed reader leave no multiple of 40 out between them
+{
+  const seen = [...new Set([...r1.tin, ...r2.tin])].sort((a, b) => a - b), miss = [];
+  for (let i = 1; i < seen.length; i++) for (let b = seen[i - 1] + 40; b < seen[i]; b += 40) miss.push(b);
+  check("new relay's treasury reader starts at the saved cursor (no payment between the two relays left out)", r1.tin.length && r2.tin.length && !miss.length,
+    { old_last: Math.max(...r1.tin), new_first: Math.min(...r2.tin.filter((b) => b > Math.max(...r1.tin))), missing: miss.slice(0, 10) });
+}
 check("new relay ticks and reads the treasury", mid && mid.src && mid.src.ticks && mid.src.ticks.n > 0 && mid.src.treasury && mid.src.treasury.up && mid.src.treasury.next > before.src.treasury.next,
   mid && { ticks: mid.src.ticks.n, treasury: mid.src.treasury, ledger: mid.src.ledger, chain: mid.src.chain });
 r2.close();
