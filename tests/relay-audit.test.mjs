@@ -597,3 +597,50 @@ test("S06: callers refused by the isolate's ceiling leave no entry; the table ne
   assert.ok(most <= WALLET_LIMITS.callers_max, `${most} entries`);
   forgetWalletLimits();
 });
+
+// ---------- S03: rehearsal access ends with its secret ----------
+test("S03: the Worker's cached secret expires a minute after its last successful read, KV failing or not", async (t) => {
+  const { default: worker, forgetSecret } = await import("../relay/worker.js");
+  forgetSecret();
+  const SECRET = "Zq3v9-wE_7kR2mP8xL4nT6yB";
+  let now = 1_800_000_000_000, broken = false;
+  t.mock.method(Date, "now", () => now);
+  const env = { OPS: { get: async (k) => { if (broken) throw new Error("KV unavailable"); return k === "rehearsal" ? SECRET : null; } },
+    RELAY: { idFromName: (n) => n, get: () => ({ fetch: async () => new Response('{"t":"snap"}') }) } };
+  const go = () => worker.fetch(new Request(`https://varmonitor.xyz/live/r/${SECRET}/state.json`), env, { waitUntil() {} });
+  assert.equal((await go()).status, 200);
+  broken = true;
+  now += 30e3; assert.equal((await go()).status, 200, "within the minute of its last read");
+  now += 31e3; assert.equal((await go()).status, 404, "a minute past its last successful read: gone, though KV could not say");
+  now += 120e3; assert.equal((await go()).status, 404);
+  broken = false; now += 11e3;
+  assert.equal((await go()).status, 200, "read again once KV answers");
+  forgetSecret();
+});
+
+test("S03: the rehearsal object closes its readers' sockets when the secret changes, and sleeps when it cannot read it for a minute", async (t) => {
+  quiet(t);
+  const store = new Map(), socks = [], kv = { rehearsal: "Zq3v9-wE_7kR2mP8xL4nT6yB", rehearsal_launch: "{}" };
+  let broken = false;
+  const sock = () => { const s = { closed: null, send() {}, close(c, w) { this.closed = [c, w]; } }; socks.push(s); return s; };
+  const ctx = { id: { name: "rehearsal" }, storage: { get: async (k) => store.get(k), put: async (k, v) => { store.set(k, JSON.parse(JSON.stringify(v))); }, getAlarm: async () => 1,
+    setAlarm: async () => {}, deleteAlarm: async () => {} }, blockConcurrencyWhile: (fn) => fn(), acceptWebSocket() {}, getWebSockets: () => socks.filter((s) => !s.closed) };
+  const { Relay } = await import("../relay/worker.js");
+  const r = new Relay(ctx, { TREASURY: "off", OPS: { get: async (k) => { if (broken) throw new Error("KV unavailable"); return k in kv ? kv[k] : null; } } });
+  await r.ready;
+  const t0 = Date.now();
+  await r.readOperator(t0);
+  const a = sock();
+  await r.readOperator(t0 + 60e3);
+  assert.equal(a.closed, null, "the same secret: nothing closed");
+  kv.rehearsal = "Nw4x8-qR_2tY7uI1oP3aS5dF";                  // rotated
+  await r.readOperator(t0 + 120e3);
+  assert.deepEqual(a.closed, [4001, "rehearsal key changed"]);
+  assert.equal(r.dormant, false);
+  assert.ok(!JSON.stringify([...store.values()]).includes(kv.rehearsal), "the secret itself is never saved");
+  broken = true;
+  await r.readOperator(t0 + 150e3);
+  assert.equal(r.dormant, false, "half a minute unread: carries on");
+  await r.readOperator(t0 + 181e3);
+  assert.equal(r.dormant, true, "a minute past its last successful read: asleep");
+});

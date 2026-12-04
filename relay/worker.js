@@ -212,6 +212,7 @@ export class Relay {
       // the endpoints' counters, kept across wakes (they used to start again at every alarm)
       if (saved.endpoints) { this.endpointsSince = saved.endpoints.since; this.savedBy = saved.endpoints.by || {}; }
       this.dormant = !!saved.dormant;
+      this.secretGen = saved.secret_gen || null;
     } else this.cursors = {};
     if (!this.dormant && (await this.ctx.storage.getAlarm()) === null) await this.arm(Date.now() + 1000);
   }
@@ -231,7 +232,7 @@ export class Relay {
       v: 1, clean, saved_at: iso(now), hub: this.hub.save(clean ? 600 : 1000), market: this.market.toJSON(), cursors,
       facts: { operator: this.cfg.launchVar ? null : this.operator, found: this.found, conflicts: this.conflicts, seen: this.seen.slice(-20), notified: this.notified },
       next: this.next, ticks: this.ticks, docsMeta: this.docsMeta, docs: this.docs, reset: this.resetDone, reset_at: this.resetAt,
-      role: this.role, alerts: this.alerts, dormant: this.dormant, ledger: this.lgc,
+      role: this.role, alerts: this.alerts, dormant: this.dormant, ledger: this.lgc, secret_gen: this.secretGen || null,
       endpoints: { since: this.endpointsSince || iso(now), by: Object.fromEntries([...this.rpcs].map(([k, r]) => [k, r.stats.by])) },
       checked: Object.fromEntries(Object.entries(this.checked).filter(([, v]) => v.var || now - v.at < 3600e3).slice(-50)),
     });
@@ -541,8 +542,25 @@ export class Relay {
     if (!this.env.OPS) return;
     const k = this.keys;
     if (k.secret) {
-      // a rehearsal object exists only while its secret does
-      try { this.dormant = (await this.env.OPS.get(k.secret)) === null; } catch (e) { console.log(`rehearsal secret could not be read: ${short(e)}`); }
+      // a rehearsal object exists only while its secret does (S03): unreadable for a minute since its last successful
+      // read, it sleeps too; and when the secret changes, every reader's socket (opened with the old one) is closed
+      try {
+        const v = await this.env.OPS.get(k.secret);
+        this.secretOkAt = now;
+        this.dormant = v === null;
+        if (v !== null) {
+          const gen = (await sha256(`rehearsal:${v}`)).slice(0, 16);           // (a digest: the secret itself is never kept)
+          if (this.secretGen && this.secretGen !== gen) {
+            console.log("rehearsal: the secret changed; every reader's socket closed");
+            for (const ws of this.ctx.getWebSockets()) { try { ws.close(4001, "rehearsal key changed"); } catch { /* gone */ } this.gone(ws); }
+          }
+          this.secretGen = gen;
+        }
+      } catch (e) {
+        console.log(`rehearsal secret could not be read: ${short(e)}`);
+        if (!this.secretOkAt) this.secretOkAt = now;
+        if (now - this.secretOkAt > 60e3) this.dormant = true;
+      }
       if (this.dormant) return;
     }
     try {
@@ -1440,14 +1458,19 @@ const unavailable = (after, more = {}) => new Response("The wallet lookup is not
   "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8", ...more } });
 /** The object's answer to a wallet lookup, or null when it could not be reached. */
 async function askWallet(stub, req) { try { return await stub.fetch(req); } catch { return null; } }
-let secretSeen = { at: 0, value: null };
-export function forgetSecret() { secretSeen = { at: 0, value: null }; }
+// `ok`: when it was last read; `tried`: when KV was last asked. The value stands a minute from its last successful read
+// and no longer (S03: a failed read used to renew it, so a revoked secret lived on while KV failed); a failed read is
+// tried again after 10 s, not on every request
+let secretSeen = { ok: 0, tried: 0, value: null };
+export function forgetSecret() { secretSeen = { ok: 0, tried: 0, value: null }; }
 async function rehearsalSecret(env) {
-  if (Date.now() - secretSeen.at < 60e3) return secretSeen.value;
-  let value = secretSeen.value;
-  try { value = env.OPS ? await env.OPS.get(ROLES.rehearsal.secret) : null; } catch { /* keep the last one read */ }
-  secretSeen = { at: Date.now(), value };
-  return value;
+  const now = Date.now();
+  if (now - secretSeen.ok < 60e3) return secretSeen.value;
+  if (now - secretSeen.tried >= 10e3) {
+    secretSeen.tried = now;
+    try { secretSeen = { ok: now, tried: now, value: env.OPS ? await env.OPS.get(ROLES.rehearsal.secret) : null }; return secretSeen.value; } catch { /* below */ }
+  }
+  return null;
 }
 function sameSecret(a, b) {
   if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
