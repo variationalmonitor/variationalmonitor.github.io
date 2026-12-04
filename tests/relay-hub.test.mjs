@@ -46,7 +46,7 @@ test("the snapshot carries the state and the events; frames carry only what chan
   h.set("tk", { price: 1.1, turnover: 11, ts: 2, ref: "bybit", venues: {} });
   h.event("transfer", transfer(11, 0));
   const [d] = h.frames().map((f) => JSON.parse(f));
-  assert.deepEqual(d, { t: "d", seq: 2, ev: [[2, "transfer", transfer(11, 0)]], tk: { price: 1.1, turnover: 11, ts: 2, ref: "bybit", venues: {} } });
+  assert.deepEqual(d, { t: "d", seq: 2, ev: [[2, "transfer", transfer(11, 0)]], tk: { price: 1.1, turnover: 11, ts: 2, ref: "bybit", venues: {} }, ver: 3 }, "the state's version with it (spec 49)");
 });
 
 test("a reader that drops and resumes from its sequence ends on exactly what a reader that stayed has", () => {
@@ -123,7 +123,7 @@ test("closed bars after the reader's own minute; all held (a day's) when it has 
   const none = reader();
   feed(none, h.greet({}));
   assert.equal(none.log.length, 300);
-  assert.equal(JSON.parse(h.state()).bars.length, 60, "state.json: the last hour's");
+  assert.equal(JSON.parse(h.state()).bars.length, 180, "state.json: the last three hours'");
 });
 
 test("a long catch-up arrives in frames of at most `chunk` events", () => {

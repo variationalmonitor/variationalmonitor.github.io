@@ -43,7 +43,24 @@ export class Rpc {
   constructor(urls, { fetchImpl = (...a) => fetch(...a), timeoutMs = 8000, ua = "variational-monitor-relay (+https://varmonitor.xyz)" } = {}) {
     if (!urls || !urls.length) throw new Error("no endpoints");
     this.urls = urls; this.fetchImpl = fetchImpl; this.timeoutMs = timeoutMs; this.ua = ua; this.at = 0;
-    this.stats = { requests: 0, failures: 0, last_error: null, endpoint: null };
+    // `by`: per endpoint (its host only: a keyed endpoint's key is in its path or query, never shown), each request and
+    // how it ended: ok, http_429, http_5xx, http (another status), timeout, empty (an empty eth_getLogs another endpoint
+    // answered with logs), range (refused as too wide), other
+    this.stats = { requests: 0, failures: 0, last_error: null, endpoint: null, by: {} };
+  }
+
+  count(i, kind) {
+    const host = new URL(this.urls[i]).host, b = this.stats.by[host] || (this.stats.by[host] = { requests: 0 });
+    if (kind === "request") b.requests++; else b[kind] = (b[kind] || 0) + 1;
+  }
+
+  kindOf(e) {
+    const m = String((e && e.message) || e);
+    if (e instanceof RangeRefused) return "range";
+    if ((e && e.name === "TimeoutError") || /timed? ?out|aborted/i.test(m)) return "timeout";
+    const st = m.match(/HTTP (\d{3})/);
+    if (st) return st[1] === "429" ? "http_429" : st[1][0] === "5" ? "http_5xx" : "http";
+    return "other";
   }
 
   /** calls: [[method, params], ...] -> results in order. One HTTP request (a batch) per endpoint tried. A range refused
@@ -53,7 +70,7 @@ export class Rpc {
     let last = null;
     for (let k = 0; k < this.urls.length; k++) {
       const i = (this.at + k) % this.urls.length, url = this.urls[i];
-      this.stats.requests++;
+      this.stats.requests++; this.count(i, "request");
       try {
         const body = calls.map(([method, params], id) => ({ jsonrpc: "2.0", id, method, params }));
         const res = await this.fetchImpl(url, { method: "POST", headers: { "content-type": "application/json", "user-agent": this.ua },
@@ -64,7 +81,7 @@ export class Rpc {
         const byId = new Map(out.map((r) => [r.id, r]));
         const results = calls.map((_, id) => byId.get(id));
         if (results.some((r) => !r)) throw new Error("missing answer");
-        if (tolerant) { this.at = i; this.stats.endpoint = new URL(url).host; return results.map((r) => (r.error ? null : r.result)); }
+        if (tolerant) { this.at = i; this.stats.endpoint = new URL(url).host; this.count(i, "ok"); return results.map((r) => (r.error ? null : r.result)); }
         const bad = results.find((r) => r.error);
         if (bad) {
           const msg = `${bad.error.code} ${bad.error.message}`;
@@ -74,8 +91,10 @@ export class Rpc {
         if (results.some((r) => r.result === null || r.result === undefined)) throw new Error("empty result");
         this.at = i;
         this.stats.endpoint = new URL(url).host;
+        this.count(i, "ok");
         return results.map((r) => r.result);
       } catch (e) {
+        this.count(i, this.kindOf(e));
         if (e instanceof RangeRefused) { this.stats.last_error = e.message.slice(0, 160); throw e; }
         last = e;
         this.stats.failures++;
@@ -91,7 +110,7 @@ export class Rpc {
    *  refuses throws RangeRefused; no answer at all throws). */
   async batchAt(i, calls) {
     const url = this.urls[i];
-    this.stats.requests++;
+    this.stats.requests++; this.count(i, "request");
     try {
       const body = calls.map(([method, params], id) => ({ jsonrpc: "2.0", id, method, params }));
       const res = await this.fetchImpl(url, { method: "POST", headers: { "content-type": "application/json", "user-agent": this.ua },
@@ -100,33 +119,40 @@ export class Rpc {
       let out = await res.json();
       if (!Array.isArray(out)) out = [out];
       const byId = new Map(out.map((r) => [r.id, r]));
-      return calls.map((_, id) => {
+      const got = calls.map((_, id) => {
         const r = byId.get(id);
         if (!r) throw new Error("missing answer");
         if (r.error && RANGE.test(r.error.message || "")) throw new RangeRefused(`${r.error.code} ${r.error.message}`);
         return r.error || r.result === undefined ? null : r.result;
       });
+      this.count(i, "ok");
+      return got;
     } catch (e) {
+      this.count(i, this.kindOf(e));
       if (!(e instanceof RangeRefused)) { this.stats.failures++; this.stats.last_error = `${new URL(url).host}: ${String(e && e.message || e).slice(0, 140)}`; }
       throw e;
     }
   }
 
-  /** An empty eth_getLogs answer asked again of every other endpoint (a throttled endpoint, or one a little behind the
-   *  head, can answer [] where the chain holds logs, and the reader would move past them for good): the first list that
-   *  is not empty, else []. The page builder's treasury readers hold the same rule (4 Dec 2026). */
+  /** An empty eth_getLogs answer asked again of another endpoint (a throttled endpoint, or one a little behind the head,
+   *  can answer [] where the chain holds logs, and the reader would move past them for good): the first list that is not
+   *  empty, else [] once a second endpoint has answered empty too (spec 49: two endpoints agreeing, as the ledger's rule;
+   *  asking every endpoint made the treasury reader's empty "out" filter cost two extra requests each poll). The page
+   *  builder's treasury readers hold the same rule (4 Dec 2026). */
   async askOthers(method, params) {
     for (let k = 1; k < this.urls.length; k++) {
       const i = (this.at + k) % this.urls.length, url = this.urls[i];
-      this.stats.requests++; this.stats.rechecks = (this.stats.rechecks || 0) + 1;
+      this.stats.requests++; this.stats.rechecks = (this.stats.rechecks || 0) + 1; this.count(i, "request");
       try {
         const res = await this.fetchImpl(url, { method: "POST", headers: { "content-type": "application/json", "user-agent": this.ua },
           body: JSON.stringify({ jsonrpc: "2.0", id: 0, method, params }), signal: AbortSignal.timeout(this.timeoutMs) });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const out = await res.json();
-        if (out && Array.isArray(out.result) && out.result.length) { this.stats.recovered = (this.stats.recovered || 0) + 1; return out.result; }
+        if (out && Array.isArray(out.result) && out.result.length) { this.stats.recovered = (this.stats.recovered || 0) + 1; this.count(i, "ok"); this.count(this.at, "empty"); return out.result; }
+        this.count(i, "ok");
+        if (out && Array.isArray(out.result)) return [];             // a second endpoint answered empty too
       } catch (e) {
-        this.stats.failures++;
+        this.stats.failures++; this.count(i, this.kindOf(e));
         this.stats.last_error = `${new URL(url).host}: ${String(e && e.message || e).slice(0, 140)}`;
       }
     }

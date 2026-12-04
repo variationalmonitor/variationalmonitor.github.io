@@ -55,7 +55,14 @@ export function* ranges(list, i, upTo, cap = 3000, first = null) {
  *  tokens to a thousandth of a token; shares to 1e-12 (the hourly series' to 1e-6, as the reader's base already rounds
  *  them). */
 export function disagreements(L, base, st, canon = (a) => a) {
-  const now = base.as_of_ts, lists = L.listsExact(now), x = L.exact(now), R = base, bad = [];
+  const now = base.as_of_ts, lists = L.listsExact(now);
+  return compareView({ cursor: L.cursor, lists, exact: L.exact(now), series: L.seriesWire(now), learned: st.db.prepare("SELECT a FROM lg_addr WHERE dep = 1").all().map((r) => r.a) }, base, canon);
+}
+
+/** The same comparison on a view of the figures ({cursor, exact, lists, series, learned}, as the relay object's local
+ *  debug door gives them under wrangler dev). */
+export function compareView(view, base, canon = (a) => a) {
+  const L = { cursor: view.cursor }, lists = view.lists, x = view.exact, R = base, bad = [];
   for (const r of [...lists.recipients, ...lists.holders]) r.address = canon(r.address);
   const near = (a, b, what) => { if (!(Math.abs(a - b) <= 0.001 + 1e-12 * Math.abs(b))) bad.push(`${what}: relay ${a}, reader ${b}`); };
   const same = (a, b, what) => { if (a !== b) bad.push(`${what}: relay ${a}, reader ${b}`); };
@@ -104,12 +111,12 @@ export function disagreements(L, base, st, canon = (a) => a) {
     same(r.what, b.what, `${r.address} what`);
   });
   // the hourly series
-  const ser = L.seriesWire(now);
+  const ser = view.series;
   same(JSON.stringify(ser.ts), JSON.stringify(R.hourly.ts), "hours");
   for (const k of ["holders", "joined", "left"]) same(JSON.stringify(ser[k]), JSON.stringify(R.hourly[k]), `hourly ${k}`);
   for (const k of ["claimed_share", "held_share"]) ser[k].forEach((v, j) => ratio(v, R.hourly[k][j], `hourly ${k} ${ser.ts[j]}`, 1e-6));
   // rule (b): the same deposit addresses learned
-  const learned = st.db.prepare("SELECT a FROM lg_addr WHERE dep = 1").all().map((r) => canon(r.a)).sort();
+  const learned = view.learned.map(canon).sort();
   same(JSON.stringify(learned), JSON.stringify([...R.deposit_learned].sort()), "deposit addresses learned");
   return bad;
 }

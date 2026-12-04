@@ -170,7 +170,7 @@ test("a queue lost to a restart: the ledger reads the blocks itself, two endpoin
 
 test("at most LEDGER_CAP transfers a tick, cut at block boundaries; the same figures in the end", async (t) => {
   t.mock.method(console, "log", () => {});
-  const e = endpoints(), o = object(e, { env: { LEDGER_CAP: "50" } }), r = await o.start(500);
+  const e = endpoints(), o = object(e, { env: { LEDGER_CAP: "50", LEDGER_LAG_S: "1" } }), r = await o.start(500);
   await r.pollChain();
   const first = r.ledger.cursor;
   assert.ok(first < d.to, "not all at once");
@@ -217,7 +217,7 @@ test("the hourly check: quiet when all agrees; one plain line with the numbers w
 
 test("the operator's rebuild: emptied and read again from its first block, the same figures; an eviction half way resumes from the cursor", async (t) => {
   t.mock.method(console, "log", () => {});
-  const hashes = {}, e = endpoints({ hashes }), o = object(e, { kv: { ledger: "on" } }), r = await o.start(2);
+  const hashes = {}, e = endpoints({ hashes }), o = object(e, { kv: { ledger: "on" }, env: { LEDGER_LAG_S: "1" } }), r = await o.start(2);
   await r.readOperator(Date.now());
   while (r.ledger.cursor === null || r.ledger.cursor < d.to) await r.pollChain();
   const before = r.ledger.exact(), lists = r.ledger.listsExact(r.ledger.s.ts);

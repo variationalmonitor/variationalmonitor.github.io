@@ -17,8 +17,8 @@ const gt = (e, p) => e.block > p.block || (e.block === p.block && e.index > p.in
 export class StreamReader {
   /** base: the page's base, {chain: block, treasury: block, bar: the start (ms) of its last closed minute} as its file
    *  holds them (all optional) */
-  constructor(base = {}, on = {}) {
-    this.epoch = null; this.seq = 0;
+  constructor(base = {}, on = {}, { edge = false } = {}) {
+    this.epoch = null; this.seq = 0; this.ver = null; this.edge = edge;
     this.chain = Number.isFinite(base.chain) ? { block: base.chain, index: Infinity } : null;
     this.treasury = Number.isFinite(base.treasury) ? { block: base.treasury, index: Infinity } : null;
     this.lastBar = Number.isFinite(base.bar) ? base.bar : -Infinity;
@@ -31,6 +31,8 @@ export class StreamReader {
   url(base) {
     const p = new URLSearchParams();
     if (this.epoch) { p.set("epoch", this.epoch); p.set("seq", String(this.seq)); }
+    // spec 49: a reader that takes its snapshots from the edge says so, with the version of the state it holds
+    if (this.edge) { p.set("snap", "edge"); if (Number.isFinite(this.ver)) p.set("ver", String(this.ver)); }
     const pos = (x) => (x ? (x.index === Infinity ? String(x.block) : `${x.block}.${x.index}`) : null);
     if (pos(this.chain)) p.set("chain", pos(this.chain));
     if (pos(this.treasury)) p.set("treasury", pos(this.treasury));
@@ -42,8 +44,13 @@ export class StreamReader {
   /** One frame (the text as received). Returns the events applied. */
   frame(text) {
     const m = typeof text === "string" ? JSON.parse(text) : text, applied = [];
-    if (m.t === "snap") {
+    if (m.t === "stale") {
+      // the relay holds no place for this reader (a new epoch after a deploy): read /live/state.json (`snapshot` below)
+      // and connect again from it
+      if (this.on.stale) this.on.stale(m);
+    } else if (m.t === "snap") {
       this.epoch = m.epoch; this.seq = m.seq; this.gap = m.gap || {};
+      if (Number.isFinite(m.ver)) this.ver = m.ver;
       this.state = {};
       for (const f of FIELDS) if (f in m) this.setState(f, m[f]);
       for (const b of m.bars || []) this.apply(["", "bar", b], applied);
@@ -56,6 +63,7 @@ export class StreamReader {
     } else if (m.t === "d") {
       for (const e of m.ev) this.apply(e, applied);
       this.seq = Math.max(this.seq, m.seq);
+      if (Number.isFinite(m.ver)) this.ver = m.ver;
       for (const f of FIELDS) {
         if (!(f in m)) continue;
         const v = m[f], cur = this.state[f];
