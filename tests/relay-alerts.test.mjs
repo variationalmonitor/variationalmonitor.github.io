@@ -201,7 +201,7 @@ test("the live object keeps its keys, reads no rehearsal secret, and tags nothin
   await r.ready;
   assert.equal(r.keys, ROLES.live);
   await r.readOperator(Date.parse("2026-12-04T12:00:00Z"));
-  assert.deepEqual(f.reads.sort(), ["launch", "ledger", "reset"]);
+  assert.deepEqual(f.reads.sort(), ["launch", "ledger", "ledger_rows_day", "reset"]);
   await r.alert("x", "plain", Date.parse("2026-12-04T12:00:00Z"));
   assert.equal(f.sent.at(-1), "plain");
 });

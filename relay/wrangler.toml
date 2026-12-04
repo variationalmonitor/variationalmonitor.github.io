@@ -38,11 +38,12 @@ entrypoint = "Notify"
 # refuses connections from some countries). Set before the first deploy; then check `src.venues` in /live/state.json.
 [vars]
 LOCATION_HINT = "apac"
-# the ledger's rows written in a UTC day, as the runtime counts them, set by the reviewer at deploy: at it the ledger stops
-# itself until 00:00 UTC (status "stopped", its figures keep their time), so the object's own writes (its alarm, its saved
-# state) never run out. EDGE's day one took about 1.0 million while catching up (relay/e2e/ledger_workerd.mjs); the Paid
-# plan includes 50 million a month. On the Free plan (100,000 a day in all) set it near 60,000.
-LEDGER_ROWS_DAY = "4000000"
+# the ledger's rows written in a UTC day, as the runtime counts them: at it the ledger stops itself until 00:00 UTC
+# (status "stopped", its figures keep their time), so the object's own writes never run out. 60,000 while the account is
+# on the Free plan (100,000 rows written a day for the whole account: the object's alarms and saved state take about
+# 20,200 a day besides, AGENTS.md); the OPS key `ledger_rows_day` overrides it without a deploy (raise it the day the
+# plan is Paid: 50 million a month included). EDGE's day one took about 1.0 million while catching up.
+LEDGER_ROWS_DAY = "60000"
 
 # its log lines in the dashboard, 3 days; included in the Free plan
 [observability]

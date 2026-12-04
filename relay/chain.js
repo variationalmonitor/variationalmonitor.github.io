@@ -167,6 +167,20 @@ export class Rpc {
     const b = await this.call("eth_getBlockByNumber", ["latest", false]);
     return { n: parseInt(b.number, 16), ts: parseInt(b.timestamp, 16) };
   }
+
+  /** Every endpoint's head at once: [{i, n, ts}] of those that answered, the highest first. Public endpoints are
+   *  rarely at the same block (Arbitrum, 4 Dec 2026: the leader and the next apart by 1 block at the median, 4 at most,
+   *  the same in 27 of 120 samples), so a reader that ends its ranges at one endpoint's head finds no second endpoint
+   *  holding the range's last block (finding A); the readers end them at the second head instead. */
+  async heads({ deadline = null } = {}) {
+    const got = await Promise.all(this.urls.map(async (_, i) => {
+      try {
+        const [b] = await this.batchAt(i, [["eth_getBlockByNumber", ["latest", false]]], { deadline });
+        return b && b.number ? { i, n: parseInt(b.number, 16), ts: parseInt(b.timestamp, 16) } : null;
+      } catch { return null; }
+    }));
+    return got.filter(Boolean).sort((a, b) => b.n - a.n || a.i - b.i);
+  }
 }
 
 /** Follows eth_getLogs for a set of filters from a block onward, a range at a time, whole blocks only, every log with
@@ -178,10 +192,23 @@ export class LogReader {
     this.head = null;
   }
 
+  /** The range it may read this poll ends at the highest block a second endpoint also holds (the second highest of the
+   *  endpoints' heads, less the blocks held back), so the range's last block is one two endpoints can show and an empty
+   *  list can be confirmed (finding A: ending at the followed endpoint's own head, an empty filter waited for a second
+   *  endpoint holding exactly that block, which on Arbitrum is rarely there, and the reader never moved). It reads from
+   *  the endpoint with the highest head first. One endpoint configured (a local run): its own head. Progress needs two
+   *  endpoints answering; with one, the poll throws and the reader's failures count (the owner is told after
+   *  ALERT_TREASURY_FAILS or ALERT_CHAIN_FAILS in a row). */
   async poll() {
-    const head = await this.rpc.head();
+    const heads = await this.rpc.heads();
+    if (!heads.length) throw new Error("no endpoint answered its head");
+    const lead = heads[0], one = this.rpc.urls.length === 1;
+    const head = { n: lead.n, ts: lead.ts };
     this.head = head;
-    const safe = head.n - this.confirm;
+    this.heads = heads;
+    if (!one && heads.length < 2) throw new Error(`only ${new URL(this.rpc.urls[lead.i]).host} answers: a range waits for a second endpoint holding its last block`);
+    this.rpc.at = lead.i;
+    const safe = (one ? lead.n : heads[1].n) - this.confirm;
     if (this.next === null) this.next = this.start = Math.max(0, safe - this.lookback + 1);
     const logs = [];
     let ranges = 0;

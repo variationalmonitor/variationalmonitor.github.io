@@ -712,10 +712,11 @@ What readers are sent (`relay/hub.js`; `relay/reader.js` is a reader the page ca
   a claim log) of its 40 MB. The size cap binds first: at that pace the ring holds about 3.3 hours. Its busiest single
   hour, to 18:54 UTC, had 22,969 transfers and 16,402 claims. The ring holds 150,000 events (EDGE's first six hours had
   76,103 transfers). A reader applies an event only past its last position, so nothing is applied twice.
-- Before the venues open (no outbound socket, no timer) the object may hibernate between alarms; its state is saved
-  before each frame goes out, so the epoch and readers' places survive. With venues open it never hibernates and saves
-  every 30 s; after a restart there is a new epoch, readers get a snapshot from their own positions, and the chain is
-  read again from the saved block.
+- Before the venues open and before a token is followed (no outbound socket, no timer) the object may hibernate between
+  alarms; its state is saved each tick, so the epoch and readers' places survive exactly. With a token or venues it saves
+  every 30 s; after a restart the epoch goes on with its seqs and versions skipped past the saved ones (second round of
+  the review, 5 Dec 2026), readers resume (from the edge's copy, which carries what came since the restore for five
+  minutes), and the chain is read again from the saved block.
 
 Cost, from Cloudflare's published prices (4 Dec 2026): an object in memory is billed 128 MB of wall time, so one
 always on is 0.125 GB x 86,400 s = 10,800 GB-s a day: the Free plan gives 13,000 a day, the Paid plan 400,000 a month
@@ -785,17 +786,14 @@ The review of `relay4` at `7e78104` (4 Dec 2026, an independent reader; each fix
   treasury's and the events' readers, the same code). Each reader range is queued with that block's hash.
 - A queued range another endpoint refuses as too wide goes to the ledger's own reads, halving (it stalled the ledger for
   about half an hour of polls).
-- The clock: a `setAlarm` that throws (storage refusing writes) no longer throws out of the alarm handler or the wake;
-  while venue sockets keep the object awake their timer checks `getAlarm()` every 30 s and sets a missing alarm again;
-  the owner is told once, from memory. The ledger's daily budget of rows written (`LEDGER_ROWS_DAY` in
-  `relay/wrangler.toml`, the runtime's count) stops it with a plain status until 00:00 UTC, long before the object's
-  own writes are at risk.
-- A burn without a price (a range the ledger read itself) takes its minute's bar close where the hub holds it; with none,
-  `burn.usd` is null, never a partial total.
+- The clock: a `setAlarm` that throws (storage refusing writes) no longer stops it (see the second round below for how
+  it comes back); the owner is told once, from memory. The ledger's daily budget of rows written (`LEDGER_ROWS_DAY`,
+  second round below) stops it with a plain status long before the object's own writes are at risk.
+- Burns: counted in tokens only since the second round (no dollars anywhere in the ledger: below).
 - A wallet row while claims are unknown: received, held, where and movements null, not 0.
 - A vesting contract's end after a restart: the next end is worked out from every vesting contract kept.
-- Wallet lookups that miss the edge cache: in the Worker, at most 10 per caller (`CF-Connecting-IP`) in 10 s and 20
-  forwarded a second per isolate; the object answers at most 50 a second (`WALLET_RPS`); beyond, 429 with `Retry-After`
+- Wallet lookups that miss the edge cache: limited in the Worker per caller and per isolate (the numbers as the second
+  round left them, below); the object answers at most 50 a second (`WALLET_RPS`); beyond, 429 with `Retry-After`
   (seconds). The page should say "Too many lookups right now: try again in N seconds" and keep the last answer.
 - The reader count falls when a socket ends (once, a close and an error both counted once), and a reader told `stale` is
   closed by the object at once, so a reconnect storm counts each reader once.
@@ -806,6 +804,81 @@ The review of `relay4` at `7e78104` (4 Dec 2026, an independent reader; each fix
   deployed relay3 took as the time (12 of its last 100 treasury payments at 14:56 UTC dated 1970-01-01, outside every
   24-hour window); a zero time is now read from the block. Compared with the hourly treasury file, relay3 passed over no
   payment from 12:11 to 12:58 UTC: the one minute it seemed to lack (12:13, $160.58) was its two 1970-dated transactions.
+
+The review's second round (of `7d88ec6`, 5 Dec 2026; tests in `tests/relay-review-2.test.mjs`, each failing on
+`3a1aead`, and `tests/relay-reconnect.test.mjs`):
+- Readers end their ranges at the highest block a second endpoint also holds (finding A): `Rpc.heads()` asks every
+  endpoint for its head at once, and a range ends at the second highest, less the blocks held back; it is read from the
+  endpoint with the highest head first. Ending at the followed endpoint's own head, an empty filter (the treasury's
+  outflows, the claims) waited for a second endpoint holding exactly that block, which on Arbitrum is rarely there, and
+  the reader never moved. The heads measured (4 Dec 2026, 15:30 UTC, one sample a second): Arbitrum's three endpoints,
+  the leader and the next 1 block apart at the median, 3 at the 90th percentile, 4 at most, the same block in 27 of 120
+  samples, the third up to 10 behind; Ethereum's three at one block in 60 of 60 (the third 1 behind at most). Proven
+  with K = 10 (three endpoints up to 10 blocks apart, never at one block, the followed one leading, then each in turn):
+  the treasury reader, the token's reader (two blocks held back) and the ledger each move every poll, and a payment in
+  the newest block comes once, at the next poll at the latest. What it costs a reader's eye: the gap from the leader to
+  the second, 1 block (0.25 s) at the median, 4 (1 s) at most measured, 9 (2.25 s) within K; it delays a payment by a
+  poll (20 s for the treasury, 5 s for the token) only when the gap straddles the poll. Three requests a poll for the
+  heads instead of one.
+- The ledger keeps the address lookups it finished between feeds (finding B, `kindsOf(..., {memo})`, a hundred
+  addresses at a time, each hundred finished before the next): when its 1.5 s run out part way, the part of the range up
+  to the first address still unknown is applied at once (whole blocks) and the rest waits for the next feed. A range
+  bringing 500 new addresses with endpoints answering in 250 ms (ten requests, 2.5 s) moved the cursor in every feed
+  (to blocks 128, 158 and 170: three feeds, the first inside the reader's poll); at `3a1aead` it never moved.
+- The clock (item 3a): a refused arming makes the alarm handler throw after its tick, so the runtime runs the alarm
+  again (2 s, 4, 8 ... six times); the instance tries again every 30 s while it lives; any request the object answers
+  (a reader's socket, `state.json` past its two seconds at the edge, a wallet lookup, the watch's check at :15 and :45)
+  sets a missing or overdue alarm; a new instance sets it on waking; the venues' timer while sockets are open. Never for
+  a rehearsal object asleep on purpose.
+- The day's rows (items 3b to 3d): the ledger counts the rows it writes, by UTC day, in its own saved state (saved with
+  each range, so a restart keeps the count; a rebuild or reset carries the day's count over). The budget is the OPS key
+  `ledger_rows_day` (`rehearsal_ledger_rows_day`; a whole number, 0 for none), else `LEDGER_ROWS_DAY` (60,000 in
+  `relay/wrangler.toml` while the account is on the Free plan): set the key the day the plan is Paid, no deploy. Spent,
+  the ledger stops ("its budget of N rows written today is spent") and carries on at 00:00 UTC, when the key is set
+  above what is spent, or at once for the rest of the day on a new value of the OPS key `ledger`; each stop is told and
+  each return ("applying again"), the alerts' half-hour cooldown aside. What else writes rows a day on the live object
+  (Cloudflare counts a `setAlarm` and a put of the saved state as a row written each; not measured locally): its alarm,
+  one per tick, 17,280 a day at the 5 s tick a token or venues bring (4,320 idle); its saved state, every 30 s once a
+  token or venues are there (2,880), every 20 s tick before (4,320; with a token it was every 5 s tick, 17,280, now every
+  30 s). So about 20,200 a day besides the ledger's 60,000: 80,200 of the Free plan's 100,000 for the account. The
+  rehearsal object is a second object in the same account with the same costs: on the Free plan it runs beside the live
+  one only with both budgets set so the sum fits.
+- Burns (item 4): the page builder confirmed that no card on the four `$VAR` pages draws `lg.burn.usd` (the buyback
+  card's dollars are the treasury's daily inflow), so the ledger no longer prices a burn at all: no `burn.usd`, no
+  dollars per burn, no `usd` column in `lg_burn`, no price passed to `apply()`. One home per figure.
+- Wallet lookups (item 7): the caller is checked before the isolate's ceiling, and an IPv6 caller is its /64 (one
+  subscriber's or one device's block: a caller rotating addresses inside it stays one caller and cannot use up the
+  ceiling for everyone); an IPv4 address is allowed 30 lookups in 10 s, an IPv6 /64 10, each isolate forwards 20 a
+  second, the object answers 50. Why 30 for IPv4: a mobile carrier or an office puts many people behind one IPv4
+  address (carrier-grade NAT); one person looks up a few wallets, so 30 in 10 s serves a crowd behind one address on a
+  launch day, while the isolate's and the object's ceilings, not the per-caller allowance, are what protect the object
+  (a single abuser gets 3 a second at most; many addresses at once still meet the ceilings). Cache hits are never
+  limited.
+- The reader count (item 8): a storm of 40 readers each told `stale` and reconnecting never counts more than 40 (the
+  test drives the object's own `fetch()` with a stand-in for `WebSocketPair`; at `7e78104` it counted 2 after one).
+- A restart keeps the epoch (the reconnect path): after a deploy every reader came back in a new epoch, so the page could
+  resume from the edge's copy only by place, which needs, per domain, an event of that domain in the copy at or before
+  its place; the copy's 100 events at launch are nearly all transfers and bars, so the treasury's place was never shown
+  covered and nearly every reader had a snapshot built. Now the epoch goes on: what the instance before issued after
+  its last save is lost, so the new instance's seqs and state versions start 10^9 past the saved ones (`gaps`); a live
+  reader holds a seq in that skipped range, a resume finds what came after it by search, and for 5 minutes after a
+  restore `state.json` carries every event since it (at most 5,000) and the 100 before, so the page's own rule (the
+  same epoch, its seq at or after the copy's first) resumes it from the copy. The events lost with the old instance come
+  again as the readers re-read from their saved cursors; the page drops an event at or before its place. Measured on
+  EDGE's busiest minutes with the treasury's recorded payments, 1,000 readers live at a restart: before, 0 from the
+  edge's copy and 1,000 snapshots built; after, 1,000 from the copy, 0 snapshots; the copy 261 KB (54 KB gzipped,
+  956 events) for those 5 minutes, 28 KB otherwise. The page sends nothing different.
+- Waiting for another endpoint, everywhere it happens, and what the operator hears when it cannot:
+  - a reader's range end (the treasury, the token's events): moves when two endpoints answer their heads in a poll; with
+    one, the poll fails ("only <host> answers") and the owner is told after 6 failed treasury polls in a row (2 minutes
+    at 20 s) or 12 failed chain polls (1 minute at 5 s), and again when it reads again (`trouble`);
+  - an empty list in a reader's range: stands once a second endpoint holding the range's last block answers empty; the
+    range's end makes sure two hold it, so it waits only while the second fails to answer; then as above;
+  - the ledger's agreement on a range: two endpoints that hold its last block return the same logs and the same hash for
+    it within the ledger's share of the tick; a queued range not agreed is read by the ledger itself, halving to one
+    block; a block that still does not agree leaves the ledger `behind` ("no two endpoints agree on block N"), told after
+    10 minutes behind (`LEDGER_BEHIND_MS`) and when it has caught up; a block replaced after it was applied stops it
+    (told once, repaired by a rebuild).
 
 The exchanges' published addresses from Binance's and OKX's own archives (item 9, 5 Dec 2026, on the owner's go):
 - `pipeline/config/exchange_addresses.json` keeps its per-address entries and gains bulk lists (`lists`, one per chain
@@ -891,8 +964,8 @@ The relay on a viral day (spec 49, `relay4`, 4 Dec 2026; local measurements on t
   the state text is built once per change); 10,000 took 85 s of CPU and 153 s, with 2,960 failing. The edge path: the
   reader reads `/live/state.json` (cached at the edge two seconds, three hours of bars, the last 100 events) and opens
   its socket with that snapshot's `epoch`, `seq` and `ver` and `snap=edge`; the object resumes it from its seq (found
-  by arithmetic, not a scan of the ring) and sends only the state fields changed since `ver`: 500 readers in 2.3 s at
-  471 bytes each. A reader asking `snap=edge` that cannot resume (a new epoch after a deploy) is told
+  by a binary search, not a scan of the ring) and sends only the state fields changed since `ver`: 500 readers in 2.3 s at
+  471 bytes each. A reader asking `snap=edge` that cannot resume (a reset's new epoch, or a seq the ring no longer holds) is told
   `{"t":"stale","epoch","seq"}` instead of a snapshot built for it, and reads the edge's copy. The page today
   (`site/js/relay.js` `relaySource`): after a drop it tries again in 2 s, doubling to 60 s, with no jitter, and opens
   with its base's place (a snapshot built per reader). For the page builder: jitter the first retry over 0 to 5 s and

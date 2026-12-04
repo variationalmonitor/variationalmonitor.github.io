@@ -25,6 +25,13 @@ export const CHAIN_KINDS = new Set(["transfer", "claim"]);
 export const TREASURY_KINDS = new Set(["tin", "tout"]);
 const STATE = ["tk", "bar", "heads", "src", "launch", "market", "lg", "lgl", "lgs"];
 const PARTS = new Set(["lg", "lgl"]), TAILS = new Set(["lgs"]);
+// A restart (a deploy, an eviction) keeps the epoch (round 2 of the review, 5 Dec 2026): what the instance before issued
+// after its last save is lost, so its seqs and state versions are never issued again: the new instance's seq and version
+// start SKIP past the saved ones. A reader that was live holds a seq in that skipped range; every event after it is an
+// event of the new instance (the lost ones come again when the readers re-read from their saved cursors, and the page
+// drops an event at or before its place). For RESTORE_COPY_MS after a restore, state.json carries every event since it
+// (at most RESTORE_COPY_MAX) and the `recent` before it, so those readers resume from the edge's copy.
+const SKIP = 1e9, RESTORE_COPY_MS = 300e3, RESTORE_COPY_MAX = 5000;
 
 /** "123" or "123.45" -> {block, index}; a bare block means the whole block is held. */
 export function keyOf(p) {
@@ -50,6 +57,7 @@ export class Hub {
     this.tk = null; this.bar = null; this.heads = {}; this.src = {}; this.launch = {}; this.market = null; this.lg = null; this.lgl = null; this.lgs = null;
     this.bars = [];
     this.pending = []; this.dirty = new Set(); this.parts = {}; this.tails = {}; this.version = 0; this.fv = {}; this.memo = new Map();
+    this.gaps = [];                 // [{from, to, at}]: seqs from+1..to are never issued (a restore skipped them)
     Object.assign(this, { ringMax, ringBytes, chunk, barsKept, recentTreasury, clock });
   }
 
@@ -184,24 +192,32 @@ export class Hub {
   }
 
   resume(q) {
-    const seq = parseInt(q.seq, 10);
-    if (!q.epoch || q.epoch !== this.epoch || !Number.isFinite(seq) || seq > this.seq) return null;
+    const raw = parseInt(q.seq, 10);
+    if (!q.epoch || q.epoch !== this.epoch || !Number.isFinite(raw) || raw > this.seq) return null;
+    // a seq in a skipped range stands for the range's end: nothing was issued between
+    const g = this.gaps.find((x) => raw > x.from && raw <= x.to), seq = g ? g.to : raw;
     const first = this.ring.length ? this.ring[0].seq : this.seq + 1;
-    if (seq < first - 1) return null;                         // some of what it missed has left the ring
-    // the ring holds consecutive seqs: what it missed starts at a known place (no scan of the ring per reader)
-    const missed = this.ring.slice(Math.max(0, seq - first + 1)).map((e) => e.s);
-    const out = [JSON.stringify({ t: "resume", epoch: this.epoch, from: seq, seq: this.seq })];
-    let s = seq;
+    // some of what it missed has left the ring (unless only a skipped range lies between its seq and the ring's first)
+    if (seq < first - 1 && !this.gaps.some((x) => x.from === seq && x.to + 1 >= first)) return null;
+    // what it missed: the ring from the first seq after its own (found by search: a restore leaves a gap in the seqs)
+    const missed = this.ring.slice(this.indexAfter(seq));
+    const out = [JSON.stringify({ t: "resume", epoch: this.epoch, from: raw, seq: this.seq })];
     for (let i = 0; i < missed.length; i += this.chunk) {
       const part = missed.slice(i, i + this.chunk);
-      s += part.length;
-      out.push(`{"t":"d","seq":${s},"ev":[${part.join(",")}]}`);
+      out.push(`{"t":"d","seq":${part[part.length - 1].seq},"ev":[${part.map((e) => e.s).join(",")}]}`);
     }
     // the state: whole, or (when the reader says which version of it it holds, `ver`, from a snapshot or state.json) only
     // the fields changed since
     const ver = parseInt(q.ver, 10);
     out.push(`{"t":"d","seq":${this.seq},"ev":[]${Number.isFinite(ver) && ver <= this.version ? this.since(ver) : this.stateFields(STATE)},"ver":${this.version}}`);
     return out;
+  }
+
+  /** The index in the ring of the first event whose seq is after `seq`. */
+  indexAfter(seq) {
+    let lo = 0, hi = this.ring.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (this.ring[m].seq <= seq) lo = m + 1; else hi = m; }
+    return lo;
   }
 
   /** The state fields changed since version `ver`: built once per (ver, version), since a reconnect storm's readers all
@@ -247,7 +263,15 @@ export class Hub {
     const key = `${this.seq}:${this.version}`;
     if (this.stateCache && this.stateCache.key === key) return this.stateCache.text;
     const head = { t: "snap", v: 1, epoch: this.epoch, seq: this.seq, ver: this.version, at: this.clock() };
-    const events = this.ring.slice(-recent).map((e) => e.s);
+    let from = Math.max(0, this.ring.length - recent);
+    // after a restore: every event since it and the `recent` before it, so a reader that was live when the instance before
+    // stopped (its seq in the skipped range) finds everything after its seq here and resumes from this copy
+    const g = this.gaps[this.gaps.length - 1];
+    if (g && this.clock() - g.at < RESTORE_COPY_MS) {
+      const i = this.indexAfter(g.to);
+      if (this.ring.length - i <= RESTORE_COPY_MAX) from = Math.min(from, Math.max(0, i - recent));
+    }
+    const events = this.ring.slice(from).map((e) => e.s);
     const text = `${JSON.stringify(head).slice(0, -1)}${this.stateFields(STATE)},"bars":${JSON.stringify(this.bars.slice(-180))},"cover":${JSON.stringify(this.cover)},"events":[${events.join(",")}]}`;
     this.stateCache = { key, text };
     return text;
@@ -265,13 +289,19 @@ export class Hub {
     }
     // src too: a state.json that wakes a hibernated object before its next tick shows the last tick's status (the
     // watch reads src.ticks.last_at to tell a stopped clock)
-    return { v: 1, epoch: this.epoch, seq: this.seq, ring, cover, bars: this.bars, tk: this.tk, bar: this.bar, heads: this.heads, launch: this.launch, src: this.src, market: this.market, lg: this.lg, lgl: this.lgl, lgs: this.lgs };
+    return { v: 1, epoch: this.epoch, seq: this.seq, version: this.version, gaps: this.gaps.slice(-4), ring, cover, bars: this.bars, tk: this.tk, bar: this.bar, heads: this.heads, launch: this.launch, src: this.src, market: this.market, lg: this.lg, lgl: this.lgl, lgs: this.lgs };
   }
 
-  static restore(saved, opts = {}, keepEpoch = false) {
-    const h = new Hub({ ...opts, epoch: keepEpoch && saved && saved.epoch ? saved.epoch : undefined });
+  /** `keepEpoch`: the saved epoch goes on. `skip`: the save may be older than what the instance before issued (saved
+   *  every SAVE_MS, not after every event): its seq and version are skipped past, so no seq or version is issued twice. */
+  static restore(saved, opts = {}, keepEpoch = false, { skip = true } = {}) {
+    const keep = !!(keepEpoch && saved && saved.epoch);
+    const h = new Hub({ ...opts, epoch: keep ? saved.epoch : undefined });
     if (!saved || saved.v !== 1) return h;
     h.seq = saved.seq || 0;
+    h.version = saved.version || 0;
+    if (keep) h.gaps = Array.isArray(saved.gaps) ? saved.gaps.slice(-4) : [];
+    if (keep && skip) { h.gaps.push({ from: h.seq, to: h.seq + SKIP, at: h.clock() }); h.seq += SKIP; h.version += SKIP; }
     for (const [seq, kind, data] of saved.ring || []) {
       const s = JSON.stringify([seq, kind, data]);
       h.ring.push(entry(seq, kind, data, s));
@@ -280,6 +310,8 @@ export class Hub {
     h.cover = { chain: null, treasury: null, ...(saved.cover || {}) };
     h.bars = saved.bars || [];
     for (const f of ["tk", "bar", "heads", "launch", "src", "market", "lg", "lgl", "lgs"]) if (saved[f] !== undefined && saved[f] !== null) h[f] = saved[f];
+    // every field restored is newer than any version a reader holds from before: it is sent whole on a resume
+    for (const f of STATE) h.fv[f] = h.version;
     return h;
   }
 }

@@ -88,7 +88,7 @@ CREATE INDEX IF NOT EXISTS lg_addr_claimed ON lg_addr (claimed) WHERE claimed > 
 CREATE TABLE IF NOT EXISTS lg_pending (dest TEXT NOT NULL, sender TEXT NOT NULL, amount TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS lg_pending_dest ON lg_pending (dest);
 CREATE TABLE IF NOT EXISTS lg_vmin (m INTEGER PRIMARY KEY, amount TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS lg_burn (block INTEGER NOT NULL, idx INTEGER NOT NULL, ts INTEGER NOT NULL, amount TEXT NOT NULL, usd REAL,
+CREATE TABLE IF NOT EXISTS lg_burn (block INTEGER NOT NULL, idx INTEGER NOT NULL, ts INTEGER NOT NULL, amount TEXT NOT NULL,
   sender TEXT NOT NULL, tx TEXT, PRIMARY KEY (block, idx)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS lg_hist (a TEXT NOT NULL, h INTEGER NOT NULL, bal TEXT NOT NULL, claimed TEXT NOT NULL, kept TEXT NOT NULL,
   inn TEXT, sent TEXT, locked TEXT, PRIMARY KEY (a, h)) WITHOUT ROWID;
@@ -106,7 +106,7 @@ function fresh(key) {
   const z = () => 0n;
   return { v: 1, key, cursor: null, ts: null, transfers: 0, funded: 0n, claimed: 0n, recipients: 0, claims: 0, did: CATS.map(z), exited: 0,
     bands: BANDS.map(() => ({ n: 0, tokens: 0n, held: 0n })), holders: 0, hbands: HOLDER_BANDS.map(() => ({ n: 0, tokens: 0n })),
-    burned: 0n, burned_usd: 0, burns: 0, first_claim: null, hour: null, joined: 0, left: 0, vesting: {}, lists: noLists() };
+    burned: 0n, burns: 0, first_claim: null, hour: null, joined: 0, left: 0, vesting: {}, lists: noLists() };
 }
 const LISTS = ["exclude", "exchange", "pools", "burn"];
 function noLists() {
@@ -199,7 +199,7 @@ export class Ledger {
     const any = LISTS.some((k) => add[k].length) || Object.keys(add.vesting).length;
     if (!any || this.s.cursor === null) {
       this.s.lists = merged; this.useLists(merged);
-      if (JSON.stringify(cur) !== JSON.stringify(merged)) this.run("INSERT INTO lg_meta (k, v) VALUES ('state', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", toText(this.s));
+      if (JSON.stringify(cur) !== JSON.stringify(merged)) { this.foldDay(); this.run("INSERT INTO lg_meta (k, v) VALUES ('state', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", toText(this.s)); }
       return { added: 0, dropped };
     }
     const saved = toText(this.s);
@@ -232,7 +232,21 @@ export class Ledger {
    *  Cloudflare bills, index entries included), kept beside the ledger's own. */
   tally(c) {
     if (Number.isFinite(c.rowsRead)) this.stats.rt_read += c.rowsRead;
-    if (Number.isFinite(c.rowsWritten)) this.stats.rt_written += c.rowsWritten;
+    if (Number.isFinite(c.rowsWritten)) { this.stats.rt_written += c.rowsWritten; this.dayRows = (this.dayRows || 0) + c.rowsWritten; }
+  }
+
+  /** The rows written in the UTC day `day` (YYYY-MM-DD), as the runtime counts them: kept in the ledger's state with its
+   *  day, saved with each range (so a restart keeps the day's count: item 3), plus those not saved yet. */
+  rowsToday(day) {
+    const d = this.s.rows_day;
+    return (d && d.day === day ? d.written : 0) + (this.dayRows || 0);
+  }
+
+  /** The rows written since the last save, folded into the state's day before the state is written. */
+  foldDay() {
+    const day = new Date().toISOString().slice(0, 10), d = this.s.rows_day;
+    this.s.rows_day = { day, written: (d && d.day === day ? d.written : 0) + (this.dayRows || 0) };
+    this.dayRows = 0;
   }
 
   /** A statement whose rows are not read, run to its end and counted. */
@@ -263,8 +277,8 @@ export class Ledger {
     this.useLists(this.s.lists);
     this.sizes = this.rows(`SELECT claimed FROM lg_addr WHERE claimed > '${ZPAD}' ORDER BY claimed`).map((r) => dec(r.claimed));
     this.vmin = new Map(this.rows("SELECT m, amount FROM lg_vmin").map((r) => [r.m, dec(r.amount)]));
-    this.burnList = this.rows("SELECT block, idx, ts, amount, usd, sender, tx FROM lg_burn ORDER BY block, idx")
-      .map((r) => ({ block: r.block, index: r.idx, ts: r.ts, amount: dec(r.amount), usd: r.usd, from: r.sender, tx: r.tx }));
+    this.burnList = this.rows("SELECT block, idx, ts, amount, sender, tx FROM lg_burn ORDER BY block, idx")
+      .map((r) => ({ block: r.block, index: r.idx, ts: r.ts, amount: dec(r.amount), from: r.sender, tx: r.tx }));
     this.series = new Map(this.rows("SELECT h, claimed, kept, holders, joined, left, wallets FROM lg_series ORDER BY h")
       .map((r) => [r.h, { claimed: dec(r.claimed), kept: dec(r.kept), holders: r.holders, joined: r.joined, left: r.left, wallets: r.wallets === null ? null : dec(r.wallets) }]));
     this.walletsNow = null; this.nextEnd = undefined;
@@ -317,8 +331,9 @@ export class Ledger {
    *  its transfers in order: [{block, index, ts (seconds), from, to, amount (BigInt, base units), tx}]. Blocks at or
    *  before the cursor are skipped (a reader restarted from an older saved block reads some again); a range that starts
    *  after the block following the cursor throws LedgerGap (blocks would be missing). The range, the counters and the
-   *  cursor commit together or not at all. `price`: the token's price now (USD), for a burn's value. */
-  apply({ from, to, ts = null, transfers = [], price = null, kinds = null, priceAt = null }) {
+   *  cursor commit together or not at all. (No price: the burns are counted in tokens only, finding 4: no card draws
+   *  their dollars, the buyback card's money is the treasury's own daily inflow.) */
+  apply({ from, to, ts = null, transfers = [], kinds = null }) {
     const c = this.s.cursor;
     if (c !== null && from > c + 1) throw new LedgerGap(`the ledger is at block ${c} and the range starts at ${from}`);
     if (c !== null && to <= c) return 0;
@@ -329,7 +344,7 @@ export class Ledger {
         this.batch = { rows: new Map(), pend: [], learned: [], vmin: new Set(), burns: [], hist: [], hours: new Set(), xfer: [] };
         this.prefetch(todo);
         if (kinds) for (const [a, k] of Object.entries(kinds)) this.know(this.get(lc(a)), k);
-        for (const t of todo) { this.expire(t.ts); this.transfer(t, price, priceAt); }
+        for (const t of todo) { this.expire(t.ts); this.transfer(t); }
         if (ts !== null) this.expire(ts);
         this.s.cursor = to;
         if (ts !== null) this.s.ts = ts;
@@ -394,6 +409,7 @@ export class Ledger {
       this.batch = { rows: new Map(), hist: [], xfer: [] };
       for (const [a, k] of Object.entries(kinds)) this.know(this.get(lc(a)), k);
       this.flushRows();
+      this.foldDay();
       this.run("INSERT INTO lg_meta (k, v) VALUES ('state', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", toText(this.s));
     });
     this.batch = null;
@@ -452,7 +468,7 @@ export class Ledger {
     return t.kind === "wallet" ? 3 : 4;
   }
 
-  transfer(e, price, priceAt = null) {
+  transfer(e) {
     const from = lc(e.from), to = lc(e.to), N = e.amount;
     if (typeof N !== "bigint" || N <= 0n) return;
     const s = this.s, F = this.get(from), T = this.get(to), hr = Math.floor(e.ts / 3600);
@@ -490,11 +506,8 @@ export class Ledger {
     this.balance(F, -N); this.balance(T, N);
     rows.forEach((r, j) => this.moved(before[j][0], before[j][1], r));
     if (this.burnTo.has(to)) {
-      // its dollars at the range's price, else its minute's (priceAt), else unknown: then the total is unknown too (item 4)
-      const p = Number.isFinite(price) ? price : typeof priceAt === "function" ? priceAt(e.ts) : null;
-      const usd = Number.isFinite(p) ? (Number(N) / this.scale) * p : null;
-      s.burned += N; s.burns++; if (usd !== null) s.burned_usd += usd; else s.burns_unpriced = (s.burns_unpriced || 0) + 1;
-      const b = { block: e.block, index: e.index, ts: e.ts, amount: N, usd, from, tx: e.tx || null };
+      s.burned += N; s.burns++;
+      const b = { block: e.block, index: e.index, ts: e.ts, amount: N, from, tx: e.tx || null };
       this.burnList.push(b); this.batch.burns.push(b);
     }
   }
@@ -716,15 +729,15 @@ export class Ledger {
     b.pendDel.push([null, x]);
   }
 
-  /** A burn address named late: what went to it is burned (its dollar value unknown, the price then not kept), and it
+  /** A burn address named late: what went to it is burned, and it
    *  was never a holder: it leaves the holders, their bands and every hour of the series it held at the end of, and the
    *  hours' joined and left lose its own (replayed from its history's balance at each hour's start and its movements). */
   refileBurn(x) {
     const X = this.get(x), s = this.s, b = this.batch;
     const into = this.rows("SELECT a, block, idx, amount, ts FROM lg_xfer WHERE other = ? AND c >= 0 ORDER BY block, idx", x);
     for (const m of into) {
-      const N = dec(m.amount), row = { block: m.block, index: m.idx, ts: m.ts, amount: N, usd: null, from: m.a, tx: null };
-      s.burned += N; s.burns++; s.burns_unpriced = (s.burns_unpriced || 0) + 1;
+      const N = dec(m.amount), row = { block: m.block, index: m.idx, ts: m.ts, amount: N, from: m.a, tx: null };
+      s.burned += N; s.burns++;
       this.burnList.push(row); b.burns.push(row);
     }
     this.burnList.sort((a, c) => a.block - c.block || a.index - c.index);
@@ -837,7 +850,7 @@ export class Ledger {
       for (const m of [...this.vmin.keys()]) if (m <= edge) this.vmin.delete(m);
       this.run("DELETE FROM lg_vmin WHERE m <= ?", edge); w++;
     }
-    for (const x of b.burns) { this.run("INSERT INTO lg_burn (block, idx, ts, amount, usd, sender, tx) VALUES (?,?,?,?,?,?,?) ON CONFLICT (block, idx) DO NOTHING", x.block, x.index, x.ts, String(x.amount), x.usd, x.from, x.tx); w++; }
+    for (const x of b.burns) { this.run("INSERT INTO lg_burn (block, idx, ts, amount, sender, tx) VALUES (?,?,?,?,?,?) ON CONFLICT (block, idx) DO NOTHING", x.block, x.index, x.ts, String(x.amount), x.from, x.tx); w++; }
     // the hour in progress, as it stands (its wallets' holding is taken when it closes), with the hours closed in this batch
     if (closeHour && this.s.hour !== null) this.close(this.s.hour, false);
     for (const h of b.hours) {
@@ -847,6 +860,7 @@ export class Ledger {
         h, String(x.claimed), String(x.kept), x.holders, x.joined, x.left, x.wallets === null || x.wallets === undefined ? null : String(x.wallets));
       w++;
     }
+    this.foldDay();
     this.run("INSERT INTO lg_meta (k, v) VALUES ('state', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", toText(this.s)); w++;
     this.stats.rows_written += w;
   }
@@ -887,7 +901,7 @@ export class Ledger {
       bands: s.bands.map((b, i) => ({ label: BAND_LABELS[i], recipients: b.n, tokens: t(b.tokens), share: funded ? t(b.tokens) / funded : 0,
         held_share: b.tokens > 0n ? t(b.held) / t(b.tokens) : null })),
       holders: { count: s.holders, ...this.holderChange(now), wallets_top: this.walletsNow, bands: s.hbands.map((b, i) => ({ label: HOLDER_LABELS[i], holders: b.n, tokens: t(b.tokens), share: supply ? t(b.tokens) / supply : null })) },
-      burn: { tokens: t(s.burned), usd: s.burns_unpriced ? null : s.burned_usd, share: supply ? t(s.burned) / supply : null, transfers: s.burns, last_24h: t(since(1)),
+      burn: { tokens: t(s.burned), share: supply ? t(s.burned) / supply : null, transfers: s.burns, last_24h: t(since(1)),
         per_hour: t(since(1)) / 24, per_day: t(since(7)) / 7, from: burners, treasury: burners[0] || null },
     };
   }
@@ -929,7 +943,8 @@ export class Ledger {
       holders: P.holders ? { count: x.holders.count, change_24h: x.holders.change_24h, since_launch: x.holders.since_launch, at_launch: x.holders.at_launch,
         wallets_top: P.wallets && x.holders.wallets_top ? { share: r6(x.holders.wallets_top.share), change_7d: r6(x.holders.wallets_top.change_7d) } : null,
         bands: x.holders.bands.map((b) => ({ label: b.label, holders: b.holders, tokens: r2(b.tokens), share: r6(b.share) })) } : null,
-      burn: P.burn ? { tokens: r2(x.burn.tokens), usd: r2(x.burn.usd), share: r6(x.burn.share), last_24h: r2(x.burn.last_24h), per_hour: r2(x.burn.per_hour),
+      // (no dollars: no card draws them, the buyback card's money is the treasury's daily inflow; finding 4, 5 Dec 2026)
+      burn: P.burn ? { tokens: r2(x.burn.tokens), share: r6(x.burn.share), last_24h: r2(x.burn.last_24h), per_hour: r2(x.burn.per_hour),
         per_day: r2(x.burn.per_day), spent_24h: null, transfers: x.burn.transfers, from: x.burn.from, treasury: x.burn.treasury,
         list: this.burnList.slice(-BURN_LIST).reverse().map((b) => ({ ts: isoS(b.ts), tokens: r2(this.tokens(b.amount)), tx: b.tx })) } : null,
     };
