@@ -46,3 +46,10 @@ test('without a time the page watches at once, and any minute that trades is the
   assert.equal(d.market.first_trade, '2026-12-10T12:00Z');
   assert.equal(d.token.symbol, null, 'an index names no symbol: never `@107` as the token\'s');
 });
+
+test('the page\'s symbol pattern is the relay\'s own (entry 13)', async () => {
+  const { SYMBOL: relay } = await import('../relay/venues.js');
+  const { SYMBOL: page } = await import('../site/js/launch.js');
+  assert.equal(page.source, relay.source);
+  assert.equal(page.flags, relay.flags);
+});

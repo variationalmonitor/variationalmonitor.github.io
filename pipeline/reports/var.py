@@ -192,6 +192,15 @@ _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 LAUNCH_VENUES = {"bybit", "binance", "okx", "upbit", "bithumb", "coinbase", "kucoin", "gate", "bitget", "mexc", "hyperliquid"}   # the relay's (relay/venues.js)
 _LAUNCH_AT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z")
+# a venue's symbol: the relay's own pattern (relay/venues.js SYMBOL, entry 13): letters, digits and - _ / . : @, 1 to 40,
+# at least one letter or digit
+_SYMBOL = re.compile(r"(?=.*[A-Za-z0-9])[A-Za-z0-9@._:/-]{1,40}")
+
+
+def _followed(v) -> bool:
+    """A venue the relay follows: one of its adapters and a symbol of its shape (relay/worker.js factsOf)."""
+    return (isinstance(v, dict) and isinstance(v.get("venue"), str) and v["venue"] in LAUNCH_VENUES
+            and isinstance(v.get("symbol"), str) and bool(_SYMBOL.fullmatch(v["symbol"])))
 _ADDR = re.compile(r"0x[0-9a-fA-F]{40}")
 
 
@@ -202,7 +211,8 @@ def build_launch(cfg: dict | None) -> dict:
     (that block's time), `supply`. Empty ({}) until the launch is announced: the page is the before-launch page."""
     if not cfg:
         return {}
-    out = {"venues": [{"venue": v.get("venue"), "symbol": v.get("symbol")} for v in cfg.get("venues", []) if isinstance(v, dict)]}
+    # only the venues the relay follows (relay/worker.js factsOf: an adapter's own name, a symbol of SYMBOL's shape)
+    out = {"venues": [{"venue": v["venue"], "symbol": v["symbol"]} for v in cfg.get("venues", []) if _followed(v)]}
     # the time is optional, as for the relay (relay/worker.js factsOf), which opens the venues at once without one
     if cfg.get("at"):
         out["at"] = cfg["at"]
@@ -226,11 +236,11 @@ def check_launch(doc) -> list[str]:
     if unknown:
         errors.append("var_launch: unknown keys %s" % ", ".join(unknown))
     # the relay's rule (relay/worker.js factsOf; tests/fixtures/launch_facts.json): the time may be left out (the venues
-    # open at once), and a venue is followed with any symbol it is given (Hyperliquid's spot market is an index, `@107`)
+    # open at once), and a venue is followed with a symbol of the relay's shape (_SYMBOL; Hyperliquid's index `@107`)
     if "at" in doc and (not isinstance(doc["at"], str) or not _LAUNCH_AT.fullmatch(doc["at"])):
         errors.append("var_launch: `at` is not a UTC time (2026-12-10T12:00Z)")
     venues = doc.get("venues")
-    if not isinstance(venues, list) or not any(isinstance(v, dict) and v.get("venue") in LAUNCH_VENUES and v.get("symbol") for v in venues):
+    if not isinstance(venues, list) or not any(_followed(v) for v in venues):
         errors.append("var_launch: `venues` must name a venue the page reads (%s) and its symbol" % ", ".join(sorted(LAUNCH_VENUES)))
     for k in ("token", "distributor", "burn"):
         if k in doc and not (isinstance(doc[k], str) and _ADDR.fullmatch(doc[k])):

@@ -17,6 +17,9 @@
 // turnover above zero, starting no earlier than a minute before the file's time (a listing's pre-trading ticker, or a
 // symbol that does not exist yet, sends none). Pure functions here; site/js/varlive.js runs them on live events.
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
+/** What a venue's symbol may be: the relay's own pattern (relay/venues.js SYMBOL, entry 13; tests/launch-facts.test.mjs
+ *  holds them equal): letters, digits and `-` `_` `/` `.` `:` `@`, 1 to 40, at least one letter or digit. */
+export const SYMBOL = /^(?=[^]*[A-Za-z0-9])[A-Za-z0-9@._:\/-]{1,40}$/;
 const iso = ms => new Date(ms).toISOString().slice(0, 16) + 'Z';
 const lc = a => String(a || '').toLowerCase();
 // the exchanges the relay reads (relay/venues.js ADAPTERS)
@@ -24,14 +27,14 @@ const VENUE_NAME = { bybit: 'Bybit', binance: 'Binance', okx: 'OKX', upbit: 'Upb
 
 /** The launch facts as the page uses them (the relay's snapshot, or the launch file while the relay cannot be reached),
  *  or null: the relay's own rule (relay/worker.js factsOf; tests/launch-facts.test.mjs feeds both the same facts). A
- *  venue the relay reads with any symbol it is given (Hyperliquid's spot market is an index, `@107`); null when it
- *  follows none. The time as the relay reads it (Date.parse): without one, or one that is no time, the relay opens the
+ *  venue the relay reads (its own key) with a symbol of the relay's shape (SYMBOL: Hyperliquid's spot market is an
+ *  index, `@107`); null when it follows none. The time as the relay reads it (Date.parse): without one, or one that is no time, the relay opens the
  *  venues at once, so the page watches them at once and any minute that trades is the first trade. Every address well
  *  formed. */
 export function readLaunch(doc) {
   if (!doc || typeof doc !== 'object') return null;
-  const venues = (Array.isArray(doc.venues) ? doc.venues : []).filter(v => v && Object.prototype.hasOwnProperty.call(VENUE_NAME, v.venue) && v.symbol)
-    .map(v => ({ venue: v.venue, symbol: String(v.symbol) }));
+  const venues = (Array.isArray(doc.venues) ? doc.venues : []).filter(v => v && typeof v.venue === 'string' && Object.prototype.hasOwnProperty.call(VENUE_NAME, v.venue)
+    && typeof v.symbol === 'string' && SYMBOL.test(v.symbol)).map(v => ({ venue: v.venue, symbol: v.symbol }));
   if (!venues.length) return null;
   const out = { at: Number.isFinite(Date.parse(doc.at || '')) ? doc.at : null, venues };
   const chain = doc.chain && typeof doc.chain === 'object' ? doc.chain : null;

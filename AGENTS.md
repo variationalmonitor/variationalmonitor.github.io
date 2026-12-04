@@ -2035,7 +2035,11 @@ claim was reproduced with a failing test first (`tests/test_execution_verdict.py
   once); a seed with no time has no `as_of`, and an index names no token symbol. The launch file's check
   (`check_launch`, `build_launch`) takes the same facts. One fixture holds it for the three:
   `tests/fixtures/launch_facts.json` (`tests/launch-facts.test.mjs`: the relay's factsOf, readLaunch and relayLaunch;
-  `tests/test_var_launch.py`: the file's check).
+  `tests/test_var_launch.py`: the file's check). Since relay5's second round (entry 13) a symbol must be text of the
+  relay's shape (`SYMBOL`, mirrored in `launch.js` and `var.py` `_SYMBOL`, the test holding the page's equal to the
+  relay's: letters, digits and `-` `_` `/` `.` `:` `@`, 1 to 40, at least one letter or digit), so a symbol with a
+  space, an empty one, one of 41 characters or one that is not text is left out as the relay leaves it out, and
+  `build_launch` keeps only the venues the relay follows.
 - On the relay (spec 36): the page's live tier has one source, the relay's stream on the site's own origin
   (`/live/stream`, `site/js/relay.js`: R's reader lifted, `relaySource`); the page talks to no venue and no chain
   endpoint (the direct Bybit adapter, the browser's chain and treasury readers and the REST history are gone), so the CSP

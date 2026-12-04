@@ -66,6 +66,8 @@ class LaunchFile(unittest.TestCase):
         self.assertEqual(sorted(var.LAUNCH_VENUES), sorted(fx["venues"]))
         for c in fx["cases"]:
             doc = var.build_launch(c["facts"])
+            # the venues the file keeps are those the relay follows (entry 13: an adapter's name, a symbol of SYMBOL's shape)
+            self.assertEqual([[v["venue"], v["symbol"]] for v in doc["venues"]], c["follows"], c["name"])
             venue_errors = [e for e in var.check_launch(doc) if "`venues`" in e or "`at`" in e]
             if c["follows"]:
                 self.assertEqual(venue_errors, [], c["name"])
