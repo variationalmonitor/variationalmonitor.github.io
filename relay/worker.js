@@ -55,6 +55,12 @@ const DEFAULTS = { TICK_MS: 5000, IDLE_TICK_MS: 20000, CHAIN_MS: 5000, TREASURY_
   LEDGER_MS: 1500,
   // and at most LEDGER_KINDS new addresses looked up for one range (five batched requests): a range with more is cut
   LEDGER_KINDS: 500,
+  // the ledger's rows written in a UTC day, as the runtime counts them (0: no budget). Set in wrangler.toml at deploy,
+  // far below the plan's daily rows: at it the ledger stops itself until the next day (or the operator's word), so the
+  // object's own writes (its alarm, its saved state) are never at risk
+  LEDGER_ROWS_DAY: 0,
+  // the wallet lookup (item 7): an object answers at most this many a second; past it, 429
+  WALLET_RPS: 50,
   // readers (spec 49): frames come every FRAME_MS up to FRAME_READERS sockets, then FRAME_MS more for each FRAME_READERS
   // more, never slower than FRAME_MAX_MS; past MAX_READERS a new socket is refused (503, Retry-After) and its page reads
   // the snapshot from the edge every 30 s instead, saying `As of`. The ledger counts as live while within LEDGER_LAG_S of
@@ -197,7 +203,7 @@ export class Relay {
       if (saved.endpoints) { this.endpointsSince = saved.endpoints.since; this.savedBy = saved.endpoints.by || {}; }
       this.dormant = !!saved.dormant;
     } else this.cursors = {};
-    if (!this.dormant && (await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + 1000);
+    if (!this.dormant && (await this.ctx.storage.getAlarm()) === null) await this.arm(Date.now() + 1000);
   }
 
   /** The OPS keys and the tag of this object (`live` when nothing says otherwise: the object deployed first). */
@@ -236,11 +242,9 @@ export class Relay {
         this.refused = (this.refused || 0) + 1;
         return new Response("Too many readers: read /live/state.json", { status: 503, headers: { "Retry-After": "30" } });
       }
-      this.readers = this.readerCount() + 1;
       const [client, server] = Object.values(new WebSocketPair());
       this.ctx.acceptWebSocket(server);
-      const q = Object.fromEntries(url.searchParams);
-      for (const f of this.hub.greet(q)) server.send(f);
+      this.greetSocket(server, Object.fromEntries(url.searchParams));
       return new Response(null, { status: 101, webSocket: client });
     }
     // a local run's look at the ledger's own figures, unrounded (LEDGER_DEBUG=on, a var only `wrangler dev` is given)
@@ -252,6 +256,9 @@ export class Relay {
     }
     const w = url.pathname.match(/^\/wallet\/(0x[0-9a-f]{40})$/);
     if (w) {
+      const sec = Math.floor(Date.now() / 1000);
+      if (!this.walletSec || this.walletSec.at !== sec) this.walletSec = { at: sec, n: 0 };
+      if (++this.walletSec.n > this.cfg.WALLET_RPS) return new Response("Too many lookups", { status: 429, headers: { "Retry-After": "2" } });
       const row = this.ledger && this.lgc.status !== "off" ? this.ledger.walletRow(w[1]) : null;
       return row ? new Response(JSON.stringify(row), { headers: { "Content-Type": "application/json; charset=utf-8" } }) : new Response("Not found", { status: 404 });
     }
@@ -259,6 +266,16 @@ export class Relay {
       return new Response(this.hub.state(), { headers: { "Content-Type": "application/json; charset=utf-8" } });
     }
     return new Response("Not found", { status: 404 });
+  }
+
+  /** A reader's new socket: counted in, greeted (a resume, a snapshot, or `stale`). Told `stale`, its page reads the
+   *  edge's snapshot and comes back: the socket is closed here and counted out at once (item 8). */
+  greetSocket(server, q) {
+    // (accepted already: a first count from the runtime includes it)
+    this.readers = this.readers === undefined ? this.ctx.getWebSockets().length : this.readers + 1;
+    const frames = this.hub.greet(q);
+    for (const f of frames) server.send(f);
+    if (frames.length === 1 && frames[0].startsWith('{"t":"stale"')) { try { server.close(4000, "stale"); } catch { /* gone */ } this.gone(server); }
   }
 
   /** How many readers are connected: counted from the runtime once per wake and each tick, kept between. */
@@ -278,8 +295,17 @@ export class Relay {
 
   // readers send nothing; whatever they send is ignored
   webSocketMessage() {}
-  webSocketClose(ws, code) { try { ws.close(code === 1005 ? 1000 : code, "closed"); } catch { /* gone */ } }
-  webSocketError() {}
+  webSocketClose(ws, code) { this.gone(ws); try { ws.close(code === 1005 ? 1000 : code, "closed"); } catch { /* gone */ } }
+  webSocketError(ws) { this.gone(ws); }
+
+  /** A reader's socket ended: counted out once (a close and an error may both come), so a reconnect storm, where each
+   *  page connects, may be told `stale`, closes and connects again, never counts a reader twice. */
+  gone(ws) {
+    this.closed = this.closed || new WeakSet();
+    if (!ws || this.closed.has(ws)) return;
+    this.closed.add(ws);
+    if (this.readers !== undefined) this.readers = Math.max(0, this.readers - 1);
+  }
 
   broadcast(frames) {
     if (!frames.length) return;
@@ -295,11 +321,45 @@ export class Relay {
   // ---------- the clock ----------
   async alarm() {
     const now = Date.now();
-    await this.ctx.storage.setAlarm(now + this.period());      // first, so a failed tick never stops the clock
+    await this.arm(now + this.period());                        // first, so a failed tick never stops the clock
     try {
       await this.tick(now);
     } catch (e) {
       console.log(`tick failed: ${short(e)}`);
+    }
+  }
+
+  /** The next alarm (the reviewer's item 3). setAlarm is a row written: when storage refuses writes (the Free plan's
+   *  daily rows spent, or a lasting storage error) it throws, and an alarm handler that throws is retried by the runtime
+   *  the same way, so nothing would set the clock again. Here a refusal is caught: the venues' timer (`watchClock`)
+   *  tries again while the object is awake, and the owner is told once (an in-memory limit: storage cannot keep it). */
+  async arm(at) {
+    try {
+      await this.ctx.storage.setAlarm(at);
+      if (this.clockErr) { console.log("clock: the alarm is set again"); this.clockErr = null; }
+      return true;
+    } catch (e) {
+      const first = !this.clockErr;
+      this.clockErr = { at: Date.now(), error: short(e) };
+      console.log(`clock: the alarm could not be set: ${short(e)}`);
+      if (first && (!this.clockToldAt || Date.now() - this.clockToldAt > this.cfg.ALERT_COOLDOWN_MS)) {
+        this.clockToldAt = Date.now();
+        try { await this.env.WATCH?.send(`${this.keys.tag}The relay could not set its next alarm (${short(e)}): storage refuses writes. It keeps time from its venue sockets while they are open; with none open it stops until a request wakes it. https://varmonitor.xyz/live/state.json`); } catch { /* the watch's own check sees a stopped relay */ }
+      }
+      return false;
+    }
+  }
+
+  /** While the venues' sockets keep the object awake: an alarm missing or long overdue is set again (every 30 s at
+   *  most; a getAlarm is a read, not a write). */
+  async watchClock(now) {
+    if (this.clockAt && now - this.clockAt < 30e3) return;
+    this.clockAt = now;
+    try {
+      const a = await this.ctx.storage.getAlarm();
+      if (a === null || a < now - 3 * this.period()) await this.arm(now + 1000);
+    } catch (e) {
+      console.log(`clock: the alarm could not be read: ${short(e)}`);
     }
   }
 
@@ -326,8 +386,9 @@ export class Relay {
     await this.ledgerFacts(facts, now);
     if (this.treasury && this.due("treasury", this.cfg.TREASURY_MS, now)) await this.pollTreasury();
     if (this.token && this.due("chain", this.cfg.CHAIN_MS, now)) await this.pollChain();
-    if (this.token && this.ledger && this.ledger.cursor !== null && this.due("code", this.cfg.CODE_MS, now)) await this.recheckWallets();
-    if (this.token && this.ledger && this.ledger.cursor !== null && this.lgc.status !== "off" && this.due("audit", this.cfg.AUDIT_MS, now)) await this.auditLedger(now);
+    const lgOn = this.token && this.ledger && this.ledger.cursor !== null && this.lgSwitch !== "off" && this.lgc.status !== "off" && this.lgc.status !== "stopped";
+    if (lgOn && this.due("code", this.cfg.CODE_MS, now)) await this.recheckWallets();
+    if (lgOn && this.due("audit", this.cfg.AUDIT_MS, now)) await this.auditLedger(now);
     for (const link of this.links.values()) await link.ensure(Date.now());
     await this.checkAlerts(now);
     this.readers = this.ctx.getWebSockets().length;
@@ -429,6 +490,8 @@ export class Relay {
         // replaced block)
         if (this.lgc.seen && typeof v === "string" && v.startsWith("rebuild")) this.lgRebuild = true;
         this.lgc.switch = v;
+        // kept at once: an eviction right after a "rebuild" must not start it over
+        if (this.lgc.seen) { try { await this.save(now); } catch (e) { console.log(`state not saved: ${short(e)}`); } }
       }
       this.lgc.seen = true;
       this.lgSwitch = v;
@@ -709,6 +772,7 @@ export class Relay {
   }
 
   onVenue(key, ups, now) {
+    this.watchClock(now);
     let changed = false;
     for (const u of ups) changed = this.market.apply(key, u, now) || changed;
     if (!changed || this.timer) return;
@@ -794,7 +858,7 @@ export class Relay {
   /** The launch facts' lists, read every tick: an address new to one is re-filed by the ledger (in its own step: a
    *  failure stops the ledger, nothing else). */
   async ledgerFacts(facts, now) {
-    if (!this.ledger || !this.token) return;
+    if (!this.ledger || !this.token || this.lgSwitch === "off" || this.lgc.status === "stopped") return;
     try {
       const r = this.ledger.setLists({ ...this.ledgerLists(facts, this.token.key.split(":")[0]), supply: facts.supply });
       if (r.added) { console.log(`ledger: ${r.added} addresses new to the launch facts' lists, re-filed`); this.toHubLedger(this.ledger, true); }
@@ -809,15 +873,28 @@ export class Relay {
   /** One range the chain reader read, for the ledger: queued (at most LEDGER_QUEUE), then fed. The range ends at block
    *  `to`, whose time is its last log's where it has one there, else the head's less a slot a block. */
   async toLedger(from, to, head, logs) {
-    const transfers = ledgerTransfers(logs);
-    let ts = head.ts - Math.round(this.token.slot * (head.n - to));
-    const last = logs.length ? logs[logs.length - 1] : null;
-    if (last && Number.isFinite(last.ts)) ts = parseInt(last.log.blockNumber, 16) === to ? last.ts : Math.max(ts, last.ts);
     const tk = this.market.ticker(Date.now());
-    this.lgQueue.push({ from, to, ts, transfers, price: tk ? tk.price : null, raw: logs.filter((x) => x.kind === "transfer").map((x) => x.log),
-      i: Number.isInteger(this.token.reader.lastAt) ? this.token.reader.lastAt : this.token.rpc.at });
-    if (this.lgQueue.length > this.cfg.LEDGER_QUEUE) this.lgQueue.shift();
+    // each range the reader read, queued on its own: its logs came from one endpoint, in the same request as block `to`,
+    // whose hash makes them a vote (agreedRange's `have`; item 1)
+    const ranges = this.token.reader.ranges && this.token.reader.ranges.length ? this.token.reader.ranges : [{ from, to, toHash: null, at: this.token.reader.lastAt }];
+    for (const g of ranges) {
+      const mine = logs.filter((x) => { const b = parseInt(x.log.blockNumber, 16); return b >= g.from && b <= g.to; });
+      const transfers = ledgerTransfers(mine);
+      let ts = head.ts - Math.round(this.token.slot * (head.n - g.to));
+      const last = mine.length ? mine[mine.length - 1] : null;
+      if (last && Number.isFinite(last.ts)) ts = parseInt(last.log.blockNumber, 16) === g.to ? last.ts : Math.max(ts, last.ts);
+      this.lgQueue.push({ from: g.from, to: g.to, ts, transfers, price: tk ? tk.price : null, raw: mine.filter((x) => x.kind === "transfer").map((x) => x.log),
+        toHash: g.toHash, i: Number.isInteger(g.at) ? g.at : this.token.rpc.at });
+    }
+    while (this.lgQueue.length > this.cfg.LEDGER_QUEUE) this.lgQueue.shift();
     await this.feedLedger();
+  }
+
+  /** A burn's price where the range brought none (a range the ledger read itself): the close of its minute's bar, when
+   *  the hub still holds it. null otherwise: the burn's dollars are then unknown and so is the total (item 4). */
+  priceAt(ts) {
+    const m = Math.floor(ts / 60) * 60e3, b = this.hub.bars.find((x) => x.start === m);
+    return b && Number.isFinite(b.c) ? b.c : null;
   }
 
   /** The ledger's step of the tick, kept apart from everything else (amendment 1): whatever it meets, the ticker, the
@@ -841,7 +918,20 @@ export class Relay {
     const t = this.token, filter = tokenFilters({ token: t.key.split(":")[1] })[0], q = this.lgQueue;
     const target = t.reader.next === null || t.reader.next === undefined ? null : t.reader.next - 1;
     let budget = this.cfg.LEDGER_CAP, reads = this.cfg.LEDGER_READS, err = null, stopped = false;
-    const began = Date.now();
+    const began = Date.now(), deadline = began + this.cfg.LEDGER_MS;
+    // the day's budget of rows written (item 3): spent, the ledger stops itself until the next UTC day
+    const day = new Date(now).toISOString().slice(0, 10);
+    if (!c.rows_day || c.rows_day.day !== day) {
+      if (c.rows_day && c.status === "stopped" && /budget/.test(c.reason || "")) { c.retry_at = 0; this.lgState("behind", now, "a new day's budget"); }
+      c.rows_day = { day, from: l.stats.rt_written, written: 0 };
+    }
+    const spent = () => l.stats.rt_written - c.rows_day.from + c.rows_day.written;
+    if (this.cfg.LEDGER_ROWS_DAY > 0 && spent() >= this.cfg.LEDGER_ROWS_DAY) {
+      if (c.status !== "stopped") await this.stopLedger(now, `its budget of ${this.cfg.LEDGER_ROWS_DAY.toLocaleString("en-US")} rows written a day is spent; it carries on at 00:00 UTC or on a new value of the OPS key`);
+      c.retry_at = Date.parse(`${day}T00:00:00Z`) + 86400e3;
+      this.toHubLedger(l);
+      return;
+    }
     const spanMax = t.reader.maxSpan * this.cfg.LEDGER_SPAN;
     this.lgSpan = this.lgSpan || t.reader.maxSpan;
     try {
@@ -851,12 +941,17 @@ export class Relay {
         while (q.length && next !== null && q[0].to < next) q.shift();
         let r = q.length && (next === null || q[0].from <= next) ? q[0] : null;
         if (r && !r.agreed) {
-          const g = await agreedRange(t.rpc, filter, r.from, r.to, { prev: this.hashPrev(l), have: { i: r.i, logs: r.raw } });
+          let g;
+          try { g = await agreedRange(t.rpc, filter, r.from, r.to, { prev: this.hashPrev(l), have: { i: r.i, logs: r.raw, toHash: r.toHash }, deadline }); } catch (e) {
+            // a range another endpoint refuses as too wide (item 2): read by the ledger itself, halving, as below
+            if (!(e instanceof RangeRefused)) throw e;
+            q.shift(); r = null; continue;
+          }
           if (this.ledger !== l) return;
           if (!g) { err = `no two endpoints agree on blocks ${r.from} to ${r.to}; read again`; q.shift(); r = null; }
           else {
             this.checkHash(l, g.prevHash);
-            if (!g.same) r.transfers = ledgerTransfers(await stampLogs(t.rpc, g.logs.map((log) => ({ kind: "transfer", log }))));
+            if (!g.same) r.transfers = ledgerTransfers(await stampLogs(t.rpc, g.logs.map((log) => ({ kind: "transfer", log })), { deadline }));
             r.agreed = true; r.toHash = g.toHash; r.raw = null;
           }
         }
@@ -864,7 +959,7 @@ export class Relay {
           if (next === null || target === null || next > target || reads-- <= 0) break;
           const from = next, to = Math.min(target, from + this.lgSpan - 1, q.length ? q[0].from - 1 : Infinity);
           let g;
-          try { g = await agreedRange(t.rpc, filter, from, to, { prev: this.hashPrev(l) }); } catch (e) {
+          try { g = await agreedRange(t.rpc, filter, from, to, { prev: this.hashPrev(l), deadline }); } catch (e) {
             if (e instanceof RangeRefused && this.lgSpan > 1) { this.lgSpan = Math.max(1, Math.floor(this.lgSpan / 2)); continue; }
             throw e;
           }
@@ -875,7 +970,7 @@ export class Relay {
             break;
           }
           this.checkHash(l, g.prevHash);
-          const transfers = ledgerTransfers(await stampLogs(t.rpc, g.logs.map((log) => ({ kind: "transfer", log }))));
+          const transfers = ledgerTransfers(await stampLogs(t.rpc, g.logs.map((log) => ({ kind: "transfer", log })), { deadline }));
           const lastTs = transfers.length ? transfers[transfers.length - 1].ts : null;
           r = { from, to, ts: Number.isFinite(g.toTs) ? g.toTs : lastTs, transfers, price: null, agreed: true, toHash: g.toHash };
           q.unshift(r);
@@ -890,10 +985,10 @@ export class Relay {
           const dests = new Set(smaller.transfers.map((x) => String(x.to).toLowerCase()));
           part = smaller; need = need.filter((a) => dests.has(a));
         }
-        const kinds = need.length ? await kindsOf(t.rpc, t.key.split(":")[1], need) : null;
+        const kinds = need.length ? await kindsOf(t.rpc, t.key.split(":")[1], need, 100, { deadline }) : null;
         if (this.ledger !== l) return;
         try {
-          l.apply({ ...part, kinds });
+          l.apply({ ...part, kinds, priceAt: (ts) => this.priceAt(ts) });
         } catch (e) {
           await this.stopLedger(now, `applying blocks ${part.from} to ${part.to} failed: ${short(e)}`);
           stopped = true;
@@ -1042,6 +1137,29 @@ export const REHEARSAL_PATH = /^\/live\/r\/([A-Za-z0-9_-]{24,128})\/(stream|stat
 // minute, under the address in lower case; the object reads two rows by key and the latest movements, so nothing a caller
 // sends makes it scan.
 export const WALLET_PATH = /^\/live\/wallet\/(0x[0-9a-fA-F]{40})$/;
+// Lookups that miss the edge cache, limited in the Worker before the object (the reviewer's item 7): each caller (its
+// address, CF-Connecting-IP) at most WALLET_PER_IP in WALLET_WINDOW_S seconds, and each Worker isolate at most
+// WALLET_FORWARD a second forwarded to the object; beyond either, 429 with Retry-After and nothing reaches the object.
+// An isolate keeps its own counts (Cloudflare runs many), so the object holds its own ceiling too (WALLET_RPS).
+// (one exported object, not exported numbers: workerd refuses a module export that is not a function or an object)
+const WALLET_PER_IP = 10, WALLET_WINDOW_S = 10, WALLET_FORWARD = 20;
+export const WALLET_LIMITS = { per_ip: WALLET_PER_IP, window_s: WALLET_WINDOW_S, forward_per_s: WALLET_FORWARD };
+const walletSeen = new Map();
+let walletSec = { at: 0, n: 0 };
+export function walletLimit(ip, now = Date.now()) {
+  const sec = Math.floor(now / 1000);
+  if (walletSec.at !== sec) walletSec = { at: sec, n: 0 };
+  if (walletSec.n >= WALLET_FORWARD) return 1;
+  let w = walletSeen.get(ip);
+  if (!w || now - w.start >= WALLET_WINDOW_S * 1000) { w = { start: now, n: 0 }; walletSeen.set(ip, w); }
+  if (w.n >= WALLET_PER_IP) return Math.max(1, Math.ceil((w.start + WALLET_WINDOW_S * 1000 - now) / 1000));
+  w.n++; walletSec.n++;
+  if (walletSeen.size > 5000) for (const [k, v] of walletSeen) if (now - v.start >= WALLET_WINDOW_S * 1000) walletSeen.delete(k);
+  return 0;
+}
+export function forgetWalletLimits() { walletSeen.clear(); walletSec = { at: 0, n: 0 }; }
+const tooMany = (after) => new Response("Too many lookups: try again shortly", { status: 429, headers: { "Retry-After": String(after), "Cache-Control": "no-store",
+  "Content-Type": "text/plain; charset=utf-8" } });
 let secretSeen = { at: 0, value: null };
 export function forgetSecret() { secretSeen = { at: 0, value: null }; }
 async function rehearsalSecret(env) {
@@ -1085,7 +1203,10 @@ export default {
       const cache = typeof caches !== "undefined" ? caches.default : null;
       const hit = cache && (await cache.match(key));
       if (hit) return hit;
+      const wait = walletLimit(request.headers.get("CF-Connecting-IP") || "unknown");
+      if (wait) return tooMany(wait);
       const res = await relayOf(env).fetch(asked(request, `/wallet/${a}`, "live"));
+      if (res.status === 429) return tooMany(res.headers.get("Retry-After") || "2");
       const ok = res.status === 200;
       const out = new Response(ok ? res.body : "Not found", { status: ok ? 200 : 404, headers: { "Content-Type": ok ? "application/json; charset=utf-8" : "text/plain; charset=utf-8",
         "Cache-Control": `public, max-age=${ok ? 10 : 60}` } });
@@ -1103,7 +1224,10 @@ export default {
       }
       if (request.method !== "GET" && request.method !== "HEAD") return notFound();
       if (m[2].startsWith("wallet/")) {
+        const wait = walletLimit(request.headers.get("CF-Connecting-IP") || "unknown");
+        if (wait) return tooMany(wait);
         const res = await stub.fetch(asked(request, `/${m[2].toLowerCase()}`, "rehearsal"));
+        if (res.status === 429) return tooMany(res.headers.get("Retry-After") || "2");
         return new Response(res.status === 200 ? res.body : "Not found", { status: res.status === 200 ? 200 : 404, headers: { "Content-Type": "application/json; charset=utf-8",
           "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" } });
       }

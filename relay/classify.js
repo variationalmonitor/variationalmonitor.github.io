@@ -16,12 +16,12 @@ export const isWallet = (code) => !code || code.length <= 2 || (lc(code).startsW
 
 /** {address: {kind: "wallet" | "pool" | "vesting" | "contract", owner?, until?}} for each address. Throws when an
  *  endpoint fails or leaves a code unanswered (the caller tries again later); a call that reverts is an answer (no). */
-export async function kindsOf(rpc, token, addresses, batch = 100) {
+export async function kindsOf(rpc, token, addresses, batch = 100, { deadline = null } = {}) {
   const t = lc(token).slice(2), out = {}, contracts = [];
   const list = [...new Set(addresses.map(lc))];
   for (let i = 0; i < list.length; i += batch) {
     const part = list.slice(i, i + batch);
-    const codes = await rpc.batch(part.map((a) => ["eth_getCode", [a, "latest"]]), { tolerant: true });
+    const codes = await rpc.batch(part.map((a) => ["eth_getCode", [a, "latest"]]), { tolerant: true, deadline });
     part.forEach((a, j) => {
       if (typeof codes[j] !== "string") throw new Error(`no code answered for ${a}`);
       if (isWallet(codes[j])) out[a] = { kind: "wallet" }; else contracts.push(a);
@@ -31,7 +31,7 @@ export async function kindsOf(rpc, token, addresses, batch = 100) {
   for (let i = 0; i < contracts.length; i += per) {
     const part = contracts.slice(i, i + per);
     const calls = part.flatMap((a) => ["token0", "token1", "start", "duration", "end"].map((k) => ["eth_call", [{ to: a, data: SEL[k] }, "latest"]]));
-    const got = await rpc.batch(calls, { tolerant: true });
+    const got = await rpc.batch(calls, { tolerant: true, deadline });
     part.forEach((a, j) => {
       const [t0, t1, s, d, e] = got.slice(j * 5, j * 5 + 5);
       if ([t0, t1].some((v) => word(v) && v.slice(-40).toLowerCase() === t)) { out[a] = { kind: "pool" }; return; }
@@ -41,7 +41,7 @@ export async function kindsOf(rpc, token, addresses, batch = 100) {
   }
   for (let i = 0; i < vest.length; i += batch) {
     const part = vest.slice(i, i + batch);
-    const got = await rpc.batch(part.map((a) => ["eth_call", [{ to: a, data: SEL.owner }, "latest"]]), { tolerant: true });
+    const got = await rpc.batch(part.map((a) => ["eth_call", [{ to: a, data: SEL.owner }, "latest"]]), { tolerant: true, deadline });
     part.forEach((a, j) => { out[a].owner = word(got[j]) ? "0x" + got[j].slice(-40).toLowerCase() : null; });
   }
   return out;

@@ -303,7 +303,7 @@ export class Ledger {
    *  before the cursor are skipped (a reader restarted from an older saved block reads some again); a range that starts
    *  after the block following the cursor throws LedgerGap (blocks would be missing). The range, the counters and the
    *  cursor commit together or not at all. `price`: the token's price now (USD), for a burn's value. */
-  apply({ from, to, ts = null, transfers = [], price = null, kinds = null }) {
+  apply({ from, to, ts = null, transfers = [], price = null, kinds = null, priceAt = null }) {
     const c = this.s.cursor;
     if (c !== null && from > c + 1) throw new LedgerGap(`the ledger is at block ${c} and the range starts at ${from}`);
     if (c !== null && to <= c) return 0;
@@ -314,7 +314,7 @@ export class Ledger {
         this.batch = { rows: new Map(), pend: [], learned: [], vmin: new Set(), burns: [], hist: [], hours: new Set(), xfer: [] };
         this.prefetch(todo);
         if (kinds) for (const [a, k] of Object.entries(kinds)) this.know(this.get(lc(a)), k);
-        for (const t of todo) { this.expire(t.ts); this.transfer(t, price); }
+        for (const t of todo) { this.expire(t.ts); this.transfer(t, price, priceAt); }
         if (ts !== null) this.expire(ts);
         this.s.cursor = to;
         if (ts !== null) this.s.ts = ts;
@@ -356,7 +356,9 @@ export class Ledger {
   know(r, k) {
     if (!k) return;
     r.kind = k.kind; r.owner = k.owner ? lc(k.owner) : null; r.until = Number.isFinite(k.until) ? k.until : null; r.dirty = true;
-    if (k.kind === "vesting" && r.until !== null) { this.s.vesting[r.a] = r.until; this.nextEnd = Math.min(this.nextEnd ?? Infinity, r.until); }
+    // the next end to watch for: lowered by a new contract only once it is known for all of them (after a wake it is
+    // not, and expire() works it out from every vesting contract kept: item 6)
+    if (k.kind === "vesting" && r.until !== null) { this.s.vesting[r.a] = r.until; if (this.nextEnd !== undefined) this.nextEnd = Math.min(this.nextEnd, r.until); }
   }
 
   /** The destinations among `transfers` whose kind the ledger does not know yet (zero and the burn addresses aside):
@@ -435,7 +437,7 @@ export class Ledger {
     return t.kind === "wallet" ? 3 : 4;
   }
 
-  transfer(e, price) {
+  transfer(e, price, priceAt = null) {
     const from = lc(e.from), to = lc(e.to), N = e.amount;
     if (typeof N !== "bigint" || N <= 0n) return;
     const s = this.s, F = this.get(from), T = this.get(to), hr = Math.floor(e.ts / 3600);
@@ -473,8 +475,10 @@ export class Ledger {
     this.balance(F, -N); this.balance(T, N);
     rows.forEach((r, j) => this.moved(before[j][0], before[j][1], r));
     if (this.burnTo.has(to)) {
-      const usd = Number.isFinite(price) ? (Number(N) / this.scale) * price : null;
-      s.burned += N; s.burns++; if (usd !== null) s.burned_usd += usd;
+      // its dollars at the range's price, else its minute's (priceAt), else unknown: then the total is unknown too (item 4)
+      const p = Number.isFinite(price) ? price : typeof priceAt === "function" ? priceAt(e.ts) : null;
+      const usd = Number.isFinite(p) ? (Number(N) / this.scale) * p : null;
+      s.burned += N; s.burns++; if (usd !== null) s.burned_usd += usd; else s.burns_unpriced = (s.burns_unpriced || 0) + 1;
       const b = { block: e.block, index: e.index, ts: e.ts, amount: N, usd, from, tx: e.tx || null };
       this.burnList.push(b); this.batch.burns.push(b);
     }
@@ -705,7 +709,7 @@ export class Ledger {
     const into = this.rows("SELECT a, block, idx, amount, ts FROM lg_xfer WHERE other = ? AND c >= 0 ORDER BY block, idx", x);
     for (const m of into) {
       const N = dec(m.amount), row = { block: m.block, index: m.idx, ts: m.ts, amount: N, usd: null, from: m.a, tx: null };
-      s.burned += N; s.burns++;
+      s.burned += N; s.burns++; s.burns_unpriced = (s.burns_unpriced || 0) + 1;
       this.burnList.push(row); b.burns.push(row);
     }
     this.burnList.sort((a, c) => a.block - c.block || a.index - c.index);
@@ -868,7 +872,7 @@ export class Ledger {
       bands: s.bands.map((b, i) => ({ label: BAND_LABELS[i], recipients: b.n, tokens: t(b.tokens), share: funded ? t(b.tokens) / funded : 0,
         held_share: b.tokens > 0n ? t(b.held) / t(b.tokens) : null })),
       holders: { count: s.holders, ...this.holderChange(now), wallets_top: this.walletsNow, bands: s.hbands.map((b, i) => ({ label: HOLDER_LABELS[i], holders: b.n, tokens: t(b.tokens), share: supply ? t(b.tokens) / supply : null })) },
-      burn: { tokens: t(s.burned), usd: s.burned_usd, share: supply ? t(s.burned) / supply : null, transfers: s.burns, last_24h: t(since(1)),
+      burn: { tokens: t(s.burned), usd: s.burns_unpriced ? null : s.burned_usd, share: supply ? t(s.burned) / supply : null, transfers: s.burns, last_24h: t(since(1)),
         per_hour: t(since(1)) / 24, per_day: t(since(7)) / 7, from: burners, treasury: burners[0] || null },
     };
   }
@@ -937,6 +941,10 @@ export class Ledger {
       row = [z.length - lo + 1, r2(t(r.claimed)), P.held ? r2(t(sp[0] + sp[1])) : null,
         P.where ? sp.slice(0, 5).map((x) => Math.round((1000 * t(x)) / t(r.claimed))) : null, r.n,
         moves.map((m) => [m.ts, r2(t(dec(m.amount))), m.kind, m.other.slice(2)]), bal];
+    } else if (!P.claims) {
+      // claims unknown (no `exclude`, distributor or from_block): received and held are not 0, they are unknown (item 5)
+      if (P.holders && (this.skip.has(a) || !this.isHolder(r.bal)) && !(r.claimed > 0n)) return null;
+      row = [null, null, null, null, null, [], bal];
     } else {
       if (P.holders && (this.skip.has(a) || !this.isHolder(r.bal)) && !(r.claimed > 0n)) return null;
       row = [null, 0, 0, null, 0, [], bal];

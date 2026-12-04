@@ -212,12 +212,12 @@ test("MEXC's frames for a stub read back through the adapter as the venue's own"
   assert.deepEqual(ADAPTERS.mexc.parse(mexcTicker({ symbol: "OTHERUSDT", price: 1, volume: 1, ts }), "VARUSDT"), [], "another symbol");
 });
 
-test("the chain reader keeps an empty answer only once no other endpoint has logs for the range", async () => {
+test("the chain reader keeps an empty answer only once a second endpoint holding the range answers empty too", async () => {
   const pad = (a) => "0x" + "0".repeat(24) + a.slice(2);
   const log = { address: TREASURY.usdc, topics: [TRANSFER, pad("0x" + "11".repeat(20)), pad(TREASURY.address)], data: "0x" + (5e6).toString(16).padStart(64, "0"),
     blockNumber: "0x64", logIndex: "0x0", transactionHash: "0xaa", blockTimestamp: "0x6a1b2c00", removed: false };
-  const full = recordedChain({ logs: [log], head: 110, headTs: 1796346960 });
-  const empty = recordedChain({ logs: [], head: 110, headTs: 1796346960 });
+  const full = recordedChain({ logs: [log], head: 110, headTs: 1796346960, hashes: {} });
+  const empty = recordedChain({ logs: [], head: 110, headTs: 1796346960, hashes: {} });
   // the first endpoint (a throttled one, or one behind) answers [] for the range; the second holds the payment
   const rpc = new Rpc(["https://a.example", "https://b.example"], { fetchImpl: (url, init) => (String(url).startsWith("https://a.") ? empty(url, init) : full(url, init)) });
   const r = new LogReader({ rpc, filters: treasuryFilters(), from: 90, confirm: 0, span: 7200 });

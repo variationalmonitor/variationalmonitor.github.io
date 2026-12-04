@@ -593,8 +593,9 @@ How it works:
   what of its claim it still holds as the hour began; how it stood at any hour's start is the first record at or after
   that hour, else how it stands now. That is one row per address per hour it changes in: 0.82 a transfer on day one,
   0.88 over the fortnight (465,244 rows), whether the holders' change reaches back seven days or one, so the seven days
-  the owner has seen stay: what they cost over 24 hours is storage only (8 days kept: 188,770 rows, about 16 MB, at day
-  fourteen, against about 3 MB for a day), and one scan a day that drops older rows (about 190,000 rows read).
+  the owner has seen stay: what they cost over 24 hours is storage only. The history is kept whole, not pruned (corrected
+  4 Dec 2026 after the review: a daily prune was built in step 3 and taken out when re-filing a late list came to need
+  every hour's record): 465,244 rows, about 48 MB, at day fourteen.
   `lg_series`: each hour's end (claimed, still held, holders, joined, left), from the first claim's hour, the hour in
   progress as it stands, a quiet hour carrying the levels. The largest recipients by claim (re-ranked from the claim
   index, ties by address) with `held_24h`, `claimed_24h` and `change_24h` since the hour 24 hours back began (the claim
@@ -773,6 +774,38 @@ whenever the socket has given none for 90 s; `src.venues.coinbase.rest` shows th
 Trades add messages: the trade streams roughly double a busy venue's messages (BTC: Bybit 168 in 20 s, Binance's
 trades would be about 150 a second, which is why Binance's sides come from its candle). If Cloudflare counts the
 object's incoming venue messages as requests (not documented), the Paid plan is for launch week either way.
+
+The review of `relay4` at `7e78104` (4 Dec 2026, an independent reader; each fix has its test in
+`tests/relay-review.test.mjs`, which fails on that commit):
+- A range's answer counts only from an endpoint that returns the range's last block itself, in the same request: in the
+  ledger's agreement that block's hash is part of each vote, an endpoint without it abstains and a range with fewer than
+  two votes waits (two endpoints a few blocks behind answered `[]` and outvoted the one holding a transfer); the chain
+  reader asks for the block with its logs, so an endpoint behind its head counts as no answer, and an empty answer
+  stands only once a second endpoint holding the range answers empty too, else the range is read again next poll (the
+  treasury's and the events' readers, the same code). Each reader range is queued with that block's hash.
+- A queued range another endpoint refuses as too wide goes to the ledger's own reads, halving (it stalled the ledger for
+  about half an hour of polls).
+- The clock: a `setAlarm` that throws (storage refusing writes) no longer throws out of the alarm handler or the wake;
+  while venue sockets keep the object awake their timer checks `getAlarm()` every 30 s and sets a missing alarm again;
+  the owner is told once, from memory. The ledger's daily budget of rows written (`LEDGER_ROWS_DAY` in
+  `relay/wrangler.toml`, the runtime's count) stops it with a plain status until 00:00 UTC, long before the object's
+  own writes are at risk.
+- A burn without a price (a range the ledger read itself) takes its minute's bar close where the hub holds it; with none,
+  `burn.usd` is null, never a partial total.
+- A wallet row while claims are unknown: received, held, where and movements null, not 0.
+- A vesting contract's end after a restart: the next end is worked out from every vesting contract kept.
+- Wallet lookups that miss the edge cache: in the Worker, at most 10 per caller (`CF-Connecting-IP`) in 10 s and 20
+  forwarded a second per isolate; the object answers at most 50 a second (`WALLET_RPS`); beyond, 429 with `Retry-After`
+  (seconds). The page should say "Too many lookups right now: try again in N seconds" and keep the last answer.
+- The reader count falls when a socket ends (once, a close and an error both counted once), and a reader told `stale` is
+  closed by the object at once, so a reconnect storm counts each reader once.
+- Smaller: the operator's switch is saved the moment it changes (an eviction right after "rebuild" does not start it
+  over); "off" (and a stopped ledger) also stops the re-filing of lists, the hourly code check and the hourly check;
+  every request inside the ledger's step waits no longer than what is left of its 1.5 s; the `lg_hist` note corrected.
+- And one the review led to: Arbitrum endpoints answer `blockTimestamp: "0x0"` for their newest blocks, which the
+  deployed relay3 took as the time (12 of its last 100 treasury payments at 14:56 UTC dated 1970-01-01, outside every
+  24-hour window); a zero time is now read from the block. Compared with the hourly treasury file, relay3 passed over no
+  payment from 12:11 to 12:58 UTC: the one minute it seemed to lack (12:13, $160.58) was its two 1970-dated transactions.
 
 The relay on a viral day (spec 49, `relay4`, 4 Dec 2026; local measurements on the owner's Mac, never the deployed relay):
 - The ledger on workerd's own SQLite (`relay/e2e/ledger_workerd.mjs`: the object under `wrangler dev`, its

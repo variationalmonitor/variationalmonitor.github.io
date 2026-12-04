@@ -71,7 +71,7 @@ test("the object: a lookup that fails holds its ranges; they are applied in orde
   const times = Object.fromEntries(d.calls[1].res.map((x) => [x.result.number, x.result.timestamp]));
   const strip = (l) => { const { blockTimestamp, ...rest } = l; return rest; };
   const code = {};
-  const good = recordedChain({ logs: [...transfers, ...dist].map(strip), head: d.to + 2, headTs: 1774960000, times, code });
+  const good = recordedChain({ logs: [...transfers, ...dist].map(strip), head: d.to + 2, headTs: 1774960000, times, code, hashes: {} });
   let refuse = true;
   // the logs answer; every eth_getCode fails while `refuse` holds
   const fetchImpl = async (url, init) => (refuse && init.body.includes("eth_getCode") ? new Response("busy", { status: 503 }) : good(url, init));
