@@ -547,3 +547,17 @@ test("B38: 160 equal claims: the largest recipients are the 100 lowest addresses
   assert.equal(got.length, 100);
   assert.deepEqual(got, who.slice(0, 100));
 });
+
+// ---------- S07: readers send nothing; a message closes the socket ----------
+test("S07: an application message from a reader closes its socket (1003) and counts it out once", async (t) => {
+  quiet(t);
+  const o = object(chain([]), {});
+  await o.r.ready;
+  const closed = [], ws = { close: (c) => closed.push(c) };
+  o.r.readers = 3;
+  o.r.webSocketMessage(ws, "hello");
+  assert.deepEqual(closed, [1003]);
+  assert.equal(o.r.readers, 2);
+  o.r.webSocketClose(ws, 1003);
+  assert.equal(o.r.readers, 2, "its close is not counted again");
+});

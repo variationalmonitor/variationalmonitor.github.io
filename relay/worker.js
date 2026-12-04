@@ -311,8 +311,9 @@ export class Relay {
     return Math.min(c.FRAME_MAX_MS, Math.max(rule, 4 * (this.sendMs || 0)));
   }
 
-  // readers send nothing; whatever they send is ignored
-  webSocketMessage() {}
+  // readers send nothing: an application message closes the socket (S07: kept open, each one would be billed as an
+  // incoming message; protocol pings are the runtime's and never reach here)
+  webSocketMessage(ws) { try { ws.close(1003, "readers send nothing"); } catch { /* gone */ } this.gone(ws); }
   webSocketClose(ws, code) { this.gone(ws); try { ws.close(code === 1005 ? 1000 : code, "closed"); } catch { /* gone */ } }
   webSocketError(ws) { this.gone(ws); }
 
