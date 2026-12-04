@@ -43,7 +43,7 @@ import { DOCS_URL, SECTIONS, sectionOf, candidates, order, isVar, decide } from 
 const UA = "variational-monitor-relay (+https://varmonitor.xyz)";
 const DEFAULTS = { TICK_MS: 5000, IDLE_TICK_MS: 20000, CHAIN_MS: 5000, TREASURY_MS: 20000, DOCS_MS: 60000, DOCS_SLOW_MS: 600000,
   DOCS_LEAD_MS: 86400000, DOCS_HOT_MS: 3600000, OPS_MS: 60000, FRAME_MS: 500,
-  HB_MS: 30000, SAVE_MS: 30000, STATUS_MS: 10000, VENUE_LEAD_MS: 600000,
+  HB_MS: 30000, SAVE_MS: 30000, STATUS_MS: 10000, VENUE_LEAD_MS: 600000, LIST_MS: 30000,
   // alerts: a venue down this long; this many failed reads in a row (the treasury every 20 s, the chain every 5 s); the
   // docs unread this long; one message of a kind per cooldown; at most ALERT_CAP messages an hour
   ALERT_VENUE_MS: 300000, ALERT_TREASURY_FAILS: 6, ALERT_CHAIN_FAILS: 12, ALERT_DOCS_MS: 3600000, ALERT_COOLDOWN_MS: 1800000, ALERT_CAP: 10 };
@@ -636,7 +636,7 @@ export class Relay {
       const l = new Ledger(this.ctx.storage, { key, decimals, distributor: facts.distributor, exclude: facts.exclude, burn: facts.burn,
         flows_from: Number.isInteger(facts.from_block) ? facts.from_block : 0, supply: facts.supply });
       this.ledgerErr = null;
-      this.hub.set("lg", l.wire());
+      this.toHubLedger(l, true);
       return l;
     } catch (e) {
       this.ledgerErr = short(e);
@@ -660,7 +660,16 @@ export class Relay {
       this.ledgerErr = short(e);
       console.log(`ledger: ${this.ledgerErr}`);
     }
-    this.hub.set("lg", this.ledger.wire());
+    this.toHubLedger(this.ledger);
+  }
+
+  /** The ledger's figures and hourly series into the hub on every range; its two lists at most every LIST_MS (each is a
+   *  hundred rows, re-ranked from the indexes, about 400 rows read). */
+  toHubLedger(l, lists = false) {
+    this.hub.set("lg", l.wire());
+    this.hub.set("lgs", l.seriesWire());
+    const now = Date.now();
+    if (lists || !this.hub.lgl || !this.listsAt || now - this.listsAt >= this.cfg.LIST_MS) { this.hub.set("lgl", l.lists()); this.listsAt = now; }
   }
 }
 

@@ -50,6 +50,32 @@ test("lg: whole in a snapshot and in state.json, by part in a d frame, merged by
   assert.equal(reader.state.lg, null);
 });
 
+test("lgs: whole in a snapshot, by its tail in a d frame; lgl by part", () => {
+  const hub = new Hub({ epoch: "e2", clock: () => 1 });
+  const reader = new StreamReader({});
+  reader.frame(hub.greet()[0]);
+  const S = (n, last) => ({ ts: Array.from({ length: n }, (_, i) => `h${i}`), holders: Array.from({ length: n }, (_, i) => (i === n - 1 ? last : i)) });
+  hub.set("lgs", S(3, 2));
+  let [f] = hub.frames();
+  assert.deepEqual(JSON.parse(f).lgs, S(3, 2));
+  reader.frame(f);
+  hub.set("lgs", S(3, 9));
+  [f] = hub.frames();
+  assert.deepEqual(JSON.parse(f).lgs, { at: 2, ts: ["h2"], holders: [9] }, "the hour in progress changed: its point only");
+  reader.frame(f);
+  hub.set("lgs", S(4, 7));
+  [f] = hub.frames();
+  assert.deepEqual(JSON.parse(f).lgs, { at: 2, ts: ["h2", "h3"], holders: [2, 7] }, "an hour closed and a new one");
+  reader.frame(f);
+  assert.deepEqual(reader.state.lgs, S(4, 7));
+  assert.deepEqual(JSON.parse(hub.greet()[0]).lgs, S(4, 7));
+  hub.set("lgl", { at: "a", recipients: [1], holders: [2] });
+  hub.frames();
+  hub.set("lgl", { at: "b", recipients: [1], holders: [3] });
+  [f] = hub.frames();
+  assert.deepEqual(JSON.parse(f).lgl, { at: "b", holders: [3] });
+});
+
 function edge() {
   const d = JSON.parse(readFileSync(new URL("../relay/fixtures/chain/ethereum-edge.json", import.meta.url), "utf8"));
   const [transfers, dist] = d.calls[0].res.map((x) => x.result);
@@ -101,6 +127,9 @@ test("the object applies its chain reader's range to its ledger, sends lg, and t
   const state = JSON.parse(r.hub.state());
   assert.equal(state.lg.block, d.to, "in state.json");
   assert.equal(r.status(now).ledger.block, d.to);
+  assert.equal(r.hub.lgl.recipients.length, Math.min(100, lg.genesis.recipients), "the lists on the first range");
+  assert.deepEqual(r.hub.lgs.ts, ["2026-03-31T12:00Z"], "the hour of these five blocks");
+  assert.equal(r.hub.lgs.holders.at(-1), lg.holders.count);
   assert.equal(r.status(now).ledger.error, null);
   // read again from an older block (a restart from an older saved place): nothing applied twice
   r.token.reader.next = d.from;

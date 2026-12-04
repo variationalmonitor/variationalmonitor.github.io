@@ -11,6 +11,11 @@
 // to its own vesting is locked, the rest goes by where the rest was sent. Every counter is the sum over addresses of
 // that split, kept by applying each transfer's difference (both rows' split before and after), never by scanning.
 //
+// History for the lists' changes (`lg_hist`): at the first change of an address in an hour, its balance, claim and what
+// of its claim it still holds (held plus locked) as they were when the hour began; the value at any hour's start is then
+// the first record at or after it, else the current one. The hourly series (`lg_series`): claimed, still held, holders
+// at each hour's end, and the holders that joined and left in it.
+//
 // Pure apart from the storage it is handed: `sql` (ctx.storage.sql's exec) and `transactionSync`. No network, no clock.
 
 export const ZERO = "0x0000000000000000000000000000000000000000";
@@ -27,7 +32,10 @@ const lc = (a) => String(a || "").toLowerCase();
 const r2 = (x) => (x === null || x === undefined ? null : Math.round(x * 100) / 100);
 const r6 = (x) => (x === null || x === undefined ? null : Math.round(x * 1e6) / 1e6);
 const isoS = (sec) => (Number.isFinite(sec) ? new Date(sec * 1000).toISOString().slice(0, 19) + "Z" : null);
+const isoH = (h) => new Date(h * 3600e3).toISOString().slice(0, 13) + ":00Z";
 export const BURN_LIST = 100;       // the latest burns `lg.burn.list` carries (all of them are counted)
+export const TOP = 100;             // rows in each of the two lists
+const HIST_KEEP_H = 8 * 24;         // hours of history kept (the holders' seven days, and a day to spare)
 
 /** A non-negative amount as index-ordered text (a negative one sorts below every positive one, and is never listed). */
 export const enc = (x) => (x < 0n ? "-" + (-x).toString().padStart(PAD, "0") : x.toString().padStart(PAD, "0"));
@@ -62,7 +70,7 @@ export function split(r) {
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS lg_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lg_addr (a TEXT PRIMARY KEY, bal TEXT NOT NULL, claimed TEXT NOT NULL, inn TEXT NOT NULL, sent TEXT NOT NULL,
-  locked TEXT NOT NULL, ex TEXT NOT NULL, pool TEXT NOT NULL, kind TEXT, owner TEXT) WITHOUT ROWID;
+  locked TEXT NOT NULL, ex TEXT NOT NULL, pool TEXT NOT NULL, kind TEXT, owner TEXT, h INTEGER) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS lg_addr_bal ON lg_addr (bal) WHERE bal > '${ZPAD}';
 CREATE INDEX IF NOT EXISTS lg_addr_claimed ON lg_addr (claimed) WHERE claimed > '${ZPAD}';
 CREATE TABLE IF NOT EXISTS lg_pending (dest TEXT NOT NULL, sender TEXT NOT NULL, amount TEXT NOT NULL);
@@ -70,8 +78,12 @@ CREATE INDEX IF NOT EXISTS lg_pending_dest ON lg_pending (dest);
 CREATE TABLE IF NOT EXISTS lg_vmin (m INTEGER PRIMARY KEY, amount TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lg_burn (block INTEGER NOT NULL, idx INTEGER NOT NULL, ts INTEGER NOT NULL, amount TEXT NOT NULL, usd REAL,
   sender TEXT NOT NULL, tx TEXT, PRIMARY KEY (block, idx)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS lg_hist (a TEXT NOT NULL, h INTEGER NOT NULL, bal TEXT NOT NULL, claimed TEXT NOT NULL, kept TEXT NOT NULL,
+  PRIMARY KEY (a, h)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS lg_series (h INTEGER PRIMARY KEY, claimed TEXT NOT NULL, kept TEXT NOT NULL, holders INTEGER NOT NULL,
+  joined INTEGER NOT NULL, left INTEGER NOT NULL);
 `;
-const TABLES = ["lg_meta", "lg_addr", "lg_pending", "lg_vmin", "lg_burn"];
+const TABLES = ["lg_meta", "lg_addr", "lg_pending", "lg_vmin", "lg_burn", "lg_hist", "lg_series"];
 
 export class LedgerGap extends Error {}
 
@@ -79,7 +91,7 @@ function fresh(key) {
   const z = () => 0n;
   return { v: 1, key, cursor: null, ts: null, transfers: 0, funded: 0n, claimed: 0n, recipients: 0, claims: 0, did: CATS.map(z), exited: 0,
     bands: BANDS.map(() => ({ n: 0, tokens: 0n, held: 0n })), holders: 0, hbands: HOLDER_BANDS.map(() => ({ n: 0, tokens: 0n })),
-    burned: 0n, burned_usd: 0, burns: 0, first_claim: null };
+    burned: 0n, burned_usd: 0, burns: 0, first_claim: null, hour: null, joined: 0, left: 0, pruned_h: null };
 }
 // the state as stored (BigInts as text) and back
 const toText = (s) => JSON.stringify(s, (k, v) => (typeof v === "bigint" ? `${v}n` : v));
@@ -103,6 +115,7 @@ export class Ledger {
     this.pools = new Set((cfg.pools || []).map(lc));
     this.vesting = new Map(Object.entries(cfg.vesting || {}).map(([c, o]) => [lc(c), lc(o)]));
     this.burnTo = new Set([DEAD, ...(cfg.burn || []).map(lc)]);
+    this.names = new Map(Object.entries(cfg.names || {}).map(([a, n]) => [lc(a), String(n)]));
     this.skip = new Set([ZERO, ...this.burnTo]);              // never holders
     this.bandEdges = BANDS.map((x) => BigInt(x) * this.one);
     this.holderEdges = HOLDER_BANDS.map((x) => BigInt(x) * this.one);
@@ -137,13 +150,15 @@ export class Ledger {
     this.vmin = new Map(this.rows("SELECT m, amount FROM lg_vmin").map((r) => [r.m, dec(r.amount)]));
     this.burnList = this.rows("SELECT block, idx, ts, amount, usd, sender, tx FROM lg_burn ORDER BY block, idx")
       .map((r) => ({ block: r.block, index: r.idx, ts: r.ts, amount: dec(r.amount), usd: r.usd, from: r.sender, tx: r.tx }));
+    this.series = new Map(this.rows("SELECT h, claimed, kept, holders, joined, left FROM lg_series ORDER BY h")
+      .map((r) => [r.h, { claimed: dec(r.claimed), kept: dec(r.kept), holders: r.holders, joined: r.joined, left: r.left }]));
   }
 
   /** Every table emptied (another token, or the operator's reset). */
   wipe() {
     for (const t of TABLES) this.exec(`DELETE FROM ${t}`);
     this.s = fresh(this.cfg.key);
-    this.sizes = []; this.vmin = new Map(); this.burnList = [];
+    this.sizes = []; this.vmin = new Map(); this.burnList = []; this.series = new Map();
   }
 
   get cursor() { return this.s.cursor; }
@@ -168,7 +183,7 @@ export class Ledger {
     const saved = toText(this.s);
     try {
       this.storage.transactionSync(() => {
-        this.batch = { rows: new Map(), pend: [], learned: [], vmin: new Set(), burns: [] };
+        this.batch = { rows: new Map(), pend: [], learned: [], vmin: new Set(), burns: [], hist: [], hours: new Set() };
         this.prefetch(todo);
         for (const t of todo) this.transfer(t, price);
         this.s.cursor = to;
@@ -199,11 +214,11 @@ export class Ledger {
 
   row(r) {
     return { a: r.a, bal: dec(r.bal), claimed: dec(r.claimed), inn: dec(r.inn), sent: dec(r.sent), locked: dec(r.locked), ex: dec(r.ex),
-      pool: dec(r.pool), kind: r.kind, owner: r.owner, isNew: false, dirty: false, claimedDirty: false };
+      pool: dec(r.pool), kind: r.kind, owner: r.owner, h: r.h, isNew: false, dirty: false, claimedDirty: false };
   }
 
   blank(a) {
-    return { a, bal: 0n, claimed: 0n, inn: 0n, sent: 0n, locked: 0n, ex: 0n, pool: 0n, kind: null, owner: null, isNew: true, dirty: false, claimedDirty: false };
+    return { a, bal: 0n, claimed: 0n, inn: 0n, sent: 0n, locked: 0n, ex: 0n, pool: 0n, kind: null, owner: null, h: null, isNew: true, dirty: false, claimedDirty: false };
   }
 
   get(a) {
@@ -229,8 +244,10 @@ export class Ledger {
   transfer(e, price) {
     const from = lc(e.from), to = lc(e.to), N = e.amount;
     if (typeof N !== "bigint" || N <= 0n) return;
-    const s = this.s, F = this.get(from), T = this.get(to);
+    const s = this.s, F = this.get(from), T = this.get(to), hr = Math.floor(e.ts / 3600);
     s.transfers++;
+    this.hour(hr);
+    this.remember(F, hr); if (T !== F) this.remember(T, hr);
     if (e.block < this.flowsFrom) {
       // before the window: balances (and so holders) only
       this.balance(F, -N); this.balance(T, N);
@@ -267,17 +284,44 @@ export class Ledger {
     }
   }
 
-  /** A balance change and what it does to the holders and their bands. */
+  /** The hourly series moves to hour `hr`: the hour it leaves is closed with its end's figures. */
+  hour(hr) {
+    const s = this.s;
+    if (s.hour === hr) return;
+    if (s.hour !== null && hr < s.hour) return;               // a block a little older than the last one's hour: kept in it
+    if (s.hour !== null) this.close(s.hour);
+    s.hour = hr; s.joined = 0; s.left = 0;
+  }
+
+  close(h) {
+    const s = this.s;
+    this.series.set(h, { claimed: s.claimed, kept: s.did[0] + s.did[1], holders: s.holders, joined: s.joined, left: s.left });
+    this.batch.hours.add(h);
+  }
+
+  /** An address's first change in an hour: how it stood when the hour began. */
+  remember(r, hr) {
+    if (r.h !== null && r.h >= hr) return;
+    const sp = split(r);
+    this.batch.hist.push([r.a, hr, r.bal, r.claimed, sp ? sp[0] + sp[1] : 0n]);
+    r.h = hr; r.dirty = true;
+  }
+
+  isHolder(b) { return b * 1000000n > this.one; }             // more than a millionth of a token
+
+  /** A balance change and what it does to the holders, their bands and the hour's joined and left. */
   balance(r, d) {
     const was = r.bal;
     r.bal = was + d; r.dirty = true;
     if (this.skip.has(r.a)) return;
     this.hold(was, -1);
     this.hold(r.bal, 1);
+    const a = this.isHolder(was), b = this.isHolder(r.bal);
+    if (!a && b) this.s.joined++; else if (a && !b) this.s.left++;
   }
 
   hold(b, k) {
-    if (b * 1000000n <= this.one) return;                    // a holder holds more than a millionth of a token
+    if (!this.isHolder(b)) return;
     const e = this.holderEdges, s = this.s;
     let i = 0;
     while (i + 1 < e.length && b > e[i + 1]) i++;
@@ -357,10 +401,10 @@ export class Ledger {
     let w = 0;
     for (const r of b.rows.values()) {
       if (!r.dirty) continue;
-      const v = [enc(r.bal), enc(r.claimed), String(r.inn), String(r.sent), String(r.locked), String(r.ex), String(r.pool), r.kind, r.owner];
-      if (r.isNew) this.exec("INSERT INTO lg_addr (a, bal, claimed, inn, sent, locked, ex, pool, kind, owner) VALUES (?,?,?,?,?,?,?,?,?,?)", r.a, ...v);
-      else if (r.claimedDirty) this.exec("UPDATE lg_addr SET bal = ?, claimed = ?, inn = ?, sent = ?, locked = ?, ex = ?, pool = ?, kind = ?, owner = ? WHERE a = ?", ...v, r.a);
-      else this.exec("UPDATE lg_addr SET bal = ?, inn = ?, sent = ?, locked = ?, ex = ?, pool = ?, kind = ?, owner = ? WHERE a = ?", v[0], ...v.slice(2), r.a);
+      const v = [enc(r.bal), enc(r.claimed), String(r.inn), String(r.sent), String(r.locked), String(r.ex), String(r.pool), r.kind, r.owner, r.h];
+      if (r.isNew) this.exec("INSERT INTO lg_addr (a, bal, claimed, inn, sent, locked, ex, pool, kind, owner, h) VALUES (?,?,?,?,?,?,?,?,?,?,?)", r.a, ...v);
+      else if (r.claimedDirty) this.exec("UPDATE lg_addr SET bal = ?, claimed = ?, inn = ?, sent = ?, locked = ?, ex = ?, pool = ?, kind = ?, owner = ?, h = ? WHERE a = ?", ...v, r.a);
+      else this.exec("UPDATE lg_addr SET bal = ?, inn = ?, sent = ?, locked = ?, ex = ?, pool = ?, kind = ?, owner = ?, h = ? WHERE a = ?", v[0], ...v.slice(2), r.a);
       r.isNew = false; r.dirty = false; r.claimedDirty = false;
       w++;
     }
@@ -374,6 +418,23 @@ export class Ledger {
       this.exec("DELETE FROM lg_vmin WHERE m <= ?", edge); w++;
     }
     for (const x of b.burns) { this.exec("INSERT INTO lg_burn (block, idx, ts, amount, usd, sender, tx) VALUES (?,?,?,?,?,?,?)", x.block, x.index, x.ts, String(x.amount), x.usd, x.from, x.tx); w++; }
+    for (const [a, h, bal, claimed, kept] of b.hist) {
+      this.exec("INSERT INTO lg_hist (a, h, bal, claimed, kept) VALUES (?,?,?,?,?) ON CONFLICT (a, h) DO NOTHING", a, h, String(bal), String(claimed), String(kept)); w++;
+    }
+    // the hour in progress, as it stands, with the hours closed in this batch
+    if (this.s.hour !== null) this.close(this.s.hour);
+    for (const h of b.hours) {
+      const x = this.series.get(h);
+      this.exec("INSERT INTO lg_series (h, claimed, kept, holders, joined, left) VALUES (?,?,?,?,?,?) ON CONFLICT (h) DO UPDATE SET claimed = excluded.claimed, " +
+        "kept = excluded.kept, holders = excluded.holders, joined = excluded.joined, left = excluded.left", h, String(x.claimed), String(x.kept), x.holders, x.joined, x.left);
+      w++;
+    }
+    // history older than the lists read, dropped once a day
+    const day = this.s.hour === null ? null : Math.floor(this.s.hour / 24);
+    if (day !== null && this.s.pruned_h !== day) {
+      this.s.pruned_h = day;
+      this.exec("DELETE FROM lg_hist WHERE h < ?", this.s.hour - HIST_KEEP_H); w++;
+    }
     this.exec("INSERT INTO lg_meta (k, v) VALUES ('state', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", toText(this.s)); w++;
     this.stats.rows_written += w;
   }
@@ -413,7 +474,7 @@ export class Ledger {
       did: CATS.map((k, i) => ({ key: k, label: CAT_LABEL[k], tokens: did[i], share: claimed ? did[i] / claimed : 0 })),
       bands: s.bands.map((b, i) => ({ label: BAND_LABELS[i], recipients: b.n, tokens: t(b.tokens), share: funded ? t(b.tokens) / funded : 0,
         held_share: b.tokens > 0n ? t(b.held) / t(b.tokens) : null })),
-      holders: { count: s.holders, bands: s.hbands.map((b, i) => ({ label: HOLDER_LABELS[i], holders: b.n, tokens: t(b.tokens), share: supply ? t(b.tokens) / supply : null })) },
+      holders: { count: s.holders, ...this.holderChange(now), bands: s.hbands.map((b, i) => ({ label: HOLDER_LABELS[i], holders: b.n, tokens: t(b.tokens), share: supply ? t(b.tokens) / supply : null })) },
       burn: { tokens: t(s.burned), usd: s.burned_usd, share: supply ? t(s.burned) / supply : null, transfers: s.burns, last_24h: t(since(1)),
         per_hour: t(since(1)) / 24, per_day: t(since(7)) / 7, from: burners, treasury: burners[0] || null },
     };
@@ -432,10 +493,95 @@ export class Ledger {
       did: { at, rows: x.did.map((r) => ({ key: r.key, label: r.label, tokens: r2(r.tokens), share: r6(r.share) })) },
       bands: { rows: x.bands.map((b) => ({ label: b.label, recipients: b.recipients, tokens: r2(b.tokens), share: r6(b.share), held_share: r6(b.held_share) })),
         median: r2(g.median), edges: BANDS },
-      holders: { count: x.holders.count, bands: x.holders.bands.map((b) => ({ label: b.label, holders: b.holders, tokens: r2(b.tokens), share: r6(b.share) })) },
+      holders: { count: x.holders.count, change_24h: x.holders.change_24h, since_launch: x.holders.since_launch, at_launch: x.holders.at_launch,
+        bands: x.holders.bands.map((b) => ({ label: b.label, holders: b.holders, tokens: r2(b.tokens), share: r6(b.share) })) },
       burn: { tokens: r2(x.burn.tokens), usd: r2(x.burn.usd), share: r6(x.burn.share), last_24h: r2(x.burn.last_24h), per_hour: r2(x.burn.per_hour),
         per_day: r2(x.burn.per_day), spent_24h: null, transfers: x.burn.transfers, from: x.burn.from, treasury: x.burn.treasury,
         list: this.burnList.slice(-BURN_LIST).reverse().map((b) => ({ ts: isoS(b.ts), tokens: r2(this.tokens(b.amount)), tx: b.tx })) },
     };
+  }
+
+  // ---------- the hourly series and the two lists ----------
+  /** Every hour from the first claim's to the one `now` falls in, at its end (the hour in progress as it stands): a
+   *  level carries on through an hour without a transfer, its joined and left are zero. [] before the first claim. */
+  hours(now = this.s.ts) {
+    const s = this.s;
+    if (!s.first_claim || s.hour === null) return [];
+    const h0 = Math.floor(s.first_claim.ts / 3600), h1 = Math.max(s.hour, Number.isFinite(now) ? Math.floor((now - 1) / 3600) : s.hour);
+    const out = [];
+    let last = null;
+    for (const [h, x] of this.series) if (h < h0) last = x; else break;
+    for (let h = h0; h <= h1; h++) {
+      const x = this.series.get(h);
+      if (x) last = x;
+      out.push(x ? { h, ...x } : { h, claimed: last ? last.claimed : 0n, kept: last ? last.kept : 0n, holders: last ? last.holders : 0, joined: 0, left: 0 });
+    }
+    return out;
+  }
+
+  /** The holders' count 24 hours back and at the first claim's hour's end, from the series (the reader's change_24h,
+   *  since_launch and at_launch). */
+  holderChange(now) {
+    const c = this.hours(now).map((x) => x.holders), n = c.length;
+    if (!n) return { change_24h: null, since_launch: null, at_launch: null };
+    return { change_24h: n > 24 ? c[n - 1] - c[n - 25] : null, since_launch: c[n - 1] - c[0], at_launch: c[0] };
+  }
+
+  /** `lgs`: the hourly series in the shape of the base's `hourly` (its market part aside). null before the first claim. */
+  seriesWire(now = this.s.ts) {
+    const hs = this.hours(now);
+    if (!hs.length) return null;
+    const f = this.tokens(this.s.funded), sh = (x) => (f ? r6(this.tokens(x) / f) : null);
+    return { ts: hs.map((x) => isoH(x.h)), claimed_share: hs.map((x) => sh(x.claimed)), held_share: hs.map((x) => sh(x.kept)),
+      holders: hs.map((x) => x.holders), joined: hs.map((x) => x.joined), left: hs.map((x) => x.left) };
+  }
+
+  /** How an address stood when hour `h` began: its first record at or after that hour, else as it stands now. */
+  pastOf(r, h) {
+    const x = this.rows("SELECT bal, claimed, kept FROM lg_hist WHERE a = ? AND h >= ? ORDER BY h LIMIT 1", r.a, h)[0];
+    if (x) return { bal: dec(x.bal), claimed: dec(x.claimed), kept: dec(x.kept) };
+    const sp = split(r);
+    return { bal: r.bal, claimed: r.claimed, kept: sp ? sp[0] + sp[1] : 0n };
+  }
+
+  /** What a top holder is, where the ledger knows: a name the facts give, a DEX pool, a vesting contract, a contract. */
+  what(r) {
+    if (this.names.has(r.a)) return this.names.get(r.a);
+    if (this.pools.has(r.a) || r.kind === "pool") return "DEX pool";
+    if (this.vesting.has(r.a) || r.kind === "vesting") return "Vesting contract";
+    if (r.kind === "contract") return "Contract";
+    return null;
+  }
+
+  /** The two lists, exact, as of `now` (seconds): the largest recipients by claim with what they hold and its change
+   *  since the hour 24 hours back began (the claim left out: a claim and nothing else reads 0), and the largest holders
+   *  (never zero or a burn address) with their change since the hour seven days back began. Each change is exact at a
+   *  whole hour (the reader's as-of times); between, it reaches back to that hour's start. */
+  listsExact(now = this.s.ts) {
+    const t = (x) => this.tokens(x), funded = t(this.s.funded), supply = this.cfg.supply || null;
+    const h24 = Math.floor((now - 86400) / 3600), h7 = Math.floor((now - 7 * 86400) / 3600);
+    const recipients = this.rows(`SELECT * FROM lg_addr WHERE claimed > '${ZPAD}' ORDER BY claimed DESC LIMIT ${TOP + 20}`).map((r) => this.row(r))
+      .sort((a, b) => (a.claimed === b.claimed ? (a.a < b.a ? -1 : 1) : a.claimed > b.claimed ? -1 : 1)).slice(0, TOP).map((r) => {
+        const sp = split(r), still = sp[0] + sp[1], p = this.pastOf(r, h24), got = t(r.claimed);
+        return { address: r.a, tokens: got, held: t(still), share: funded ? got / funded : 0, held_24h: t(p.kept), claimed_24h: t(p.claimed),
+          change_24h: t(still - p.kept - (r.claimed - p.claimed)), exited: sp[5],
+          where: Object.fromEntries(CATS.map((k, i) => [k, got ? t(sp[i]) / got : 0])) };
+      });
+    const holders = this.rows(`SELECT * FROM lg_addr WHERE bal > '${ZPAD}' ORDER BY bal DESC LIMIT ${TOP + this.skip.size}`).map((r) => this.row(r))
+      .filter((r) => !this.skip.has(r.a) && this.isHolder(r.bal)).slice(0, TOP).map((r) => {
+        const p = this.pastOf(r, h7);
+        return { address: r.a, balance: t(r.bal), share: supply ? t(r.bal) / supply : null, change_7d: t(r.bal - p.bal), what: this.what(r) };
+      });
+    return { recipients, holders };
+  }
+
+  /** `lgl`: the two lists in the base's shapes (its `top` and `holders.top`), tokens to the cent. */
+  lists(now = this.s.ts) {
+    if (this.s.cursor === null) return null;
+    const x = this.listsExact(now);
+    return { at: isoS(now), recipients: x.recipients.map((r) => ({ address: r.address, tokens: r2(r.tokens), held: r2(r.held), share: r6(r.share),
+      held_24h: r2(r.held_24h), claimed_24h: r2(r.claimed_24h), change_24h: r2(r.change_24h), exited: r.exited,
+      where: Object.fromEntries(CATS.map((k) => [k, Math.round(r.where[k] * 1e4) / 1e4])) })),
+    holders: x.holders.map((r) => ({ address: r.address, balance: r2(r.balance), share: r6(r.share), change_7d: r2(r.change_7d), what: r.what })) };
   }
 }

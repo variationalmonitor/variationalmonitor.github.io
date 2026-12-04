@@ -473,7 +473,23 @@ How it works:
   holders, 625 deposit addresses, 12 burns). Measured on day one (Node's SQLite, one range per block, as a live poll sees
   them): 1.45 table rows written per transfer (the distributor's row once a block), about 3.3 with the index entries,
   0.56 rows read, the slowest block 19 ms for 446 transfers, 41.6 MB of SQLite (addresses 17.6 MB, the claim index 9.3,
-  pending rows 7.1 and their index 3.5, the balance index 4.0). `xfer` and the hourly balances come on top (steps 3, 6).
+  pending rows 7.1 and their index 3.5, the balance index 4.0). With step 3's history and series: 2.3 table rows
+  written per transfer, about 4.2 with the index entries (790,000 for the day), 55.5 MB. `xfer` comes on top (step 6).
+- The lists and the hourly series (step 3). `lg_hist`: at an address's first change in an hour, its balance, claim and
+  what of its claim it still holds as the hour began; how it stood at any hour's start is the first record at or after
+  that hour, else how it stands now. That is one row per address per hour it changes in: 0.82 a transfer on day one,
+  0.88 over the fortnight (465,244 rows), whether the holders' change reaches back seven days or one, so the seven days
+  the owner has seen stay: what they cost over 24 hours is storage only (8 days kept: 188,770 rows, about 16 MB, at day
+  fourteen, against about 3 MB for a day), and one scan a day that drops older rows (about 190,000 rows read).
+  `lg_series`: each hour's end (claimed, still held, holders, joined, left), from the first claim's hour, the hour in
+  progress as it stands, a quiet hour carrying the levels. The largest recipients by claim (re-ranked from the claim
+  index, ties by address) with `held_24h`, `claimed_24h` and `change_24h` since the hour 24 hours back began (the claim
+  left out, as the reader does), the largest holders (never zero or a burn address) with `change_7d` since the hour seven
+  days back began: exact at a whole hour, the reader's as-of times; in between they reach back to that hour's start.
+  Holders' `change_24h`, `since_launch` and `at_launch` come from the series. Agreement: every row of both lists (the
+  same addresses at every claim size and balance, each figure) and every hour of the series agree with the reader at
+  day one (in the test) and day fourteen (by hand). A holder's `what` needs each address's code (step 4); until then
+  only names the launch facts give (`names`: {address: label}), the pools and the vesting contracts.
 
 What readers are sent (`relay/hub.js`; `relay/reader.js` is a reader the page can lift):
 - On connect a snapshot: `{"t":"snap","v":1,"epoch","seq","at","launch","tk","bar","bars","heads","market","src","lg",
@@ -507,7 +523,16 @@ What readers are sent (`relay/hub.js`; `relay/reader.js` is a reader the page ca
   `CHAINS`). `src.ledger` {block, at, transfers, rows_written, rows_read, error}. Two optional launch facts feed it:
   `exclude` (addresses the distributor pays that are not claims) and `supply` (whole tokens, for the shares of supply).
   Until the rebuild (step 7) reads the balances from the token's deployment, holders count only what moved since the
-  ledger's first block (`from_block`).
+  ledger's first block (`from_block`). Holders' `change_24h`, `since_launch` and `at_launch` (from the hourly series)
+  are in `lg.holders` from step 3.
+- `lgl` (step 3): the two lists, `{at, recipients: [{address, tokens, held, share, held_24h, claimed_24h, change_24h,
+  exited, where: {held, locked, exchange, pool, elsewhere}}], holders: [{address, balance, share, change_7d, what}]}`, a
+  hundred rows each, in the shapes of the base's `top` and `holders.top`; re-ranked at most every 30 s (`LIST_MS`; about
+  400 rows read each time), whole in a snapshot, by part (`recipients`, `holders`, `at`) in a `d` frame. About 37 KB
+  (5 KB gzipped). `lgs` (step 3): the hourly series in the shape of the base's `hourly` without its market line, `{ts,
+  claimed_share, held_share, holders, joined, left}`, every hour from the first claim's to the one in progress; whole in a
+  snapshot, and in a `d` frame by its tail, `{at: k, <each array from index k>}`, which the reader puts in place of its
+  arrays from k (usually the hour in progress: one point each). About 1.3 KB on day one, 17 KB at day fourteen.
 - The connect address carries the reader's place: `?chain=<block>[.<log index>]&treasury=<block>[.<index>]&bar=<the
   start of its last closed minute, ms>` (its base's on first load), plus `epoch` and `seq` on a reconnect. Same epoch
   and a seq still held: a resume, the missed events in order. Otherwise a snapshot with every chain event after the
