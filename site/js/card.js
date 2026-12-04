@@ -338,7 +338,8 @@ export function buildTime(cfg, file, st, app) {
   const agged = c => (at ? at.map(i => (i < 0 || c[i] == null ? null : c[i])) : aggregate(c, bks, agg));
 
   let series = defs.map((d, k) => {
-    const v = agged(cols[k]);
+    // a series may add up its buckets where the card reads levels (the Holders chart's joined and left under its count)
+    const v = d.agg && d.agg !== agg ? aggregate(cols[k], bks, d.agg) : agged(cols[k]);
     return {
       id: d.col, label: d.label, color: d.color, neg: !!d.neg, mark: d.mark || baseMark, step: !!cfg.step,
       lg: d.lg || d.col, lgLabel: d.lgLabel || d.label, dim: d.dim, strong: d.strong, endLabel: d.endLabel,
@@ -1025,7 +1026,10 @@ function headlineOf(entry, cfg, file, app, opts = {}) {
     };
     const lead = cols ? Math.min(...cols.map(firstIndex).filter(i => i >= 0), Infinity) : firstIndex(fr.col(entry.net.plus));
     const prev = hasPrev && lead >= 0 && win.i0 - len >= lead ? tot(win.i0 - len, win.i0 - 1) : null;
-    return out(tot(win.i0, win.i1), prev);
+    // `also`: more sums over the same window, printed beside the headline (the Holders chart: Joined, and Left)
+    const o = out(tot(win.i0, win.i1), prev);
+    if (o && hd.also) o.also = hd.also.map(a => ({ v: sumRange(fr.col(a.col) || [], win.i0, win.i1), unit: a.unit || unit, label: a.label })).filter(a => a.v != null);
+    return o;
   }
   if (hd.rule === 'stackShare' || hd.rule === 'stackShareLast') {
     // part of a stack as a share of the whole: over the range, or at the latest date or period
@@ -1375,6 +1379,7 @@ export class Card {
     }
     kids.push(h('span', { class: 'hl-l', text: hd.label }));
     if (rateEls) kids.push(rateEls);
+    if (hd.also && hd.also.length) kids.push(h('span', { class: 'hl-rates' }, hd.also.map(a => h('span', { class: 'hl-rate' }, h('b', { text: fmt(a.v, a.unit) }), ' ', h('span', { text: a.label })))));
     const e = this.entry;
     // `progress`: a thin bar under the headline, the share the file names (supply burned)
     const prog = e.progress && this.file ? pick(this.file, e.progress) : null;

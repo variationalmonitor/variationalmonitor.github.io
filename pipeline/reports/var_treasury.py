@@ -82,13 +82,19 @@ def inflows(a, b):
 
 
 def empty_state(from_t: int) -> dict:
-    return {"v": 1, "block": None, "index": None, "head_t": None, "from_t": from_t, "minutes": {}, "day": None, "today": 0.0, "latest": [], "days": {}}
+    return {"v": 1, "block": None, "index": None, "head_t": None, "from_t": from_t, "minutes": {}, "hours": {}, "day": None, "today": 0.0, "latest": [], "days": {}}
 
 
-def apply(state: dict, rows, head: int, head_t: int) -> dict:
+def apply(state: dict, rows, head: int, head_t: int, launch_t: int | None = None) -> dict:
     """The rows (in chain order) onto the state, then the 24 hours run to the head's time: the Ledger's rule in
-    site/js/varlive.js (treasuryIn, treasuryAt), so the page carries on from exactly this."""
+    site/js/varlive.js (treasuryIn, treasuryAt), so the page carries on from exactly this. `launch_t`: the token's first
+    trade; from then on every payment is added up (`since`, spec 42), whole only when the state held every minute from it."""
     mins = {int(k): v for k, v in state["minutes"].items()}
+    if launch_t and not state.get("since"):
+        # whole when the state read every block from before the launch and still holds its minutes (48 hours)
+        whole = state["from_t"] <= launch_t and (state.get("head_t") is None or state["head_t"] - launch_t < 2880 * 60 - 60)
+        state["since"] = {"t": launch_t, "usd": sum(v for m, v in mins.items() if m >= -(-launch_t // 60) * 60), "whole": bool(whole)}
+    hours = {int(k): v for k, v in state.get("hours", {}).items()}     # since launch past the 48 hours (spec 42), 30 days
 
     def roll(t):
         d = dayof(t)
@@ -104,7 +110,10 @@ def apply(state: dict, rows, head: int, head_t: int) -> dict:
         roll(t)
         m = t // 60 * 60
         mins[m] = mins.get(m, 0.0) + usd
+        hours[t // 3600 * 3600] = hours.get(t // 3600 * 3600, 0.0) + usd
         state["today"] += usd
+        if state.get("since") and t >= state["since"]["t"]:          # the rows read now come after the state's block
+            state["since"]["usd"] += usd
         if state["latest"] and state["latest"][0]["tx"] == tx:
             state["latest"][0]["usd"] = round(state["latest"][0]["usd"] + usd, 6)
         else:
@@ -113,10 +122,22 @@ def apply(state: dict, rows, head: int, head_t: int) -> dict:
     roll(head_t)
     edge = head_t // 60 * 60 - 2880 * 60           # 48 hours: the 24 and the 24 before them (the tile's change, spec 42)
     state["minutes"] = {str(k): round(v, 6) for k, v in sorted(mins.items()) if k > edge}
+    state["hours"] = {str(k): round(v, 6) for k, v in sorted(hours.items()) if k > head_t - 30 * 86400}
     state["block"], state["index"], state["head_t"] = head, None, head_t          # every block to the head is read: whole
     state["today"] = round(state["today"], 6)
     state["days"] = {d: v for d, v in sorted(state["days"].items())[-10:]}
     return state
+
+
+def hours_before(state: dict, mins: list) -> list:
+    """The hours before the base's minutes, and of the hour they start in what came before them (nothing twice)."""
+    hours = {int(h): v for h, v in state.get("hours", {}).items()}
+    hb = (mins[0][0] if mins else state["head_t"] // 60 * 60) // 3600 * 3600
+    out = [[h, v] for h, v in sorted(hours.items()) if h < hb]
+    part = hours.get(hb, 0.0) - sum(v for m, v in mins if hb <= m < hb + 3600)
+    if part > 1e-6:
+        out.append([hb, round(part, 6)])
+    return out
 
 
 def base_of(state: dict, site_treasury: dict | None, days: int = 30) -> dict:
@@ -139,7 +160,11 @@ def base_of(state: dict, site_treasury: dict | None, days: int = 30) -> dict:
     return {"treasury": {"address": TREASURY, "usdc": USDC, "explorer": "https://arbiscan.io", "block": state["block"], "index": state["index"],
                          "as_of": stamp(state["head_t"]), "inflow_24h": round(last24, 6), "prev_24h": round(prev24, 6),
                          "change_24h": round(last24 / prev24 - 1, 6) if prev24 > 0 else None, "minutes_48h": True, "today": today_v, "day": today,
-                         "minutes": mins, "latest": state["latest"], "outs": [], "buy_to": []},
+                         # whole hours before the minutes, for since launch on a long view (site/js/varlive.js sinceAt)
+                         "hours": hours_before(state, mins),
+                         "minutes": mins, "latest": state["latest"], "outs": [], "buy_to": [],
+                         # since launch, as of the block: the money from the token's first trade (site/js/varlive.js sinceAt)
+                         **({"since": stamp(state["since"]["t"]), "since_launch": round(state["since"]["usd"], 2)} if (state.get("since") or {}).get("whole") else {})},
             "treasury_daily": {"dates": dates, "inflow": inflow}}
 
 
@@ -153,6 +178,11 @@ def check(doc) -> list[str]:
         return ["var_treasury: not {treasury, treasury_daily}"]
     if abs(sum(v for _, v in t.get("minutes", [])) - t.get("inflow_24h", 0) - t.get("prev_24h", 0)) > 0.01:
         errors.append("var_treasury: the minutes do not add to inflow_24h and prev_24h")
+    if t.get("since") and d.get("dates") and t["since"][:10] >= d["dates"][0]:
+        # since launch is never larger than the by-day rows from the launch's day (the table on the page, spec 42)
+        held = sum(v for day, v in zip(d["dates"], d["inflow"]) if day >= t["since"][:10] and v is not None)
+        if t.get("since_launch", 0) > held + 0.01:
+            errors.append("var_treasury: since_launch %.2f is larger than the days from %s (%.2f)" % (t["since_launch"], t["since"][:10], held))
     if not d.get("dates") or d["dates"][-1] != t.get("day") or abs(d["inflow"][-1] - t.get("today", 0)) > 0.005:
         errors.append("var_treasury: today's entry of the per-day series is not treasury.today")
     if d.get("dates") != sorted(set(d.get("dates", []))):
@@ -162,8 +192,9 @@ def check(doc) -> list[str]:
     return errors
 
 
-def build(store: Path, site_treasury: dict | None, offline: bool, now: float | None = None) -> dict:
-    """Read the treasury on from the stored state (online), save it, and return the base."""
+def build(store: Path, site_treasury: dict | None, offline: bool, now: float | None = None, launch_at: str | None = None) -> dict:
+    """Read the treasury on from the stored state (online), save it, and return the base. `launch_at`: the token's
+    first trade (var_live.json market.first_trade), once it trades."""
     path = store / "var" / "treasury_state.json"
     state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
     if offline:
@@ -181,7 +212,8 @@ def build(store: Path, site_treasury: dict | None, offline: bool, now: float | N
     else:
         first = state["block"] + 1
     rows = inflows(first, head) if first <= head else []
-    state = apply(state, rows, head, head_t)
+    launch_t = int(datetime.strptime(launch_at[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp()) if launch_at else None
+    state = apply(state, rows, head, head_t, launch_t)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(state, separators=(",", ":")), encoding="utf-8")
     return base_of(state, site_treasury)

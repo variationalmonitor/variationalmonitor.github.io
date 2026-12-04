@@ -49,6 +49,22 @@ class TreasuryBase(unittest.TestCase):
         self.assertAlmostEqual(b2["prev_24h"], 7.5)
         self.assertAlmostEqual(b2["change_24h"], 1.0 / 7.5 - 1, places=5)
 
+    def test_since_launch_from_the_first_trade_and_never_more_than_its_days(self):
+        # spec 42: the money from the token's first trade, added up hour to hour, never larger than the days that hold it
+        st = vt.empty_state(T("2026-12-03T00:00"))
+        st = vt.apply(st, [(100, 0, T("2026-12-03T10:00"), 5.0, "0xa"), (110, 0, T("2026-12-03T12:10"), 2.0, "0xb")], 115, T("2026-12-03T12:20"))
+        st = vt.apply(st, [(120, 0, T("2026-12-03T12:40"), 3.0, "0xc")], 125, T("2026-12-03T13:00"), launch_t=T("2026-12-03T12:05"))
+        self.assertEqual(st["since"]["usd"], 5.0, "the payment at 12:10 and the one after the launch is known, not the one at 10:00")
+        st = vt.apply(st, [(130, 0, T("2026-12-04T01:00"), 4.0, "0xd")], 135, T("2026-12-04T02:00"), launch_t=T("2026-12-03T12:05"))
+        base = vt.base_of(st, None)
+        self.assertEqual((base["treasury"]["since"], base["treasury"]["since_launch"]), ("2026-12-03T12:05:00Z", 9.0))
+        self.assertEqual(vt.check(base), [])
+        base["treasury"]["since_launch"] = 99.0
+        self.assertTrue(any("since_launch" in e for e in vt.check(base)), "larger than the days from the launch fails the check")
+        # a state that began after the launch cannot know it: no figure
+        late = vt.apply(vt.empty_state(T("2026-12-03T13:00")), [], 140, T("2026-12-03T14:00"), launch_t=T("2026-12-03T12:05"))
+        self.assertNotIn("since", vt.base_of(late, None)["treasury"])
+
     def test_a_partial_first_day_is_not_kept_as_a_day(self):
         st = vt.empty_state(T("2026-12-03T06:00"))
         st = vt.apply(st, [(1, 0, T("2026-12-03T07:00"), 3.0, "0xc")], 5, T("2026-12-04T01:00"))

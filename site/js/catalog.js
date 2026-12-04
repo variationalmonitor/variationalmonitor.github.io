@@ -1011,9 +1011,10 @@ export const CATALOG = [
     // on the page from the first minute: 0 until the first burn; its label is what the buyback cost where the buyer's
     // purchases are known, the unit otherwise
     // the money for buyback and burn, live from the first minute: the Protocol Treasury's inflow on Arbitrum, moving
-    // with every settlement transaction into it (varlive.js). The face says only `For buyback and burn` (the owner,
-    // 4 Dec 2026): never inflow, never that a buyback happened; the source and meaning are in the info text
-    id: 'var.t_burn24', tab: 'token/var/buyback', span: 3, form: 'stat', state: 'live', title: 'For buyback and burn, 24h', titleShort: 'For buyback, 24h',
+    // with every settlement transaction into it (varlive.js). The face says only `Buyback and burn` (the owner, 4 Dec
+    // 2026: "erase for"): never inflow, never that a buyback happened; the source and meaning are in the info text. The
+    // same title at every width
+    id: 'var.t_burn24', tab: 'token/var/buyback', span: 3, form: 'stat', state: 'live', title: 'Buyback and burn, 24h',
     info: "Revenue directed to Variational's Protocol Treasury on Arbitrum in the 24 hours to the time stated, read from every USDC transfer into its address, with its change against the 24 hours before. Variational states it intends to use 100% of it to buy and burn $VAR.",
     source: 'Arbitrum', file: 'var_live', asOfPath: 'treasury.as_of',
     // spec 42: its change against the previous 24 hours
@@ -1021,7 +1022,7 @@ export const CATALOG = [
   },
   {
     // spec 42: the same money added up from the first trade, live; never the same figure as the 24-hour tile beside it
-    id: 'var.t_burn_all', tab: 'token/var/buyback', span: 3, form: 'stat', state: 'live', title: 'For buyback and burn, since launch', titleShort: 'Since launch',
+    id: 'var.t_burn_all', tab: 'token/var/buyback', span: 3, form: 'stat', state: 'live', title: 'Buyback and burn, since launch',
     info: "Revenue directed to Variational's Protocol Treasury from the token's first trade to the time stated, read from every USDC transfer into its address. Variational states it intends to use 100% of it to buy and burn $VAR.",
     source: 'Arbitrum', file: 'var_live', asOfPath: 'treasury.as_of', distinctFrom: 'treasury.inflow_24h',
     figure: { path: 'treasury.since_launch', unit: 'usd', whole: true, hideZero: true },
@@ -1092,7 +1093,8 @@ export const CATALOG = [
     controls: [BURN_UNIT],
     headline: { rule: 'value', path: 'burn.tokens', unit: 'tokens', label: '{n} of supply', n: 'burn.share', nUnit: 'pct' },
     progress: 'burn.share',
-    rates: [{ path: 'treasury.today', unit: 'usd', whole: true, label: 'For buyback and burn today' }],
+    // the owner (4 Dec 2026): "drop the for there too"
+    rates: [{ path: 'treasury.today', unit: 'usd', whole: true, label: 'Buyback and burn today' }],
     tape: { list: 'treasury.latest', n: 5, title: 'Latest inflows', field: 'usd', unit: 'usd', explorer: 'treasury.explorer' },
   },
   {
@@ -1141,7 +1143,7 @@ export const CATALOG = [
     // each wallet's own bar of where its claim is, in the colours of the card above; Holding and Exited filter by what
     // is still held; Received, Held and Share sort
     id: 'var.top', tab: 'token/var/genesis', span: 12, form: 'rows', state: 'live', title: 'Largest Genesis Distribution recipients',
-    info: 'Recipient addresses ranked by tokens claimed from the Genesis Distribution, each with where its claim is at the time stated, what of it the recipient still holds and the claim as a share of the distribution. Exited: under 0.1% of the claim still held.',
+    info: 'Recipient addresses ranked by tokens claimed from the Genesis Distribution: where the claim is, what is still held, the claim\'s share of the distribution, and 24h, the tokens moved in or out over 24 hours other than the claim. Exited: under 0.1% of the claim still held.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['top'], list: 'top', pageSize: 10, sortable: true, opens: 'wallet',
     controls: [{
       key: 'show', label: 'Show', default: 'all', options: [
@@ -1155,7 +1157,7 @@ export const CATALOG = [
       { label: 'Where', field: 'where', kind: 'split', colorsBy: WHERE_COLORS, labels: WHERE_LABELS },
       { label: 'Received', field: 'tokens', unit: 'tokens', num: true, sort: true },
       { label: 'Held', field: 'held', unit: 'tokens', num: true, sort: true },
-      // spec 42: the change in tokens held over the last 24 hours
+      // spec 42: the tokens moved in or out over the last 24 hours, the claim left out
       { label: '24h', field: 'change_24h', unit: 'tokens', num: true, sort: true, signed: true },
       // a phone keeps the bar and the two amounts; the share follows from what was received
       { label: 'Share', field: 'share', unit: 'pct', num: true, sort: true, wide: true },
@@ -1181,11 +1183,16 @@ export const CATALOG = [
     figure: { path: 'holders.wallets_top.share', unit: 'pct', label: 'Of supply', changePp: 'holders.wallets_top.change_7d' },
   },
   {
+    // spec 42 item 12: bars under the line, addresses that joined (a balance from zero) above zero and that left (back to
+    // zero) below, per hour at 24H and per day beyond (per hour at every range while the token is seven days old or
+    // less, as the net buy bars); the header prints the range's joined and left
     id: 'var.holders', tab: 'token/var/holders', span: 6, state: 'live', thin: false, title: 'Holders',
-    info: 'Addresses holding more than a millionth of a token, other than the zero and burn addresses, at the end of each hour, from every transfer since the token was deployed. The change is against 24 hours earlier, or against launch in the first day.',
+    info: 'Addresses holding more than a millionth of a token, other than the zero and burn addresses, at the end of each hour or day, from every transfer since deployment. Bars: addresses that joined (a balance from zero) and left (back to zero) in each hour or day.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', shape: 'sub:hourly',
-    unit: 'count', agg: 'last', mark: 'line',
-    series: [S('holders', 'Holders', 'blue')],
+    unit: 'count', agg: 'last', mark: 'line', unitLabel: false,
+    byRange: { '24h': {}, other: { shape: 'sub:daily' } }, hourlyWhileYoung: true,
+    headline: { rule: 'sum', col: 'joined', label: 'Joined', also: [{ col: 'left', label: 'Left' }] },
+    series: [S('holders', 'Holders', 'blue'), S('joined', 'Joined', 'up', { mark: 'bar', agg: 'sum' }), S('left', 'Left', 'down', { mark: 'bar', agg: 'sum', neg: true })],
   },
   {
     id: 'var.holder_bands', tab: 'token/var/holders', span: 6, form: 'hbar', state: 'live', title: 'Holders, by balance',

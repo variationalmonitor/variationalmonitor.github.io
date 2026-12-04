@@ -43,6 +43,8 @@ export function theme() {
       blue: v('--s-blue'), sky: v('--s-sky'), teal: v('--s-teal'), amber: v('--s-amber'), coral: v('--s-coral'), rose: v('--s-rose'),
       sand: v('--s-sand'), grey: v('--s-grey'), grey2: v('--s-grey-2'), slate: v('--s-slate'), long: v('--s-long'), short: v('--s-short'),
       brand: v('--brand'), tint: v('--brand-tint'),
+      // the up and down colours, for bars that mean up and down (the Holders chart's joined and left)
+      up: v('--up'), down: v('--down'),
     },
     ramp: [1, 2, 3, 4, 5].map(i => v(`--s-ramp-${i}`)),
     // the faces come from the tokens, so the canvas follows a change of --sans or --mono

@@ -303,6 +303,7 @@ def coingecko_hourly(t0, t1):
     return volumes
 
 
+TOKEN_ONLY = False                 # --token-only: the token's own blocks, no market (a dry run's base at the first trade)
 TRADES = None                      # Bybit's public archive of EDGE/USDT spot trades (--trades), one gzipped CSV per day
 OPENING_MS = 500                   # the opening prints of 31 Mar (0.35, 0.1501 and 0.5355 within 106 ms) carry no
                                    # meaningful side: trades in the first half second of trading are left out
@@ -381,7 +382,9 @@ def by_exchange(rows):
     """The volume by exchange table, as the page builds it from the relay's figures (site/js/varlive.js byExchange)."""
     rows = sorted(([n, p, v] for n, p, v in rows if v and v > 0), key=lambda r: -r[2])
     total = sum(r[2] for r in rows)
-    return [{"exchange": n, "pair": "EDGE/USDT", "price": p, "volume_24h": round(v, 2), "share": round(v / total, 6) if total else 0} for n, p, v in rows]
+    # the reference exchange's row (Bybit's, the tile's price) is marked: the page keeps it on the tile's price
+    return [{"exchange": n, "pair": "EDGE/USDT", "price": p, "volume_24h": round(v, 2), "share": round(v / total, 6) if total else 0,
+             **({"ref": True} if n == "Bybit" else {})} for n, p, v in rows]
 
 
 def bitget(interval, t0, t1, cache: Path):
@@ -482,51 +485,57 @@ def build(cache: Path, as_of: datetime | None = None) -> dict:
     def hour_of(block):
         return hours[max(0, bisect.bisect_right(edges, block) - 1)]
 
-    # ---- the market: Bybit's candles, closed by the as-of time
+    # ---- the market: Bybit's candles, closed by the as-of time (none for a token-only base, `--token-only`: the token's
+    # own blocks at the first trade's minute, for a dry run's launch, whose market the relay brings)
     t_end = int(end.timestamp())
-    h1_all = bybit("60", int(start.timestamp()), t_end, cache)
-    if not h1_all:
-        raise SystemExit("Bybit has no EDGE/USDT trade before %s" % end.isoformat())
-    m5_all = bybit("5", h1_all[0][0], min(t_end, h1_all[0][0] + 7 * 86400) // 300 * 300, cache)
-    m5 = [c for c in m5_all if c[0] + 300 <= t_end]
-    # one-minute candles while trading is less than a day old: the price card's finest bars on day one
-    young_m1 = t_end - h1_all[0][0] <= 86400 + 3600
-    m1 = [c for c in bybit("1", h1_all[0][0], t_end // 60 * 60, cache) if c[0] + 60 <= t_end] if young_m1 else []
-    h1 = [c for c in h1_all if c[0] + 3600 <= t_end]
-    first_trade = m5[0][0]
-    launch_price = m5[0][4]                       # the close of the first five minutes of trading
-    last = m5[-1] if m5 and (not h1 or m5[-1][0] + 300 >= h1[-1][0] + 3600) else h1[-1]
-    price = last[4]
-    at_price = last[0] + (300 if last in m5 else 3600)
-    young = t_end - first_trade < 86400
-    if young:
-        change = price / launch_price - 1
+    if TOKEN_ONLY:
+        m1 = m5 = h1 = []
+        first_trade = launch_price = price = at_price = high = low = change = None
+        young, venue_24h, bg_24h, bg_price = True, 0.0, 0.0, None
     else:
-        back = at_price - 86400
-        ref = next((c for c in reversed(m5 + h1) if c[0] + (300 if c in m5 else 3600) <= back), None)
-        change = price / ref[4] - 1
-    after = [c for c in m5[1:]] + [c for c in h1 if c[0] >= first_trade + 7 * 86400]
-    # none yet in the first five minutes of trading: the opening print is left out, so there is no high or low to give
-    high, low = (max(c[2] for c in after), min(c[3] for c in after)) if after else (None, None)
-    volumes = coingecko_hourly(int(start.timestamp()), t_end)
-    vol_hour = max((hh for hh in volumes if hh < end.strftime("%Y-%m-%dT%H:%MZ")), default=None)
-    if vol_hour is None:
-        raise SystemExit("CoinGecko has no volume reading before %s" % end.isoformat())
+        h1_all = bybit("60", int(start.timestamp()), t_end, cache)
+        if not h1_all:
+            raise SystemExit("Bybit has no EDGE/USDT trade before %s" % end.isoformat())
+        m5_all = bybit("5", h1_all[0][0], min(t_end, h1_all[0][0] + 7 * 86400) // 300 * 300, cache)
+        m5 = [c for c in m5_all if c[0] + 300 <= t_end]
+        # one-minute candles while trading is less than a day old: the price card's finest bars on day one
+        young_m1 = t_end - h1_all[0][0] <= 86400 + 3600
+        m1 = [c for c in bybit("1", h1_all[0][0], t_end // 60 * 60, cache) if c[0] + 60 <= t_end] if young_m1 else []
+        h1 = [c for c in h1_all if c[0] + 3600 <= t_end]
+        first_trade = m5[0][0]
+        launch_price = m5[0][4]                       # the close of the first five minutes of trading
+        last = m5[-1] if m5 and (not h1 or m5[-1][0] + 300 >= h1[-1][0] + 3600) else h1[-1]
+        price = last[4]
+        at_price = last[0] + (300 if last in m5 else 3600)
+        young = t_end - first_trade < 86400
+        if young:
+            change = price / launch_price - 1
+        else:
+            back = at_price - 86400
+            ref = next((c for c in reversed(m5 + h1) if c[0] + (300 if c in m5 else 3600) <= back), None)
+            change = price / ref[4] - 1
+        after = [c for c in m5[1:]] + [c for c in h1 if c[0] >= first_trade + 7 * 86400]
+        # none yet in the first five minutes of trading: the opening print is left out, so there is no high or low to give
+        high, low = (max(c[2] for c in after), min(c[3] for c in after)) if after else (None, None)
+        volumes = coingecko_hourly(int(start.timestamp()), t_end)
+        vol_hour = max((hh for hh in volumes if hh < end.strftime("%Y-%m-%dT%H:%MZ")), default=None)
+        if vol_hour is None:
+            raise SystemExit("CoinGecko has no volume reading before %s" % end.isoformat())
 
-    # the venue's own rolling 24 hours, as its ticker reports it live: the turnover of the minutes closed in the 24 hours
-    minutes_24h = bybit("1", t_end // 60 * 60 - 86400, t_end // 60 * 60, cache)
-    venue_24h = sum(c[5] for c in minutes_24h if c[0] + 60 <= t_end)
-    # the second venue (spec 42): Bitget's own rolling 24 hours and its candles' volume, added to the bars the relay
-    # builds the same way (Bybit, the larger, sets the prices)
-    bg_24h = sum(c[5] for c in bitget("1", t_end // 60 * 60 - 86400, t_end // 60 * 60, cache) if c[0] + 60 <= t_end)
-    bg_last = bitget("1", t_end // 60 * 60 - 3600, t_end // 60 * 60, cache)
-    bg_price = bg_last[-1][4] if bg_last else None
-    def with_bitget(rows, interval):
-        if not rows:
-            return rows
-        extra = {c[0]: c[5] for c in bitget(interval, rows[0][0], rows[-1][0] + 60 * int(interval), cache)}
-        return [c[:5] + [c[5] + extra.get(c[0], 0.0)] for c in rows]
-    m1, m5, h1 = with_bitget(m1, "1"), with_bitget(m5, "5"), with_bitget(h1, "60")
+        # the venue's own rolling 24 hours, as its ticker reports it live: the turnover of the minutes closed in the 24 hours
+        minutes_24h = bybit("1", t_end // 60 * 60 - 86400, t_end // 60 * 60, cache)
+        venue_24h = sum(c[5] for c in minutes_24h if c[0] + 60 <= t_end)
+        # the second venue (spec 42): Bitget's own rolling 24 hours and its candles' volume, added to the bars the relay
+        # builds the same way (Bybit, the larger, sets the prices)
+        bg_24h = sum(c[5] for c in bitget("1", t_end // 60 * 60 - 86400, t_end // 60 * 60, cache) if c[0] + 60 <= t_end)
+        bg_last = bitget("1", t_end // 60 * 60 - 3600, t_end // 60 * 60, cache)
+        bg_price = bg_last[-1][4] if bg_last else None
+        def with_bitget(rows, interval):
+            if not rows:
+                return rows
+            extra = {c[0]: c[5] for c in bitget(interval, rows[0][0], rows[-1][0] + 60 * int(interval), cache)}
+            return [c[:5] + [c[5] + extra.get(c[0], 0.0)] for c in rows]
+        m1, m5, h1 = with_bitget(m1, "1"), with_bitget(m5, "5"), with_bitget(h1, "60")
     price_at = {}
     for c in h1:
         price_at[utc(c[0])[:13] + ":00Z"] = c[4]
@@ -559,7 +568,7 @@ def build(cache: Path, as_of: datetime | None = None) -> dict:
     # 24 hours before the as-of time: each recipient's holding then (the largest recipients' `24h`), and from then on
     # what recipients sent to an exchange or a DEX pool (the `To exchanges and DEXs, 24h` tile)
     block24 = block_at(int(end.timestamp()) - 86400, FIRST_BLOCK) - 1 if int(end.timestamp()) - 86400 > stamp_of(logs[0][0], cache) else None
-    held24, venue_rows, snapped = {}, [], block24 is None
+    held24, claimed24, venue_rows, snapped = {}, {}, [], block24 is None
 
     def kept(r):
         """What of r's claim is still theirs: (held in the wallet, locked for them), tokens from elsewhere leaving first."""
@@ -585,6 +594,7 @@ def build(cache: Path, as_of: datetime | None = None) -> dict:
             li += 1
             if not snapped and b > block24:
                 held24 = {r: sum(kept(r)) for r in recipients}
+                claimed24 = {r: st[r]["claimed"] for r in recipients}
                 snapped = True
             # rule (b): `frm` forwards to an exchange's own address, so what recipients sent it counts as sent to an exchange
             if to in published and frm in pending and frm not in deposit:
@@ -671,9 +681,10 @@ def build(cache: Path, as_of: datetime | None = None) -> dict:
     top_rows = []
     for a, (got, row) in top:
         still = row["held"] + row["locked"]
-        h24 = held24.get(a, 0.0)
+        # `24h`: what the recipient moved in or out over 24 hours, the claim left out (a claim and nothing else reads 0)
+        h24, c24 = held24.get(a, 0.0), claimed24.get(a, 0.0)
         top_rows.append({"address": a, "tokens": round(got, 2), "held": round(still, 2), "share": round(got / funded, 6),
-                         "held_24h": round(h24, 2), "change_24h": round(still - h24, 2),
+                         "held_24h": round(h24, 2), "claimed_24h": round(c24, 2), "change_24h": round((still - h24) - (got - c24), 2),
                          "exited": still < EXITED * got,
                          "where": {k: round(row[k] / got, 4) if got else 0 for k in CATS}})
 
@@ -710,9 +721,9 @@ def build(cache: Path, as_of: datetime | None = None) -> dict:
         "token": {"name": NAME, "symbol": SYMBOL, "chain": "Ethereum", "contract": TOKEN, "distributor": DISTRIBUTOR,
                   "explorer": EXPLORER, "coingecko_id": COINGECKO_ID, "launch_at": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
                   "supply": SUPPLY},
-        "market": {"price": price, "change_24h": None if young else round(change, 6), "since_launch": round(price / launch_price - 1, 6),
-                   "launch_price": launch_price, "first_trade": utc(first_trade), "high": high, "low": low,
-                   "volume_24h": round(venue_24h + bg_24h, 2), "volume_label": "Spot, 2 exchanges", "at": utc(at_price), "exchange": EXCHANGE,
+        "market": {"price": price, "change_24h": None if young else round(change, 6), "since_launch": round(price / launch_price - 1, 6) if launch_price else None,
+                   "launch_price": launch_price, "first_trade": utc(first_trade) if first_trade else None, "high": high, "low": low,
+                   "volume_24h": round(venue_24h + bg_24h, 2), "volume_label": "Spot, 2 exchanges", "at": utc(at_price) if at_price else None, "exchange": EXCHANGE,
                    # each exchange's own figures, as the relay sends them (`market.venues`): the volume by exchange table
                    "venues": {"bybit": {"venue": "bybit", "symbol": "EDGEUSDT", "quote": "USDT", "price_usd": price, "volume_24h_usd": round(venue_24h, 2)},
                               "bitget": {"venue": "bitget", "symbol": "EDGEUSDT", "quote": "USDT", "price_usd": bg_price, "volume_24h_usd": round(bg_24h, 2)}},
@@ -722,7 +733,7 @@ def build(cache: Path, as_of: datetime | None = None) -> dict:
         "candles": {k: dict(b, **({"n": [round(sum(net.get(t, 0.0) for t in range(int(datetime.strptime(ts, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc).timestamp()), int(datetime.strptime(ts, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc).timestamp()) + 60 * b["step"], 60)), 2) for ts in b["ts"]]} if net else {}))
                     for k, b in dict(({"m1": candles(m1, 1)} if m1 else {}), m5=candles(m5, 5), h1=candles(h1, 60)).items()},
         "events": [{"ts": start.strftime("%Y-%m-%dT%H:%MZ"), "label": "Claiming opened", "on": "claimed"},
-                   {"ts": utc(first_trade), "label": "First trade", "on": "price"}]
+                   {"ts": utc(first_trade) if first_trade else None, "label": "First trade", "on": "price"}]
                   + ([{"ts": min(r["ts"] for r in burn_rows)[:16] + "Z", "label": "First burn", "on": "price"}] if burn_rows else []),
         "claims_latest": claims_latest,
         "chain": {"block": end_block, "decimals": DECIMALS, "burn": BURN, "exclude": [SPOT]},
@@ -744,11 +755,17 @@ def build(cache: Path, as_of: datetime | None = None) -> dict:
         "top": top_rows,
         "hourly": {"ts": hours, "claimed_share": [round(claimed_h[hh] / funded, 6) for hh in hours],
                    "held_share": [round(kept_h[hh] / funded, 6) for hh in hours], "holders": hold["hourly"],
+                   "joined": hold["joined"], "left": hold["left"],
                    **({"net_buy": [round(net_h[hh], 2) if hh in net_h else None for hh in hours]} if net else {})},
-        "daily": daily,
+        "daily": dict(daily, **holders_daily(days, hours, hold)),
         "holders": dict(hold["summary"], wallets_top=largest_wallets(hold["balances"], hold["seven"], hold["week_old"], published | deposit | {SPOT}, cache)),
     }
-    errors = var.check_live(live)
+    if TOKEN_ONLY:
+        for k in ("market", "candles"):
+            live.pop(k, None)
+        live["events"] = [e for e in live["events"] if e.get("ts")]
+        live["token_only"] = True
+    errors = [] if TOKEN_ONLY else var.check_live(live)
     if errors:
         raise SystemExit("; ".join(errors))
     when = lambda b: block_time(b, edges, start, end_block, end)
@@ -809,6 +826,8 @@ def holders(cache: Path, first, hours, edges, end_block, end, t_end, kind, locks
     bal, n = defaultdict(float), 0
     skip = {"0x0000000000000000000000000000000000000000", BURN}
     counts, seven, li = [], None, 0
+    # spec 42 item 12: addresses that joined (a balance from zero) and left (back to zero) in each hour of the window
+    joined, left, jl = [], [], [0, 0]
 
     def move(a, d):
         nonlocal n
@@ -818,8 +837,19 @@ def holders(cache: Path, first, hours, edges, end_block, end, t_end, kind, locks
         bal[a] += d
         now = bal[a] > HOLDER_MIN
         n += (now and not was) - (was and not now)
+        jl[0] += now and not was
+        jl[1] += was and not now
     for hh_i in range(len(hours)):
         nxt = edges[hh_i + 1] if hh_i + 1 < len(edges) else end_block + 1
+        # the balances the window began with (every transfer before its first block) are not joins of its first hour
+        while li < len(logs) and logs[li][0] < edges[0]:
+            if seven is None and logs[li][0] >= week:
+                seven = dict(bal)
+            b, _, frm, to, amt, _ = logs[li]
+            move(frm, -amt)
+            move(to, amt)
+            li += 1
+        jl[0] = jl[1] = 0
         while li < len(logs) and logs[li][0] < nxt:
             if seven is None and logs[li][0] >= week:
                 seven = dict(bal)
@@ -828,6 +858,8 @@ def holders(cache: Path, first, hours, edges, end_block, end, t_end, kind, locks
             move(to, amt)
             li += 1
         counts.append(n)
+        joined.append(jl[0])
+        left.append(jl[1])
     if seven is None:
         seven = dict(bal)
     live = {a: v for a, v in bal.items() if v > HOLDER_MIN}
@@ -857,8 +889,20 @@ def holders(cache: Path, first, hours, edges, end_block, end, t_end, kind, locks
                "bands": bands,
                "top": [{"address": a, "balance": round(v, 2), "share": round(v / SUPPLY, 6), "change_7d": round(v - seven.get(a, 0.0), 2),
                         "what": what(a)} for a, v in top]}
-    return {"summary": summary, "hourly": counts, "balances": live, "from_block": logs[0][0] if logs else 0, "seven": seven,
+    return {"summary": summary, "hourly": counts, "joined": joined, "left": left, "balances": live, "from_block": logs[0][0] if logs else 0, "seven": seven,
             "week_old": len(counts) > 7 * 24}
+
+
+def holders_daily(days, hours, hold):
+    """Each UTC day's holders (the count at the end of its last hour), and its joined and left (the sums of its hours):
+    the Holders chart beyond 24 hours (site/js/varlive.js tier2 derives the same from the hours)."""
+    out = {"holders": [], "joined": [], "left": []}
+    for d in days:
+        ix = [i for i, hh in enumerate(hours) if hh[:10] == d]
+        out["holders"].append(hold["hourly"][ix[-1]] if ix else None)
+        out["joined"].append(sum(hold["joined"][i] for i in ix) if ix else None)
+        out["left"].append(sum(hold["left"][i] for i in ix) if ix else None)
+    return out
 
 
 CLS = {"elsewhere": 0, "exchange": 1, "locked": 2, "pool": 3}
@@ -1071,8 +1115,10 @@ def launch_dry_run(cache: Path, doc: dict, start: datetime, token_after: int = 5
     token_t = first_trade + token_after * 60
     named = dict(first, chain={"name": "Ethereum", "explorer": EXPLORER, "rpc": [], "decimals": DECIMALS}, token=TOKEN,
                  distributor=DISTRIBUTOR, burn=BURN, from_block=funding[0], from_time=at(stamp_of(funding[0], cache)), supply=SUPPLY)
+    # the first base is the token's own state at the first trade's minute (`--token-only`: EDGE's eleven hours of claims
+    # before it), so Genesis Distribution and Holders open on it at the switch and move from there
     doc.update(speed=speed, launch=[{"at": doc["start"], "doc": first}, {"at": at(token_t), "doc": named}],
-               base_at=at(token_t + base_after * 60))
+               base_at=at(first_trade))
     say("dry run: launch file at %s (time and venue), the token at %s (history from block %d, %s), the base at %s" % (
         doc["start"], at(token_t), funding[0], named["from_time"], doc["base_at"]))
     return doc
@@ -1087,7 +1133,8 @@ def holders_snapshots(cache: Path, first, hours, edges, end_block, end, snaps):
         blk = edges[len(hrs) - 1] + int((t - datetime.strptime(hrs[-1], "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc).timestamp()) / 12)
         at = datetime.fromtimestamp(t, timezone.utc)
         h = holders(cache, first, hrs, edges[:len(hrs)], min(blk, end_block), at, t, {}, {})
-        out.append({"at": utc(t), "holders": h["summary"], "hourly": dict(zip(hrs, h["hourly"]))})
+        out.append({"at": utc(t), "holders": h["summary"], "hourly": dict(zip(hrs, h["hourly"])),
+                    "joined": dict(zip(hrs, h["joined"])), "left": dict(zip(hrs, h["left"]))})
     return out
 
 
@@ -1103,14 +1150,15 @@ def main():
     ap.add_argument("--wallets", help="also write every recipient's lookup row into this folder (<xx>.json by address prefix)")
     ap.add_argument("--replay-until", help="write the replay from --as-of to this UTC time to --out, instead of a page file")
     ap.add_argument("--recipients", help="also write the recipients file the browser applies transfers with, beside the base")
+    ap.add_argument("--token-only", action="store_true", help="a base of the token's own blocks at --as-of, no market (a dry run's first base)")
     ap.add_argument("--trades", help="Bybit's public archive of EDGE/USDT spot trades (a folder of EDGEUSDT_<day>.csv.gz): net buy volume")
     ap.add_argument("--launch", action="store_true", help="with --replay-until: the replay is a dry run of the launch (launch file "
                     "steps and the first base's arrival, `?start=launch`); its base is this reader's page file as of the time it names")
     args = ap.parse_args()
     cache = Path(args.cache)
     cache.mkdir(parents=True, exist_ok=True)
-    global TRADES
-    TRADES = args.trades
+    global TRADES, TOKEN_ONLY
+    TRADES, TOKEN_ONLY = args.trades, args.token_only
     as_of = datetime.strptime(args.as_of, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc) if args.as_of else None
     if args.replay_until:
         until = datetime.strptime(args.replay_until, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)
@@ -1126,6 +1174,10 @@ def main():
     if args.recipients:
         write_recipients(extra, Path(args.recipients))
     Path(args.out).write_text(json.dumps(live, separators=(",", ":")) + "\n", encoding="utf-8")
+    if TOKEN_ONLY:
+        say("wrote %s as of %s (token only): genesis %.1f%% claimed by %d recipients; holders %d" % (
+            args.out, live["as_of"], live["genesis"]["share"] * 100, live["genesis"]["recipients"], live["holders"]["count"]))
+        return
     g, b, m = live["genesis"], live["burn"], live["market"]
     say("wrote %s as of %s: %d hours; %d 5-min and %d hourly candles; genesis %.1f%% claimed by %d recipients, %.1f%% still held; "
         "burned %s; price %s (since launch %+.1f%%), high %s, low %s, volume 24h $%s; holders %d" % (

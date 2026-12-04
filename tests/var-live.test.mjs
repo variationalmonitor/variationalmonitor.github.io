@@ -40,7 +40,9 @@ test('the page has two states, and the before-launch page is what it was', () =>
   assert.ok(!CATALOG.some(c => c.pointer && c.tab.startsWith('token/')), 'no copies on the $VAR pages');
   assert.equal(CATALOG.find(c => c.id === 'var.price').title, '$VAR price');
   assert.equal(CATALOG.find(c => c.id === 'var.burn').title, 'Buyback and burn');
-  assert.equal(CATALOG.find(c => c.id === 'var.t_burn24').title, 'For buyback and burn, 24h');
+  assert.equal(CATALOG.find(c => c.id === 'var.t_burn24').title, 'Buyback and burn, 24h');
+  assert.equal(CATALOG.find(c => c.id === 'var.t_burn_all').title, 'Buyback and burn, since launch');
+  assert.ok(!CATALOG.find(c => c.id === 'var.t_burn24').titleShort && !CATALOG.find(c => c.id === 'var.t_burn_all').titleShort, 'the same title at every width');
   assert.equal(CATALOG.find(c => c.id === 'var.unlock').state, 'before');
   assert.ok(!CATALOG.some(c => c.form === 'index' || c.id === 'var.peers'));
 });

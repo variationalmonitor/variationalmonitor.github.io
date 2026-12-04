@@ -235,7 +235,9 @@ function fixed(dates, get, grain, extra = {}) {
 // slot keeps the snapshot's own stamp. `absent[i]` marks a slot no snapshot fell in, as distinct from a snapshot
 // that holds a null (a closed market): a line may run across the first, never across the second.
 function stamped(ts, get) {
-  const STEP = 30, mins = ts.map(s => Date.parse(s) / 60000);
+  // slots of half an hour; an hourly block (every stamp on the hour: the token's hours) takes slots of an hour, so its
+  // bars stand one to a slot with no empty one between them
+  const mins = ts.map(s => Date.parse(s) / 60000), STEP = mins.length > 1 && mins.every(m => m % 60 === 0) ? 60 : 30;
   const ok = mins.length > 0 && mins.every((m, i) => Number.isFinite(m) && (i === 0 || m >= mins[i - 1]));
   const first = ok ? Math.round(mins[0] / STEP) : 0, n = ok ? Math.round(mins[mins.length - 1] / STEP) - first + 1 : 0;
   if (!ok || n > 4000) return fixed(ts, get, 'i');

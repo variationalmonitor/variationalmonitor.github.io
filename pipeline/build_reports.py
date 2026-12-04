@@ -188,7 +188,7 @@ def build(args) -> int:
         # the Protocol Treasury's base for the $VAR page (spec 36): read on each hour from the stored state; a failed
         # read keeps the state's last base, a missing state an empty file (the page then shows no treasury figure)
         try:
-            vt = var_treasury.build(STORE, treasury_file, args.offline)
+            vt = var_treasury.build(STORE, treasury_file, args.offline, launch_at=((live or {}).get("market") or {}).get("first_trade"))
         except Exception as e:  # noqa: BLE001 - the treasury's endpoints never hold the build
             say("VarTreasury could not be read (%s); the stored base stays" % str(e)[:160])
             vt = var_treasury.build(STORE, treasury_file, True)

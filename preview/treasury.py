@@ -147,6 +147,38 @@ def base(rows, outs, head, head_t, site, start_day, since=None, since_usd=None):
     return live, {"dates": dates, "inflow": inflow}
 
 
+def hours_back(args, head, head_t, rows, minutes):
+    """Each hour's inflow for `--hours-days` days before the 48 hours of minutes (spec 42: since launch on a long view).
+    Kept beside the cache (hours.json) as every transfer up to a block: the blocks after it are read (those the rows do
+    not hold) or taken from the rows, each once."""
+    f = Path(args.cache).with_name("hours.json") if args.cache else None
+    c = json.loads(f.read_text()) if f and f.exists() else {"block": None, "hours": {}}
+    hours, upto = {int(k): v for k, v in c["hours"].items()}, c["block"]
+    add = lambda r: hours.__setitem__(r[2] // 3600 * 3600, hours.get(r[2] // 3600 * 3600, 0.0) + r[3])
+    t_min = (head_t - args.hours_days * 86400) // 3600 * 3600
+    first_row = rows[0][0] if rows else head + 1
+    start = upto + 1 if upto is not None else block_at(t_min, head)
+    if start < first_row:
+        for r in transfers(start, min(head, first_row - 1), 2):
+            add(r)
+        upto = min(head, first_row - 1)
+    for r in rows:
+        if upto is None or r[0] > upto:
+            add(r)
+    hours = {h: v for h, v in hours.items() if h >= t_min}
+    if f:
+        f.write_text(json.dumps({"block": head, "hours": {str(k): round(v, 6) for k, v in sorted(hours.items())}}))
+    # the hours before the base's minutes, and of the hour they start in what came before them: nothing twice
+    first = minutes[0][0] if minutes else head_t // 60 * 60
+    hb = first // 3600 * 3600
+    out = [[h, round(v, 6)] for h, v in sorted(hours.items()) if h < hb]
+    if hb in hours:
+        part = hours[hb] - sum(v for m, v in minutes if hb <= m < hb + 3600)
+        if part > 1e-6:
+            out.append([hb, round(part, 6)])
+    return out
+
+
 def site_series(data: Path, days: int):
     """The site's own per-day inflow (treasury.json), its last `days` days."""
     t = json.loads((data / "treasury.json").read_text(encoding="utf-8"))
@@ -164,6 +196,7 @@ def main():
     ap.add_argument("--lag", type=int, default=0, help="cut the base this many seconds before the head (a preview's refresh: "
                     "settlement transactions land about once a minute, so a page opened just after a refresh still has some to apply)")
     ap.add_argument("--since", help="the launch's first trade (UTC): the base carries the money since then (spec 42)")
+    ap.add_argument("--hours-days", type=int, default=0, help="also each hour's inflow for this many days before the minutes (since launch)")
     ap.add_argument("--fixture", help="write the agreement fixture here instead (gzipped JSON)")
     ap.add_argument("--minutes", type=int, default=10, help="with --fixture: minutes between the two bases")
     args = ap.parse_args()
@@ -231,6 +264,8 @@ def main():
         print("fixture %s: %d transfers in %d minutes (%.0f KB)" % (args.fixture, len(doc["transfers"]), args.minutes, Path(args.fixture).stat().st_size / 1e3))
         return
     live, daily = base(rows, outs, head, head_t, site, start_day, args.since, since_usd)
+    if args.hours_days:
+        live["hours"] = hours_back(args, head, head_t, rows, live["minutes"])
     out = Path(args.out)
     tmp = out.with_suffix(".tmp")
     tmp.write_text(json.dumps({"treasury": live, "treasury_daily": daily}, separators=(",", ":")), encoding="utf-8")

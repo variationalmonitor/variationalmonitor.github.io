@@ -72,8 +72,8 @@ export function trade(doc, k, launch) {
   const v = launch.venues[0];
   doc.token = { symbol: v.symbol.replace(/(USDT|USDC|USD)$/, ''), contract: null };
   doc.market.first_trade = iso(k.start);
-  // the money for buyback and burn since launch starts at zero with the first trade (spec 42)
-  if (doc.treasury) { doc.treasury.since_launch = 0; doc.treasury.since = new Date(k.start).toISOString().slice(0, 19) + 'Z'; }
+  // the money for buyback and burn since launch starts at zero with the first trade (spec 42; varlive.js sinceAt)
+  if (doc.treasury) doc.treasury.since_launch = 0;
   doc.events = [{ ts: iso(k.start), label: 'First trade', on: 'price' }].concat((doc.events || []).filter(e => e.label !== 'First trade'));
   return doc;
 }
@@ -105,6 +105,13 @@ export const nearHistory = (launch, fromMs, now) => !!launch.from_block && Numbe
 /** The first base takes over: the treasury's live state and a preview's label carry across. */
 export function adopt(base, doc) {
   if (!base.treasury && doc && doc.treasury) { base.treasury = doc.treasury; base.treasury_daily = doc.treasury_daily; }
+  // a base of the token's own blocks (a dry run's at the first trade: `token_only`) keeps the market the page has
+  if (base.token_only && doc) {
+    for (const k of ['market', 'candles', 'live_at']) if (doc[k] !== undefined) base[k] = doc[k];
+    base.events = (doc.events || []).concat((base.events || []).filter(e => e.on !== 'price'));
+    if (doc.daily && base.daily) base.daily.net_buy = base.daily.net_buy || doc.daily.net_buy;
+    if (doc.hourly && base.hourly && doc.hourly.net_buy && !base.hourly.net_buy) base.hourly.net_buy = base.hourly.ts.map(() => null);
+  }
   if (doc && doc.rehearsal && !base.rehearsal) base.rehearsal = doc.rehearsal;
   return base;
 }

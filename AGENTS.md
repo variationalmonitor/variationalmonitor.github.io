@@ -857,7 +857,7 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   fit, hourly otherwise; `Candles`; High, Low and Since launch as `rates`, never the price; the file's `events` whose `on`
   is price as markers: the first trade, the first burn as it arrives); `Buyback and burn` (second, from the first minute
   so nothing shifts when the first burn lands; the owner's edits of 4 Dec 2026: headline burned to date against supply,
-  0 until the first burn, with `For buyback and burn today` beside it; no pace figures, no line over the plot, no list of
+  0 until the first burn, with `Buyback and burn today` beside it (the owner, 4 Dec 2026: no label on the page begins with "For"); no pace figures, no line over the plot, no list of
   burns, no "Protocol Treasury" on any face; `Unit` USD: the treasury's inflow per day with buyback and burn spend beside
   it once buys are on chain, Tokens: burned per day; `Latest inflows` beside the plot); `Buyback and burn, by day` under
   it (`form: 'days'`: the days its chart draws as Date and Amount, newest first, ten rows and the pager, its own Unit).
@@ -968,7 +968,7 @@ alarms (its constructor ran again before each) and the reader's socket and frame
 - Sub-pages (spec 37, the owner: "as the token matures so will the token data"): from the switch `$VAR` is a group in
   the rail like Omni (`group: true` in NAV), four pages sharing one state (`VAR_STATE`) and one live tier: `Price`
   (`/token/var`, heading `$VAR`: Price and Volume 24h, then `$VAR price`), `Buyback and Burn` (`/token/var/buyback`:
-  `For buyback and burn, 24h` at the top, the card and its days), `Genesis Distribution` (`/token/var/genesis`: the
+  `Buyback and burn, 24h` at the top, the card and its days), `Genesis Distribution` (`/token/var/genesis`: the
   claimed and still held tiles at the top, then claimed and still held, where, allocation sizes, largest recipients;
   the owner, 4 Dec 2026: the tiles "need to be moved where they belong"), `Holders`
   (`/token/var/holders`: holders, by balance, largest). The wallet field sits on Price and Holders (`wallet`). Before the
@@ -985,7 +985,7 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   `Net buy volume` (signed bars, per hour to 7D, per day beyond, the range's total, none at 24H) and `Volume, by
   exchange` (Exchange, Pair, Price, Volume 24h, Share with its bar; ten rows then Show all; the relay's `market`
   figures). Buyback and Burn: the 24h tile's change against the 24 hours before (48 hours of minutes in the treasury
-  base) and `For buyback and burn, since launch` (from the first trade; hidden at zero and when it equals the 24h
+  base) and `Buyback and burn, since launch` (from the first trade; hidden at zero and when it equals the 24h
   figure, `distinctFrom`). Genesis Distribution: `To exchanges and DEXs, 24h` and `Recipients that exited` (under 0.1%
   of the claim still held, own vesting counted as held); still held at the end of each allocation band's row (`tail`);
   a `24h` column on the largest recipients (against the holding the base names for 24 hours before it). Holders:
