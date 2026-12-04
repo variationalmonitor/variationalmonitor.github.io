@@ -50,6 +50,32 @@ test("lg: whole in a snapshot and in state.json, by part in a d frame, merged by
   assert.equal(reader.state.lg, null);
 });
 
+test("lgs: whole in a snapshot, by its tail in a d frame; lgl by part", () => {
+  const hub = new Hub({ epoch: "e2", clock: () => 1 });
+  const reader = new StreamReader({});
+  reader.frame(hub.greet()[0]);
+  const S = (n, last) => ({ ts: Array.from({ length: n }, (_, i) => `h${i}`), holders: Array.from({ length: n }, (_, i) => (i === n - 1 ? last : i)) });
+  hub.set("lgs", S(3, 2));
+  let [f] = hub.frames();
+  assert.deepEqual(JSON.parse(f).lgs, S(3, 2));
+  reader.frame(f);
+  hub.set("lgs", S(3, 9));
+  [f] = hub.frames();
+  assert.deepEqual(JSON.parse(f).lgs, { at: 2, ts: ["h2"], holders: [9] }, "the hour in progress changed: its point only");
+  reader.frame(f);
+  hub.set("lgs", S(4, 7));
+  [f] = hub.frames();
+  assert.deepEqual(JSON.parse(f).lgs, { at: 2, ts: ["h2", "h3"], holders: [2, 7] }, "an hour closed and a new one");
+  reader.frame(f);
+  assert.deepEqual(reader.state.lgs, S(4, 7));
+  assert.deepEqual(JSON.parse(hub.greet()[0]).lgs, S(4, 7));
+  hub.set("lgl", { at: "a", recipients: [1], holders: [2] });
+  hub.frames();
+  hub.set("lgl", { at: "b", recipients: [1], holders: [3] });
+  [f] = hub.frames();
+  assert.deepEqual(JSON.parse(f).lgl, { at: "b", holders: [3] });
+});
+
 function edge() {
   const d = JSON.parse(readFileSync(new URL("../relay/fixtures/chain/ethereum-edge.json", import.meta.url), "utf8"));
   const [transfers, dist] = d.calls[0].res.map((x) => x.result);
@@ -71,7 +97,7 @@ test("the object applies its chain reader's range to its ledger, sends lg, and t
   const ctx = { storage: { get: async (k) => store.get(k), put: async (k, v) => { store.set(k, JSON.parse(JSON.stringify(v))); }, getAlarm: async () => 1,
     setAlarm: async () => {}, deleteAlarm: async () => {}, sql: st.sql, transactionSync: st.transactionSync },
     blockConcurrencyWhile: (fn) => fn(), acceptWebSocket() {}, getWebSockets: () => [] };
-  const facts = { chain: "ethereum", token: d.token, distributor: d.distributor, decimals: 18, from_block: d.from, supply: 1e9 };
+  const facts = { chain: "ethereum", token: d.token, distributor: d.distributor, decimals: 18, from_block: d.from, token_block: d.from, supply: 1e9, exclude: [], exchange: [], pools: [], vesting: {}, burn: [] };
   const r = new Relay(ctx, { TREASURY: "off", LAUNCH: JSON.stringify(facts) });
   await r.ready;
   const strip = (l) => { const { blockTimestamp, ...rest } = l; return rest; };
@@ -95,12 +121,16 @@ test("the object applies its chain reader's range to its ledger, sends lg, and t
   }
   assert.equal(lg.holders.count, [...bal.entries()].filter(([a, v]) => v * 1000000n > 10n ** 18n && a !== "0x000000000000000000000000000000000000dead").length);
   assert.equal(lg.ts, new Date(parseInt(times[transfers.at(-1).blockNumber], 16) * 1000).toISOString().slice(0, 19) + "Z", "as of the range's last block");
-  assert.deepEqual(Object.keys(lg), ["block", "ts", "genesis", "did", "bands", "holders", "burn"]);
+  assert.deepEqual(Object.keys(lg), ["block", "ts", "genesis", "did", "bands", "holders", "burn", "status", "note"]);
+  assert.equal(lg.status, "live"); assert.equal(lg.note, null);
   assert.deepEqual(lg.did.rows.map((x) => x.key), ["held", "locked", "exchange", "pool", "elsewhere"]);
   assert.equal(lg.bands.rows.reduce((a, b) => a + b.recipients, 0), lg.genesis.recipients);
   const state = JSON.parse(r.hub.state());
   assert.equal(state.lg.block, d.to, "in state.json");
   assert.equal(r.status(now).ledger.block, d.to);
+  assert.equal(r.hub.lgl.recipients.length, Math.min(100, lg.genesis.recipients), "the lists on the first range");
+  assert.deepEqual(r.hub.lgs.ts, ["2026-03-31T12:00Z"], "the hour of these five blocks");
+  assert.equal(r.hub.lgs.holders.at(-1), lg.holders.count);
   assert.equal(r.status(now).ledger.error, null);
   // read again from an older block (a restart from an older saved place): nothing applied twice
   r.token.reader.next = d.from;

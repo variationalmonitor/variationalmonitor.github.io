@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Ledger, LedgerGap, split, ZERO, DEAD } from "../relay/ledger.js";
 import { sqlStorage } from "./relay-sql.mjs";
-import { loadFixture, ranges } from "./relay-ledger-fixture.mjs";
+import { loadFixture, ranges, disagreements, edgeConfig, edgeKinds } from "./relay-ledger-fixture.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ONE = 10n ** 18n;
@@ -77,7 +77,7 @@ test("rule (b): an address learned as a deposit address after recipients sent to
   assert.equal(d[4].tokens, 0);
   assert.equal(d[0].tokens, 60, "held unchanged");
   assert.equal(st.db.prepare("SELECT count(*) n FROM lg_pending").get().n, 0);
-  assert.equal(st.db.prepare("SELECT kind FROM lg_addr WHERE a = ?").get(D).kind, "deposit");
+  assert.equal(st.db.prepare("SELECT dep FROM lg_addr WHERE a = ?").get(D).dep, 1);
   feed(L, 104, tr(104, R1, D, "10"));
   assert.equal(fig(L).did[2].tokens, 100, "and later transfers to it count as exchange at once");
   assert.ok(fig(L).genesis.to_venues_24h === 10, "the 24 hours to exchanges count only what was sent to a known exchange at the time");
@@ -191,43 +191,54 @@ test("to exchanges and DEXs over 24 hours: the minutes later than the as-of minu
   assert.equal(fig(L, t0 + 60 + 86399).genesis.to_venues_24h, 12);
 });
 
+test("the hourly series: each hour's end from the first claim's hour, levels carried through a quiet hour, joined and left", () => {
+  const { L } = ledger();
+  const H = 493033, at = (h, sec = 100) => h * 3600 + sec;          // hour H begins 2026-03-31 01:00 UTC
+  feed(L, 100, tr(100, ZERO, DIST, "1000", at(H - 2)));
+  feed(L, 101, tr(101, DIST, A(81), "10", at(H, 50)), tr(101, DIST, A(82), "30", at(H, 60)));
+  feed(L, 102, tr(102, A(82), A(83), "30", at(H + 2)));
+  const s = L.seriesWire(at(H + 3, 0));
+  assert.deepEqual(s.ts, ["2026-03-31T01:00Z", "2026-03-31T02:00Z", "2026-03-31T03:00Z"], "from the first claim's hour (the funding's is not in it)");
+  assert.deepEqual(s.holders, [3, 3, 3]);
+  assert.deepEqual(s.joined, [2, 0, 1]); assert.deepEqual(s.left, [0, 0, 1]);
+  assert.deepEqual(s.claimed_share, [0.04, 0.04, 0.04]);
+  assert.deepEqual(s.held_share, [0.04, 0.04, 0.01], "the quiet hour carries the level; A(82) moved its 30");
+  assert.deepEqual(L.holderChange(at(H + 3, 0)), { change_24h: null, since_launch: 0, at_launch: 3 });
+});
+
+test("the lists: a recipient's change since the hour a day back began (its claim left out), a holder's since a week back", () => {
+  const { L } = ledger();
+  const H = 493033, at = (h, sec = 100) => h * 3600 + sec, R1 = A(91), R2 = A(92), W = A(93);
+  feed(L, 100, tr(100, ZERO, DIST, "1000", at(H - 200)), tr(100, ZERO, W, "500", at(H - 200)));
+  feed(L, 101, tr(101, DIST, R1, "100", at(H)));
+  feed(L, 102, tr(102, R1, A(94), "40", at(H + 26)), tr(102, W, A(95), "200", at(H + 26)));
+  feed(L, 103, tr(103, DIST, R2, "50", at(H + 40)));
+  const now = (H + 48) * 3600, x = L.listsExact(now);
+  const r1 = x.recipients.find((r) => r.address === R1), r2 = x.recipients.find((r) => r.address === R2);
+  assert.deepEqual([r1.held, r1.held_24h, r1.claimed_24h, r1.change_24h], [60, 100, 100, -40]);
+  assert.deepEqual([r2.held, r2.held_24h, r2.claimed_24h, r2.change_24h], [50, 0, 0, 0], "claimed within the day: the claim is not a change");
+  assert.deepEqual(x.recipients.map((r) => r.address), [R1, R2]);
+  const w = x.holders.find((r) => r.address === W);
+  assert.equal(w.change_7d, -200, "500 a week back, 300 now");
+  assert.equal(x.holders.find((r) => r.address === A(95)).change_7d, 200, "nothing a week back");
+  assert.equal(x.holders[0].address, DIST, "largest first (the distributor holds 850)");
+  assert.equal(L.listsExact((H + 30) * 3600).recipients[0].change_24h, -40);
+});
+
 test("agreement: EDGE's first day, relay against the rehearsal reader (unrounded), every figure", { timeout: 120000 }, () => {
   const fx = loadFixture(path.join(HERE, "..", "relay", "fixtures", "ledger", "edge.json.gz"));
-  const I = fx.inputs, base = fx.bases.find((b) => b.as_of === "2026-04-01T00:00Z");
-  const cfg = { key: "edge", decimals: I.decimals, distributor: I.distributor, exclude: I.exclude, exchange: I.exchange, published: I.published,
-    pools: I.pools, vesting: I.vesting, burn: I.burn, flows_from: I.flows_from, supply: I.supply };
+  const base = fx.bases.find((b) => b.as_of === "2026-04-01T00:00Z"), cfg = edgeConfig(fx.inputs);
   const st = sqlStorage();
   let L = new Ledger(st, cfg), n = 0, restarted = false;
+  L.setKinds(edgeKinds(fx.inputs));
   const half = fx.list[Math.floor(fx.list.findIndex((t) => t.block > base.block) / 2)].block;
   for (const r of ranges(fx.list, 0, base.block, 3000, fx.list[0].block)) {
     L.apply(r); n++;
     // evicted half way: a new object on the same storage carries on from its cursor
     if (!restarted && L.cursor >= half) { L = new Ledger(st, cfg); restarted = true; }
   }
-  assert.equal(L.cursor, base.block);
-  const x = L.exact(base.as_of_ts), R = base, bad = [];
-  const near = (a, b, what) => { if (!(Math.abs(a - b) <= 0.001 + 1e-12 * Math.abs(b))) bad.push(`${what}: relay ${a}, reader ${b}`); };
-  const same = (a, b, what) => { if (a !== b) bad.push(`${what}: relay ${a}, reader ${b}`); };
-  const ratio = (a, b, what) => { if (!(a === b || Math.abs(a - b) <= 1e-12)) bad.push(`${what}: relay ${a}, reader ${b}`); };
-  for (const k of ["tokens", "claimed", "held", "median", "to_venues_24h"]) near(x.genesis[k], R.genesis[k], `genesis.${k}`);
-  for (const k of ["recipients", "exited"]) same(x.genesis[k], R.genesis[k], `genesis.${k}`);
-  for (const k of ["share", "held_share", "exited_share", "to_venues_share"]) ratio(x.genesis[k], R.genesis[k], `genesis.${k}`);
-  x.did.forEach((r, j) => { same(r.key, R.did.rows[j].key, "did key"); near(r.tokens, R.did.rows[j].tokens, `did.${r.key}`); ratio(r.share, R.did.rows[j].share, `did.${r.key} share`); });
-  x.bands.forEach((r, j) => {
-    const b = R.bands.rows[j];
-    same(r.label, b.label, "band label"); same(r.recipients, b.recipients, `${r.label} recipients`); near(r.tokens, b.tokens, `${r.label} tokens`);
-    ratio(r.share, b.share, `${r.label} share`); ratio(r.held_share, b.held_share, `${r.label} still held`);
-  });
-  same(x.holders.count, R.holders.count, "holders");
-  x.holders.bands.forEach((r, j) => {
-    const b = R.holders.bands[j];
-    same(r.label, b.label, "holder band label"); same(r.holders, b.holders, `${r.label} holders`); near(r.tokens, b.tokens, `${r.label} tokens`);
-  });
-  near(x.burn.tokens, R.burn.tokens, "burned"); same(x.burn.transfers, R.burn.transfers, "burns");
-  // rule (b): the same deposit addresses learned
-  const learned = st.db.prepare("SELECT a FROM lg_addr WHERE kind = 'deposit' ORDER BY a").all().map((r) => r.a);
-  assert.deepEqual(learned, [...R.deposit_learned].sort());
-  assert.deepEqual(bad, []);
+  assert.deepEqual(disagreements(L, base, st), []);
+  const x = L.exact(base.as_of_ts);
   assert.equal(x.genesis.recipients, 92328); assert.equal(x.genesis.exited, 65094); assert.equal(x.holders.count, 28697);
   assert.ok(n > 60);
 });

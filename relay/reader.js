@@ -4,8 +4,14 @@
 // snapshot, a resume or a live frame. Used by the tests and by the local end-to-end run (relay/e2e/).
 
 const CHAIN = new Set(["transfer", "claim"]), TREASURY = new Set(["tin", "tout"]);
-// the state fields; `lg` (the ledger's figures) comes whole in a snapshot and by part in a "d" frame, merged here
-const FIELDS = ["tk", "bar", "heads", "src", "launch", "market", "lg"], PARTS = new Set(["lg"]);
+// the state fields; the ledger's `lg` and `lgl` come whole in a snapshot and by part in a "d" frame (merged here), its
+// `lgs` whole in a snapshot and by its tail in a "d" frame ({at, arrays from at}, put in place here)
+const FIELDS = ["tk", "bar", "heads", "src", "launch", "market", "lg", "lgl", "lgs"], PARTS = new Set(["lg", "lgl"]), TAILS = new Set(["lgs"]);
+function tail(cur, t) {
+  const out = { ...cur };
+  for (const [k, v] of Object.entries(t)) if (k !== "at") out[k] = Array.isArray(v) ? (cur[k] || []).slice(0, t.at).concat(v) : v;
+  return out;
+}
 const gt = (e, p) => e.block > p.block || (e.block === p.block && e.index > p.index);
 
 export class StreamReader {
@@ -50,7 +56,11 @@ export class StreamReader {
     } else if (m.t === "d") {
       for (const e of m.ev) this.apply(e, applied);
       this.seq = Math.max(this.seq, m.seq);
-      for (const f of FIELDS) if (f in m) this.setState(f, PARTS.has(f) && m[f] && this.state[f] ? { ...this.state[f], ...m[f] } : m[f]);
+      for (const f of FIELDS) {
+        if (!(f in m)) continue;
+        const v = m[f], cur = this.state[f];
+        this.setState(f, v && cur && PARTS.has(f) ? { ...cur, ...v } : v && cur && TAILS.has(f) && Number.isInteger(v.at) ? tail(cur, v) : v);
+      }
     } else if (m.t === "hb") {
       // nothing: the socket is alive
     }

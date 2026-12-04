@@ -16,13 +16,14 @@ overlap where runs used other ranges; two that hold the same log must agree on i
 Written (gzipped JSON): `bases`, per as-of time the reader's token figures (genesis, did, bands, top, hourly, holders,
 burn) with its block and the deposit addresses it learned; `inputs`, what the reader classified a destination with (the
 exchange's own contract, the addresses exchanges publish, the DEX pools, the vesting contracts and their owners, the
-burn address), the block its flows count from (ten before the distributor's first payment) and, for the largest-wallets
-tile, whether each address it weighed counted as a wallet; `transfers`, columnar: `addrs` (each address once, as its
+burn address), the block its flows count from (ten before the distributor's first payment), for the largest-wallets
+tile whether each address it weighed counted as a wallet, and what each of the largest holders is (its `what`); `transfers`, columnar: `addrs` (each address once, as its
 first and last six hex characters) and per transfer the block (a difference from the one before), log index, sender and
 receiver (indices into `addrs`), the amount in tokens as the reader holds it (a float; the test turns it into base units
 exactly, from its binary value) and the block's time as a difference (exact where the cache has it, else placed between
 the first blocks of the hours either side, as the reader's own block_time() does: the hour is exact either way, which is
-all its hourly figures use, and a recipient's transfer to an exchange or a pool is placed so only where its whole hour
+all its hourly figures use; before the window, 12 s a slot back from its first hour, as the one guessed block; and a
+recipient's transfer to an exchange or a pool is placed so only where its whole hour
 lies inside the 24 hours that count, so that sum is the same wherever in the hour it falls).
 """
 import argparse
@@ -197,7 +198,9 @@ def main():
               "flows_from": first[0] - 10,
               # every address the largest-wallets tile weighed, with whether it counted as a wallet (no code, or only an
               # EIP-7702 delegation)
-              "wallet": {x: asked[x] for x in sorted(asked)}}
+              "wallet": {x: asked[x] for x in sorted(asked)},
+              # what the reader's kinds cache says each of the largest holders is (wallet, contract or pool: its `what`)
+              "kind": {x: kind[x] for x in sorted({h["address"] for _, _, l, _ in bases for h in l["holders"]["top"]}) if x in kind}}
     hours = live["hourly"]["ts"]
     edges = [hour_blocks[h] for h in hours]
     start = datetime.strptime(hours[0], "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)
@@ -210,7 +213,9 @@ def main():
         if b in stamped:
             return stamped[b]
         if b < edges[0]:
-            return 0                                    # before the window: balances only, no time is read
+            # before the window (balances only): 12 s a slot back from the window's first hour, the clock block_at()'s
+            # guess uses, so a transfer falls on the same side of the holders' seven-day boundary as the reader put it
+            return hour_list[0] - (by_ts[hour_list[0]] - b) * 12
         placed += 1
         return rh.block_time(b, edges, start, end_block, as_of)
     ix = {x: i for i, x in enumerate(addrs)}

@@ -356,10 +356,57 @@ How it works:
   is paid about once a minute, a few transactions at a time, each carrying one transfer per pool. The relay sums a
   transaction's transfers into one `tin` event (usd, n, tx); the page lists a transaction as a row, so its figures are
   unchanged. A transfer out is a `tout` event with where it went.
-- The launch facts: `at`, `venues` ([{venue, symbol}]), `chain`, `token`, `distributor`, `burn` (and optionally
-  `decimals`, `from_block`, `claim_topics`), the names of the page's launch file. The operator sets them from the
-  owner's Mac in the KV namespace bound as `OPS`, key `launch`, a JSON object; the object reads it once a minute and the
-  operator's facts win over what the docs gave. The venues open ten minutes before `at` (at once when there is no `at`).
+- The launch facts: one JSON object the operator sets from the owner's Mac in the KV namespace bound as `OPS`, key
+  `launch` (the rehearsal's `rehearsal_launch`); the object reads it once a minute and the operator's facts win over
+  what the docs gave. Every fact the relay reads (4 Dec 2026), what it is for, where a public source gives it, and what
+  a reader of the page sees while it is missing ("null" is null in `lg`, `lgl` or `lgs`, which the page hides by its
+  own rule; never a 0 standing in for an unknown):
+  - `at`: the launch time. Variational's announcement or docs. Missing: the venues open at once when named; the docs
+    are read every ten minutes instead of every minute in the day before.
+  - `venues` ([{venue, symbol}]): each exchange's spot market. The exchanges' listing announcements. Missing: no price,
+    volume, buys and sells (`tk`, `bar`, `market` null).
+  - `chain`, `token`: the token's chain and contract. Variational's docs (the relay also finds the token in their `$VAR`
+    section and accepts it once it is a VAR ERC-20), the explorer. Missing: no chain reader, no ledger: `lg`, `lgl`, `lgs`
+    null.
+  - `decimals`: the token's decimals. The contract's `decimals()` on the explorer. Missing: the relay reads it from the
+    chain.
+  - `distributor`: the claim contract. Variational's docs or tokenomics page; the explorer (the contract claimers are
+    paid from). Missing: every claim figure null (genesis, did, bands, the largest recipients, the series' claimed and
+    held shares, a wallet's claim); claim events are not read.
+  - `claim_topics`: the distributor's event topic, narrowing the claim events. The distributor's verified source on the
+    explorer. Missing: every distributor log is sent as a claim event (the ledger does not use them).
+  - `from_block`: where the chain reader starts and where claims and flows count from, the reader's window (ten blocks
+    before the distributor's first payment, or its funding block). The explorer (the distributor's funding
+    transaction). Missing: the reader starts about an hour back and every claim figure is null.
+  - `token_block`: the block the token contract was created in; the ledger reads balances from there (before
+    `from_block`, balances only), so holders are whole. The explorer (the contract's creation transaction). Missing:
+    holders null (count, bands, change, the largest holders, the largest wallets, the series' holders, joined, left, a
+    wallet's balance).
+  - `supply`: the total supply in whole tokens. The contract's `totalSupply()` on the explorer, or the tokenomics page.
+    Missing: every share of supply null (the burn's, the balance bands', the largest holders', the largest wallets').
+  - `exclude` (list): addresses the distributor pays that are not claims (where unclaimed tokens are swept). The
+    distributor's documentation, or the explorer when the sweep happens. Missing: every claim figure null. Given empty
+    (`[]`): claims count, and an address added later is re-filed.
+  - `exchange` (list): an exchange's own contracts beyond the published addresses (edgeX's spot contract was one). The
+    issuer's or exchange's documentation. Missing: where moved tokens went (did's exchange, pool and elsewhere), the 24
+    hours to exchanges and DEXs, the largest recipients' `where`, a wallet's `where`, and the largest wallets null.
+  - `pools` (list): DEX pools the chain cannot tell (no `token0()`/`token1()`: another chain's Uniswap v4 pool contract,
+    Balancer, Curve); a pool that answers `token0()` is found on the chain by itself, and Uniswap v4's pool contract on
+    Ethereum is known. The DEX's deployments page, the explorer. Missing: as `exchange`, and the largest holders' `what`.
+  - `vesting` ({contract: beneficiary}): vesting contracts of another shape than OpenZeppelin's VestingWallet (which the
+    chain identifies, with its owner and end). The issuer's tokenomics or vesting page, the explorer. Missing: what is
+    still held null (genesis held, held_share, exited; did's locked, exchange, pool, elsewhere; the bands' still held;
+    the largest recipients' held, 24-hour change, exited and where; the series' held share; a wallet's held and where)
+    and the largest holders' `what`.
+  - `burn` (list): where tokens are burned besides `0x…dead`, which always counts. The tokenomics page or the buyback
+    contract's source. Missing: the burn null. Also marks the transfers sent as `burn` events.
+  - `names` ({address: label}): what a largest holder is called (edgeX names its "Airdrop Contract" and "edgeX Spot
+    Contract"). The issuer's own pages. Missing: "DEX pool", "Vesting contract", "Contract" or nothing.
+  Not facts: the exchanges' published addresses come from `pipeline/config/exchange_addresses.json` for the token's
+  chain, one file for the pipeline and the relay, bundled into the Worker at deploy (never a second copy edited by hand);
+  Uniswap v4's pool contract on Ethereum is a constant (`relay/classify.js`); pools that answer `token0()` and
+  OpenZeppelin vesting contracts are found on the chain. The venues open ten minutes before `at` (at once when there is
+  no `at`).
 - The operator's reset (`relay2`): a new value in the KV key `reset` (any text, applied once per value and kept across
   restarts) makes the object drop its ticker, bars, events and venue state, close every reader's socket (code 1012; the
   page reconnects and gets a snapshot of the new epoch), open the venues afresh and read the token again from the facts'
@@ -461,6 +508,32 @@ How it works:
   kept by each transfer's difference (both rows' split before and after), never by a scan; the median comes from the
   claims in order, rebuilt from the claim index on start. A range commits with the cursor or not at all: one that would
   leave a gap throws, one already applied is skipped, a failed batch rolls back the storage and the memory with it.
+- The lists, absent and late (the coordinator's rule, 4 Dec 2026). While a list a figure depends on is absent from the
+  launch facts, that part is null, not 0 (`Ledger.parts`; which part needs which list is under "The launch facts"
+  above); a list given empty is a list. When a list grows (the operator edits `launch`), the object reads it on its next
+  tick and the ledger re-files what already went to the new addresses (`setLists()`, `refile()`): every transfer to a
+  pool, exchange contract or vesting contract named late is filed again by what it is now, with the senders' minutes to
+  exchanges and DEXs and rule (b)'s pending rows; a vesting contract's owner's history and every closed hour of the
+  series take the locked part from when it was sent; a payment that was no claim leaves the claims, the recipient's
+  history and the series, and becomes the distributor's own; a burn address named late burns what went to it (the
+  dollars of those burns unknown) and leaves the holders, their bands and the hourly holders, joined and left. Each is
+  tested to equal a run that had the list from the first block, in every figure, list, hourly point, wallet row,
+  movement, minute and history row (`tests/relay-ledger-lists.test.mjs`), and through the relay object with the pool
+  named in the launch facts after its range was applied. An address taken off a list stays in force until a rebuild
+  (`src.ledger` says so); the largest wallets' holding kept at past hours' ends is not re-filed (it only reaches the
+  page as `wallets_top.change_7d`, after seven days, for an exchange address named late that was among the 100 largest
+  wallets). The movements (`lg_xfer`, each transfer once: a claim under its recipient, any other under its sender, with
+  the class it was filed under and whether the sender had claimed then) are what the re-filing and the wallet lookup
+  read; an index on the other address costs a row written per transfer.
+- The ledger's agreement test through the door production uses (`tests/relay-ledger-worker.test.mjs`, the bar since the
+  page builder found, 4 Dec 2026, that step 2's worker handed the ledger no lists): the relay object's own
+  `openLedger()`, opened from launch facts as the operator would write them for EDGE (the lists, `token_block`,
+  `supply`, edgeX's names), the published addresses from the bundled file, pools and vesting contracts found by the
+  relay's own lookups, every range read by the chain reader and taken once two endpoints agree, 3,000 transfers a tick,
+  and the balances read from the token's first block by the ledger itself. A stand-in chain serves EDGE from the fixture
+  (`tests/relay-edge-chain.mjs`; the published addresses and Uniswap's pool contract in full, as the chain has them).
+  At 31 Mar 2026 24:00 UTC and 14 Apr 2026 00:00 UTC every figure agrees with the reader as in the test below, the
+  wallet rows of the largest recipients with the fixture's own transfers; about a minute.
 - The ledger's agreement test (`tests/relay-ledger.test.mjs`): EDGE from the token's deployment (block 24,488,809) to
   31 Mar 2026 24:00 UTC (block 24,781,026: 187,364 transfers, 96,432 addresses), applied in ranges of up to 3,000
   transfers with an eviction half way, against the reader's own `build()` at that block with `round()` the identity
@@ -473,7 +546,75 @@ How it works:
   holders, 625 deposit addresses, 12 burns). Measured on day one (Node's SQLite, one range per block, as a live poll sees
   them): 1.45 table rows written per transfer (the distributor's row once a block), about 3.3 with the index entries,
   0.56 rows read, the slowest block 19 ms for 446 transfers, 41.6 MB of SQLite (addresses 17.6 MB, the claim index 9.3,
-  pending rows 7.1 and their index 3.5, the balance index 4.0). `xfer` and the hourly balances come on top (steps 3, 6).
+  pending rows 7.1 and their index 3.5, the balance index 4.0). With step 3's history and series: 2.3 table rows
+  written per transfer, about 4.2 with the index entries (790,000 for the day), 55.5 MB; the movements (`lg_xfer`, a row
+  and its index entry a transfer) add 2.
+- The lists and the hourly series (step 3). `lg_hist`: at an address's first change in an hour, its balance, claim and
+  what of its claim it still holds as the hour began; how it stood at any hour's start is the first record at or after
+  that hour, else how it stands now. That is one row per address per hour it changes in: 0.82 a transfer on day one,
+  0.88 over the fortnight (465,244 rows), whether the holders' change reaches back seven days or one, so the seven days
+  the owner has seen stay: what they cost over 24 hours is storage only (8 days kept: 188,770 rows, about 16 MB, at day
+  fourteen, against about 3 MB for a day), and one scan a day that drops older rows (about 190,000 rows read).
+  `lg_series`: each hour's end (claimed, still held, holders, joined, left), from the first claim's hour, the hour in
+  progress as it stands, a quiet hour carrying the levels. The largest recipients by claim (re-ranked from the claim
+  index, ties by address) with `held_24h`, `claimed_24h` and `change_24h` since the hour 24 hours back began (the claim
+  left out, as the reader does), the largest holders (never zero or a burn address) with `change_7d` since the hour seven
+  days back began: exact at a whole hour, the reader's as-of times; in between they reach back to that hour's start.
+  Holders' `change_24h`, `since_launch` and `at_launch` come from the series. Agreement: every row of both lists (the
+  same addresses at every claim size and balance, each figure) and every hour of the series agree with the reader at
+  day one (in the test) and day fourteen (by hand).
+- What an address is (step 4, `relay/classify.js`), as the reader decides it: before a range is applied, every
+  destination whose kind the ledger does not know yet (zero and the burn addresses aside) is looked up on the chain, 100
+  calls to a batch at the latest block: no code, or only an EIP-7702 delegation (`0xef0100` and an address), is a
+  wallet; a contract whose `token0()` or `token1()` is the token is a DEX pool; one whose `start()`, `duration()` and
+  `end()` answer and agree (OpenZeppelin's VestingWallet) is a vesting contract, with its `owner()` and its end; any
+  other is a contract. The kind is written with the address's row (no extra row). A lookup that fails leaves the range
+  queued and the next poll tries again, in order (at most `LEDGER_QUEUE`, 360 ranges, half an hour). Every destination
+  is looked up, not only recipients', because an address that sends before it claims needs its flows filed right too:
+  on EDGE's day one about 96,000 addresses, about 1,000 batched requests over the day, two a minute in its busiest hour.
+  Uniswap v4's one pool contract on Ethereum (`0x0000…4444…8a90`, the reader's) is a pool; another chain's, and anything
+  else the chain cannot say, are launch facts: `exchange` (an exchange's own contracts, like edgeX's spot contract),
+  `pools`, `vesting` ({contract: beneficiary}) and `names` ({address: label}, a largest holder's `what`). A vesting
+  contract locks only until its end (the reader counts it only while its end is after the as-of time): when the end
+  passes, what its owner sent it moves from locked to the owner's other places and the contract is a plain contract.
+  The published exchange addresses (spec 42 rule (a)) are `pipeline/config/exchange_addresses.json`'s for the token's
+  chain, bundled into the Worker (the reader's 196 for Ethereum: `publishedOn()`), so a new list reaches the relay with
+  its next deploy. A largest holder's `what`: a name from the facts, else "DEX pool", "Vesting contract", "Contract" or
+  nothing for a wallet (an EIP-7702 account is a wallet here, where the reader's older kinds cache, read before
+  delegations, could say "Contract"). The 100 largest wallets' share (`lg.holders.wallets_top`): of the 400 largest
+  holders that are not an exchange's (its contracts, its published addresses, the deposit addresses learned), those that
+  are wallets, as the reader's `largest_wallets()` ranks them, re-ranked with the lists every 30 s; its holding is kept at
+  each hour's end in the series, so `change_7d` is exact once the series is longer than seven days. Once an hour the
+  candidates' code is read again: a smart wallet deployed after it first received tokens is a contract from then on, as
+  the reader, which reads code when it runs, counts it. Agreement: the holders' `what` and the wallets tile agree with
+  the reader at day one (in the test) and at day fourteen (by hand, `change_7d` -0.0033416829577115476 both).
+- The guards (step 5, `feedLedger()` in `relay/worker.js`, `agreedRange()` in `relay/chain.js`). A range is applied only
+  once two different endpoints agree on its transfers, empty included, each log's block, index and block hash compared
+  (the chain reader's own answer counts as one; another endpoint is asked in the same request for the logs and the
+  hashes; a third breaks a disagreement, and a lying endpoint is outvoted). The chain reader's ranges are queued; ranges
+  the queue lost (a restart, the switch off, more than `LEDGER_QUEUE`) or that no two endpoints agreed on, the ledger
+  reads itself from its cursor (from the facts' `from_block` before it has applied anything), up to the reader's
+  block, halving a range refused or disputed. With each range the hash of the last block it applied is read again: a
+  different hash (a block replaced deeper than the two held back) stops it, "a rebuild repairs it". At most
+  `LEDGER_CAP` (3,000) transfers a tick, the rest waiting, cut at a block boundary. Amendment 1: the ledger's step is
+  kept apart from the rest of the tick. A read or a lookup that fails leaves it `behind` (tried again next poll; the
+  owner is told after ten minutes, `LEDGER_BEHIND_MS`); applying that fails stops it at its last good block (the
+  transaction rolled back), and so does a replaced block: `lg.status` "stopped" with the reason in `lg.note`, its figures
+  keeping their own time in `lg.ts` (so the page can say `As of`), one message to the owner ("The token's ledger
+  stopped at block N (...). Its figures stay as of HH:MM UTC and the page says so; the price, volume, treasury and
+  everything else carry on. ..."), tried again every minute (`LEDGER_RETRY_MS`) and at once on a new value of the OPS
+  key, and one message when it applies again. Amendment 2: the operator's switch, OPS key `ledger` (the rehearsal's
+  `rehearsal_ledger`), read once a minute: "off" pauses the ledger (`lg.status` "off"; it reads nothing, applies
+  nothing), any other value runs it, and a new value tells a stopped ledger to try at once:
+  `wrangler kv key put ledger off --binding OPS --remote`, then `wrangler kv key put ledger "on $(date -u +%FT%TZ)"
+  --binding OPS --remote`. The hourly check (`AUDIT_MS`): every address scanned against the counters (all balances,
+  the zero address's included, sum to nothing; the claims, recipients, holders and the five places claimed tokens are
+  agree with the scan) and the distributor's balance at the ledger's block against the chain's `balanceOf`; when they
+  differ, one plain line with the numbers ("The token's ledger fails its hourly check at block N: the distributor holds
+  X on the chain and Y in the ledger. Nothing was corrected; its figures carry on."); it corrects nothing. A scan reads
+  every address row: about 100,000 rows an hour on day one, 240,000 at day fourteen. `src.ledger` adds `status`,
+  `since`, `queue`, `switch` and the last check (`audit`). `lg` adds `status` ("live", "behind", "stopped", "off") and
+  `note` (why, when not live).
 
 What readers are sent (`relay/hub.js`; `relay/reader.js` is a reader the page can lift):
 - On connect a snapshot: `{"t":"snap","v":1,"epoch","seq","at","launch","tk","bar","bars","heads","market","src","lg",
@@ -507,7 +648,16 @@ What readers are sent (`relay/hub.js`; `relay/reader.js` is a reader the page ca
   `CHAINS`). `src.ledger` {block, at, transfers, rows_written, rows_read, error}. Two optional launch facts feed it:
   `exclude` (addresses the distributor pays that are not claims) and `supply` (whole tokens, for the shares of supply).
   Until the rebuild (step 7) reads the balances from the token's deployment, holders count only what moved since the
-  ledger's first block (`from_block`).
+  ledger's first block (`from_block`). Holders' `change_24h`, `since_launch` and `at_launch` (from the hourly series)
+  are in `lg.holders` from step 3.
+- `lgl` (step 3): the two lists, `{at, recipients: [{address, tokens, held, share, held_24h, claimed_24h, change_24h,
+  exited, where: {held, locked, exchange, pool, elsewhere}}], holders: [{address, balance, share, change_7d, what}]}`, a
+  hundred rows each, in the shapes of the base's `top` and `holders.top`; re-ranked at most every 30 s (`LIST_MS`; about
+  400 rows read each time), whole in a snapshot, by part (`recipients`, `holders`, `at`) in a `d` frame. About 37 KB
+  (5 KB gzipped). `lgs` (step 3): the hourly series in the shape of the base's `hourly` without its market line, `{ts,
+  claimed_share, held_share, holders, joined, left}`, every hour from the first claim's to the one in progress; whole in a
+  snapshot, and in a `d` frame by its tail, `{at: k, <each array from index k>}`, which the reader puts in place of its
+  arrays from k (usually the hour in progress: one point each). About 1.3 KB on day one, 17 KB at day fourteen.
 - The connect address carries the reader's place: `?chain=<block>[.<log index>]&treasury=<block>[.<index>]&bar=<the
   start of its last closed minute, ms>` (its base's on first load), plus `epoch` and `seq` on a reconnect. Same epoch
   and a seq still held: a resume, the missed events in order. Otherwise a snapshot with every chain event after the
