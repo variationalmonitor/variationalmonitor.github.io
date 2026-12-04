@@ -287,6 +287,8 @@ function timeOption(m, W, H, small) {
           value: v,
           itemStyle: {
             ...(i === lastI && s.id !== 'notsplit' ? { color: lit(color, 0.42) } : {}),
+            // `bySign`: above zero in the up colour, below in the down (net buy volume, spec 42)
+            ...(s.bySign ? { color: lit(v >= 0 ? t.up : t.down, i === lastI ? 0.42 : 0.2) } : {}),
             borderRadius: m.paired ? (v >= 0 ? [rad, rad, 0, 0] : [0, 0, rad, rad]) : outerPos[i] === si ? [rad, rad, 0, 0] : outerNeg[i] === si ? [0, 0, rad, rad] : 0,
           },
         })),
@@ -411,6 +413,8 @@ function hbarOption(m, W) {
   const valW = Math.ceil(Math.max(...all.map(v => textWidth(f(v), vfont)))) + 14;
   // values below zero run left of a zero line, with their figure at the left tip
   const lo = Math.min(0, ...all.map(v => v || 0)), pad = lo < 0 ? valW : 0;
+  // a figure at the end of each row (`tail`), in a column of its own right of the bars' figures
+  const tailW = m.tail ? Math.ceil(Math.max(textWidth(m.tail.title, font), ...m.tail.labels.map(x => textWidth(x, vfont)))) + 16 : 0;
   // a reference value (1.0x, parity) is marked by a dashed rule, and the axis always reaches it
   const refMax = m.ref != null ? Math.max(m.ref * 1.08, ...all.map(v => v || 0)) : m.max;
   const bars = (vals, k) => ({
@@ -430,11 +434,14 @@ function hbarOption(m, W) {
   });
   return {
     backgroundColor: 'transparent', textStyle: { fontFamily: t.sans },
-    grid: { left: labW + pad, right: valW, top: m.unitLabel || m.ref != null ? 20 : 6, bottom: 6, containLabel: false },
-    yAxis: {
+    grid: { left: labW + pad, right: valW + tailW, top: m.unitLabel || m.ref != null || m.tail ? 20 : 6, bottom: 6, containLabel: false },
+    yAxis: [{
       type: 'category', inverse: true, data: m.cats, axisLine: { show: false }, axisTick: { show: false },
       axisLabel: { color: t.text2, fontFamily: t.sans, fontSize: 12, fontWeight: 500, align: 'left', margin: labW + pad },
-    },
+    }].concat(m.tail ? [{
+      type: 'category', inverse: true, position: 'right', offset: valW, data: m.tail.labels, axisLine: { show: false }, axisTick: { show: false },
+      axisLabel: { color: t.text, fontFamily: t.mono, fontSize: 12, fontWeight: 500, align: 'right', margin: tailW },
+    }] : []),
     xAxis: { type: 'value', show: false, min: lo < 0 ? lo : 0, max: refMax },
     series: two ? [bars(m.values, 0), bars(m.values2, 1)] : [bars(m.values, 0)],
   };
@@ -807,6 +814,8 @@ export class Chart {
     }
     // a cross-section says which date it shows, where a bar chart says what one bar is
     if (m && (m.type === 'hbar' || m.type === 'waterfall' || m.type === 'dots') && m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: `400 11px ${t.sans}` } });
+    // the heading of a bar chart's end column (`tail`), right-aligned over it
+    if (m && m.type === 'hbar' && m.tail && this.ec) g.push({ type: 'text', silent: true, z: 1, x: this.ec.getWidth(), y: 1, style: { text: m.tail.title, fill: t.text3, font: `400 11px ${t.sans}`, align: 'right' } });
     // The watermark: the site's address, inside the plot and over the series, so the marks do not cut it into
     // pieces. On every plot wide enough to carry it, on the page and in an exported image, so a screenshot or a
     // download says where the chart is from.

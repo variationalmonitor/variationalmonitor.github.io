@@ -68,8 +68,8 @@ export const NAV = [
       {
         label: '$VAR', product: true, group: true, pages: [
           { id: 'token/var', label: 'Price', heading: '$VAR', tag: 'Not Live', wallet: true, state: VAR_STATE },
-          { id: 'token/var/buyback', label: 'Buyback and Burn', liveOnly: true, state: VAR_STATE },
-          { id: 'token/var/genesis', label: 'Genesis Distribution', liveOnly: true, state: VAR_STATE },
+          { id: 'token/var/buyback', label: 'Buyback and Burn', liveOnly: true, wallet: true, state: VAR_STATE },
+          { id: 'token/var/genesis', label: 'Genesis Distribution', liveOnly: true, wallet: true, state: VAR_STATE },
           { id: 'token/var/holders', label: 'Holders', liveOnly: true, wallet: true, state: VAR_STATE },
         ],
       },
@@ -1001,15 +1001,30 @@ export const CATALOG = [
     figure: { path: 'market.volume_24h', unit: 'usd', label: '{n}', n: 'market.volume_label', orLabel: 'Across venues' },
   },
   {
+    // net buy volume (spec 42 item 4): market buys less market sells over the 24 hours, signed; the card below draws it
+    id: 'var.t_net', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Net buy volume, 24h',
+    info: "Trades that bought the token at market less those that sold it, in USD, over the 24 hours to the time stated, read from each trade's taker side. The label names the exchanges whose trades are counted.",
+    source: 'Exchanges', file: 'var_live',
+    figure: { path: 'market.net_buy_24h', unit: 'usd', signed: true, label: '{n}', n: 'market.net_label' },
+  },
+  {
     // on the page from the first minute: 0 until the first burn; its label is what the buyback cost where the buyer's
     // purchases are known, the unit otherwise
     // the money for buyback and burn, live from the first minute: the Protocol Treasury's inflow on Arbitrum, moving
     // with every settlement transaction into it (varlive.js). The face says only `For buyback and burn` (the owner,
     // 4 Dec 2026): never inflow, never that a buyback happened; the source and meaning are in the info text
     id: 'var.t_burn24', tab: 'token/var/buyback', span: 3, form: 'stat', state: 'live', title: 'For buyback and burn, 24h', titleShort: 'For buyback, 24h',
-    info: "Revenue directed to Variational's Protocol Treasury on Arbitrum in the 24 hours to the time stated, read from every USDC transfer into its address. Variational states it intends to use 100% of it to buy and burn $VAR.",
+    info: "Revenue directed to Variational's Protocol Treasury on Arbitrum in the 24 hours to the time stated, read from every USDC transfer into its address, with its change against the 24 hours before. Variational states it intends to use 100% of it to buy and burn $VAR.",
     source: 'Arbitrum', file: 'var_live', asOfPath: 'treasury.as_of',
-    figure: { path: 'treasury.inflow_24h', unit: 'usd', whole: true },
+    // spec 42: its change against the previous 24 hours
+    figure: { path: 'treasury.inflow_24h', unit: 'usd', whole: true, change: 'treasury.change_24h' },
+  },
+  {
+    // spec 42: the same money added up from the first trade, live; never the same figure as the 24-hour tile beside it
+    id: 'var.t_burn_all', tab: 'token/var/buyback', span: 3, form: 'stat', state: 'live', title: 'For buyback and burn, since launch', titleShort: 'Since launch',
+    info: "Revenue directed to Variational's Protocol Treasury from the token's first trade to the time stated, read from every USDC transfer into its address. Variational states it intends to use 100% of it to buy and burn $VAR.",
+    source: 'Arbitrum', file: 'var_live', asOfPath: 'treasury.as_of', distinctFrom: 'treasury.inflow_24h',
+    figure: { path: 'treasury.since_launch', unit: 'usd', whole: true, hideZero: true },
   },
   {
     id: 'var.t_claimed', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'Genesis Distribution claimed', titleShort: 'Claimed',
@@ -1024,6 +1039,20 @@ export const CATALOG = [
     figure: { path: 'genesis.held_share', unit: 'pct', label: '{n} tokens', n: 'genesis.held', nUnit: 'tokens' },
   },
   {
+    // spec 42: what recipients sent to an exchange (its own address, or a deposit address learned from it) or into a DEX
+    // pool in the last 24 hours
+    id: 'var.t_venues', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'To exchanges and DEXs, 24h', titleShort: 'To exchanges, 24h',
+    info: "Tokens Genesis Distribution recipients sent in the 24 hours to the time stated to an exchange (an address Bybit, KuCoin or MEXC publishes, or one that forwarded tokens to it) or into a DEX pool. The label is its share of the tokens claimed.",
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
+    figure: { path: 'genesis.to_venues_24h', unit: 'tokens', label: '{n} of claimed', n: 'genesis.to_venues_share', nUnit: 'pct', hideZero: true },
+  },
+  {
+    id: 'var.t_exited', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'Recipients that exited', titleShort: 'Exited',
+    info: "Recipients that claimed and now hold under 0.1% of their claim, counting tokens locked in a vesting contract they own as held, as a share of all recipients that claimed. The label is the number of addresses.",
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
+    figure: { path: 'genesis.exited_share', unit: 'pct', label: '{n} wallets', n: 'genesis.exited', nUnit: 'count', hideZero: true },
+  },
+  {
     // the price as a line with the volume of each interval as bars beneath it, on one time axis; five-minute candles
     // while the window is young, hourly beyond (`buildPrice`)
     id: 'var.price', tab: 'token/var', span: 12, form: 'price', state: 'live', title: '$VAR price',
@@ -1032,6 +1061,23 @@ export const CATALOG = [
     toggles: ['candles'],
     rates: [{ path: 'market.high', unit: 'price', label: 'High', pre: true }, { path: 'market.low', unit: 'price', label: 'Low', pre: true },
       { path: 'market.since_launch', unit: 'pct', label: 'Since launch', pre: true, delta: true, when: 'market.change_24h' }],
+  },
+  {
+    id: 'var.net', tab: 'token/var', span: 12, state: 'live', title: 'Net buy volume',
+    info: "Trades that bought the token at market less those that sold it, in USD, per interval of the price chart above: above zero where buyers led, below where sellers did. Past 24 hours the total is the range's, since launch at All.",
+    // the price card's own bars on its own axis (`netbars`, card.js buildNet), so the two read together
+    source: 'Exchanges', file: 'var_live', form: 'netbars', keys: ['candles.n'], unit: 'usd', unitLabel: false,
+  },
+  {
+    // volume by exchange (spec 42): one row per exchange the relay reads, largest first, each one's own price and 24-hour
+    // volume in USD (a KRW pair at that exchange's own rate) and its share of the sum, the Volume 24h tile's parts
+    id: 'var.venues', tab: 'token/var', span: 12, form: 'rows', state: 'live', title: 'Volume, by exchange',
+    info: "Each exchange's spot market in the token: its last price and its own 24-hour volume in USD, a won pair converted at the exchange's own won to USDT rate, and its share of the volume summed over every exchange listed.",
+    source: 'Exchanges', file: 'var_live', keys: ['market.by_exchange'], list: 'market.by_exchange', showFirst: 10,
+    // the pair under the exchange's name, so the four figures fit a phone
+    columns: [{ field: 'exchange', label: 'Exchange', kind: 'text', sub: 'pair' },
+      { field: 'price', label: 'Price', unit: 'price', num: true }, { field: 'volume_24h', label: 'Volume 24h', unit: 'usd', num: true },
+      { field: 'share', label: 'Share', kind: 'share', num: true }],
   },
   {
     // buyback and burn, second on the page under the price from the first minute, so nothing shifts when the first burn
@@ -1072,7 +1118,7 @@ export const CATALOG = [
   },
   {
     id: 'var.where', tab: 'token/var/genesis', span: 6, form: 'segmented', state: 'live', title: 'Claimed tokens, by where they are',
-    info: "Claimed tokens by where they were at the time stated; tokens a recipient received from elsewhere count as moved first. Locked: a VestingWallet contract the recipient owns. Exchange: a deposit contract the exchange documents. DEX pools: sales and liquidity. Elsewhere: any other address, undocumented exchange wallets included.",
+    info: "Claimed tokens by where they were at the time stated; tokens received from elsewhere count as moved first. Locked: a vesting contract the recipient owns. Exchange: an address Bybit, KuCoin or MEXC publishes, or one that forwarded tokens to it. DEX pools: sales and liquidity. Elsewhere: any other address.",
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['did.rows'],
     list: 'did.rows', asOf: 'did.at', colorsBy: WHERE_COLORS,
   },
@@ -1088,6 +1134,8 @@ export const CATALOG = [
       ],
     }],
     headline: { rule: 'value', path: 'bands.median', unit: 'tokens', label: 'Median allocation', suffix: 'token.symbol' },
+    // spec 42: each band's share of its claimed tokens still held, at the end of its row
+    tail: { field: 'held_share', unit: 'pct', title: 'Still held' },
   },
   {
     // each wallet's own bar of where its claim is, in the colours of the card above; Holding and Exited filter by what
@@ -1107,6 +1155,8 @@ export const CATALOG = [
       { label: 'Where', field: 'where', kind: 'split', colorsBy: WHERE_COLORS, labels: WHERE_LABELS },
       { label: 'Received', field: 'tokens', unit: 'tokens', num: true, sort: true },
       { label: 'Held', field: 'held', unit: 'tokens', num: true, sort: true },
+      // spec 42: the change in tokens held over the last 24 hours
+      { label: '24h', field: 'change_24h', unit: 'tokens', num: true, sort: true, signed: true },
       // a phone keeps the bar and the two amounts; the share follows from what was received
       { label: 'Share', field: 'share', unit: 'pct', num: true, sort: true, wide: true },
     ],
@@ -1118,12 +1168,24 @@ export const CATALOG = [
   },
   // ---- live: holders, from the chain
   {
+    // spec 42: the count is the tile's; the chart prints no headline of its own
+    id: 'var.t_holders', tab: 'token/var/holders', span: 3, form: 'stat', state: 'live', title: 'Holders',
+    info: 'Addresses holding more than a millionth of a token, other than the zero and burn addresses, at the time stated, from every transfer since the token was deployed. The change is against 24 hours earlier, or against launch in the first day.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
+    figure: { path: 'holders.count', unit: 'count', label: '24 hours', deltaPath: 'holders.change_24h', orDelta: { path: 'holders.since_launch', label: 'Since launch' } },
+  },
+  {
+    id: 'var.t_wallets', tab: 'token/var/holders', span: 3, form: 'stat', state: 'live', title: '100 largest wallets', titleShort: 'Largest wallets',
+    info: 'Share of total supply held by the 100 largest addresses without contract code (an account carrying only a delegation counts as one), leaving out the exchange addresses Bybit, KuCoin and MEXC publish and those that forward to them. The change is in points over seven days, once they exist.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
+    figure: { path: 'holders.wallets_top.share', unit: 'pct', label: 'Of supply', changePp: 'holders.wallets_top.change_7d' },
+  },
+  {
     id: 'var.holders', tab: 'token/var/holders', span: 6, state: 'live', thin: false, title: 'Holders',
     info: 'Addresses holding more than a millionth of a token, other than the zero and burn addresses, at the end of each hour, from every transfer since the token was deployed. The change is against 24 hours earlier, or against launch in the first day.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', shape: 'sub:hourly',
     unit: 'count', agg: 'last', mark: 'line',
     series: [S('holders', 'Holders', 'blue')],
-    headline: { rule: 'value', path: 'holders.count', unit: 'count', label: '24 hours', deltaPath: 'holders.change_24h', or: { deltaPath: 'holders.since_launch', label: 'Since launch' } },
   },
   {
     id: 'var.holder_bands', tab: 'token/var/holders', span: 6, form: 'hbar', state: 'live', title: 'Holders, by balance',

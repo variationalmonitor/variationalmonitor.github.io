@@ -1016,7 +1016,7 @@ def check_identities(rep, docs):
     if isinstance(la, dict) and la:
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z", str(la.get("at", ""))):
             bad.append("var_launch.at is not a UTC time")
-        if not la.get("venues") or any(v.get("venue") != "bybit" for v in la["venues"]):
+        if not la.get("venues") or any(v.get("venue") not in ("bybit", "binance", "okx", "upbit", "bithumb", "coinbase", "kucoin", "gate", "bitget", "mexc", "hyperliquid") for v in la["venues"]):
             bad.append("var_launch.venues names no venue the page reads")
         for k in ("token", "distributor", "burn"):
             if k in la and not re.fullmatch(r"0x[0-9a-f]{40}", str(la[k])):

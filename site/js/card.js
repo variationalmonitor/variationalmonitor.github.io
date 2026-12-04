@@ -198,6 +198,10 @@ function latestBars(cfg, fr, defs, cols, li) {
 
 // ---------- the time-series model ----------
 export function buildTime(cfg, file, st, app) {
+  // `byRange`: settings of a range (net buy volume: per hour to 7D, per day beyond, no headline at 24H)
+  if (cfg.byRange) cfg = { ...cfg, ...(cfg.byRange[app.G.range] || cfg.byRange.other || {}) };
+  // `hourlyWhileYoung`: per hour at every range while the token has traded seven days or fewer (one day is not one bar)
+  if (cfg.hourlyWhileYoung && ((pick(file, 'daily.dates') || []).length <= 7)) cfg = { ...cfg, shape: 'sub:hourly', intradayBars: true };
   const fr = frame(file, cfg.shape);
   if (!fr || !fr.dates.length) return null;
   const range = app.G.range;
@@ -289,7 +293,7 @@ export function buildTime(cfg, file, st, app) {
   // a banded card with no bands to draw may name another mark for its one series (open interest: a line)
   if (single && cfg.singleMark) baseMark = cfg.singleMark;
   // half-hourly snapshots are levels read through the day: a line, whatever the daily mark
-  if (fr.grain === 'i' && baseMark === 'bar') baseMark = 'line';
+  if (fr.grain === 'i' && baseMark === 'bar' && !cfg.intradayBars) baseMark = 'line';
   // bars take their period from the range; lines (and cumulative views) stay daily
   const barLike = baseMark === 'bar' && !cumOn;
   let gran = fr.grain === 'd' ? (barLike ? barGran(range, fr.dates[fr.dates.length - 1]) : 'd') : fr.grain;
@@ -338,7 +342,7 @@ export function buildTime(cfg, file, st, app) {
     return {
       id: d.col, label: d.label, color: d.color, neg: !!d.neg, mark: d.mark || baseMark, step: !!cfg.step,
       lg: d.lg || d.col, lgLabel: d.lgLabel || d.label, dim: d.dim, strong: d.strong, endLabel: d.endLabel,
-      faint: !!d.faint,
+      faint: !!d.faint, bySign: !!d.bySign,
       values: d.times ? v.map(x => (x == null ? null : x * d.times)) : v,
     };
   });
@@ -565,6 +569,26 @@ function buildPrice(cfg, file, st, app) {
   };
 }
 
+// Net buy volume per bar (spec 42 item 4): the bars the price card's volume pane has at the same moment and range (its
+// block, its keys, its axis), each bar's market buys less market sells, above zero in the up colour and below in the
+// down. No headline at 24H (the tile's), none in the token's first day; past them the range's total, signed, labelled
+// `Since launch` at All.
+function buildNet(cfg, file, st, app) {
+  const p = buildPrice({ ...cfg, form: 'price' }, file, { ...st, candles: false }, app);
+  if (!p) return null;
+  const C = file.candles || {}, keys = p.x.map(x => x.key);
+  const blk = ['m1', 'm5', 'h1'].map(k => C[k]).find(b => b && Array.isArray(b.n) && b.ts.includes(keys[0]));
+  if (!blk) return null;
+  const at = new Map(blk.ts.map((t, i) => [t, blk.n[i]])), vals = keys.map(k => (at.has(k) ? at.get(k) : null));
+  const first = file.market && Date.parse(file.market.first_trade), end = Date.parse(file.live_at || file.as_of);
+  const young = !Number.isFinite(first) || end - first < 864e5, range = app.G.range;
+  const total = vals.reduce((a, v) => a + (v || 0), 0);
+  const headline = range === '24h' || young ? null : { value: total, unit: 'usd', signed: true, label: range === 'all' ? 'Since launch' : RANGE_LABEL[range], delta: null };
+  return { ...p, series: [{ id: 'net', label: 'Net buy volume', color: 'blue', mark: 'bar', lg: 'net', lgLabel: 'Net buy volume', values: vals, draw: vals, raw: vals, bySign: true }],
+    candles: null, pane: null, tipExtra: [], events: [], unit: 'usd', headline,
+    table: () => ({ cols: [{ label: 'Time, UTC' }, { label: 'Net buy volume, USD', num: true }], rows: [...keys].reverse().map((k, i) => [fmtPoint(k).replace(' UTC', ''), fmt(vals[keys.length - 1 - i], 'usd', { sign: true })]) }) };
+}
+
 // ---------- category forms ----------
 // Ordered buckets as horizontal bars with the value at the tip (pool tiers, FDV strikes, launch dates).
 function buildHbar(cfg, file) {
@@ -579,7 +603,9 @@ function buildHbar(cfg, file) {
     max: cfg.unit === 'pct' ? 1 : undefined, extra: other ? [other] : [], ref: cfg.ref,
     // `asOf`: a cross-section names the time it was taken
     unitLabel: cfg.asOf && typeof pick(file, cfg.asOf) === 'string' ? fmtPoint(pick(file, cfg.asOf)) : undefined,
-    plotH: list.length * (cfg.rowH || (list.length > 7 ? 30 : 40)) + 12 + (cfg.ref != null || cfg.asOf ? 14 : 0), fit: list.length < 5 || cfg.ref != null || !!cfg.asOf, legend: [],
+    plotH: list.length * (cfg.rowH || (list.length > 7 ? 30 : 40)) + 12 + (cfg.ref != null || cfg.asOf || cfg.tail ? 14 : 0), fit: list.length < 5 || cfg.ref != null || !!cfg.asOf, legend: [],
+    // `tail`: one more figure at the end of each row, under its heading (spec 42: each band's share still held)
+    tail: cfg.tail ? { title: cfg.tail.title, labels: list.map(r => (Number.isFinite(r[cfg.tail.field]) ? fmt(r[cfg.tail.field], cfg.tail.unit) : '')) } : null,
   };
   model.table = () => ({
     cols: [{ label: cfg.category || 'Bucket' }, { label: cfg.name, num: true }].concat(other ? [{ label: other.label, num: true }] : []),
@@ -679,7 +705,11 @@ function buildSegmented(cfg, file) {
 function buildStat(cfg, file) {
   if (!cfg.figure) return { type: 'stat', legend: [], fit: true }; // the figure comes from the entry's headline rule
   const f = cfg.figure, v = pick(file, f.path);
-  if (v == null) return null;
+  // `hideZero`: a tile with nothing yet to count is not drawn (no tile at zero that could be absent, spec 42)
+  if (v == null || (f.hideZero && v === 0)) return null;
+  // `distinctFrom`: a tile that would print the same figure as another tile is not drawn for that moment (since launch
+  // against 24 hours in the first day)
+  if (cfg.distinctFrom) { const o = pick(file, cfg.distinctFrom); if (Number.isFinite(o) && fmt(o, f.unit, { whole: f.whole }) === fmt(v, f.unit, { whole: f.whole })) return null; }
   const n = f.of ? pick(file, f.of) : null;
   if (f.of && n == null) return null;
   const when = f.date ? pick(file, f.date) : null;
@@ -688,12 +718,16 @@ function buildStat(cfg, file) {
   const label = f.n && count == null && f.orLabel ? f.orLabel
     : (f.label || '').replace('{date}', when ? fmtDate(String(when).slice(0, 10)) : '').replace('{n}', count == null ? '' : f.nUnit ? fmt(count, f.nUnit) : String(count));
   // `change`: the file's own change of the figure, a share (a price against 24 hours earlier)
-  let ch = f.change ? pick(file, f.change) : null, lab = label;
+  let ch = f.change ? pick(file, f.change) : null, lab = label, du = 'pct';
   // the fallback's label only with its figure: a launch's first five minutes have no launch price yet, so no change at all
   if (!Number.isFinite(ch) && f.or) { const alt = pick(file, f.or.change); if (Number.isFinite(alt)) { ch = alt; lab = f.or.label; } else lab = ''; }
+  // an absolute change in the figure's own unit (`deltaPath`: holders against 24 hours earlier, since launch on the first
+  // day), or a change in points (`changePp`: a share against seven days earlier)
+  if (f.deltaPath) { const d = pick(file, f.deltaPath), alt = f.orDelta ? pick(file, f.orDelta.path) : null; if (Number.isFinite(d)) { ch = d; du = f.unit; } else if (Number.isFinite(alt)) { ch = alt; du = f.unit; lab = f.orDelta.label; } }
+  if (f.changePp) { const d = pick(file, f.changePp); if (Number.isFinite(d)) { ch = d; du = 'pp'; } }
   return {
     type: 'stat', legend: [], fit: true,
-    headline: { value: v, text: f.of ? `${fmt(v, 'count')} of ${fmt(n, 'count')}` : null, unit: f.unit, whole: !!f.whole, label: lab, delta: Number.isFinite(ch) ? { v: ch, unit: 'pct' } : null },
+    headline: { value: v, text: f.of ? `${fmt(v, 'count')} of ${fmt(n, 'count')}` : null, unit: f.unit, whole: !!f.whole, signed: !!f.signed, label: lab, delta: Number.isFinite(ch) ? { v: ch, unit: du } : null },
   };
 }
 
@@ -888,7 +922,7 @@ function buildUnlock(cfg, file) {
 
 // `days`: a time chart's periods as a table (renderDays)
 const buildDays = (cfg, file, st, app) => { const v = buildTime({ ...cfg, form: 'time' }, file, { ...st, cum: false }, app); return v && v.type === 'time' ? { type: 'days', grain: v.grain, unit: v.unit, x: v.x, series: v.series, legend: [], fit: true } : null; };
-const BUILD = { days: buildDays, time: buildTime, price: buildPrice, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
+const BUILD = { netbars: buildNet, days: buildDays, time: buildTime, price: buildPrice, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
 
 // ---------- headline figures ----------
 export function change(v, p, kind) {
@@ -904,6 +938,8 @@ function headlineOf(entry, cfg, file, app, opts = {}) {
   if (!hd) return null;
   // `at`: another rule and label for one range (ov.volume's daily average at All)
   if (hd.at && hd.at[app.G.range]) hd = { ...hd, ...hd.at[app.G.range] };
+  // `none`: no headline for this range (net buy volume at 24H, whose home is the tile)
+  if (hd.none) return null;
   const range = app.G.range, label = hd.label.replace('{range}', RANGE_LABEL[range]);
   const unit = hd.unit || cfg.unit;
   const out = (value, prev, lab = label) => {
@@ -1328,7 +1364,7 @@ export class Card {
     if (!hd && rateEls) { this.hlEl.hidden = false; this.hlEl.replaceChildren(' ', rateEls); rateEls.classList.add('is-alone'); return; }
     if (!hd) { this.hlEl.replaceChildren(); this.hlEl.hidden = true; return; }
     this.hlEl.hidden = false;
-    const value = h('span', { class: 'hl-v' }, figure(hd.text || fmt(hd.value, hd.unit, { whole: hd.whole })));
+    const value = h('span', { class: 'hl-v' }, figure(hd.text || fmt(hd.value, hd.unit, { whole: hd.whole, sign: !!hd.signed })));
     const kids = [value];
     if (hd.delta && Number.isFinite(hd.delta.v)) {
       const d = hd.delta, txt = fmt(d.v, d.unit, { sign: true });
@@ -1519,7 +1555,13 @@ export class Card {
         if (c.signed) return fmt(v, c.unit, { sign: true });
         if (c.kind === 'date') return v ? fmtDate(String(v).slice(0, 10)) : '—';
         if (c.kind === 'bare') return bare(v);
-        if (c.kind === 'text') return Array.isArray(v) ? v.join(', ') : v == null ? '—' : String(v);
+        if (c.kind === 'text') {
+          const t = Array.isArray(v) ? v.join(', ') : v == null ? '—' : String(v);
+          // `sub`: a second line under the name (the pair under its exchange)
+          return c.sub && r.row[c.sub] ? h('span', { class: 'cell-two' }, h('span', { text: t }), h('span', { class: 'cell-sub', text: String(r.row[c.sub]) })) : t;
+        }
+        // a share with its inline bar (the volume by exchange table)
+        if (c.kind === 'share') { const bar = h('span', { class: 'cell-bar', 'aria-hidden': 'true' }, h('span', { class: 'cell-fill' })); bar.firstChild.style.width = `${Math.max(0, Math.min(1, v || 0)) * 100}%`; return h('span', { class: 'cell-share' }, bar, h('span', { text: fmt(v, 'pct') })); }
         return fmt(v, c.unit);
       },
     }));

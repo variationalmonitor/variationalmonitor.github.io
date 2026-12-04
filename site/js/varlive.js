@@ -27,7 +27,7 @@ const hourOf = s => String(s).slice(0, 13) + ':00Z';
 const r2 = v => Math.round(v * 100) / 100;
 const lc = a => String(a || '').toLowerCase();
 // the cards the treasury's money moves: the third tile, the buyback and burn card and its days
-const BURN_CARDS = ['var.t_burn24', 'var.burn', 'var.burn_days'];
+const BURN_CARDS = ['var.t_burn24', 'var.t_burn_all', 'var.burn', 'var.burn_days'];
 
 // ---------- venues: a ticker (price, the venue's 24-hour turnover) and one-minute klines ----------
 import { readLaunch, seed as seedDoc, trade, named, adopt, isFirstTrade, nearHistory, dueSteps } from './launch.js';
@@ -75,7 +75,21 @@ export class Ledger {
     this.sizes = sizes.sort((a, b) => a - b);
     this.edges = (f.bands && f.bands.edges) || [0, 100, 1000, 10000, 100000, 1000000];
     this.top = new Map((f.top || []).map(r => [lc(r.address), r]));
+    // spec 42: what each allocation band still holds, the recipients that exited, and an exchange's own addresses (a)
+    // with the deposit addresses learned from them (b): tokens a recipient sent to an address not yet known, kept by
+    // destination, move to `Sent to an exchange` when that address forwards to an exchange's own address
+    this.bandHeld = this.edges.map(() => 0); this.exitedN = 0;
+    for (const v of this.st.values()) { if (!(v[0] > 0)) continue; const c = contrib(v); this.bandHeld[this.band(v[0])] += c[0] + c[1]; if (c[0] + c[1] < 0.001 * v[0]) this.exitedN++; }
+    // the base's own count stands (the recipients file rounds flows to 1e-4, which moves a recipient sitting on the 0.1%
+    // line); changes after it are counted from the recipients the transfers touch
+    if (f.genesis && Number.isFinite(f.genesis.exited)) this.exitedN = f.genesis.exited;
+    this.published = new Set((rec.published || []).map(lc));
+    this.pending = new Map(Object.entries(rec.pending || {}).map(([d, q]) => [lc(d), q.slice()]));   // unknown destination -> [[sender key, tokens]]
+    const vm = (f.genesis && f.genesis.to_venues_minutes) || [];
+    this.vmin = new Map(vm.map(([m, v]) => [m, v]));
   }
+
+  band(x) { let i = 0; while (i + 1 < this.edges.length && x >= this.edges[i + 1]) i++; return i; }
 
   key(a) { return lc(a).slice(2, 2 + this.P); }
   state(a) { const k = this.key(a); let v = this.st.get(k); if (!v) { v = [0, 0, 0, 0, 0, 0]; this.st.set(k, v); } return v; }
@@ -83,7 +97,7 @@ export class Ledger {
   /** Where a transfer from `from` to `to` went, from the sender's side, by the lists the reader uses. */
   classify(from, to) {
     const t = lc(to);
-    if (this.exchange.has(t)) return 'exchange';
+    if (this.exchange.has(t) || this.published.has(t)) return 'exchange';
     if (this.vest.has(t)) return this.vest.get(t) === lc(from) ? 'locked' : 'elsewhere';
     if (this.pools.has(t)) return 'pool';
     return 'elsewhere';
@@ -110,6 +124,46 @@ export class Ledger {
     });
     this.stamp(t.ts);
     return ['var.t_price', 'var.t_volume', 'var.price'];
+  }
+
+  /** One closed minute's net buy volume (spec 42 item 4): market buys less market sells in USD, at the minute's start
+   *  (ms). Its 24 hours (minutes before them drop out), its hour's bar and its day's. */
+  netBuy(start, usd) {
+    const f = this.f, mk = f.market || (f.market = {});
+    if (!Number.isFinite(usd) || !Number.isFinite(start)) return [];
+    if (!this.nmin) this.nmin = new Map((mk.net_minutes || []).map(([m, v]) => [m, v]));
+    const m = Math.floor(start / MIN) * 60;
+    this.nmin.set(m, r2((this.nmin.get(m) || 0) + usd));
+    let sum = 0;
+    for (const [k, v] of this.nmin) { if (k <= m - 1440 * 60) this.nmin.delete(k); else sum += v; }
+    mk.net_buy_24h = r2(sum);
+    if (!mk.net_label) mk.net_label = mk.volume_label;
+    const add = (blk, keyName, key) => {
+      if (!blk || !Array.isArray(blk[keyName])) return;
+      let i = blk[keyName].indexOf(key);
+      if (i < 0) { blk[keyName].push(key); Object.keys(blk).forEach(k => { if (k !== keyName && Array.isArray(blk[k])) blk[k].push(k === 'net_buy' ? 0 : blk[k][blk[k].length - 1] ?? null); }); i = blk[keyName].length - 1; }
+      if (!Array.isArray(blk.net_buy)) blk.net_buy = blk[keyName].map(() => null);
+      blk.net_buy[i] = r2((blk.net_buy[i] || 0) + usd);
+    };
+    add(f.hourly, 'ts', hourOf(isoS(start)));
+    add(f.daily, 'dates', isoS(start).slice(0, 10));
+    // the price card's bars (minute, five minutes, hour): the net buy card draws the same bars on the same axis
+    Object.values(f.candles || {}).forEach(b => {
+      const n = b.ts.length;
+      if (!n || !Array.isArray(b.n)) return;
+      const s0 = Date.parse(b.ts[n - 1]);
+      if (start >= s0 && start < s0 + b.step * MIN) b.n[n - 1] = r2((b.n[n - 1] || 0) + usd);
+    });
+    return ['var.t_net', 'var.net'];
+  }
+
+  /** The relay's per-exchange figures (`market`: each venue's price in USD and 24-hour volume in USD, KRW at the venue's
+   *  own rate): the volume by exchange table, largest first, with each one's share of the sum. */
+  venues(m) {
+    const f = this.f, mk = f.market || (f.market = {});
+    if (!m || !m.venues) return [];
+    mk.by_exchange = byExchange(m.venues);
+    return ['var.venues'];
   }
 
   change(ms) {
@@ -155,6 +209,7 @@ export class Ledger {
       const seed = this.seed(ps, name);
       b.ts.push(iso(ps)); b.o.push(seed ? seed.o : k.o); b.h.push(seed ? Math.max(seed.h, k.h) : k.h); b.l.push(seed ? Math.min(seed.l, k.l) : k.l);
       b.c.push(k.c); b.v.push(0);
+      if (Array.isArray(b.n)) b.n.push(0);
       fm = { start: ps, base: seed ? seed.v : 0, minutes: new Map() };
       this.forming.set(name, fm);
     } else if (!fm || fm.start !== ps) return;
@@ -189,7 +244,11 @@ export class Ledger {
     const ids = new Set();
     if (this.R) {
       const isClaim = from === this.dist && !this.exclude.has(to);
+      // rule (b): an address that forwards tokens to an exchange's own address is that exchange's deposit address from now
+      // on, and what recipients sent it so far counts as sent to an exchange (a reclassification is an event like any other)
+      if (this.published.has(to) && !this.exchange.has(from) && this.pending.has(from)) this.learnDeposit(from, ids);
       const keys = [...new Set([this.key(from), this.key(to)])], before = keys.map(k => { const v = this.st.get(k); return v && v[0] > 0 ? contrib(v) : null; });
+      const wasV = keys.map(k => { const v = this.st.get(k); return v ? v[0] : 0; });
       const was = keys.map(k => { const v = this.st.get(k); return v ? v[0] : 0; });
       if (isClaim) {
         const v = this.state(to);
@@ -200,6 +259,12 @@ export class Ledger {
         const s = this.state(from), cls = e.cls != null ? (typeof e.cls === 'number' ? CLS[e.cls] : e.cls) : this.classify(from, to);
         s[2] += amt;
         if (cls === 'locked') s[3] += amt; else if (cls === 'exchange') s[4] += amt; else if (cls === 'pool') s[5] += amt;
+        if (s[0] > 0) {
+          // a recipient's tokens to an exchange or a DEX pool: the 24 hours of `To exchanges and DEXs`
+          if (cls === 'exchange' || cls === 'pool') { this.toVenues(e.ts, amt); ids.add('var.t_venues'); }
+          // to an address no list names: kept by destination, for rule (b)
+          else if (cls === 'elsewhere' && this.published.size) { const q = this.pending.get(to) || []; q.push([this.key(from), amt]); this.pending.set(to, q); }
+        }
         if (from !== this.dist) this.state(to)[1] += amt;
       }
       // a launch read from zero (launch.js `named`): the tokens the distributor receives are the distribution's size
@@ -209,6 +274,7 @@ export class Ledger {
         const v = this.st.get(k), now = v && v[0] > 0 ? contrib(v) : null;
         if (!before[j] && !now) return;
         for (let i = 0; i < 5; i++) this.tot[i] += (now ? now[i] : 0) - (before[j] ? before[j][i] : 0);
+        this.reband(wasV[j], before[j], v ? v[0] : 0, now);
         moved = true;
       });
       if (isClaim) { this.claimRow(e, to, amt); ['var.t_claimed', 'var.t_held', 'var.claimed', 'var.where', 'var.bands'].forEach(x => ids.add(x)); }
@@ -220,6 +286,45 @@ export class Ledger {
     }
     if (e.burn === true || to === lc((this.R && this.R.burn) || (f.chain && f.chain.burn))) this.burns({ tokens: amt, rows: [{ ts: e.ts, tokens: amt, tx: e.tx }] }).forEach(x => ids.add(x));
     return [...ids];
+  }
+
+  // one recipient's contribution leaves its band (and the exited count) and its new one joins: still held per band
+  reband(oldClaim, oldC, newClaim, newC) {
+    if (oldC && oldClaim > 0) { this.bandHeld[this.band(oldClaim)] -= oldC[0] + oldC[1]; if (oldC[0] + oldC[1] < 0.001 * oldClaim) this.exitedN--; }
+    if (newC && newClaim > 0) { this.bandHeld[this.band(newClaim)] += newC[0] + newC[1]; if (newC[0] + newC[1] < 0.001 * newClaim) this.exitedN++; }
+  }
+
+  /** Rule (b): `addr` forwarded to an exchange's own address. What recipients sent it moves from elsewhere to exchange. */
+  learnDeposit(addr, ids) {
+    this.exchange.add(addr);
+    for (const [k, amt] of this.pending.get(addr) || []) {
+      const v = this.st.get(k);
+      if (!v) continue;
+      const b = v[0] > 0 ? contrib(v) : null;
+      v[4] += amt;
+      const a = v[0] > 0 ? contrib(v) : null;
+      if (b || a) for (let i = 0; i < 5; i++) this.tot[i] += (a ? a[i] : 0) - (b ? b[i] : 0);
+    }
+    this.pending.delete(addr);
+    this.write();
+    ['var.where', 'var.top'].forEach(x => ids.add(x));
+  }
+
+  /** A recipient's tokens to an exchange or a DEX pool at `ts`: its minute of the 24 hours, minutes before them dropped. */
+  toVenues(ts, amt) {
+    const t = Date.parse(ts), m = Math.floor(t / MIN) * MIN / 1000;
+    this.vmin.set(m, (this.vmin.get(m) || 0) + amt);
+    this.venuesAt(t);
+  }
+
+  venuesAt(t) {
+    const g = this.f.genesis;
+    if (!g) return;
+    const edge = Math.floor(t / MIN) * MIN / 1000 - 1440 * 60;
+    let sum = 0;
+    for (const [k, v] of this.vmin) { if (k <= edge) this.vmin.delete(k); else sum += v; }
+    g.to_venues_24h = r2(sum);
+    g.to_venues_share = this.claimedTotal ? sum / this.claimedTotal : 0;
   }
 
   // a claim moves the allocation sizes: the band it leaves and the band it joins, and the median
@@ -252,6 +357,9 @@ export class Ledger {
     g.held = r2(held); g.held_share = this.claimedTotal ? held / this.claimedTotal : null;
     if (f.did && f.did.rows) f.did.rows.forEach((r, i) => { r.tokens = r2(this.tot[i]); r.share = this.claimedTotal ? this.tot[i] / this.claimedTotal : 0; });
     if (f.did) f.did.at = this.at || f.did.at;
+    if (f.bands && f.bands.rows && this.bandHeld) f.bands.rows.forEach((r, i) => { r.held_share = r.tokens ? this.bandHeld[i] / r.tokens : null; });
+    if (this.bandHeld) { g.exited = this.exitedN; g.exited_share = this.count ? this.exitedN / this.count : 0; }
+    if (this.vmin) this.venuesAt(Date.parse(this.at || f.as_of));
     this.hourly({ claimed_share: g.share, held_share: g.tokens ? held / g.tokens : null });
   }
 
@@ -271,7 +379,8 @@ export class Ledger {
       const v = this.st.get(this.key(claimant));
       const min = f.top.length >= 100 ? f.top[f.top.length - 1].tokens : 0;
       if (!this.top.has(claimant) && v && v[0] > min) {
-        const row = { address: claimant };
+        // a recipient who enters the largest by claiming held none of it 24 hours ago
+        const row = { address: claimant, held_24h: 0 };
         f.top.push(row); this.top.set(claimant, row);
         changed = true;
       }
@@ -280,6 +389,8 @@ export class Ledger {
       const row = this.top.get(a), v = row && this.st.get(this.key(a));
       if (!row || !v) continue;
       const c = contrib(v), still = c[0] + c[1];
+      // `24h`: the change in tokens held against the holding the base names for 24 hours before it (`held_24h`)
+      if (Number.isFinite(row.held_24h)) row.change_24h = r2(still - row.held_24h);
       Object.assign(row, { tokens: r2(v[0]), held: r2(still), share: g.tokens ? v[0] / g.tokens : 0, exited: still < 0.001 * v[0],
         where: { held: v[0] ? c[0] / v[0] : 0, locked: v[0] ? c[1] / v[0] : 0, exchange: v[0] ? c[2] / v[0] : 0, pool: v[0] ? c[3] / v[0] : 0, elsewhere: v[0] ? c[4] / v[0] : 0 } });
       changed = true;
@@ -343,7 +454,10 @@ export class Ledger {
     const m = Math.floor(t / 60) * 60;
     this.tmin.set(m, (this.tmin.get(m) || 0) + e.usd);
     T.inflow_24h = this.tsum + e.usd; this.tsum = T.inflow_24h;
+    if (Number.isFinite(T.prev_24h) && T.prev_24h > 0) T.change_24h = T.inflow_24h / T.prev_24h - 1;
     this.today(this.tday + e.usd);
+    // since launch (spec 42): every payment from the first trade on
+    if (Number.isFinite(T.since_launch) && (!T.since || e.ts >= T.since)) T.since_launch = r2(T.since_launch + e.usd);
     const top = (T.latest || [])[0];
     if (top && e.tx && top.tx === e.tx) top.usd += e.usd;
     else T.latest = [{ ts: e.ts, usd: e.usd, tx: e.tx || null }].concat(T.latest || []).slice(0, 5);
@@ -373,7 +487,7 @@ export class Ledger {
     if (!d.spend) d.spend = d.dates.map(() => null);
     const i = d.dates.length - 1;
     d.spend[i] = r2((d.spend[i] || 0) + e.usd);
-    return BURN_CARDS.filter(x => x !== 'var.t_burn24');
+    return ['var.burn', 'var.burn_days'];
   }
 
   /** The treasury's clock at unix time t (a transfer's block, or the head block a poll read): minutes before the 24 hours
@@ -383,10 +497,12 @@ export class Ledger {
     if (!T || !Number.isFinite(t)) return [];
     if (!this.tmin) { this.tmin = new Map((T.minutes || []).map(([m, v]) => [m, v])); this.tsum = T.inflow_24h || 0; this.today(T.today || 0); }
     const m = Math.floor(t / 60) * 60;
-    let sum = 0;
-    for (const [k, v] of this.tmin) { if (k <= m - 1440 * 60) this.tmin.delete(k); else sum += v; }
+    // the minutes of 48 hours: the 24 hours to now and the 24 before them (the tile's change, spec 42)
+    let sum = 0, prev = 0;
+    for (const [k, v] of this.tmin) { if (k <= m - 2880 * 60) this.tmin.delete(k); else if (k <= m - 1440 * 60) prev += v; else sum += v; }
     const ids = sum !== this.tsum ? ['var.t_burn24'] : [];
     T.inflow_24h = this.tsum = sum;
+    if (T.minutes_48h) { T.prev_24h = prev; T.change_24h = prev > 0 ? sum / prev - 1 : null; }
     const day = isoS(t * 1000).slice(0, 10), d = this.f.treasury_daily;
     if (day > T.day) {
       T.day = day;
@@ -404,13 +520,25 @@ export class Ledger {
   tier2(snap) {
     const f = this.f;
     if (!snap || !snap.holders) return [];
-    f.holders = snap.holders;
+    // a snapshot that does not carry the largest wallets' share keeps the last one (it is read with each base)
+    f.holders = { ...snap.holders, wallets_top: snap.holders.wallets_top || (f.holders && f.holders.wallets_top) };
     const hr = f.hourly;
     if (snap.hourly && hr.holders) hr.ts.forEach((h, i) => { if (h in snap.hourly) hr.holders[i] = snap.hourly[h]; else if (i && hr.holders[i] == null) hr.holders[i] = hr.holders[i - 1]; });
-    return ['var.holders', 'var.holder_bands', 'var.holders_top'];
+    return ['var.holders', 'var.holder_bands', 'var.holders_top', 'var.t_holders', 'var.t_wallets'];
   }
 
   stamp(ms) { if (Number.isFinite(ms) && (!this.at || ms > Date.parse(this.at))) { this.at = isoS(ms); this.f.live_at = this.at; } }
+}
+
+/** Each exchange's figures as the volume by exchange table reads them: [{exchange, pair, price, volume_24h, share}],
+ *  the venues heard from with a volume, largest first. */
+export function byExchange(venues) {
+  const rows = Object.values(venues || {}).filter(v => v && (v.fresh !== false) && Number.isFinite(v.volume_24h_usd) && v.volume_24h_usd > 0)
+    .map(v => ({ exchange: VENUE_NAME[v.venue] || v.venue, pair: v.symbol ? `${String(v.symbol).replace(/[-_/]?(USDT|USDC|USD|KRW)$/, '')}/${v.quote || ''}`.replace(/\/$/, '') : '', price: v.price_usd, volume_24h: v.volume_24h_usd }))
+    .sort((a, b) => b.volume_24h - a.volume_24h);
+  const sum = rows.reduce((a, r) => a + r.volume_24h, 0);
+  rows.forEach(r => { r.share = sum ? r.volume_24h / sum : 0; });
+  return rows;
 }
 
 /** What of a recipient's claim is where, as the reader computes it: [held, locked, exchange, pool, elsewhere].
@@ -440,6 +568,7 @@ export function playMinute(doc, r, sink, when = (ms, fn) => fn()) {
     when(59 * 1000 / speed, () => {
       sink.ticker({ price: r[at('close')], turnover: r[at('volume_24h')], ts: start + MIN - 1000 });
       sink.kline({ start, o: r[at('open')], h: r[at('high')], l: r[at('low')], c: r[at('close')], v: r[at('volume')], closed: true });
+      if (at('net') >= 0 && r[at('net')] != null && sink.net) sink.net(start, r[at('net')]);
     });
   }
   return start;
@@ -543,7 +672,7 @@ export function start({ file, recipients, replay = null, relay = null, relayOpts
   const ledger = new Ledger(doc, based ? recipients : null), up = new Set();
   const state = { on: false, at: null, stage: based ? 'base' : 'before', file: doc, stop() {} };
   const sources = [];
-  let pending = new Set(), timer = 0, last = 0, clock = null, held = false, buffer = [], lastTicker = null, src = null, fallback = null, gapped = false, baseDue = !!baseAt;
+  let pending = new Set(), timer = 0, last = 0, clock = null, held = false, buffer = [], lastTicker = null, lastMarket = null, src = null, fallback = null, gapped = false, baseDue = !!baseAt;
   // the token cards wait while their history is read (`held`): nothing partial is drawn
   const TOKEN_CARDS = ['var.t_claimed', 'var.t_held', 'var.claimed', 'var.where', 'var.bands', 'var.top'];
   const flush = () => { timer = 0; last = performance.now(); let ids = [...pending]; pending = new Set(); if (held) ids = ids.filter(x => !TOKEN_CARDS.includes(x)); state.at = ledger.at; redraw(ids); status(); };
@@ -600,6 +729,7 @@ export function start({ file, recipients, replay = null, relay = null, relayOpts
         trade(doc, k, L);
         ledger.kline(k);
         if (lastTicker && lastTicker.ts >= k.start) ledger.ticker(lastTicker);
+        if (lastMarket) ledger.venues(lastMarket);
         go('trading');
         learnToken();
         return;
@@ -612,6 +742,7 @@ export function start({ file, recipients, replay = null, relay = null, relayOpts
       mark(ledger.transfer(e));
     },
     tier2: s => { if (state.stage === 'base') mark(ledger.tier2(s)); },
+    net: (start, usd) => { if (state.stage !== 'before') mark(ledger.netBuy(start, usd)); },
     treasury: e => mark(ledger.treasuryIn(e)),
     treasuryOut: e => mark(ledger.treasuryOut(e)),
     treasuryAt: t => mark(ledger.treasuryAt(t)),
@@ -627,19 +758,27 @@ export function start({ file, recipients, replay = null, relay = null, relayOpts
     up: name => { if (name === 'treasury' && doc.rehearsal) return; const was = !!up.size; up.add(name); if (!was) { state.on = true; status(); } },
     down: name => { up.delete(name); if (!up.size && state.on) { state.on = false; status(); } },
   };
+  const netOf = relayOpts.netMinutes || null;
   if (relay) {
     // the relay's frames onto the ledger: one door for every event, as the recording's player uses
     const ev = (kind, d) => {
       if (kind === 'transfer') sink.transfer({ ts: d.ts, from: d.from, to: d.to, tokens: d.tokens, tx: d.tx || null, block: d.block, index: d.index, burn: !!d.burn });
       else if (kind === 'tin') sink.treasury({ ts: d.ts, usd: d.usd, tx: d.tx || null, block: d.block, index: d.index });
       else if (kind === 'tout') sink.treasuryOut({ ts: d.ts, usd: d.usd, tx: d.tx || null, to: d.to, block: d.block, index: d.index });
-      else if (kind === 'bar') sink.kline({ start: d.start, o: d.o, h: d.h, l: d.l, c: d.c, v: d.v, closed: true });
+      else if (kind === 'bar') {
+        sink.kline({ start: d.start, o: d.o, h: d.h, l: d.l, c: d.c, v: d.v, closed: true });
+        // net buy volume has no relay frame yet (builder R: each exchange's trades with the taker's side); a preview takes
+        // each minute's from its recording, beside the relay's own bar of that minute
+        if (netOf && netOf.has(d.start)) sink.net(d.start, netOf.get(d.start));
+      }
     };
     const st = (f, v) => {
       if (f === 'tk' && v && Number.isFinite(v.price)) sink.ticker({ price: v.price, turnover: v.turnover, ts: v.ts, venues: v.venues });
       else if (f === 'bar' && v && !v.closed) sink.kline({ start: v.start, o: v.o, h: v.h, l: v.l, c: v.c, v: v.v, closed: false });
       else if (f === 'heads' && v && v.treasury && Number.isFinite(v.treasury.ts)) sink.treasuryAt(v.treasury.ts);
       else if (f === 'launch' && !based) { const l = relayLaunch(v); if (l) sink.launch(l); }
+      // the exchanges' figures; before the switch the latest is kept and drawn with the first trade
+      else if (f === 'market' && v) { if (state.stage !== 'before') mark(ledger.venues(v)); else lastMarket = v; }
     };
     src = relaySource(relay, placeOf(doc), {
       event: ev, state: st,

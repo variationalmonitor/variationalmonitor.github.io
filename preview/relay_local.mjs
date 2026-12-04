@@ -35,7 +35,7 @@ export async function startRelay(o) {
     CHAIN_MS: 1000, TICK_MS: 1000, IDLE_TICK_MS: 2000, TREASURY_MS: 2000, DOCS_MS: 2000, OPS_MS: 2000, FRAME_MS: 250, ...(o.cadences || {}),
   };
   if (o.replay) {
-    vars.VENUE_URLS = JSON.stringify({ bybit: `ws://127.0.0.1:${o.stubPort}/bybit` });
+    vars.VENUE_URLS = JSON.stringify({ bybit: `ws://127.0.0.1:${o.stubPort}/bybit`, bitget: `ws://127.0.0.1:${o.stubPort}/bitget` });
     vars.CHAIN_RPC = JSON.stringify({ ethereum: [`${s}/rpc`, `${s}/rpc2`], ...(o.treasuryFixture ? { arbitrum: [`${s}/arb`] } : {}) });
   }
   if (!o.treasuryFixture && !o.realTreasury) vars.TREASURY = 'off';

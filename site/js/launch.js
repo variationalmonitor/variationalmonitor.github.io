@@ -21,12 +21,13 @@ export const HISTORY_MS = 6 * 3600000;      // a token history older than this i
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
 const iso = ms => new Date(ms).toISOString().slice(0, 16) + 'Z';
 const lc = a => String(a || '').toLowerCase();
-const VENUE_NAME = { bybit: 'Bybit' };
+// the exchanges the relay reads (relay/venues.js ADAPTERS)
+const VENUE_NAME = { bybit: 'Bybit', binance: 'Binance', okx: 'OKX', upbit: 'Upbit', bithumb: 'Bithumb', coinbase: 'Coinbase', kucoin: 'KuCoin', gate: 'Gate', bitget: 'Bitget', mexc: 'MEXC', hyperliquid: 'Hyperliquid' };
 
 /** The launch file as the page uses it, or null: a time and a venue at least, every address well formed. */
 export function readLaunch(doc) {
   if (!doc || typeof doc !== 'object' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z$/.test(doc.at || '')) return null;
-  const venues = (Array.isArray(doc.venues) ? doc.venues : []).filter(v => v && VENUE_NAME[v.venue] && /^[A-Z0-9]{2,20}$/.test(v.symbol || ''));
+  const venues = (Array.isArray(doc.venues) ? doc.venues : []).filter(v => v && VENUE_NAME[v.venue] && /^[A-Z0-9_-]{2,24}$/.test(v.symbol || ''));
   if (!venues.length) return null;
   const out = { at: doc.at, venues };
   const chain = doc.chain && typeof doc.chain === 'object' ? doc.chain : null;
@@ -47,7 +48,7 @@ export const armed = (launch, now) => !!launch && now >= Date.parse(launch.at) -
 /** A one-minute candle that is the first trade: turnover above zero, no earlier than a minute before the file's time. */
 export const isFirstTrade = (k, launch) => !!launch && Number.isFinite(k.start) && k.start >= Date.parse(launch.at) - 60000 && (k.v > 0);
 
-const bars = step => ({ step, ts: [], o: [], h: [], l: [], c: [], v: [] });
+const bars = step => ({ step, ts: [], o: [], h: [], l: [], c: [], v: [], n: [] });
 
 /** The live file the page draws from before any base exists: nothing in it but what the launch file states. Its
  *  `token` is null until the first trade (the page stays the before-launch page); `rehearsal` is a preview's label. */
@@ -71,6 +72,8 @@ export function trade(doc, k, launch) {
   const v = launch.venues[0];
   doc.token = { symbol: v.symbol.replace(/(USDT|USDC|USD)$/, ''), contract: null };
   doc.market.first_trade = iso(k.start);
+  // the money for buyback and burn since launch starts at zero with the first trade (spec 42)
+  if (doc.treasury) { doc.treasury.since_launch = 0; doc.treasury.since = new Date(k.start).toISOString().slice(0, 19) + 'Z'; }
   doc.events = [{ ts: iso(k.start), label: 'First trade', on: 'price' }].concat((doc.events || []).filter(e => e.label !== 'First trade'));
   return doc;
 }

@@ -27,12 +27,14 @@ def main():
     replay = load(a.replay)
     replay.pop("tier2", None)
     f = replay["fields"]
-    replay["minutes"] = [[m[f.index("minute")]] + [None] * (len(f) - 2) + [m[f.index("transfers")]] for m in replay["minutes"]]
+    # each minute's own time and transfers; the venues' candles left out (whatever fields follow the transfers)
+    keep = lambda m: [m[i] if k in ("minute", "transfers") else None for i, k in enumerate(f)]
+    replay["minutes"] = [keep(m) for m in replay["minutes"]]
     base_b = load(a.base_b)
     doc = {"base_a": load(a.base_a), "recipients_a": load(a.recipients_a), "replay": replay, "base_b": {k: base_b[k] for k in KEEP_B}}
     OUT.write_bytes(gzip.compress(json.dumps(doc, separators=(",", ":")).encode(), 9))
     print("wrote %s (%.0f KB): %d minutes, %d transfers" % (OUT, OUT.stat().st_size / 1e3, len(replay["minutes"]),
-                                                             sum(len(m[-1]) for m in replay["minutes"])))
+                                                             sum(len(m[f.index("transfers")] or []) for m in replay["minutes"])))
 
 
 if __name__ == "__main__":

@@ -979,6 +979,26 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   Price its price and volume, the others their tiles or headline card). Price repeats no other page's chart (the
   owner: "keep it lean"; the catalog's residency assertion allows a `pointer` card only on the summary page). The thin
   pages wait for a researched design: add nothing to them until it comes.
+- The pages filled (spec 42; the owner: "fill in more data for each tab, but i dont want to add useless shit"):
+  Price: `Net buy volume, 24h` (market buys less market sells, the taker's side; label the exchanges counted) beside
+  Price and Volume 24h (summed over every exchange the relay hears, `Spot, N exchanges`); under `$VAR price` the card
+  `Net buy volume` (signed bars, per hour to 7D, per day beyond, the range's total, none at 24H) and `Volume, by
+  exchange` (Exchange, Pair, Price, Volume 24h, Share with its bar; ten rows then Show all; the relay's `market`
+  figures). Buyback and Burn: the 24h tile's change against the 24 hours before (48 hours of minutes in the treasury
+  base) and `For buyback and burn, since launch` (from the first trade; hidden at zero and when it equals the 24h
+  figure, `distinctFrom`). Genesis Distribution: `To exchanges and DEXs, 24h` and `Recipients that exited` (under 0.1%
+  of the claim still held, own vesting counted as held); still held at the end of each allocation band's row (`tail`);
+  a `24h` column on the largest recipients (against the holding the base names for 24 hours before it). Holders:
+  `Holders` (the count; the chart prints none) and `100 largest wallets` (code-less addresses, a delegation-only account
+  counts, exchanges left out). The wallet field on all four pages. What counts as an exchange: (a) an address the
+  exchange publishes itself, `pipeline/config/exchange_addresses.json` (Bybit, KuCoin and MEXC on Ethereum and
+  Arbitrum, Hyperliquid's bridge; each with its source; Binance's superseded list left out), (b) an address that
+  forwarded tokens into one of (a), from that transfer on (Ledger `learnDeposit`, the reader the same; the recipients
+  file carries the learned ones and the transfers still pending). A tile with nothing to count is not drawn (`hideZero`).
+  Rehearsal: Bitget's real candles beside Bybit's (the stub speaks its protocol); net buy volume from Bybit's own public
+  trade archive (`preview/rehearsal.py --trades`, the opening half second left out), fed in a preview beside the relay's
+  bars from the recording, since the relay carries no trades yet. Not built: the perpetuals tab and tiles, the Holders
+  chart's joined and left bars, `Supply, by holder`.
 - Wallet lookup (`site/js/wallet.js`): a `Wallet` field in the title row of the live page (a row of its own on a phone)
   and a row of the recipients table open the side panel (`aside.ins.ins-wallet`, the chart panel's parts) for one
   address: rank, Received and Held (with their value at the latest price), its bar of where its tokens are, its

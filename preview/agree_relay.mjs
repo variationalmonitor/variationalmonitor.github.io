@@ -56,6 +56,11 @@ f.bands.rows.forEach((row, i) => { close(row.recipients, B.bands.rows[i].recipie
 close(f.bands.median, B.bands.median, 0.01, 'median allocation');
 B.top.slice(0, 20).forEach((row, i) => { close(f.top[i].address === row.address ? 0 : 1, 0, 0, `largest recipient ${i + 1}`); close(f.top[i].held, row.held, 1, `held by ${row.address}`); });
 close(f.burn.tokens, B.burn.tokens, 1, 'tokens burned');
+// spec 42's figures
+close(f.genesis.exited, B.genesis.exited, 0, 'recipients that exited');
+close(f.genesis.to_venues_24h, B.genesis.to_venues_24h, 1, 'to exchanges and DEXs, 24 hours');
+f.bands.rows.forEach((row, i) => close(row.held_share, B.bands.rows[i].held_share, 1e-5, `still held, ${row.label}`));
+B.top.slice(0, 20).forEach((row, i) => close(f.top[i].change_24h, row.change_24h, 1, `24h change of ${row.address}`));
 const TB = tre.base_b;
 close(f.treasury.inflow_24h, TB.treasury.inflow_24h, 0.01, 'treasury inflow, 24 hours');
 close(f.treasury.today, TB.treasury.today, 0.01, 'treasury inflow today');

@@ -142,7 +142,7 @@ const treasuryBase = () => ({
 
 test('a transfer into the treasury moves the third tile and the card; a transaction is one row', () => {
   const f = treasuryBase(), L = new Ledger(f, null), tx = '0x' + '2'.repeat(64);
-  assert.deepEqual(L.treasuryIn({ ts: '2026-12-03T23:59:24Z', usd: 5, tx, block: 101 }).sort(), ['var.burn', 'var.burn_days', 'var.t_burn24']);
+  assert.deepEqual(L.treasuryIn({ ts: '2026-12-03T23:59:24Z', usd: 5, tx, block: 101 }).sort(), ['var.burn', 'var.burn_days', 'var.t_burn24', 'var.t_burn_all']);
   L.treasuryIn({ ts: '2026-12-03T23:59:24Z', usd: 7, tx, block: 101 });
   assert.equal(f.treasury.inflow_24h, 42);
   assert.equal(f.treasury.today, 32);

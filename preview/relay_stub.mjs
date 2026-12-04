@@ -135,7 +135,7 @@ function arbRpc({ id, method, params }) {
 }
 
 // ---------- a minimal WebSocket server (RFC 6455: text frames out, masked frames in) ----------
-const sockets = { bybit: new Set() };
+const sockets = { bybit: new Set(), bitget: new Set() };
 function frame(text) {
   const b = Buffer.from(text), n = b.length;
   const head = n < 126 ? Buffer.from([0x81, n]) : n < 65536 ? Buffer.from([0x81, 126, n >> 8, n & 255]) : Buffer.concat([Buffer.from([0x81, 127]), (() => { const x = Buffer.alloc(8); x.writeBigUInt64BE(BigInt(n)); return x; })()]);
@@ -157,7 +157,7 @@ function readFrames(sock, buf, onText) {
   }
   return buf;
 }
-const send = obj => { const f = frame(JSON.stringify(obj)); for (const s of sockets.bybit) { try { s.write(f); } catch { /* gone */ } } };
+const send = (obj, venue = 'bybit') => { const f = frame(JSON.stringify(obj)); for (const s of sockets[venue]) { try { s.write(f); } catch { /* gone */ } } };
 
 // ---------- the venue, played on the market clock ----------
 const sym = { v: doc.symbol || 'EDGEUSDT' };
@@ -167,6 +167,13 @@ function playMinute(i) {
   const ts = m + 59e3, [o, h, l, c, v, v24] = [F.open, F.high, F.low, F.close, F.volume, F.volume_24h].map(k => r[k]);
   send({ topic: `tickers.${sym.v}`, ts, type: 'snapshot', data: { symbol: sym.v, lastPrice: String(c), turnover24h: String(v24), volume24h: String(v24 / c) } });
   send({ topic: `kline.1.${sym.v}`, ts, type: 'snapshot', data: [{ start: m, end: m + 59999, interval: '1', open: String(o), close: String(c), high: String(h), low: String(l), volume: String(v / c), turnover: String(v), confirm: true, timestamp: ts }] });
+  // Bitget (spec 42), its v2 public protocol: the ticker with its rolling 24-hour quote volume, the minute candle
+  const g = F.bitget !== undefined ? r[F.bitget] : null;
+  if (g) {
+    const [go, gh, gl, gc, gv, g24] = g, arg = { instType: 'SPOT', channel: 'ticker', instId: 'EDGEUSDT' };
+    send({ action: 'snapshot', arg, data: [{ instId: 'EDGEUSDT', lastPr: String(gc), quoteVolume: String(g24), baseVolume: String(g24 / gc), ts: String(ts) }], ts }, 'bitget');
+    send({ action: 'update', arg: { ...arg, channel: 'candle1m' }, data: [[String(m), String(go), String(gh), String(gl), String(gc), String(gv / gc), String(gv), String(gv)]], ts }, 'bitget');
+  }
 }
 let played = 0;
 setInterval(() => { const t = market(); while (played < doc.minutes.length && Date.parse(doc.minutes[played][F.minute]) + 59e3 <= t) playMinute(played++); }, 20);
@@ -209,6 +216,11 @@ server.on('upgrade', (req, sock) => {
   let buf = Buffer.alloc(0);
   sock.on('data', d => {
     buf = readFrames(sock, Buffer.concat([buf, d]), text => {
+      if (venue === 'bitget') {
+        if (text === 'ping') sock.write(frame('pong'));
+        else { try { for (const a of JSON.parse(text).args || []) sock.write(frame(JSON.stringify({ event: 'subscribe', arg: a }))); } catch { /* not ours */ } }
+        return;
+      }
       if (text.includes('"ping"')) sock.write(frame(JSON.stringify({ op: 'pong', success: true, ret_msg: 'pong' })));
       else { try { const m = JSON.parse(text); if (m.args) sym.v = m.args[0].split('.').pop(); } catch { /* not ours */ } sock.write(frame(JSON.stringify({ success: true, ret_msg: 'subscribe', op: 'subscribe' }))); }
     });

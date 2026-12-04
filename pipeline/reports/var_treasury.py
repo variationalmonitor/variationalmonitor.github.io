@@ -111,7 +111,7 @@ def apply(state: dict, rows, head: int, head_t: int) -> dict:
             state["latest"] = ([{"ts": stamp(t), "usd": round(usd, 6), "tx": tx}] + state["latest"])[:5]
         state["block"], state["index"] = block, index
     roll(head_t)
-    edge = head_t // 60 * 60 - 1440 * 60
+    edge = head_t // 60 * 60 - 2880 * 60           # 48 hours: the 24 and the 24 before them (the tile's change, spec 42)
     state["minutes"] = {str(k): round(v, 6) for k, v in sorted(mins.items()) if k > edge}
     state["block"], state["index"], state["head_t"] = head, None, head_t          # every block to the head is read: whole
     state["today"] = round(state["today"], 6)
@@ -134,8 +134,11 @@ def base_of(state: dict, site_treasury: dict | None, days: int = 30) -> dict:
     today_v = round(state["today"], 2)
     dates.append(today); inflow.append(today_v)
     mins = sorted([int(k), v] for k, v in state["minutes"].items())
+    cut = state["head_t"] // 60 * 60 - 1440 * 60
+    last24, prev24 = sum(v for m, v in mins if m > cut), sum(v for m, v in mins if m <= cut)
     return {"treasury": {"address": TREASURY, "usdc": USDC, "explorer": "https://arbiscan.io", "block": state["block"], "index": state["index"],
-                         "as_of": stamp(state["head_t"]), "inflow_24h": round(sum(v for _, v in mins), 6), "today": today_v, "day": today,
+                         "as_of": stamp(state["head_t"]), "inflow_24h": round(last24, 6), "prev_24h": round(prev24, 6),
+                         "change_24h": round(last24 / prev24 - 1, 6) if prev24 > 0 else None, "minutes_48h": True, "today": today_v, "day": today,
                          "minutes": mins, "latest": state["latest"], "outs": [], "buy_to": []},
             "treasury_daily": {"dates": dates, "inflow": inflow}}
 
@@ -148,8 +151,8 @@ def check(doc) -> list[str]:
     t, d = (doc or {}).get("treasury"), (doc or {}).get("treasury_daily")
     if not isinstance(t, dict) or not isinstance(d, dict):
         return ["var_treasury: not {treasury, treasury_daily}"]
-    if abs(sum(v for _, v in t.get("minutes", [])) - t.get("inflow_24h", 0)) > 0.01:
-        errors.append("var_treasury: the minutes do not add to inflow_24h")
+    if abs(sum(v for _, v in t.get("minutes", [])) - t.get("inflow_24h", 0) - t.get("prev_24h", 0)) > 0.01:
+        errors.append("var_treasury: the minutes do not add to inflow_24h and prev_24h")
     if not d.get("dates") or d["dates"][-1] != t.get("day") or abs(d["inflow"][-1] - t.get("today", 0)) > 0.005:
         errors.append("var_treasury: today's entry of the per-day series is not treasury.today")
     if d.get("dates") != sorted(set(d.get("dates", []))):
@@ -172,7 +175,7 @@ def build(store: Path, site_treasury: dict | None, offline: bool, now: float | N
         day0 = head_t // 86400 * 86400
         last = (site_treasury or {}).get("dates") or []
         after = int(datetime.strptime(last[-1], "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()) + 86400 if last else day0
-        from_t = min(head_t - 86400, max(after, day0 - 3 * 86400), day0)
+        from_t = min(head_t - 2 * 86400, max(after, day0 - 3 * 86400), day0)
         state = empty_state(from_t)
         first = block_at(from_t, head)
     else:

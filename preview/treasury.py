@@ -107,16 +107,19 @@ def per_tx(rows, n=5):
     return txs
 
 
-def base(rows, outs, head, head_t, site, start_day):
-    """What the page needs at block `head` (time head_t), from the transfers up to it."""
+def base(rows, outs, head, head_t, site, start_day, since=None, since_usd=None):
+    """What the page needs at block `head` (time head_t), from the transfers up to it. The minutes of 48 hours (the 24
+    hours and the 24 before them: the tile's change, spec 42); `since` and `since_usd`: the money since launch."""
     rows = [r for r in rows if r[0] <= head]
     outs = [r for r in outs if r[0] <= head]
     m_now = head_t // 60 * 60
     minutes = {}
     for r in rows:
         m = r[2] // 60 * 60
-        if m > m_now - 1440 * 60:
+        if m > m_now - 2880 * 60:
             minutes[m] = minutes.get(m, 0.0) + r[3]
+    last24 = sum(v for m, v in minutes.items() if m > m_now - 1440 * 60)
+    prev24 = sum(v for m, v in minutes.items() if m <= m_now - 1440 * 60)
     today = dayof(head_t)
     by_day = {}
     for r in rows:
@@ -135,10 +138,12 @@ def base(rows, outs, head, head_t, site, start_day):
     inflow.append(round(by_day.get(today, 0.0), 2))
     live = {"address": TREASURY, "usdc": USDC, "rpc": RPCS, "explorer": "https://arbiscan.io", "block": head, "as_of": stamp(head_t),
             # today: the same rounded value as today's entry of the per-day series, so the page prints one figure
-            "inflow_24h": round(sum(minutes.values()), 6), "today": inflow[-1], "day": today,
+            "inflow_24h": round(last24, 6), "prev_24h": round(prev24, 6), "change_24h": round(last24 / prev24 - 1, 6) if prev24 > 0 else None,
+            "minutes_48h": True, "today": inflow[-1], "day": today,
             "minutes": sorted([m, round(v, 6)] for m, v in minutes.items()), "latest": per_tx(rows),
             "outs": [{"ts": stamp(r[2]), "usd": round(r[3], 6), "tx": r[4], "to": r[5]} for r in sorted(outs, reverse=True)[:5]],
-            "buy_to": [], "note": NOTE}
+            "buy_to": [], "note": NOTE,
+            **({"since": since, "since_launch": round(since_usd, 2)} if since and since_usd is not None else {})}
     return live, {"dates": dates, "inflow": inflow}
 
 
@@ -158,6 +163,7 @@ def main():
     ap.add_argument("--from-day", help="read from 00:00 UTC of this day (YYYY-MM-DD), and check it against the site's series")
     ap.add_argument("--lag", type=int, default=0, help="cut the base this many seconds before the head (a preview's refresh: "
                     "settlement transactions land about once a minute, so a page opened just after a refresh still has some to apply)")
+    ap.add_argument("--since", help="the launch's first trade (UTC): the base carries the money since then (spec 42)")
     ap.add_argument("--fixture", help="write the agreement fixture here instead (gzipped JSON)")
     ap.add_argument("--minutes", type=int, default=10, help="with --fixture: minutes between the two bases")
     args = ap.parse_args()
@@ -170,7 +176,7 @@ def main():
     # from the first day the site's series does not hold (no more than three days back), and the 24 hours to the head
     day0 = head_t // 86400 * 86400
     after = int(datetime.strptime(site["dates"][-1], "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()) + 86400 if site["dates"] else day0
-    t0 = min(head_t - 86400, max(after, day0 - 3 * 86400))
+    t0 = min(head_t - 2 * 86400, max(after, day0 - 3 * 86400))
     if args.from_day:
         t0 = min(t0, int(datetime.strptime(args.from_day, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()))
     # the first day the transfers cover whole (t0 is a midnight unless the 24 hours reach back further than it)
@@ -195,6 +201,24 @@ def main():
         full = json.loads((Path(args.data) / "treasury.json").read_text(encoding="utf-8"))
         want = dict(zip(full["dates"], full["inflow"])).get(k)
         print("check %s: transfers into the treasury $%s, the site's treasury.json $%s" % (k, "{:,.2f}".format(got), want))
+    since_usd = None
+    if args.since:
+        # the money since the launch's first trade: that day's transfers from that minute (read once, cached), the site's
+        # own days after it, and the transfers of the days after the site's series
+        st = int(datetime.strptime(args.since, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc).timestamp())
+        sday = dayof(st)
+        full = json.loads((Path(args.data) / "treasury.json").read_text(encoding="utf-8"))
+        last = full["dates"][-1] if full["dates"] else sday
+        cached = Path(args.cache).with_name("since_%d.json" % st) if args.cache else None
+        if cached and cached.exists():
+            first_day = json.loads(cached.read_text())
+        else:
+            b0, b1 = block_at(st, head), block_at((st // 86400 + 1) * 86400, head) - 1
+            first_day = round(sum(r[3] for r in transfers(b0, b1, 2)), 6)
+            if cached:
+                cached.write_text(json.dumps(first_day))
+        site_days = sum(v for d, v in zip(full["dates"], full["inflow"]) if v is not None and sday < d <= last)
+        since_usd = first_day + site_days + sum(r[3] for r in rows if dayof(r[2]) > last and r[0] <= head)
     if args.fixture:
         a = block_at(head_t - args.minutes * 60, head)
         a_t = block_ts(a)
@@ -206,7 +230,7 @@ def main():
         Path(args.fixture).write_bytes(gzip.compress(json.dumps(doc, separators=(",", ":")).encode(), 9))
         print("fixture %s: %d transfers in %d minutes (%.0f KB)" % (args.fixture, len(doc["transfers"]), args.minutes, Path(args.fixture).stat().st_size / 1e3))
         return
-    live, daily = base(rows, outs, head, head_t, site, start_day)
+    live, daily = base(rows, outs, head, head_t, site, start_day, args.since, since_usd)
     out = Path(args.out)
     tmp = out.with_suffix(".tmp")
     tmp.write_text(json.dumps({"treasury": live, "treasury_daily": daily}, separators=(",", ":")), encoding="utf-8")

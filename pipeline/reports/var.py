@@ -189,7 +189,7 @@ _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 # ------------------------------------------------------------------ the launch file (var_launch.json, spec 33)
 
-LAUNCH_VENUES = {"bybit"}            # the venues the page reads (site/js/varlive.js VENUES)
+LAUNCH_VENUES = {"bybit", "binance", "okx", "upbit", "bithumb", "coinbase", "kucoin", "gate", "bitget", "mexc", "hyperliquid"}   # the relay's (relay/venues.js)
 _LAUNCH_AT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z")
 _ADDR = re.compile(r"0x[0-9a-fA-F]{40}")
 
@@ -225,7 +225,7 @@ def check_launch(doc) -> list[str]:
         errors.append("var_launch: `at` is not a UTC time (2026-12-10T12:00Z)")
     venues = doc.get("venues")
     if not isinstance(venues, list) or not venues or any(not isinstance(v, dict) or v.get("venue") not in LAUNCH_VENUES
-                                                         or not re.fullmatch(r"[A-Z0-9]{2,20}", str(v.get("symbol", ""))) for v in venues):
+                                                         or not re.fullmatch(r"[A-Z0-9_-]{2,24}", str(v.get("symbol", ""))) for v in venues):
         errors.append("var_launch: `venues` must name a venue the page reads (%s) and its symbol" % ", ".join(sorted(LAUNCH_VENUES)))
     for k in ("token", "distributor", "burn"):
         if k in doc and not (isinstance(doc[k], str) and _ADDR.fullmatch(doc[k])):

@@ -42,9 +42,12 @@ class TreasuryBase(unittest.TestCase):
         self.assertEqual(base["treasury_daily"]["inflow"], [10.0, 20.0, 7.5, 1.0])
         self.assertAlmostEqual(base["treasury"]["inflow_24h"], 8.5)
         self.assertEqual(vt.check(base), [])
-        # an hour later: the minutes before the 24 hours drop out
+        # an hour later: the minutes before the 24 hours move to the 24 before them (the tile's change)
         st = vt.apply(st, [], 140, T("2026-12-04T10:01"))
-        self.assertAlmostEqual(vt.base_of(st, None)["treasury"]["inflow_24h"], 1.0)
+        b2 = vt.base_of(st, None)["treasury"]
+        self.assertAlmostEqual(b2["inflow_24h"], 1.0)
+        self.assertAlmostEqual(b2["prev_24h"], 7.5)
+        self.assertAlmostEqual(b2["change_24h"], 1.0 / 7.5 - 1, places=5)
 
     def test_a_partial_first_day_is_not_kept_as_a_day(self):
         st = vt.empty_state(T("2026-12-03T06:00"))
@@ -57,7 +60,7 @@ class TreasuryBase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(vt.build(Path(d), None, offline=True), {})
         self.assertEqual(vt.check({}), [])
-        self.assertTrue(vt.check({"treasury": {"minutes": [[0, 1]], "inflow_24h": 5, "day": "x", "today": 0, "block": 1}, "treasury_daily": {"dates": ["y"], "inflow": [0]}}))
+        self.assertTrue(vt.check({"treasury": {"minutes": [[0, 1]], "inflow_24h": 5, "prev_24h": 0, "day": "x", "today": 0, "block": 1}, "treasury_daily": {"dates": ["y"], "inflow": [0]}}))
 
 
 if __name__ == "__main__":

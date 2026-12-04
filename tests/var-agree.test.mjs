@@ -33,6 +33,13 @@ test('the browser applies the transfers between two bases and arrives at the sec
     close(f.top[i].held, row.held, 1, `held by ${row.address}`);
   });
   close(f.burn.tokens, B.burn.tokens, 1, 'tokens burned');
+  // spec 42: the recipients that exited, the 24 hours to exchanges and DEX pools, still held per band, the largest
+  // recipients' change over 24 hours
+  assert.equal(f.genesis.exited, B.genesis.exited, 'recipients that exited');
+  close(f.genesis.exited_share, B.genesis.exited_share, 1e-6, 'share of recipients that exited');
+  close(f.genesis.to_venues_24h, B.genesis.to_venues_24h, 1, 'to exchanges and DEXs, 24 hours');
+  f.bands.rows.forEach((row, i) => close(row.held_share, B.bands.rows[i].held_share, 1e-5, `still held, ${row.label}`));
+  B.top.slice(0, 20).forEach((row, i) => close(f.top[i].change_24h, row.change_24h, 1, `24h change of ${row.address}`));
 });
 
 // The treasury's inflow agrees too (spec 32). Two bases of Variational's real Protocol Treasury read from Arbitrum ten

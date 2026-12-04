@@ -624,12 +624,19 @@ async function startLive(seq) {
   };
   app.live = start({ file, recipients, replay: relay ? null : replay, relay, launch, redraw, status: drawAsOf, reread, rereadLaunch: loadLaunch, rereadBase,
     baseAt: preview && replay && replay.base_at ? replay.base_at : null, loadBaseAt: preview ? loadPreviewBase : null,
-    relayOpts: preview ? { market: true, previewRecipients: true } : {},
+    relayOpts: preview ? { market: true, previewRecipients: true, netMinutes: netMinutesOf(replay) } : {},
     recipientsFor: live => loadRecipients(live),
     // the launch's stages: the page shows the file the engine keeps (the seed, then the base) and switches state
     onStage: (stage, doc) => { pin(page.state.file, doc); if (livePage && sameSection(livePage, page)) restate(); } });
   if (!app.live) { livePage = null; return; }
   if (!f.token && app.live.stage !== 'before') pin(page.state.file, app.live.file);
+}
+// a preview's recording: each minute's net buy volume by the minute's start (ms), for the relay path (spec 42 item 4)
+function netMinutesOf(replay) {
+  if (!replay || !Array.isArray(replay.fields) || replay.fields.indexOf('net') < 0) return null;
+  const mi = replay.fields.indexOf('minute'), ni = replay.fields.indexOf('net'), out = new Map();
+  for (const r of replay.minutes || []) if (r[ni] != null) out.set(Date.parse(r[mi]), r[ni]);
+  return out;
 }
 /** The $VAR page changed state in place (the launch switched it on, a first base took over): its cards, rail and range
  *  are built again for the new state, without a reload; a change within a state redraws every card. */

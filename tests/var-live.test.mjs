@@ -29,11 +29,11 @@ test('the page has two states, and the before-launch page is what it was', () =>
   // unlocks and the perp DEX tokens are not in the live state (the owner, 4 Dec 2026: "useless after tge")
   // since spec 37 the live state is a group of four pages; each tile sits on the page it belongs to (the owner, 4 Dec
   // 2026: "they need to be moved where they belong"), Price keeps the price and the volume
-  assert.deepEqual(cards('live'), ['var.t_price', 'var.t_volume', 'var.price']);
+  assert.deepEqual(cards('live'), ['var.t_price', 'var.t_volume', 'var.t_net', 'var.price', 'var.net', 'var.venues']);
   const on = tab => CATALOG.filter(c => c.tab === tab).map(c => c.id);
-  assert.deepEqual(on('token/var/buyback'), ['var.t_burn24', 'var.burn', 'var.burn_days']);
-  assert.deepEqual(on('token/var/genesis'), ['var.t_claimed', 'var.t_held', 'var.claimed', 'var.where', 'var.bands', 'var.top']);
-  assert.deepEqual(on('token/var/holders'), ['var.holders', 'var.holder_bands', 'var.holders_top']);
+  assert.deepEqual(on('token/var/buyback'), ['var.t_burn24', 'var.t_burn_all', 'var.burn', 'var.burn_days']);
+  assert.deepEqual(on('token/var/genesis'), ['var.t_claimed', 'var.t_held', 'var.t_venues', 'var.t_exited', 'var.claimed', 'var.where', 'var.bands', 'var.top']);
+  assert.deepEqual(on('token/var/holders'), ['var.t_holders', 'var.t_wallets', 'var.holders', 'var.holder_bands', 'var.holders_top']);
   assert.deepEqual(PAGES.filter(p => p.section === '$VAR').map(p => [p.id, p.label]),
     [['token/var', 'Price'], ['token/var/buyback', 'Buyback and Burn'], ['token/var/genesis', 'Genesis Distribution'], ['token/var/holders', 'Holders']]);
   assert.ok(PAGES.filter(p => p.section === '$VAR').every(p => JSON.stringify(p.state) === JSON.stringify(page.state)), 'one state for the group');

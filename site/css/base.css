@@ -222,6 +222,11 @@ main { flex: 1; padding: var(--sp-5) var(--pad) var(--sp-8); }
   .page:has(> .span-3:nth-child(5 of .span-3)) > .span-3 { grid-column: span 2; }
   .page:has(> .span-3:nth-child(5 of .span-3)) > .span-6 { grid-column: span 5; }
   .page:has(> .span-3:nth-child(5 of .span-3)) > .span-12 { grid-column: span 10; }
+  /* the tiles a page shows share their row, never leaving a hole (spec 42): three as thirds, two as halves, one across;
+     a tile with nothing to show is hidden and not counted */
+  .page:has(> .span-3:not([hidden]):nth-child(3 of .span-3:not([hidden]))):not(:has(> .span-3:not([hidden]):nth-child(4 of .span-3:not([hidden])))) > .span-3 { grid-column: span 4; }
+  .page:has(> .span-3:not([hidden]):nth-child(2 of .span-3:not([hidden]))):not(:has(> .span-3:not([hidden]):nth-child(3 of .span-3:not([hidden])))) > .span-3 { grid-column: span 6; }
+  .page:has(> .span-3:not([hidden])):not(:has(> .span-3:not([hidden]):nth-child(2 of .span-3:not([hidden])))) > .span-3 { grid-column: span 12; }
 }
 
 /* ---------- foot: the credit, at the end of the content (the viewport's bottom on a short page) ---------- */
@@ -252,7 +257,7 @@ main { flex: 1; padding: var(--sp-5) var(--pad) var(--sp-8); }
 /* ---------- responsive ---------- */
 @media (max-width: 1279px) {
   .span-3 { grid-column: span 6; }
-  .page > .span-3:nth-child(odd of .span-3):nth-last-child(1 of .span-3) { grid-column: span 12; }
+  .page > .span-3:not([hidden]):nth-child(odd of .span-3:not([hidden])):nth-last-child(1 of .span-3:not([hidden])) { grid-column: span 12; }
 }
 @media (max-width: 1180px) {
   .span-8 { grid-column: span 12; }

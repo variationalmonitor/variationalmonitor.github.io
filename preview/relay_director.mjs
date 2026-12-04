@@ -34,7 +34,7 @@ async function startFor(site, name) {
   running.set(key, r);
   // the treasury base from the relay's first look on: its place and the relay's coverage meet, so no gap
   const tr = cfg.treasury;
-  await run('/usr/bin/python3', [path.join(ROOT, 'preview/treasury.py'), '--data', path.join(cfg.dir, 'data'), '--out', tr.out, '--cache', tr.cache], { timeout: 120000 });
+  await run('/usr/bin/python3', [path.join(ROOT, 'preview/treasury.py'), '--data', path.join(cfg.dir, 'data'), '--out', tr.out, '--cache', tr.cache, ...(tr.since ? ['--since', tr.since] : [])], { timeout: 180000 });
   await run('/usr/bin/python3', [path.join(ROOT, 'preview/build_sites.py'), '--into', cfg.dir, '--treasury', tr.out, '--treasury-only'], { timeout: 60000 });
   say(`${key}: relay on ${st.ports[1]} (cover ${JSON.stringify(r.cover)}), treasury base refreshed, ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   return r;

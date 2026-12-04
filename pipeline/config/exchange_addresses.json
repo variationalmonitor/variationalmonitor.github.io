@@ -1,0 +1,1685 @@
+{
+ "note": "Addresses the exchanges publish themselves (spec 42 rule (a)): each with the exchange's own page or file it was read from (`source`) and the label it gives it (`as_published`). Binance's eleven entries were left out: they came from a 2022 post Binance has since superseded, so they are not a current publication. Binance's and OKX's current lists are archives that were not downloaded; Bitget, Gate, Coinbase, Upbit and Bithumb publish none. Rule (b): an address that forwarded tokens it received into one of these is that exchange's deposit address from that transfer on.",
+ "read": "2026-12-04",
+ "exchanges": {
+  "Bybit": {
+   "addresses": [
+    {
+     "chain": "ethereum",
+     "address": "0xd07e6ab4b75b3da5a96b5e81064a65fc04f98814",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AAVE-Ethereum, AGI-Ethereum, AGLA-Ethereum, APEX-Ethereum, BEAM-Ethereum +30 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x01e2fb8f565d5e3cb9e0e8f0b607a96169b94393",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AAVE-Ethereum, ETH-Ethereum, LDO-Ethereum, UNI-Ethereum, USDC-Ethereum, USDT-Ethereum +1 more row"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x7a84c1f1aa344d466b0f161f57b0321b98faf6ee",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AAVE-Ethereum, CRV-Ethereum, ETH-Ethereum, LDO-Ethereum, ONDO-Ethereum, UNI-Ethereum +2 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x9814ba501c7ad64bed5ac731d0a4f9a506e18f8a",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AAVE-Ethereum, AGI-Ethereum, AGLA-Ethereum, APEX-Ethereum, BEAM-Ethereum +29 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x18673311fec54ac2244a602e6d91845553d24e62",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AAVE-Ethereum, CRV-Ethereum, ETH-Ethereum, H-Ethereum, LINK-Ethereum, MNT-Ethereum +5 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x554e61af48afb53bd28670c3a2aa14ce858e63dd",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AAVE-Ethereum, ENA-Ethereum, ETH-Ethereum, H-Ethereum, ONDO-Ethereum, PEPE-Ethereum +4 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x223fea5291d43a2fb372c5f332e9ade371ded0b5",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AAVE-Ethereum, AGI-Ethereum, BLUR-Ethereum, CAP-Ethereum, CMETH-Ethereum +20 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xad85405cbb1476825b78a021fa9e543bf7937549",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AAVE-Ethereum, ETH-Ethereum, H-Ethereum, WLD-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xf440139a62b2b939699c5b3e09f88e40464ab9bc",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AAVE-Ethereum, AGI-Ethereum, AGLA-Ethereum, APEX-Ethereum, BEAM-Ethereum +35 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x93228d328c9c74c2bfe9f97638bbb5ef322f2bd5",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AAVE-Ethereum, CMETH-Ethereum, CRV-Ethereum, ENA-Ethereum, ETH-Ethereum, FET-Ethereum +22 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xa9cf4aa55c675badb68519e3cfa8f4be942e6d11",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AAVE-Ethereum, ENA-Ethereum, ETH-Ethereum, LINK-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xeb9af6505bdfd2b64848a21ed02f8ccab9144f5d",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AAVE-Ethereum, CRV-Ethereum, ENA-Ethereum, GALA-Ethereum, LINK-Ethereum, LIT-Ethereum +8 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x86dbaa55f0e65857b58109c3cb725deff4da3851",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AAVE-Ethereum, ETH-Ethereum, USDC-Ethereum, USDE-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x8c062ffcd87a1c5f7638b8cf18da5495c390c2cf",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AAVE-Ethereum, CRV-Ethereum, ENA-Ethereum, GALA-Ethereum, LINK-Ethereum, MANA-Ethereum +6 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x31cc188c4c8db0bb5d30ff7c74e04c4d64d81e1b",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AAVE-Ethereum, CAP-Ethereum, COMP-Ethereum, CRV-Ethereum, ENA-Ethereum, FET-Ethereum +15 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x3dedec283546862d78e7f0707215954e166907bd",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AAVE-Ethereum, CRV-Ethereum, ENA-Ethereum, GALA-Ethereum, LINK-Ethereum, LIT-Ethereum +8 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xd4d2e6ebca6c94dd28a0935ae468012fdda5d35a",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AAVE-Ethereum, CAP-Ethereum, ENA-Ethereum, ETH-Ethereum, FET-Ethereum, LDO-Ethereum +11 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xf89d7b9c864f589bbf53a82105107622b35eaa40",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AAVE-Ethereum, AGI-Ethereum, AGLA-Ethereum, APEX-Ethereum, BEAM-Ethereum +35 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xa7a93fd0a276fc1c0197a5b5623ed117786eed06",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AGI-Ethereum, AGLA-Ethereum, APEX-Ethereum, BEAM-Ethereum, BLUR-Ethereum +21 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xee5b5b923ffce93a870b3104b7ca09c3db80047a",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AGI-Ethereum, AGLA-Ethereum, APEX-Ethereum, BEAM-Ethereum, BLUR-Ethereum +23 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x88a1493366d48225fc3cefbdae9ebb23e323ade3",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AGI-Ethereum, AGLA-Ethereum, APEX-Ethereum, BEAM-Ethereum, BLUR-Ethereum +22 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xd860962a96cd471bbe60a83c33e65011d40eb65f",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AGI-Ethereum, AGLA-Ethereum, APEX-Ethereum, BEAM-Ethereum, BLUR-Ethereum +21 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x933646d78ede6f1ef5cf4a0a03e3a819c8057922",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AGI-Ethereum, AGLA-Ethereum, APEX-Ethereum, BEAM-Ethereum, BLUR-Ethereum +21 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x35696b0847ed8428a098cba726b6514582aa5fc7",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AGI-Ethereum, AGLA-Ethereum, APEX-Ethereum, BEAM-Ethereum, BLUR-Ethereum +21 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x8d6d3479c94bb95e737b72186192ff5e7fedf3a2",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AGI-Ethereum, AGLA-Ethereum, APEX-Ethereum, BEAM-Ethereum, BLUR-Ethereum +21 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xf2f40c3bb444288f6f64d8336dcc14dbd929fd94",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AGI-Ethereum, AGLA-Ethereum, APEX-Ethereum, BEAM-Ethereum, BLUR-Ethereum +21 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x036c43bebe5fa5dff3c299584b4a6c1923c7d932",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AGI-Ethereum, AGLA-Ethereum, APEX-Ethereum, BEAM-Ethereum, BLUR-Ethereum +21 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xcbf446565eddf074b2c99e8f1c15582a0bfe6eba",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AGI-Ethereum, AGLA-Ethereum, APEX-Ethereum, BEAM-Ethereum, BLUR-Ethereum +21 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xbce9aecd3985d4cbb9d273453159a26301fa02ef",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AGI-Ethereum, AGLA-Ethereum, APEX-Ethereum, BEAM-Ethereum, BLUR-Ethereum +21 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x70f58622158d7e609ae5839c4ad0d477f468863f",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AGI-Ethereum, AGLA-Ethereum, APEX-Ethereum, BEAM-Ethereum, BLUR-Ethereum +22 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xa31231e727ca53ff95f0d00a06c645110c4ab647",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AGI-Ethereum, ETH-Ethereum, H-Ethereum, ZRO-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x1c3944173abee256456b1498299fc501ad5bbd6f",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "AGI-Ethereum, AGLA-Ethereum, APEX-Ethereum, BEAM-Ethereum, BLUR-Ethereum +21 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x651641299c7ec0aa44ad7ed9b7e12702fed2022f",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "APEX-Ethereum, ETH-Ethereum, H-Ethereum, LINK-Ethereum, SHIB-Ethereum, SPX-Ethereum +2 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x6522b7f9d481eceb96557f44753a4b893f837e90",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "APEX-Ethereum, BLUR-Ethereum, COMP-Ethereum, ETH-Ethereum, H-Ethereum, MANA-Ethereum +1 more row"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xa4b9569bf942c3aad23c0c2d322fe4aff8e1bf30",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "BEAM-Ethereum, ETH-Ethereum, H-Ethereum, IMX-Ethereum, SUSHI-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x260b364fe0d3d37e6fd3cda0fa50926a06c54cea",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "CAP-Ethereum, ETH-Ethereum, H-Ethereum, LINK-Ethereum, LIT-Ethereum, PIEVERSE-Ethereum +3 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x4e19698c366f7dcd1cfad4d7f621b4d275bb1a6c",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "CAP-Ethereum, COMP-Ethereum, ETH-Ethereum, LINK-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xb829e684df8e31b402a4d4aedf3bbc18a52e7589",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "CAP-Ethereum, ENA-Ethereum, ETH-Ethereum, FET-Ethereum, LIT-Ethereum, ONDO-Ethereum +5 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x8fa129f87b8a11ee1ca35abd46674f8b66984d4a",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "CMETH-Ethereum, CRV-Ethereum, ETH-Ethereum, H-Ethereum, LDO-Ethereum, UNI-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xc93e48d89f2d6dbc1672908aa68ce7c24d0413b4",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "CRV-Ethereum, ETH-Ethereum, PEPE-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xc63fe58d36bef77a9a98df32a547537f45aac71d",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ENA-Ethereum, ETH-Ethereum, LINK-Ethereum, MNT-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x70167b76543c4a12b49b2f2b70cbf04d99345786",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ENA-Ethereum, ETH-Ethereum, H-Ethereum, PIEVERSE-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xf8f061cfc030928a4acb8c4980911b4f5afc4002",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ENA-Ethereum, ETH-Ethereum, MNT-Ethereum, SPX-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x6bd869be16359f9e26f0608a50497f6ef122ee3e",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, LINK-Ethereum, USDC-Ethereum, USDE-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xbaed383ede0e5d9d72430661f3285daa77e9439f",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDE-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x922fa922da1b0b28d0af5aa274d7326eaa108c3d",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDE-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x412dd3f282b1fa20d3232d86ae060dec644249f6",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x6f4565c9d673dbdd379aba0b13f8088d1af3bb0c",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xc22166664e820cda6bf4cedbdbb4fa1e6a84c440",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USD1-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xdae4fdcb7fc93738ec6d5b1ea92b7c7f75e4f2f6",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum, USDTB-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x6b9b774502e6afaafcac84f840ac8a0844a1abe3",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USD1-Ethereum, USDC-Ethereum, USDT-Ethereum, XAUT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x72187db55473b693ded367983212fe2db3768829",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x80a9b4aab0ad3c73cce1c9223236b722db5d6628",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x63bee4a7e4aa5d76dc6ab9b9d1852aabb9a40936",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDE-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x33ae83071432116ae892693b45466949a38ac74c",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDE-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x801bfd99636ec8961f7e2d2dd0a296d726f5f1ae",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, MNT-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x371c31f9221459e10565cfe78937cbda5db1791c",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum, USDTB-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xcab3f132a11e5b723fc20ddab8bb1b858d00a8e8",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x25c7d768a7d53e6ebe5590c621437126c766e1ea",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USD1-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x79ae8c1b31b1e61c4b9d1040217a051f954d4433",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xc273a2e3fc4c8f8610ebe51123dc32d233913da7",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x6206ae3781f9f1b6fbcf44c7240b1be14f3169ef",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x869bcee3a0bad2211a65c63ec47dbd3d85a84d68",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x30ba21597f22aafa4b0e86c250c8a6eebaf0da54",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x61b2aa17c1c1114e7583bb31f777ff4bdc7ab717",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x3bd0e57e2917d3d9a93f479b3a23b28c3f31a789",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xb24692d17babefd97ea2b4ca604a481a7cc2c8ea",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x3cef1f90be0f15f1573bda7a3e045cca9cff1d15",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x429b41e5eb73e2266affbc2d7a41553bd8f1ede1",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xd7c4d4b3f076bf9fe391190c42676b4dc269ee02",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x4e5e17e8ef17c9a7ef9798ddf78f3a2c38367d16",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x495eb9345788ee6be50c9c36ed67ffa2beb3699f",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x3db4cb6d753d9e0ba7cc84e576d17dcd01b6b67d",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, MNT-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x7c41c7d883dbbe1edfcefca9d7a7592dd30c8b51",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x8a2458f32e5ec9935f20e7c2e06e8d4820f726e5",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xc19bb2709321bd6ad6d8396a885b7c151b8d48c5",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDE-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x59800fc68c7039566ed7a04b0f735255093cac1d",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, LINK-Ethereum, USDC-Ethereum, USDE-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x75df67943d35129dd22da5d14fda4983571f553a",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDE-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xa0acdf9fa38b293f0bbdd01ca6bf3e7ed8291dd4",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDE-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x18e296053cbdf986196903e889b7dca7a73882f6",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, H-Ethereum, USD1-Ethereum, USDT-Ethereum, USDTB-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xa1abfa21f80ecf401bd41365adbb6fef6fefdf09",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, H-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x4865d4bcf4ab92e1c9ba5011560e7d4c36f54106",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, H-Ethereum, PIEVERSE-Ethereum, USD1-Ethereum, USDE-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xc6c6a48ee8e9f593724161c72414d76e94cda93f",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, H-Ethereum, MNT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xefef30bd1cca520619306c95091ab18473febc5c",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, H-Ethereum, ONDO-Ethereum, PEPE-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x180a1b935d28494f9ff4233985562b18b3dcfa74",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, H-Ethereum, METH-Ethereum, USD1-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x187c9fbf5bd0f266883c03f320260c407c7b4100",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, FET-Ethereum, GALA-Ethereum, H-Ethereum, POL-Ethereum, SAND-Ethereum +2 more rows"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xf42aac93ab142090db9fdc0bc86aab73cb36f173",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, H-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x9cdb59516b37f5c1bd166bc41c5b9f68a57225bd",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x0ac92eb5716516a08e7760d314d42e1d5d3c03ae",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x46958006fc6c826ea5318b42ffdd99ae3f8deaf4",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x6d37817d118f72f362cf01e64d9454bdd8e8e92f",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xc0e17ad342afabd36b3971f8305ff147006962ae",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x74098af690f51bcf06d71e00842d75c6b096c9cf",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x9d271a4e9523d74572b618ec10419a0a330e1bf0",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xacf9a5610cb9e6ec9c84ca7429815e95b6607e9f",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x7da0b9211020d3775b18116fe751c555b9a7058c",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x13f52026493dccf09065952d44101c3e42b41dda",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x3ef28b7e18c510b8fa031d7f8a1bb24a83ccceb0",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDE-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x25c76fa90e90f5a5a6914da07baed9a9647c3dfd",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xf833685f98eba1b99947d418c9512d27c8193b1a",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xa9acc15d8b74a01e5605eb0f1e815ba98e3a16af",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xdba34cfc849738b2075fd28446902d3f1689c09d",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x448c642074d7be4c5fc25929bb5536f772cd9d5c",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x695f7dea85bf8c0aaafef0a9484e74834e28ce8b",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x495c70e181c45f80806dcbd733140361a0f75cc2",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x36cf90ac2d130b987aff0bded378525be36d9686",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x77439637cac35bedd63fc9e769d7819ca1d24a48",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x855e9a74196764ab41adb3e3b76eaf9e3d6d6d48",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x35bf33df55472938ad314678962b7c69204f0a8a",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x8c28e696c89200d423f9a5eea7347747e78ed25f",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, MNT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x80d45515a84e762c6497a089913f26b41235bf65",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, MNT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x5c4e79cc7d5b66effcbb19e22cae0c92bff7276d",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, MNT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xa4287bc8a021025974a642806cf2ab717b857380",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, MNT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x076d55c8998da29531ef7fcac2a01fa21582eed2",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, MNT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x62425cd6bdcb6bfe51558ea465b063486b70dc9f",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x0e928b196f0ba723de312a7798027b014a7f1055",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x8121cf7f01b32a5cc4dc079a5c3127849c85bd6e",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, MNT-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xba0553154a8e0fc37d822f042f2cf7b6823c4377",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, MNT-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xc6ddab48e5966115810974de57a3b367ec893cc1",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Ethereum, MNT-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x3f07566d6b5febfbd0b813b857bb388c2bd15569",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "LINK-Ethereum, USDC-Ethereum, USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x1347378b1d0eb69d3462e09b3dfa2fe28ebe74ec",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "POL-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x77ec2176824df1145425eb51b3c88b9551847667",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "USDC-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x9db812a1b55ac6fdbd1d52e628324e2fd2dbb560",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "USDC-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x324316a23cd9dc84681e730225559015798567a7",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "USDC-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x8ebff0f0c7d644310bd1728b6bbf643cea905986",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "USDC-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xefdca8d1f52cf3a85dc9eb797d7bcc5e9adffe9c",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "USDC-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x4e7292e03703e38ad5dbee25fadbf9e61016b3fe",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "USDC-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x2adcd148c975fc5fac0b11c92ed79637d4f1016c",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "USDC-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x7b66a51bad1c2fb2b21b42e6ec98e70e891edf24",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "USDC-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xf4e83ff52d497ed2e5301953188cf67af3064cca",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "USDC-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xb3dc298398877e65ab5125ced5014438bd5c3c4c",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "USDC-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x6fa5b6d93e2539caea358518d3fe8f75418e5a1d",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "USDC-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x5a22c49ea09a2995aa1ad15fa6953b9c4109f439",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "USDC-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x1db92e2eebc8e0c075a02bea49a2935bcd2dfcf4",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x4a67e97e770de93952b8596f04c13ada0ab9a69c",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "USDT-Ethereum, USDTB-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xef3aeff9a5f61c6dda33069c58c1434006e13b20",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "USDT-Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x48bb9b14483e43c7726df702b271d410e7460656",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "USDTB-Ethereum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0xf89d7b9c864f589bbf53a82105107622b35eaa40",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "APEX-Arbitrum, ARB-Arbitrum, ETH-Arbitrum, USDC-Arbitrum, USDC.E-Arbitrum +2 more rows"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0x88a1493366d48225fc3cefbdae9ebb23e323ade3",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "APEX-Arbitrum, ARB-Arbitrum, ETH-Arbitrum, USDC-Arbitrum, USDT-Arbitrum, ZRO-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0xa0acdf9fa38b293f0bbdd01ca6bf3e7ed8291dd4",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "APEX-Arbitrum, ARB-Arbitrum, ETH-Arbitrum, USDC-Arbitrum, USDT-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0x7da0b9211020d3775b18116fe751c555b9a7058c",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "APEX-Arbitrum, ARB-Arbitrum, ETH-Arbitrum, USDC-Arbitrum, USDT-Arbitrum, ZRO-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0x9d271a4e9523d74572b618ec10419a0a330e1bf0",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "APEX-Arbitrum, ARB-Arbitrum, ETH-Arbitrum, USDC-Arbitrum, USDT-Arbitrum, ZRO-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0x83d8b993ff9795aee4abe8597c1925b50b30d5be",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "APEX-Arbitrum, ARB-Arbitrum, ETH-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0xf440139a62b2b939699c5b3e09f88e40464ab9bc",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "APEX-Arbitrum, ARB-Arbitrum, ETH-Arbitrum, USDC-Arbitrum, USDC.E-Arbitrum +2 more rows"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0xd4d2e6ebca6c94dd28a0935ae468012fdda5d35a",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ARB-Arbitrum, ETH-Arbitrum, USDC-Arbitrum, USDT-Arbitrum, ZRO-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0xd07e6ab4b75b3da5a96b5e81064a65fc04f98814",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ARB-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0x9814ba501c7ad64bed5ac731d0a4f9a506e18f8a",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ARB-Arbitrum, ZRO-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0xbedf525201f58984182d2ad607a343ac8a2e54a2",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ARB-Arbitrum, ZRO-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0x93228d328c9c74c2bfe9f97638bbb5ef322f2bd5",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ARB-Arbitrum, ETH-Arbitrum, USDC-Arbitrum, ZRO-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0xee5b5b923ffce93a870b3104b7ca09c3db80047a",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ARB-Arbitrum, ETH-Arbitrum, USDC-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0x3dedec283546862d78e7f0707215954e166907bd",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ARB-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0x8c062ffcd87a1c5f7638b8cf18da5495c390c2cf",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ARB-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0xeb9af6505bdfd2b64848a21ed02f8ccab9144f5d",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ARB-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0xd860962a96cd471bbe60a83c33e65011d40eb65f",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Arbitrum, USDC-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0x933646d78ede6f1ef5cf4a0a03e3a819c8057922",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Arbitrum, USDC-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0x18673311fec54ac2244a602e6d91845553d24e62",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Arbitrum, USDC-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0x1c3944173abee256456b1498299fc501ad5bbd6f",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Arbitrum, USDT-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0x6bd869be16359f9e26f0608a50497f6ef122ee3e",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0x9db812a1b55ac6fdbd1d52e628324e2fd2dbb560",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Arbitrum, USDT-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0xbaed383ede0e5d9d72430661f3285daa77e9439f",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "ETH-Arbitrum, USDT-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0x6fa5b6d93e2539caea358518d3fe8f75418e5a1d",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "USDC-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0x5a22c49ea09a2995aa1ad15fa6953b9c4109f439",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "USDC-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0x588846213a30fd36244e0ae0ebb2374516da836c",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "USDT-Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0xa7a93fd0a276fc1c0197a5b5623ed117786eed06",
+     "kind": "unspecified",
+     "source": "https://www.bybit.com/common-static/por/bybit_por_202612.csv",
+     "as_published": "USDT-Arbitrum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xe1ab8c08294f8ee707d4efa458eab8bbeeb09215",
+     "kind": "unspecified",
+     "source": "https://static.bycustody.com/download/app/bybit_por_202212.csv",
+     "as_published": "USDC-ETH (Dec 2022 list)"
+    }
+   ]
+  },
+  "OKX": {
+   "addresses": []
+  },
+  "Bitget": {
+   "addresses": []
+  },
+  "KuCoin": {
+   "addresses": [
+    {
+     "chain": "arbitrum",
+     "address": "0x00f3e09abe73aec2d6ad7b8820049b60ebc73f94",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0x03e6fa590cadcf15a38e86158e9b3d06ff3399ba",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0x17a30350771d02409046a683b18fe1c13ccfc4a8",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0x2677c4c8757da1857cc7cc4071e0e0dd32ccb975",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0x2933782b5a8d72f2754103d1489614f29bfa4625",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0xb8e6d31e7b212b2b7250ee9c26c56cebbfbe6b23",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0xd6216fc19db775df9774a6e33526131da7d19a2c",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Arbitrum"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0xf3f094484ec6901ffc9681bcb808b96bafd0b8a8",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Arbitrum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x061f7937b7b2bc7596539959804f86538b6368dc",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x0669bcdc8ede4a973ed9b3480aff984de15d2d65",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x0c32131b67a9306a42e5b66f869bc213d40e43f0",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x1692e170361cefd1eb7240ec13d048fd9af6d667",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x175ce6204bfda2a509c7e9c786b74407f569c9cc",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x189b24f3eb15dc71b4fc57c5914e7e9b3246e449",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x1b14376ee2d46ae5c27a43d902d96d4f3f264b83",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x2677c4c8757da1857cc7cc4071e0e0dd32ccb975",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x2933782b5a8d72f2754103d1489614f29bfa4625",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x37e4d1cd3fe31edf473ebcf3b6a75f419c8839d1",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x3b6d76719a4ea8c53a7a26b50175b8de23c8e956",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x41e29c02713929f800419abe5770faa8a5b4dadc",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x446b86a33e2a438f569b15855189e3da28d027ba",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x44f1b02d78ed39962600df6440cf8eed3e02a96b",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x45300136662dd4e58fc0df61e6290dffd992b785",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x58edf78281334335effa23101bbe3371b6a36a51",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x5b234aaab0f61d346a3ef8faca474c1c19f80c1f",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x651f1d419c548125d7e5456fb61f3df47c29600d",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x69be413d648ae00f0fbd9856f1355e22b36ee5e0",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x6d6cc65e2060d0a280fcd47b6c22ec5636797fec",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x7491f26a0fcb459111b3a1db2fbfc4035d096933",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x7b915c27a0ed48e2ce726ee40f20b2bf8a88a1b3",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x83c41363cbee0081dab75cb841fa24f3db46627e",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x8dac80ce96f69f9762bc450faa4d7fbd5891ae18",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x9f4cf329f4cf376b7aded854d6054859dd102a2a",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xa152f8bb749c55e9943a3a0a3111d18ee2b3f94e",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xaa10db8804d076601999c7cd769e02e44a99d5b2",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xaa99fc695eb1bbfb359fbad718c7c6dafc03a839",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xb514c67824443868d3a70352398f524ef6af6207",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xb8e6d31e7b212b2b7250ee9c26c56cebbfbe6b23",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xbee64116bd2b1b6373273d01664fbc5532dad06d",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xce0d2213a0eaff4176d90b39879b7b4f870fa428",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xd6216fc19db775df9774a6e33526131da7d19a2c",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xd91efec7e42f80156d1d9f660a69847188950747",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xdd276dc5223d0120f9bf1776f38957cc8da23cb0",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xe8c15aad9d4cd3f59c9dfa18828b91a8b2c49596",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xf16e9b0d03470827a95cdfd0cb8a8a3b46969b91",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xf97deb1c0bb4536ff16617d29e5f4b340fe231df",
+     "kind": "unspecified",
+     "source": "https://assets.staticimg.com/cms/media/rL3622pUbAHLoYVI16n52bRahPebKZhoeVkUFdYw9.pdf",
+     "as_published": "Verified Wallets, Network: Ethereum"
+    }
+   ]
+  },
+  "Gate": {
+   "addresses": []
+  },
+  "MEXC": {
+   "addresses": [
+    {
+     "chain": "ethereum",
+     "address": "0x1f7370792a057227024e7a8cc15b40e3ed171ffc",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Ethereum(ERC20); USDC,Ethereum(ERC20); ETH,Ethereum(ERC20)"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x76bf215ade956642b056b9043e014988941bbddd",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Ethereum(ERC20); USDC,Ethereum(ERC20); ETH,Ethereum(ERC20)"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xc411ab12837f63935b71b6c6643d0f7000e55e4b",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Ethereum(ERC20); USDC,Ethereum(ERC20); ETH,Ethereum(ERC20)"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xf016e1d45ef23bdd414e7a2e4d46e1b34577b508",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Ethereum(ERC20); USDC,Ethereum(ERC20); ETH,Ethereum(ERC20)"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x3cc936b795a188f0e246cbb2d74c5bd190aecf18",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Ethereum(ERC20); USDC,Ethereum(ERC20); ETH,Ethereum(ERC20)"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xe4e3eca65460c14a5245b09fee15a92ba09458b6",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Ethereum(ERC20); USDC,Ethereum(ERC20); ETH,Ethereum(ERC20)"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x469afe803c54a36674c55231489cf4b61da8c1bc",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Ethereum(ERC20); USDC,Ethereum(ERC20); ETH,Ethereum(ERC20)"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xee136c0389733849dd710ac7104e92c6bf497574",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Ethereum(ERC20); USDC,Ethereum(ERC20); ETH,Ethereum(ERC20)"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xb0e0cda794cf6215b229dc6d2f9958ea7ad270d9",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Ethereum(ERC20); USDC,Ethereum(ERC20); ETH,Ethereum(ERC20)"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xd67f25ef2399a0c769b1a35634c5ce77166714db",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Ethereum(ERC20); USDC,Ethereum(ERC20); ETH,Ethereum(ERC20)"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xf95334a86d09a6eec74d69da344efaca424b13a9",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Ethereum(ERC20); USDC,Ethereum(ERC20); ETH,Ethereum(ERC20)"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x9642b23ed1e01df1092b92641051881a322f5d4e",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Ethereum(ERC20); USDC,Ethereum(ERC20); ETH,Ethereum(ERC20)"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x75e89d5979e4f6fba9f97c104c2f0afb3f1dcb88",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Ethereum(ERC20); USDC,Ethereum(ERC20); ETH,Ethereum(ERC20)"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xe8832a868c091263ed190a9f4be304a03895dd91",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Ethereum(ERC20); USDC,Ethereum(ERC20); ETH,Ethereum(ERC20)"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xc906895c8833481571118f0c59877bff6be38ac1",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Ethereum(ERC20); USDC,Ethereum(ERC20); ETH,Ethereum(ERC20)"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0xbcb302a64adb7f2c8697e17c1e948f5b058f0e49",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Ethereum(ERC20); USDC,Ethereum(ERC20); ETH,Ethereum(ERC20)"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x4ac71ec43df19581d95eab5596c6fadc89170989",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Ethereum(ERC20); USDC,Ethereum(ERC20); ETH,Ethereum(ERC20)"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x0162cd2ba40e23378bf0fd41f919e1be075f025f",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Ethereum(ERC20); USDC,Ethereum(ERC20); ETH,Ethereum(ERC20)"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x12c5e4eeeaa20e25847b5453d23246983c512db7",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Ethereum(ERC20); USDC,Ethereum(ERC20); ETH,Ethereum(ERC20)"
+    },
+    {
+     "chain": "ethereum",
+     "address": "0x368befa55cb770ff9aaa419b919d1c8b5af2c8cb",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Ethereum(ERC20); USDC,Ethereum(ERC20); ETH,Ethereum(ERC20)"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0x9b64203878f24eb0cdf55c8c6fa7d08ba0cf77e5",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Arbitrum One(ARB); USDC,Arbitrum One(ARB); USDC,Arbitrum One(ARB-Bridged) +1 more row"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0xb86f1061e0d79e8319339d5fdbb187d4e7ad3300",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Arbitrum One(ARB); USDC,Arbitrum One(ARB); USDC,Arbitrum One(ARB-Bridged) +1 more row"
+    },
+    {
+     "chain": "arbitrum",
+     "address": "0xc2149f0d56e227e39077bf4d592f6314098f3b29",
+     "kind": "unspecified",
+     "source": "https://por.mocortech.com/MEXC_Merkle_Wallet_Address_20261110.csv",
+     "as_published": "USDT,Arbitrum One(ARB); USDC,Arbitrum One(ARB); USDC,Arbitrum One(ARB-Bridged) +1 more row"
+    }
+   ]
+  },
+  "Coinbase": {
+   "addresses": []
+  },
+  "Upbit": {
+   "addresses": []
+  },
+  "Bithumb": {
+   "addresses": []
+  },
+  "Hyperliquid": {
+   "addresses": [
+    {
+     "chain": "arbitrum",
+     "address": "0x2df1c51e09aecf9cacb7bc98cb1742757f163df7",
+     "kind": "bridge",
+     "source": "https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/usdc",
+     "as_published": "Legacy Bridge / The legacy bridge is deprecated. / Contract:"
+    }
+   ]
+  }
+ }
+}
