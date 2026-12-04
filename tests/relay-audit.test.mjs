@@ -95,3 +95,41 @@ test("B02: without the balances from the token's first block the distribution's 
   assert.equal(o.r.hub.lgs.claimed_share, null);
   assert.equal(o.r.hub.lgl.recipients[0].share, null);
 });
+
+// ---------- B03: the applied boundary's hash is committed with the cursor ----------
+test("B03: an eviction after a range was applied, before the object's state was saved: the next range is still checked against the block applied (a replaced block stops the ledger)", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, DIST, 100), tr(30, 0, DIST, R(1), 25), tr(105, 0, DIST, R(2), 5)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  await o.r.save(Date.now());                              // the object's state saved before the ledger applied anything
+  await until(o, () => o.r.ledger.cursor === w.head);
+  assert.equal(o.r.ledger.cursor, 100);
+  // evicted before its next save; block 100 is then replaced (a reorganisation deeper than the blocks held back)
+  const o2 = o.again();
+  await o2.start();
+  w.hashes[100] = "0x" + "ee".repeat(32);
+  w.head = 110;
+  await o2.step();
+  assert.equal(o2.r.lgc.status, "stopped", `the replaced block was noticed (status ${o2.r.lgc.status}, cursor ${o2.r.ledger.cursor})`);
+  assert.match(o2.r.lgc.reason, /block 100 was replaced after the ledger applied it/);
+  assert.equal(o2.r.ledger.cursor, 100, "nothing applied on top of it");
+});
+
+test("B03: a range cut at LEDGER_CAP keeps the hash of the part's last block; after a restart the rest is checked against it", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, DIST, 100), tr(50, 0, DIST, R(1), 1), tr(51, 0, DIST, R(2), 1), tr(52, 0, DIST, R(3), 1), tr(53, 0, DIST, R(4), 1)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25 }, env: { LEDGER_CAP: "2" } });
+  await o.start();
+  await o.step();
+  const at = o.r.ledger.cursor;
+  assert.ok(at < w.head, `cut short (at ${at})`);
+  assert.deepEqual(o.r.ledger.s.hash, { block: at, hash: "0x" + at.toString(16).padStart(64, "0") }, "the part's own last block and its hash");
+  // a restart (the queue lost), and the part's last block replaced meanwhile
+  const o2 = o.again({ env: { LEDGER_CAP: "2" } });
+  await o2.start();
+  w.hashes[at] = "0x" + "ee".repeat(32);
+  await o2.step();
+  assert.equal(o2.r.lgc.status, "stopped", `noticed (cursor ${o2.r.ledger.cursor})`);
+  assert.equal(o2.r.ledger.cursor, at);
+});

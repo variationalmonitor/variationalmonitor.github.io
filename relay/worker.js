@@ -179,7 +179,8 @@ export class Relay {
     this.token = null; this.treasury = null; this.ledger = null; this.lgQueue = []; this.lgSwitch = null;
     // the ledger's state for readers and the operator: live, behind (reading or looking up failed, or catching up),
     // stopped (applying failed, or a block it applied was replaced), off (the operator's switch); the hash of its last block
-    this.lgc = { status: "live", since: 0, reason: null, retry_at: 0, told: false, hash: null, behind_since: 0, switch: null };
+    // (the hash of its last block is the ledger's own, committed with its cursor: B03)
+    this.lgc = { status: "live", since: 0, reason: null, retry_at: 0, told: false, behind_since: 0, switch: null };
     this.ready = ctx.blockConcurrencyWhile(() => this.load());
   }
 
@@ -580,7 +581,7 @@ export class Relay {
     // the ledger starts again from the facts' block with the chain reader
     if (this.ctx.storage.sql) { this.carryRows(now); try { Ledger.erase(this.ctx.storage); } catch (e) { console.log(`ledger not erased: ${short(e)}`); } }
     this.ledger = null; this.lgQueue = [];
-    this.lgc = { ...this.lgc, status: "live", since: now, reason: null, retry_at: 0, told: false, hash: null, behind_since: 0 };
+    this.lgc = { ...this.lgc, status: "live", since: now, reason: null, retry_at: 0, told: false, behind_since: 0 };
     this.resetDone = value; this.resetAt = iso(now);
     for (const ws of this.ctx.getWebSockets()) { try { ws.close(1012, "reset"); } catch { /* gone */ } }
     await this.save(now);
@@ -910,7 +911,7 @@ export class Relay {
     if (!this.token || !this.ctx.storage.sql) return;
     this.carryRows(now);
     try { Ledger.erase(this.ctx.storage); } catch (e) { console.log(`ledger not erased for the rebuild: ${short(e)}`); return; }
-    this.lgc = { ...this.lgc, status: "behind", since: now, reason: "rebuilding on the operator's word", retry_at: 0, told: false, hash: null, behind_since: now, stopped_at: null };
+    this.lgc = { ...this.lgc, status: "behind", since: now, reason: "rebuilding on the operator's word", retry_at: 0, told: false, behind_since: now, stopped_at: null };
     this.ledger = this.openLedger(facts, this.token.key, this.token.decimals);
     this.lgSpan = null;
     const from = this.ledger && Number.isInteger(this.ledger.start) ? this.ledger.start : "the chain reader's next range";
@@ -1109,14 +1110,15 @@ export class Relay {
         }
         if (this.ledger !== l) return;
         try {
-          l.apply({ ...part, kinds });
+          // the hash of the part's last block goes in with its cursor, in the same transaction (B03): a restart verifies
+          // the next range against it, and a part cut short of its range carries its own last transfer's block hash
+          l.apply({ ...part, kinds, hash: part.toHash || null });
         } catch (e) {
           await this.stopLedger(now, `applying blocks ${part.from} to ${part.to} failed: ${short(e)}`);
           stopped = true;
           break;
         }
         for (const a of need) memo.kind.delete(a), memo.code.delete(a);
-        c.hash = part.to === r.to && r.toHash ? { block: r.to, hash: r.toHash } : null;
         budget -= Math.max(1, part.transfers.length);
         if (part.to === r.to) q.shift(); else { r.from = part.to + 1; r.transfers = r.transfers.slice(part.transfers.length); }
       }
@@ -1136,11 +1138,12 @@ export class Relay {
     if (this.ledger === l) this.toHubLedger(l);
   }
 
-  /** The block whose hash is read again with the next range: the ledger's last, when its hash is known. */
-  hashPrev(l) { const h = this.lgc.hash; return h && h.hash && h.block === l.cursor ? l.cursor : null; }
+  /** The block whose hash is read again with the next range: the ledger's last, when its hash is known (kept with its
+   *  cursor in the ledger's own storage, so a restart has it: B03). */
+  hashPrev(l) { const h = l.s.hash; return h && h.hash && h.block === l.cursor ? l.cursor : null; }
 
   checkHash(l, prevHash) {
-    const h = this.lgc.hash;
+    const h = l.s.hash;
     if (!h || !h.hash || !prevHash || h.block !== l.cursor || prevHash === h.hash) return;
     const e = new Error(`block ${h.block} was replaced after the ledger applied it (its hash was ${h.hash.slice(0, 10)}, now ${prevHash.slice(0, 10)}): a reorganisation deeper than the blocks held back; a rebuild repairs it`);
     e.reorg = true;
@@ -1246,7 +1249,8 @@ function cut(r, budget) {
   if (tr[j].block === tr[0].block) { while (j < tr.length && tr[j].block === tr[0].block) j++; }
   else while (j > 0 && tr[j - 1].block === tr[j].block) j--;
   if (j >= tr.length) return r;
-  return { from: r.from, to: tr[j].block - 1, ts: tr[j - 1].ts, transfers: tr.slice(0, j), agreed: true };
+  // it ends at its last transfer's block, whose hash that transfer's log carries (B03: committed with the cursor)
+  return { from: r.from, to: tr[j - 1].block, ts: tr[j - 1].ts, transfers: tr.slice(0, j), agreed: true, toHash: tr[j - 1].hash || null };
 }
 
 /** The part of a range up to the first transfer to an address in `unknown`, backed off to a whole block; null when the
@@ -1257,7 +1261,7 @@ function knownPart(r, unknown) {
   if (j < 0) return r;
   while (j > 0 && tr[j - 1].block === tr[j].block) j--;
   if (j === 0) return null;
-  return { from: r.from, to: tr[j].block - 1, ts: tr[j - 1].ts, transfers: tr.slice(0, j), agreed: true };
+  return { from: r.from, to: tr[j - 1].block, ts: tr[j - 1].ts, transfers: tr.slice(0, j), agreed: true, toHash: tr[j - 1].hash || null };
 }
 
 /** The first block the ledger reads: the token's own first block (its balances from there: the holders), else the

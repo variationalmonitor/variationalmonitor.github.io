@@ -384,7 +384,7 @@ export class Ledger {
    *  after the block following the cursor throws LedgerGap (blocks would be missing). The range, the counters and the
    *  cursor commit together or not at all. (No price: the burns are counted in tokens only, finding 4: no card draws
    *  their dollars, the buyback card's money is the treasury's own daily inflow.) */
-  apply({ from, to, ts = null, transfers = [], kinds = null }) {
+  apply({ from, to, ts = null, transfers = [], kinds = null, hash = null }) {
     const c = this.s.cursor;
     if (c !== null && from > c + 1) throw new LedgerGap(`the ledger is at block ${c} and the range starts at ${from}`);
     if (c !== null && to <= c) return 0;
@@ -400,6 +400,9 @@ export class Ledger {
         for (const t of todo) { this.expire(t.ts); this.transfer(t); }
         if (ts !== null) this.expire(ts);
         this.s.cursor = to;
+        // the hash of block `to` as applied, in the same transaction as the cursor (B03): what a restart verifies the
+        // next range against (null when the caller had none: that boundary is then not verified)
+        this.s.hash = typeof hash === "string" && hash ? { block: to, hash } : null;
         if (ts !== null) this.s.ts = ts;
         this.flush();
       });

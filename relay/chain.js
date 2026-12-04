@@ -435,7 +435,7 @@ export function ledgerTransfers(logs) {
     if (kind !== "transfer" || !log.topics || log.topics.length !== 3 || log.topics[0] !== TRANSFER) continue;
     const d = typeof log.data === "string" && log.data.length > 2 ? log.data.slice(0, 66) : "0x0";
     out.push({ block: parseInt(log.blockNumber, 16), index: parseInt(log.logIndex, 16), ts, from: addrOf(log.topics[1]), to: addrOf(log.topics[2]),
-      amount: BigInt(d), tx: log.transactionHash });
+      amount: BigInt(d), tx: log.transactionHash, hash: log.blockHash || null });
   }
   return out;
 }
