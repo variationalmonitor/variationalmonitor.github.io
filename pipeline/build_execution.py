@@ -8,8 +8,11 @@ library only.
   /usr/bin/python3 pipeline/build_execution.py --check    validate the file against the contract and the store,
                                                           and print the match rate and fee state
 
-Input is the sample store written by pipeline/capture_hl.py (one line per snapshot, market and size). A
-snapshot stored twice counts once (the matched line wins, else the first).
+Input is the sample store written by pipeline/capture_hl.py (one line per snapshot, market and size). A snapshot
+stored twice (the tick's line and the refresh's) counts once for each venue: Hyperliquid from the first line it matched
+on, each other venue from the first line it matched on, each with the Omni quote of its own line; before spec 50 one
+line stood for both and a Lighter match on the other line was dropped (spec 50, B28). A matched line counts only where
+Omni's quote is two-sided by the market pages' rule (compare.usable: bid at least half the ask; spec 50, B39).
 
 Output, per the data contract
   {as_of, fee_note, venues:[{key, label, fee_note}], markets:[{key, label, omni, hl, lighter}], dates,
@@ -17,8 +20,9 @@ Output, per the data contract
                        lighter_book, lighter_fee, lighter_n, lighter_omni}, "1m":{...}}}, range:{...}, match:{...}}
   omni, hl_book   daily medians over samples matched with Hyperliquid, bps of mid, round trip (full bid-ask).
                   Each median is taken on its own, so hl_book - omni is a difference of medians.
-  hl_fee          two base-tier taker fees in bps (the day's median over matched samples). Null when the market's
-                  fee is null in venues.json, or a sample's fee is not one of the verified rates there.
+  hl_fee          two base-tier taker fees in bps at the newest matched sample of the day (the rate in force; each
+                  reading is checked on its own, so a day on which the fee moved between two verified rates keeps one).
+                  Null when the market's fee is null in venues.json, or a sample's fee is not one of the verified rates.
   n               samples matched with Hyperliquid that day. omni, hl_book and hl_fee are null where n is 0.
   These five keep the meaning they had when Hyperliquid was the only venue. hl_n repeats n.
 Other venues (key "lighter"; a market the venue does not list has nulls and 0 throughout)
@@ -85,8 +89,9 @@ def bps(value):
 
 
 def read_store(store):
-    """{(day, key, size): [sample]} with one sample per snapshot, plus read problems."""
-    chosen, problems = {}, []
+    """{(day, key, size): [[line, ...] per snapshot, oldest first]} with every line of a snapshot in the order written,
+    plus read problems."""
+    held, problems = {}, []
     for path in sorted(glob.glob(os.path.join(store, "exec", "*.jsonl"))):
         day = os.path.basename(path)[:-len(".jsonl")]
         with open(path) as handle:
@@ -99,13 +104,23 @@ def read_store(store):
                 except Exception:
                     problems.append("%s line %d unreadable" % (os.path.basename(path), number))
                     continue
-                held = chosen.get(ident)
-                if held is None or (row.get("matched") and not held.get("matched")):
-                    chosen[ident] = row
+                held.setdefault(ident, []).append(row)
     grouped = {}
-    for (day, key, size, _), row in chosen.items():
-        grouped.setdefault((day, key, size), []).append(row)
+    for (day, key, size, snap) in sorted(held):
+        grouped.setdefault((day, key, size), []).append(held[(day, key, size, snap)])
     return grouped, problems
+
+
+def matched_line(lines, venue):
+    """The first of a snapshot's lines on which `venue` matched (the capture's flag, its book cost and a two-sided Omni
+    quote), or None."""
+    flag = "matched" if venue == "hl" else venue + "_matched"
+    return next((row for row in lines if row.get(flag) and compare.usable(row) and row.get(venue + "_book_bps") is not None), None)
+
+
+def default_line(lines):
+    """The line a snapshot is read from where no venue's own match decides: the first matched one, else the first."""
+    return next((row for row in lines if row.get("matched")), lines[0])
 
 
 def verified_rates(config, market):
@@ -124,7 +139,7 @@ def fee_of(config, market, samples):
     odd = sorted({fee for fee in fees if not any(abs(fee - rate) < 1e-6 for rate in allowed)})
     if odd:
         return None, "unverified rate %s bps per side" % ", ".join("%g" % fee for fee in odd)
-    return 2 * median(fees), None
+    return 2 * fees[-1], None           # the newest reading (samples oldest first): two verified rates in a day both stand
 
 
 def other_rates(config, venue, spec):
@@ -143,15 +158,15 @@ def other_fee(config, venue, spec, samples):
     odd = sorted({fee for fee in fees if not any(abs(fee - rate) < 1e-6 for rate in allowed)})
     if odd:
         return None, "unverified rate %s bps per side" % ", ".join("%g" % fee for fee in odd)
-    return 2 * median(fees), None
+    return 2 * fees[-1], None
 
 
-def cell(config, market, samples):
-    """One market, size and set of samples -> every published figure, plus the reasons any fee was withheld."""
+def cell(config, market, readings):
+    """One market, size and set of snapshots (each its lines, oldest first) -> every published figure, plus the reasons
+    any fee was withheld."""
     reasons = []
-    matched = [row for row in samples
-               if row.get("matched") and row.get("omni_bps") is not None and row.get("hl_book_bps") is not None]
-    quoted = sum(1 for row in samples if row.get("omni_bps") is not None)
+    matched = [row for row in (matched_line(lines, "hl") for lines in readings) if row]
+    quoted = sum(1 for lines in readings if any(compare.usable(row) for row in lines))
     values = {"omni": None, "hl_book": None, "hl_fee": None, "n": 0, "quoted": quoted, "hl_round": None, "hl_n": 0}
     if matched:
         fee, reason = fee_of(config, market, matched)
@@ -163,8 +178,7 @@ def cell(config, market, samples):
                        "hl_round": bps(median([row.get("hl_round_bps") or 0.0 for row in matched]))})
     for venue in OTHERS:
         spec = market.get(venue)
-        paired = [row for row in samples if spec and row.get(venue + "_matched")
-                  and row.get("omni_bps") is not None and row.get(venue + "_book_bps") is not None]
+        paired = [row for row in (matched_line(lines, venue) for lines in readings) if row] if spec else []
         values.update({venue + "_book": None, venue + "_fee": None, venue + "_n": 0, venue + "_omni": None})
         if paired:
             fee, reason = other_fee(config, venue, spec, paired)
@@ -270,20 +284,22 @@ def build(config, store):
                     columns[name].append(values[name])
                 total_quoted += values["quoted"]
                 total_matched += values["n"]
-                for row in samples:
-                    for flag, stamp in [("matched", "hl_at")] + [(venue + "_matched", venue + "_at") for venue in OTHERS]:
-                        if row.get(flag):
-                            for moment in (row.get("omni_at"), row.get(stamp)):
-                                if moment and (newest is None or moment > newest):
-                                    newest = moment
+                for lines in samples:
+                    for venue, stamp in [("hl", "hl_at")] + [(venue, venue + "_at") for venue in OTHERS]:
+                        row = matched_line(lines, venue)
+                        for moment in ((row.get("omni_at"), row.get(stamp)) if row else ()):
+                            if moment and (newest is None or moment > newest):
+                                newest = moment
                     for venue in OTHERS:
+                        own = matched_line(lines, venue)
+                        row = own or default_line(lines)
                         status = row.get(venue + "_status")
                         if status is None:
                             continue
                         tally[venue]["unavailable"] += status == "venue_unavailable"
-                        if row.get("omni_bps") is not None:
+                        if compare.usable(row):
                             tally[venue]["quoted"] += 1
-                            tally[venue]["matched"] += bool(row.get(venue + "_matched") and row.get(venue + "_book_bps") is not None)
+                            tally[venue]["matched"] += own is not None
                 if values["hl_fee"] is not None:
                     latest_fee[key] = values["hl_fee"] / 2
             by[key][size] = columns
@@ -296,7 +312,8 @@ def build(config, store):
         if market["key"] not in latest_fee and market["key"] not in withheld and market.get("taker_fee_bps") is not None:
             latest_fee[market["key"]] = market["taker_fee_bps"]
     if newest is None:  # nothing matched yet: fall back to the newest reading of either venue
-        stamps = [stamp for rows in grouped.values() for row in rows for stamp in (row.get("omni_at"), row.get("hl_at")) if stamp]
+        stamps = [stamp for readings in grouped.values() for lines in readings for row in lines
+                  for stamp in (row.get("omni_at"), row.get("hl_at")) if stamp]
         newest = max(stamps) if stamps else dates[-1] + "T00:00:00.000Z"
     match = {"quoted": total_quoted, "matched": total_matched,
              "rate": round(total_matched / total_quoted, 4) if total_quoted else None,
@@ -334,8 +351,8 @@ def report(config, doc, store):
         doc["as_of"], doc["dates"][0], doc["dates"][-1], len(doc["dates"]), doc["match"]["matched"],
         doc["match"]["quoted"], "n/a" if doc["match"]["rate"] is None else "%.1f%%" % (100 * doc["match"]["rate"])))
     by_source = {}
-    for rows in grouped.values():
-        for row in rows:
+    for readings in grouped.values():
+        for row in (default_line(lines) for lines in readings):
             if row.get("omni_bps") is not None:
                 tally = by_source.setdefault(row.get("src", "?"), [0, 0])
                 tally[0] += 1

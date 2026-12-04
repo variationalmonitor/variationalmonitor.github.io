@@ -13,7 +13,7 @@ Input, from the store
     one build, a private preview), so the owner sees the wider set before the public does. Off, only:
   exec/YYYY-MM-DD.jsonl           the collector's samples of the nine pairs in pipeline/config/venues.json at $100K
                                   and $1M (pipeline/capture_hl.py), mapped to their Omni tickers. No funding.
-  One sample per reading (snap), market and size: a compare line where there is one (switch on), else the exec line.
+  Every line of a reading (snap), market and size is kept: observe() takes one observation per venue from them.
 
 Rows: the Omni markets with at least one sample, listed in the latest table, ranked by its 24-hour volume; at most CAP
 in each group the page offers (`group`: crypto perpetuals, TradFi perpetuals, swaps). Crypto perpetuals are paired by
@@ -23,34 +23,56 @@ collector) carries a reviewed pair, TradFi perpetuals where
 pipeline/config/hl_pairs.json does (Hyperliquid builder-dex markets whose deployer's docs name the same security; of
 several, the one with the most 24-hour volume at the reading is priced).
 
-Figures, per range (7D to All, ending on the newest reading's day), market and size
-  A venue counts in a sample when its book cost exists and its book was read within window_s (45) of Omni's quote.
-  Omni counts in a sample when it quoted the size and at least one venue counts.
+Figures, per range (7D to All, ending on the build's day `range_end`: the latest table's day, or the newest reading's when
+that is later; `as_of` and `readings.last` keep the newest reading's time and day apart, so a stalled feed empties 7D
+instead of filling it with old samples), market and size
+  One observation per venue and reading (observe): of a reading's lines (the compare line first, then the exec lines as
+  written), for each venue the first on which its cost counts against a usable Omni quote, else the first on which it
+  counts at all; Omni's quote from the first line holding a usable one against which a venue counts. Each keeps the Omni
+  quote it was paired with. Before spec 50 one line stood for the whole reading (the compare line, else the matched
+  exec line) and the venues it missed were dropped (spec 50, B28).
+  A venue counts in a sample when its book cost exists and its book was read within window_s (45) of Omni's quote: where
+  Omni quoted the size, the capture's own verdict (`matched`, `lighter_matched`, decided on the unrounded times); where it
+  did not, the stored gap, rounded to the millisecond, and a stored 45.000 s (which may be a hair past) does not count.
+  Omni counts in a sample when it quoted the size with a usable quote (the market pages' two-sided rule: bid at least half
+  the ask, pipeline/market/common.py spread_bps) and at least one venue counts.
   omni, hl, lighter     medians over the samples each counts in (bps of mid, round trip, full bid-ask)
-  hl_fee, lighter_fee   two base taker fees in bps (median of the fee readings of the counted samples), null when
-                        no sample carries one or one is not a verified rate
-  hl_round              the most Hyperliquid's book aggregation can overstate `hl` (bps): the median of the samples'
-                        hl_round_bps over the same counted samples, 0 where the finest book filled (pipeline/capture_hl.py:
-                        a coarser view is read only where the finest cannot fill the size; it never understates). A venue
-                        whose samples carry no rounding (Lighter's books are exact price levels) has no such field. The
-                        page counts a market cheapest on Omni only where Omni's cost is below every venue's cost less its
-                        rounding, so a difference the rounding could explain is never Omni's.
+  hl_all, lighter_all   with fees: the median of the counted samples' own all-in costs, each its book cost plus two of
+                        its own fee reading (own_fees); null where the fee cannot be stated for the range (the page draws
+                        the book cost, "fee not included"). Equal to the venue's median plus hl_fee while the fee holds.
+  hl_fee, lighter_fee   two base taker fees in bps at the range's newest counted sample (the rate in force), null where
+                        the venue's _all is null
+  hl_round              the median of the samples' hl_round_bps over the same counted samples, 0 where the finest book
+                        filled (pipeline/capture_hl.py: a coarser view is read only where the finest cannot fill the size;
+                        it never understates). The page says `coarser book` on a dot where it is above 0. A venue whose
+                        samples carry no rounding (Lighter's books are exact price levels) has no such field.
+  cheapest, cheapest_fee   the verdict, fees excluded and included: true where Omni's unrounded median is below every
+                        venue's unrounded median lower bound (each counted sample's own cost, with fees its all-in cost,
+                        less that sample's own rounding), false where it is not, null where Omni or every venue has no
+                        figure. The page counts from these only: a difference the rounding of a coarser book could explain
+                        is never Omni's, and two figures that print alike are still told apart (spec 50, B26, B27).
   omni_n, hl_n, lighter_n   the samples behind each median
   The floor: a median (with its fee and rounding) is published only from FLOOR (8) samples, about five hours of readings;
   below it, null, so a market enters the chart and the count at a size only once it has a figure resting on that many
-  (one reading agreed with a market's whole-history verdict 92.7% of the time, a day of them 99.0%: spec 46).
+  (one reading agreed with a market's whole-history verdict 92.7% of the time, a day of them 99.0%: spec 46); a venue below
+  it takes no part in the verdict.
   funding               mean of each venue's readings over the range (omni, hl, lighter), each from FLOOR readings
                         holding a value; n the readings
 
 The same figures per UTC day for one market, fees added (daily, the market page's cost card): market_cost/<TICKER>.json
-for every market page with such a day, and market_cost/index.json listing them. No floor there; the publish switch
-applies (it reads the same samples).
+for every market page with such a day, and market_cost/index.json listing them. One observation per venue and reading, a
+day's figure with fees the median of its samples' own all-in costs, as above. No floor there; the publish switch applies
+(it reads the same samples).
 """
 import glob
 import gzip
 import json
 import os
+import sys
 from datetime import date, timedelta
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from market.common import MAX_SPREAD_BPS  # noqa: E402  (the market pages' two-sided rule)
 
 CAP = 50
 SIZES = ["1k", "100k", "1m"]
@@ -59,6 +81,13 @@ VENUES = ("hl", "lighter")
 GAP = {"hl": "gap_s", "lighter": "lighter_gap_s"}
 BOOK = {"hl": "hl_book_bps", "lighter": "lighter_book_bps"}
 FEE = {"hl": "hl_fee_side_bps", "lighter": "lighter_fee_side_bps"}
+FLAG = {"hl": "matched", "lighter": "lighter_matched"}   # the capture's own verdict: both costs and the unrounded gap in window
+# A venue whose capture writes no fee only where its own market list gave one this file has not verified (Lighter:
+# pipeline/capture_hl.py lighter_reading, a taker_fee other than zero or unreadable); a list it could not read is written
+# as the configured zero, so missing and verified zero are one value in the store until the collector says which.
+# Hyperliquid writes no fee where it could not read the market's settings: missing.
+UNREAD_IS_CHANGED = {"lighter"}
+SPREAD_LIMIT = round(MAX_SPREAD_BPS, 4)   # omni_bps is stored to four decimals
 ROUND = {"hl": "hl_round_bps"}      # a venue whose book may be read aggregated: how much that can overstate its cost
 FLOOR = 8                           # samples (or funding readings) a published median or mean rests on, at the least
 SETTINGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config", "compare.json")
@@ -70,13 +99,30 @@ GROUP = {"crypto_majors": "crypto", "other_crypto": "crypto", "unclassified": "c
 PAIRS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config", "compare_pairs.json")
 
 
+_PAIRS_READ = {}
+
+
+def _pairs():
+    """compare_pairs.json's markets, parsed once while the file stands (a build asked for them 872 times: spec 50, E10)."""
+    try:
+        st = os.stat(PAIRS)
+        stamp = (PAIRS, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return []
+    if stamp not in _PAIRS_READ:
+        try:
+            with open(PAIRS) as handle:
+                extra = json.load(handle).get("markets", [])
+        except (OSError, ValueError):
+            extra = []
+        _PAIRS_READ.clear()
+        _PAIRS_READ[stamp] = extra
+    return _PAIRS_READ[stamp]
+
+
 def reviewed(config):
     """venues.json's reviewed markets and compare_pairs.json's, one list."""
-    try:
-        with open(PAIRS) as handle:
-            extra = json.load(handle).get("markets", [])
-    except (OSError, ValueError):
-        extra = []
+    extra = _pairs()
     return list(config["markets"]) + [m for m in extra if m["omni"] not in {x["omni"] for x in config["markets"]}]
 
 
@@ -121,8 +167,10 @@ def _lines(path):
 
 
 def read(store, config, wider=None):
-    """({(ticker, size): {snap: sample}}, {ticker: {snap: funding line}}, {ticker: pairing}, counts). compare/ is read only
-    while the publish switch is on (`wider`, publish_wider() when None)."""
+    """({(ticker, size): {snap: [line, ...]}}, {ticker: {snap: funding line}}, {ticker: pairing}, counts). Every line of a
+    reading is kept, the compare line first, then the exec lines in the order written (observe takes one observation per
+    venue from them); `exec` counts the readings with an exec line and no compare line. compare/ is read only while the
+    publish switch is on (`wider`, publish_wider() when None)."""
     by_omni = {m["key"]: m for m in config["markets"]}
     cost, funding, pairing, snaps = {}, {}, {}, {"compare": set(), "exec": set()}
     wider = publish_wider() if wider is None else wider
@@ -136,7 +184,7 @@ def read(store, config, wider=None):
             if row.get("kind") == "funding":
                 funding.setdefault(tk, {})[snap] = dict(row, day=day)
             elif row.get("size") in SIZES:
-                cost.setdefault((tk, row["size"]), {})[snap] = dict(row, day=day)
+                cost.setdefault((tk, row["size"]), {}).setdefault(snap, []).append(dict(row, day=day, src_store="compare"))
                 pairing.setdefault(tk, {"hl": row.get("hl"), "lighter": row.get("lighter"), "pair": row.get("pair")})
     for path in sorted(glob.glob(os.path.join(store, "exec", "*.jsonl"))):
         day = os.path.basename(path)[:10]
@@ -145,13 +193,10 @@ def read(store, config, wider=None):
             if not m or row.get("size") not in SIZES or not row.get("snap"):
                 continue
             tk = m["omni"]
-            held = cost.setdefault((tk, row["size"]), {})
-            if row["snap"] in held and held[row["snap"]].get("src_store") != "exec":
-                continue           # the compare reading of the same snapshot wins
-            prev = held.get(row["snap"])
-            if prev is None or (row.get("matched") and not prev.get("matched")):
-                held[row["snap"]] = dict(row, key=tk, day=day, src_store="exec")
+            lines = cost.setdefault((tk, row["size"]), {}).setdefault(row["snap"], [])
+            if not any(x["src_store"] == "compare" for x in lines):
                 snaps["exec"].add(row["snap"])
+            lines.append(dict(row, key=tk, day=day, src_store="exec"))
             pairing.setdefault(tk, {"hl": m["hl"], "lighter": (m.get("lighter") or {}).get("symbol"), "pair": "venues.json"})
     return cost, funding, pairing, {k: len(v) for k, v in snaps.items()}
 
@@ -171,9 +216,40 @@ def r6(v):
 
 
 def counts(row, venue, window=WINDOW_S):
-    """The venue's cost counts in this sample: it exists and its book is within the window of Omni's quote."""
+    """The venue's cost counts in this line: it exists and its book was read within the window of Omni's quote. Where Omni
+    quoted the size the capture's own verdict decides (FLAG: it compared the unrounded times; spec 50, B40); elsewhere the
+    stored gap, rounded to the millisecond, so a stored 45.000 s, which may be a hair past the window, does not count."""
+    if row.get(BOOK[venue]) is None:
+        return False
+    if row.get("omni_bps") is not None and FLAG[venue] in row:
+        return bool(row[FLAG[venue]])
     gap = row.get(GAP[venue])
-    return row.get(BOOK[venue]) is not None and gap is not None and abs(gap) <= window
+    return gap is not None and abs(gap) < window
+
+
+def usable(row):
+    """Omni quoted the size with a quote the market pages count (pipeline/market/common.py spread_bps: bid at least half
+    the ask, so at most MAX_SPREAD_BPS); a wider one has a placeholder bid and is no quote here either (spec 50, B39)."""
+    q = row.get("omni_bps")
+    return q is not None and q <= SPREAD_LIMIT
+
+
+def observe(lines):
+    """One reading's lines (read(): the compare line first, then the exec lines as written) -> one observation per venue:
+    {"snap", "day", "omni": Omni's bps or None, "hl": line or None, "lighter": line or None}. A venue's line is the first
+    on which its cost counts against a usable Omni quote, else the first on which it counts at all; Omni's quote comes
+    from the first line holding a usable one against which a venue counts. Each keeps the Omni quote it was paired with."""
+    out = {"snap": lines[0]["snap"], "day": lines[0]["day"]}
+    for v in VENUES:
+        out[v] = next((r for r in lines if counts(r, v) and usable(r)), None) or next((r for r in lines if counts(r, v)), None)
+    om = next((r for r in lines if usable(r) and any(counts(r, v) for v in VENUES)), None)
+    out["omni"] = om["omni_bps"] if om else None
+    return out
+
+
+def observations(held):
+    """{snap: [line, ...]} -> [observation], oldest reading first."""
+    return [observe(held[snap]) for snap in sorted(held)]
 
 
 def spec(config, ticker, coin=None):
@@ -192,31 +268,67 @@ def spec(config, ticker, coin=None):
     return {"hl": hl, "hl_rates": hl_rates, "lighter": config["lighter"]["taker_fee_bps"], "lighter_rates": config["lighter"]["verified_taker_bps"]}
 
 
+def own_fees(sp, venue, rows):
+    """Each sample's own taker fee per side, `rows` in time order, or None where the fee cannot be stated for them: the
+    market's fee is not verified for this venue, no sample read one, or a reading says the verified rate no longer applies
+    (a rate venues.json has not verified; for a venue in UNREAD_IS_CHANGED, no reading). Each reading is checked on its
+    own, so two verified rates in one range stand (a fee change: spec 50, B11). A sample that read none (missing: two of
+    each swap's first twelve, 11 Nov 2026, priced the book without reading the fee) takes the reading nearest before it,
+    else after it: the rate in force."""
+    if sp[venue] is None or not rows:
+        return None
+    raw = [row.get(FEE[venue]) for row in rows]
+    if venue in UNREAD_IS_CHANGED and any(f is None for f in raw):
+        return None
+    read = [f for f in raw if f is not None]
+    if not read or any(not any(abs(f - r) < 1e-6 for r in sp[venue + "_rates"]) for f in read):
+        return None
+    out, last = [], read[0]
+    for f in raw:
+        last = last if f is None else f
+        out.append(last)
+    return out
+
+
 def fee(sp, venue, rows):
-    """Two taker fees in bps: the median of the fee readings the counted samples carry, or None when none carries one
-    or any reading is not a verified rate. A sample that priced the book without reading the fee (two of each swap's
-    first twelve, 11 Nov 2026) does not withhold the fee the others carry: until 4 Dec 2026 it did, so every range
-    reaching back to that day drew the swaps on Hyperliquid without their fee and the Fees control changed nothing."""
-    if sp[venue] is None:
-        return None
-    fees = [f for f in (row.get(FEE[venue]) for row in rows) if f is not None]
-    if not fees or any(not any(abs(f - r) < 1e-6 for r in sp[venue + "_rates"]) for f in fees):
-        return None
-    return 2 * median(fees)
+    """Two taker fees in bps at the newest of `rows` (time order), the rate in force; None where own_fees is None."""
+    fees = own_fees(sp, venue, rows)
+    return None if fees is None else 2 * fees[-1]
 
 
-def cell(sp, rows):
+def cell(sp, obs, floor=0):
+    """The figures of one market and size over observations (oldest first), each median from `floor` samples, and the
+    verdict on the unrounded figures (module text)."""
     out = {}
-    venue_rows = {v: [r for r in rows if counts(r, v)] for v in VENUES}
-    omni = [r["omni_bps"] for r in rows if r.get("omni_bps") is not None and any(counts(r, v) for v in VENUES)]
-    out["omni"], out["omni_n"] = r2(median(omni)), len(omni)
+    omni = [o["omni"] for o in obs if o["omni"] is not None]
+    om = median(omni) if len(omni) >= max(floor, 1) else None
+    out["omni"], out["omni_n"] = r2(om), len(omni)
+    low = {}
     for v in VENUES:
-        vr = venue_rows[v]
-        out[v] = r2(median([r[BOOK[v]] for r in vr]))
-        out[v + "_fee"] = r2(fee(sp, v, vr)) if vr else None
+        vr = [o[v] for o in obs if o[v] is not None]
         out[v + "_n"] = len(vr)
+        if len(vr) < max(floor, 1):
+            out[v], out[v + "_all"], out[v + "_fee"] = None, None, None
+            if v in ROUND:
+                out[v + "_round"] = None
+            continue
+        book = [r[BOOK[v]] for r in vr]
+        rnd = [(r.get(ROUND[v]) or 0.0) if v in ROUND else 0.0 for r in vr]
+        fees = own_fees(sp, v, vr)
+        allin = None if fees is None else [b + 2 * f for b, f in zip(book, fees)]
+        out[v] = r2(median(book))
+        out[v + "_all"] = None if allin is None else r2(median(allin))
+        out[v + "_fee"] = None if fees is None else r2(2 * fees[-1])
         if v in ROUND:          # over the same samples as the cost; a sample on the finest book carries 0
-            out[v + "_round"] = r2(median([r.get(ROUND[v]) or 0.0 for r in vr])) if vr else None
+            out[v + "_round"] = r2(median(rnd))
+        # the lower bound: each sample's own cost less its own rounding; with fees, its all-in cost (the book alone where
+        # the fee cannot be stated, as the page draws it)
+        low[v] = (median([b - x for b, x in zip(book, rnd)]), median([a - x for a, x in zip(allin or book, rnd)]))
+    if om is None or not low:
+        out["cheapest"] = out["cheapest_fee"] = None
+    else:
+        out["cheapest"] = all(om < lo for lo, _ in low.values())
+        out["cheapest_fee"] = all(om < lo for _, lo in low.values())
     return out
 
 
@@ -229,26 +341,23 @@ def fund(lines):
     return out
 
 
-def floored(c):
-    """A range cell with every median that rests on fewer than FLOOR samples taken out (with its fee and rounding): below
-    the floor a figure is absent, so the market is drawn and counted at that size only from enough samples."""
-    out = dict(c)
-    if (out.get("omni_n") or 0) < FLOOR:
-        out["omni"] = None
-    for v in VENUES:
-        if (out.get(v + "_n") or 0) < FLOOR:
-            out[v], out[v + "_fee"] = None, None
-            if v in ROUND:
-                out[v + "_round"] = None
-    return out
-
-
 def start_of(label, span, last):
     if span is None:
         return None
     if span == "ytd":
         return last.replace(month=1, day=1).isoformat()
     return (last - timedelta(days=span - 1)).isoformat()
+
+
+def range_end(latest, last):
+    """The day every range ends on: the build's day (the latest table's, markets_latest.json `as_of`), or the newest
+    reading's day `last` when that is later or the table has none. A stalled feed so leaves 7D empty instead of filling
+    it with its old samples (spec 50, B30)."""
+    try:
+        built = date.fromisoformat(str(latest.get("as_of") or "")[:10]).isoformat()
+    except ValueError:
+        built = None
+    return max(d for d in (built, last) if d) if (built or last) else None
 
 
 def build(config, store, latest, samples=None):
@@ -258,12 +367,14 @@ def build(config, store, latest, samples=None):
     rows = {r["ticker"]: r for r in latest.get("rows", [])}
     with_data = {tk for (tk, _), s in cost.items() if s} | {tk for tk, s in funding.items() if s}
     ranked = rank(with_data, rows)
-    days = sorted({s["day"] for d in cost.values() for s in d.values()} | {f["day"] for d in funding.values() for f in d.values()})
-    stamps = [s.get(k) for d in cost.values() for s in d.values() for k in ("omni_at", "hl_at", "lighter_at") if s.get(k)]
+    every = [line for d in cost.values() for lines in d.values() for line in lines]
+    days = sorted({s["day"] for s in every} | {f["day"] for d in funding.values() for f in d.values()})
+    stamps = [s.get(k) for s in every for k in ("omni_at", "hl_at", "lighter_at") if s.get(k)]
     stamps += [f.get(k) for d in funding.values() for f in d.values() for k in ("omni_at", "hl_at", "lighter_at") if f.get(k)]
     doc = {"as_of": (max(stamps)[:19] + "Z") if stamps else latest.get("as_of"), "window_s": WINDOW_S, "sizes": SIZES,
            "venues": notes(config, ranked, cost, pairing), "markets": [], "range": {label: {} for label, _ in RANGES},
-           "readings": dict(n_snaps, first=days[0] if days else None, last=days[-1] if days else None)}
+           "readings": dict(n_snaps, first=days[0] if days else None, last=days[-1] if days else None),
+           "range_end": range_end(latest, days[-1]) if days else None}
     for tk in ranked:
         p = pairing.get(tk, {})
         doc["markets"].append({"key": tk, "name": rows[tk].get("name"), "type": rows[tk].get("type"), "group": group_of(rows[tk]),
@@ -271,7 +382,8 @@ def build(config, store, latest, samples=None):
                                "hl": p.get("hl"), "lighter": p.get("lighter"), "pair": p.get("pair")})
     if not days:
         return doc
-    last = date.fromisoformat(days[-1])
+    last = date.fromisoformat(doc["range_end"])
+    obs = {(tk, size): observations(cost.get((tk, size)) or {}) for tk in ranked for size in SIZES}
     for label, span in RANGES:
         start = start_of(label, span, last)
         block = doc["range"][label]
@@ -279,8 +391,7 @@ def build(config, store, latest, samples=None):
             sp = spec(config, tk, pairing.get(tk, {}).get("hl"))
             m = {}
             for size in SIZES:
-                rs = [s for s in (cost.get((tk, size)) or {}).values() if start is None or s["day"] >= start]
-                m[size] = floored(cell(sp, rs))
+                m[size] = cell(sp, [o for o in obs[(tk, size)] if start is None or o["day"] >= start], FLOOR)
             m["funding"] = fund([f for f in (funding.get(tk) or {}).values() if start is None or f["day"] >= start])
             block[tk] = m
     return doc
@@ -292,8 +403,8 @@ def daily(config, store, tickers, as_of=None, samples=None):
     book counts at some size:
       dates                   the UTC days on which a venue counts at a size the file carries, ascending
       cost.<size>.omni        Omni's daily median (bps of mid, round trip), over the samples where it quoted and a venue counts
-      cost.<size>.<venue>     the venue's daily median book cost plus its two base taker fees (cell's <venue>_fee), on the
-                              days that fee is verified; null on the others
+      cost.<size>.<venue>     the venue's daily median of its samples' own all-in costs (book cost plus two of the sample's
+                              own taker fee: cell's <venue>_all), on the days the fee can be stated; null on the others
       cost.<size>.<venue>_book  in its place, the book cost alone, for a venue whose fee is verified on no day of the
                               market at that size (a builder dex venues.json has not verified)
       cost.<size>.n           the samples behind the day: the most any of Omni and the venues counts in
@@ -302,8 +413,8 @@ def daily(config, store, tickers, as_of=None, samples=None):
     per = {}
     for (tk, size), held in cost.items():
         if tk in tickers:
-            for s in held.values():
-                per.setdefault(tk, {}).setdefault(size, {}).setdefault(s["day"], []).append(s)
+            for o in observations(held):
+                per.setdefault(tk, {}).setdefault(size, {}).setdefault(o["day"], []).append(o)
     out = {}
     for tk in sorted(per):
         sp = spec(config, tk, pairing.get(tk, {}).get("hl"))
@@ -321,8 +432,8 @@ def daily(config, store, tickers, as_of=None, samples=None):
             for v in VENUES:
                 if not any(c.get(v) is not None for c in at):
                     continue
-                if any(c.get(v + "_fee") is not None for c in at if c.get(v) is not None):
-                    cols[v] = [r2(c[v] + c[v + "_fee"]) if c.get(v) is not None and c.get(v + "_fee") is not None else None for c in at]
+                if any(c.get(v + "_all") is not None for c in at if c.get(v) is not None):
+                    cols[v] = [c.get(v + "_all") for c in at]
                 else:
                     cols[v + "_book"] = [c.get(v) for c in at]
             cols["n"] = [max([c.get("omni_n") or 0] + [c.get(v + "_n") or 0 for v in VENUES]) for c in at]
@@ -359,7 +470,9 @@ def notes(config, ranked, cost, pairing):
     """[{key, label, fee_note}]: the fee each venue's dots carry, in one sentence each."""
     core, dexes, unverified = False, {}, []
     for tk in ranked:
-        rows = [r for size in SIZES for r in (cost.get((tk, size)) or {}).values() if r.get("hl_book_bps") is not None]
+        rows = [r for size in SIZES for snap, lines in sorted((cost.get((tk, size)) or {}).items()) for r in lines
+                if r.get("hl_book_bps") is not None]
+        rows.sort(key=lambda r: r["snap"])          # the rate in force: the newest reading's
         if not rows:
             continue
         coin = pairing.get(tk, {}).get("hl") or ""
@@ -396,11 +509,14 @@ def notes(config, ranked, cost, pairing):
 def check(config, store, doc, latest):
     """Failures of the written document: its shape, its counts and medians, and equality with a rebuild."""
     errors = []
-    for name in ("as_of", "window_s", "sizes", "venues", "markets", "range", "readings"):
+    for name in ("as_of", "window_s", "sizes", "venues", "markets", "range", "readings", "range_end"):
         if name not in doc:
             errors.append("execution_compare: missing key " + name)
     if errors:
         return errors
+    last = (doc.get("readings") or {}).get("last")
+    if (doc["range_end"] is None) != (last is None) or (last is not None and doc["range_end"] < last):
+        errors.append("execution_compare: range_end %r is not the build's day on or after the newest reading's %r" % (doc["range_end"], last))
     keys = [m["key"] for m in doc["markets"]]
     per = {}
     for m in doc["markets"]:
@@ -432,6 +548,15 @@ def check(config, store, doc, latest):
                     f = c.get(v + "_fee")
                     if f is not None and ((c.get(v + "_n") or 0) < FLOOR or not any(abs(f - 2 * r) < 0.005 for r in spec(config, tk, coin)[v + "_rates"])):
                         errors.append("execution_compare %s %s %s: %s fee is not two verified taker fees" % (label, tk, size, v))
+                    a = c.get(v + "_all")
+                    if (a is None) != (f is None) or (a is not None and (c.get(v) is None or a < 0 or round(a, 2) != a)):
+                        errors.append("execution_compare %s %s %s: %s_all must be a non-negative bps figure exactly where its "
+                                      "fee is published" % (label, tk, size, v))
+                shown = c.get("omni") is not None and any(c.get(v) is not None for v in VENUES)
+                for k in ("cheapest", "cheapest_fee"):
+                    if c.get(k, "absent") not in ((True, False) if shown else (None,)):
+                        errors.append("execution_compare %s %s %s: %s must be true or false exactly where Omni and a venue "
+                                      "have a figure" % (label, tk, size, k))
             fu = m.get("funding") or {}
             if any(fu.get(k) is not None and abs(fu[k]) > 50 for k in ("omni", "hl", "lighter")):
                 errors.append("execution_compare %s %s: funding beyond 5000%% a year" % (label, tk))
