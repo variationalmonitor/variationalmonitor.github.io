@@ -684,8 +684,10 @@ const groupRows = (file, group) => (file.markets || []).filter(m => !group || gr
  *  the group shown and the size chosen (`cfg`, the earlier controls' choices). A group is offered where one of its markets
  *  has another venue's figure in the range; All where the markets it shows hold figures from two groups or more; Funding
  *  and a size where a market of the group has another venue's figure for it (Omni's own figure alone compares nothing);
- *  Fees Excluded where a venue's book cost in view carries a known fee above zero, which is the only place the two
- *  choices differ (no fee known, or Lighter's zero, draws the same either way). Undefined for any other `needs`. */
+ *  Fees Excluded where the two choices draw something different: a venue's cost with fees (`<venue>_all`) apart from its
+ *  book cost, or a verdict that turns with the fees (`cheapest`, `cheapest_fee`); on a file written before spec 50,
+ *  where a venue's book cost carries a known fee above zero (no fee known, or Lighter's zero, draws the same either way).
+ *  Undefined for any other `needs`. */
 export function venueOffer(file, range, path, cfg = {}) {
   const block = ((file && file.range) || {})[RANGE_KEY[range]] || {};
   const filled = c => !!c && ['hl', 'lighter'].some(k => c[k] != null);
@@ -695,7 +697,13 @@ export function venueOffer(file, range, path, cfg = {}) {
   const cells = groupRows(file, cfg.group).map(m => block[m.key]).filter(Boolean);
   if (path === 'funding') return cells.some(d => filled(d.funding));
   if (path.startsWith('size:')) return cells.some(d => filled(d[path.slice(5)]));
-  if (path === 'fee') return cells.some(d => { const c = d[cfg.size] || {}; return ['hl', 'lighter'].some(k => c[k] != null && c[`${k}_fee`] > 0); });
+  if (path === 'fee') {
+    return cells.some(d => {
+      const c = d[cfg.size] || {};
+      if ('cheapest' in c) return c.cheapest !== c.cheapest_fee || ['hl', 'lighter'].some(k => c[k] != null && c[`${k}_all`] != null && c[`${k}_all`] !== c[k]);
+      return ['hl', 'lighter'].some(k => c[k] != null && c[`${k}_fee`] > 0);
+    });
+  }
   return undefined;
 }
 
@@ -723,23 +731,31 @@ function buildDots(cfg, file, st, app) {
     const d = block[m.key] || {}, c = (funding ? d.funding : d[cfg.size]) || {};
     const other = venues.map(v => {
       const book = c[v.key] ?? null, fee = funding ? null : c[`${v.key}_fee`] ?? null;
+      // with fees: the median of the samples' own all-in costs (`<venue>_all`, compare.py); a file written before 5 Dec
+      // 2026 carries the fee alone, added to the book cost
+      const allIn = funding || book == null ? null : `${v.key}_all` in c ? c[`${v.key}_all`] ?? null : fee == null ? null : book + fee;
       // how much the venue's book aggregation can overstate its cost (Hyperliquid's coarser book where the finest cannot
       // fill the size; 0 on the finest, and for a venue whose books are exact)
       const round = funding || book == null ? 0 : c[`${v.key}_round`] || 0;
-      const notes = (round > 0 ? ['coarser book'] : []).concat(fees && book != null && fee == null ? ['fee not included'] : []);
-      return { value: book == null ? null : fees && fee != null ? book + fee : book, round, label: notes.length ? `${v.label}, ${notes.join(', ')}` : String(v.label) };
+      const notes = (round > 0 ? ['coarser book'] : []).concat(fees && book != null && allIn == null ? ['fee not included'] : []);
+      return { value: book == null ? null : fees && allIn != null ? allIn : book, round, label: notes.length ? `${v.label}, ${notes.join(', ')}` : String(v.label) };
     });
     const omni = c.omni ?? null;
     const n = funding ? (c.n ?? null) : Math.max(c.omni_n || 0, ...venues.map(v => c[`${v.key}_n`] || 0));
-    return { label: String(m.key), title: m.name ? `${m.key}, ${m.name}` : String(m.key), omni, other, ok: omni != null || other.some(o => o.value != null), n };
+    // the builder's verdict for the fee setting shown (compare.py: sample by sample, before rounding); undefined on a file
+    // written before spec 50
+    const verdict = !funding && 'cheapest' in c ? c[fees ? 'cheapest_fee' : 'cheapest'] ?? null : undefined;
+    return { label: String(m.key), title: m.name ? `${m.key}, ${m.name}` : String(m.key), omni, other, verdict, ok: omni != null || other.some(o => o.value != null), n };
     // a market with no figure here is not drawn at all: the file publishes a figure only from enough samples (compare.py
     // FLOOR), so a market enters the chart, and the count, once it has them
   }).filter(r => r.ok);
   if (!all.length) return null;
-  // cost only: markets where Omni's cost is below every venue's that has one less that venue's rounding (a difference the
-  // rounding could explain is not Omni's), of the markets where both sides have one
-  const good = all.filter(r => r.omni != null && r.other.some(o => o.value != null));
-  const cheapest = good.filter(r => r.other.every(o => o.value == null || r.omni < o.value - o.round)).length;
+  // cost only: markets cheapest on Omni, of the markets where both sides have a figure, as the builder decided them
+  // (`cheapest`, `cheapest_fee`: Omni's unrounded median below every venue's lower bound, each sample's own cost less its
+  // own rounding); never from the printed figures. A file written before spec 50 has no verdict: the old rule, Omni's
+  // cost below every venue's less that venue's median rounding, stands in for the minute until its successor arrives
+  const good = all.filter(r => (r.verdict !== undefined ? r.verdict != null : r.omni != null && r.other.some(o => o.value != null)));
+  const cheapest = good.filter(r => (r.verdict !== undefined ? r.verdict === true : r.other.every(o => o.value == null || r.omni < o.value - o.round))).length;
   const rows = cfg.showFirst && !st.all ? all.slice(0, cfg.showFirst) : all;
   const unit = funding ? 'rate' : 'bps';
   const unitLabel = funding ? 'Funding, annualised' : `Round-trip cost at ${SIZE_LABEL[cfg.size] || cfg.size}, bps`;

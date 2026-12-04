@@ -141,3 +141,36 @@ test('a market without a figure in view is absent, not a grey row, and the count
   assert.ok(view.rowOk.every(Boolean));
   assert.equal(buildDots({ ...venue, group: 'crypto', metric: 'funding' }, file, {}, { G: { range: '90d' }, open() {} }), null);
 });
+
+test('the count comes from the builder\'s verdict, never from the printed figures (spec 50)', async () => {
+  const { buildDots, venueOffer } = await cardModule();
+  const v5 = (omni, hl, extra = {}) => ({ ...cell(omni, hl), hl_round: 0, hl_all: null, lighter_all: null, cheapest: null, cheapest_fee: null, ...extra });
+  const file = {
+    venues: [{ key: 'hl', label: 'Hyperliquid' }, { key: 'lighter', label: 'Lighter' }],
+    markets: [{ key: 'A-SWAP', group: 'swap' }, { key: 'B-PERP', group: 'crypto' }, { key: 'C-PERP', group: 'crypto' }],
+    range: { '7D': {
+      // 0.2688 against 0.2743: both print 0.27, Omni is cheaper (B27)
+      'A-SWAP': { '1k': v5(0.27, 0.27, { hl_fee: 1.8, hl_all: 2.07, cheapest: true, cheapest_fee: true }) },
+      // the old rule (10.5 less a median rounding of 0) gave Omni 9.76 the win; sample by sample it is not Omni's (B26)
+      'B-PERP': { '1k': v5(9.76, 10.5, { hl_fee: 9, hl_all: 19.5, cheapest: false, cheapest_fee: true }) },
+      // a Lighter fee that no longer applies: the book cost, "fee not included", and no verdict where Omni has no figure
+      'C-PERP': { '1k': v5(null, null, { lighter: 4, lighter_n: 3, lighter_fee: null, lighter_all: null }) },
+    } },
+  };
+  const app = { G: { range: '7d' }, open() {} };
+  const at = (group, fees) => buildDots({ ...venue, group, metric: 'cost', size: '1k', fees }, file, { all: true }, app);
+  assert.equal(at('swap', '0').headline.text, '1 of 1');
+  assert.equal(at('crypto', '0').headline.text, '0 of 1');
+  assert.equal(at('crypto', '1').headline.text, '1 of 1');
+  // with fees the venue's dot is its all-in median, without them its book cost
+  assert.deepEqual(at('all', '1').series.find(s => s.label === 'Hyperliquid').values, [2.07, 19.5, null]);
+  assert.deepEqual(at('all', '0').series.find(s => s.label === 'Hyperliquid').values, [0.27, 10.5, null]);
+  assert.deepEqual(at('all', '1').series.find(s => s.label === 'Lighter').labels, ['Lighter', 'Lighter', 'Lighter, fee not included']);
+  // Excluded is offered where it draws something else: a cost with fees apart from the book, or a verdict that turns
+  assert.equal(venueOffer(file, '7d', 'fee', { group: 'swap', size: '1k' }), true);
+  const same = JSON.parse(JSON.stringify(file));
+  same.range['7D']['A-SWAP']['1k'] = v5(0.27, 0.27, { lighter: 0.5, lighter_n: 3, lighter_fee: 0, lighter_all: 0.5, hl: null, hl_n: 0, cheapest: true, cheapest_fee: true });
+  assert.equal(venueOffer(same, '7d', 'fee', { group: 'swap', size: '1k' }), false);
+  same.range['7D']['A-SWAP']['1k'].cheapest = false;
+  assert.equal(venueOffer(same, '7d', 'fee', { group: 'swap', size: '1k' }), true);
+});
