@@ -644,3 +644,23 @@ test("S03: the rehearsal object closes its readers' sockets when the secret chan
   await r.readOperator(t0 + 181e3);
   assert.equal(r.dormant, true, "a minute past its last successful read: asleep");
 });
+
+// ---------- E02: the claims in order without moving the whole tail ----------
+test("E02: the claims in order (sorted blocks) agree with a sorted array through 20,000 random inserts and removals; no block outgrows 2 x B", async () => {
+  const { Ordered } = await import("../relay/ledger.js");
+  let seed = 7;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const o = new Ordered([], 16), ref = [];
+  for (let k = 0; k < 20000; k++) {
+    const x = BigInt(rnd(500));
+    if (rnd(3) && ref.length) { const v = ref[rnd(ref.length)]; assert.equal(o.remove(v), true); ref.splice(ref.indexOf(v), 1); }
+    else { o.insert(x); let i = 0; while (i < ref.length && ref[i] < x) i++; ref.splice(i, 0, x); }
+    if (k % 997 === 0) {
+      assert.equal(o.length, ref.length);
+      for (let i = 0; i < ref.length; i += 37) assert.equal(o.at(i), ref[i]);
+      for (const y of [0n, 250n, 499n, 600n]) assert.equal(o.atMost(y), ref.filter((v) => v <= y).length);
+      assert.ok(o.blocks.every((b) => b.length > 0 && b.length <= 32));
+    }
+  }
+  assert.equal(o.remove(10000n), false);
+});

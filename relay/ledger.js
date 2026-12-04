@@ -107,6 +107,53 @@ const TABLES = ["lg_meta", "lg_addr", "lg_pending", "lg_vmin", "lg_burn", "lg_hi
 
 export class LedgerGap extends Error {}
 
+/** Amounts in order, as sorted blocks of at most 2 x B (E02): an insert or a removal moves at most one block's entries
+ *  (a sorted array moved its whole tail: 1,000 smaller claims into 500,000 shifted 500 million references), the k-th
+ *  and a rank walk the blocks' lengths. */
+export class Ordered {
+  constructor(sorted = [], B = 512) { this.B = B; this.load(sorted); }
+  load(sorted) { this.blocks = []; for (let i = 0; i < sorted.length; i += this.B) this.blocks.push(sorted.slice(i, i + this.B)); this.n = sorted.length; }
+  get length() { return this.n; }
+  /** The first block whose last entry is at least x (the last block when none is), -1 when empty. */
+  block(x) {
+    let lo = 0, hi = this.blocks.length - 1;
+    if (hi < 0) return -1;
+    while (lo < hi) { const m = (lo + hi) >> 1, b = this.blocks[m]; if (b[b.length - 1] < x) lo = m + 1; else hi = m; }
+    return lo;
+  }
+  static low(b, x) { let lo = 0, hi = b.length; while (lo < hi) { const m = (lo + hi) >> 1; if (b[m] < x) lo = m + 1; else hi = m; } return lo; }
+  insert(x) {
+    const k = this.block(x);
+    if (k < 0) { this.blocks.push([x]); this.n = 1; return; }
+    const b = this.blocks[k];
+    b.splice(Ordered.low(b, x), 0, x); this.n++;
+    if (b.length > 2 * this.B) this.blocks.splice(k, 1, b.slice(0, this.B), b.slice(this.B));
+  }
+  /** One entry equal to x taken out; false when there is none. */
+  remove(x) {
+    const k = this.block(x);
+    if (k < 0) return false;
+    const b = this.blocks[k], i = Ordered.low(b, x);
+    if (b[i] !== x) return false;
+    b.splice(i, 1); this.n--;
+    if (!b.length) this.blocks.splice(k, 1);
+    return true;
+  }
+  /** The i-th smallest (from 0). */
+  at(i) { for (const b of this.blocks) { if (i < b.length) return b[i]; i -= b.length; } return undefined; }
+  /** How many entries are at most x. */
+  atMost(x) {
+    let c = 0;
+    for (const b of this.blocks) {
+      if (b[b.length - 1] <= x) { c += b.length; continue; }
+      let lo = 0, hi = b.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (b[m] <= x) lo = m + 1; else hi = m; }
+      return c + lo;
+    }
+    return c;
+  }
+}
+
 function fresh(key) {
   const z = () => 0n;
   // `first`: the first block the ledger applied (what it covers runs from there to the cursor), `flows`: the block its
@@ -332,7 +379,7 @@ export class Ledger {
     } else this.s = s;
     if (!this.s.lists) this.s.lists = noLists();
     this.useLists(this.s.lists);
-    this.sizes = this.rows(`SELECT claimed FROM lg_addr WHERE claimed > '${ZPAD}' ORDER BY claimed`).map((r) => dec(r.claimed));
+    this.sizes = new Ordered(this.rows(`SELECT claimed FROM lg_addr WHERE claimed > '${ZPAD}' ORDER BY claimed`).map((r) => dec(r.claimed)));
     this.vmin = new Map(this.rows("SELECT m, amount FROM lg_vmin").map((r) => [r.m, dec(r.amount)]));
     this.burnList = this.rows("SELECT block, idx, ts, amount, sender, tx FROM lg_burn ORDER BY block, idx")
       .map((r) => ({ block: r.block, index: r.idx, ts: r.ts, amount: dec(r.amount), from: r.sender, tx: r.tx }));
@@ -346,7 +393,7 @@ export class Ledger {
   wipe() {
     for (const t of TABLES) this.run(`DELETE FROM ${t}`);
     this.s = fresh(this.cfg.key);
-    this.sizes = []; this.vmin = new Map(); this.burnList = []; this.series = new Map();
+    this.sizes = new Ordered(); this.vmin = new Map(); this.burnList = []; this.series = new Map();
     this.reburn();
     this.useLists(this.s.lists);
   }
@@ -735,18 +782,9 @@ export class Ledger {
     return i;
   }
 
-  at(x) {
-    let lo = 0, hi = this.sizes.length;
-    while (lo < hi) { const m = (lo + hi) >> 1; if (this.sizes[m] < x) lo = m + 1; else hi = m; }
-    return lo;
-  }
+  size(x) { this.sizes.insert(x); }
 
-  size(x) { this.sizes.splice(this.at(x), 0, x); }
-
-  unsize(x) {
-    const i = this.at(x);
-    if (this.sizes[i] === x) this.sizes.splice(i, 1);
-  }
+  unsize(x) { this.sizes.remove(x); }
 
   // ---------- a list that grows ----------
   /** What already went to the addresses new to a list, filed again (inside setLists()'s transaction). */
@@ -998,7 +1036,7 @@ export class Ledger {
   median() {
     const z = this.sizes, n = z.length;
     if (!n) return null;
-    return n % 2 ? this.tokens(z[(n - 1) / 2]) : this.tokens(z[n / 2 - 1] + z[n / 2]) / 2;
+    return n % 2 ? this.tokens(z.at((n - 1) / 2)) : this.tokens(z.at(n / 2 - 1) + z.at(n / 2)) / 2;
   }
 
   /** Tokens recipients sent to an exchange or a DEX pool in the minutes after `now` less 24 hours (the reader's: the
@@ -1096,9 +1134,7 @@ export class Ledger {
     const r = this.row(got), bal = P.holders ? r2(t(r.bal)) : null;
     let row;
     if (r.claimed > 0n && P.claims) {
-      const sp = split(r), z = this.sizes;
-      let lo = 0, hi = z.length;
-      while (lo < hi) { const m = (lo + hi) >> 1; if (z[m] <= r.claimed) lo = m + 1; else hi = m; }
+      const sp = split(r), z = this.sizes, lo = z.atMost(r.claimed);
       const moves = this.rows(`SELECT block, idx, ts, amount, kind, other FROM lg_xfer WHERE a = ? ORDER BY block DESC, idx DESC LIMIT ${MOVES}`, a);
       row = [z.length - lo + 1, r2(t(r.claimed)), P.held ? r2(t(sp[0] + sp[1])) : null,
         P.where ? sp.slice(0, 5).map((x) => Math.round((1000 * t(x)) / t(r.claimed))) : null, r.n,
