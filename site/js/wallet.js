@@ -61,9 +61,14 @@ function place() {
 
 const linkOf = a => `${location.origin}${pathTo('token/var')}?wallet=${a}`;
 
-async function fileOf(prefix, at) {
-  if (!files.has(prefix)) files.set(prefix, fetch(`${ROOT}${at}${prefix}.json`, { cache: 'no-cache' }).then(r => (r.ok ? r.json() : null)).catch(() => null));
-  return files.get(prefix);
+// one address from the relay's ledger (spec 48: `<relay>/wallet/<address>`, cached at its edge for 10 s): its row in the
+// lookup files' own shape, so the panel draws it as before; null for an address it does not hold (404) or none answering
+async function rowOf(address, at) {
+  const key = `${at}${address}`, hit = files.get(key);
+  if (hit && Date.now() - hit.t < 10000) return hit.p;
+  const p = fetch(key, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(d => (d && d.row ? { ...d, rows: { [address.slice(2)]: d.row } } : null)).catch(() => null);
+  files.set(key, { t: Date.now(), p });
+  return p;
 }
 
 /** Open the panel on a wallet (lowercase 0x address); `at`: the folder of lookup files. */
@@ -82,7 +87,7 @@ export async function open(app, address, at) {
     { duration: phone() ? 240 : 180, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
   root.classList.add('is-busy');
   all = false;
-  const f = await fileOf(address.slice(2, 4), at);
+  const f = await rowOf(address, at);
   root.classList.remove('is-busy');
   const row = f && f.rows ? f.rows[address.slice(2)] : null;
   cur = { address, f, row };

@@ -207,6 +207,9 @@ function setRange(v) {
   if (inspecting) drawn.then(() => inspector()).then(p => p.refresh());
 }
 
+// the pages whose figures the relay's ledger keeps (the header follows its state there)
+const LEDGER_PAGES = new Set(['token/var/genesis', 'token/var/holders']);
+
 // The dress rehearsal on the relay (rehearsal.js): outside a preview build only
 const rehearsing = () => !!REHEARSAL && !previewed('var_live');
 let rehearsalGone = false;      // its path answered 404 when last asked: said on every page until it answers
@@ -229,7 +232,11 @@ function drawAsOf() {
   const m = app.meta, els = document.querySelectorAll('[data-asof]');
   // before the launch's first trade the page is the before-launch page: no Live, only a dry run's market time
   const pg = tab && !sub ? pageOf(tab) : null, isLive = !!(pg && pg.state && liveOf(pg));
-  const rh = rehearsalLine(), lv = app.live && (isLive || rh) ? { at: app.live.at, on: app.live.on && isLive } : null;
+  // a page the relay's ledger feeds (spec 48): while the ledger is not live (behind, a rebuild, stopped, off) the header
+  // reads As of the figures' own time, as when the relay cannot be reached; nothing on it looks live
+  const lgd = app.live && app.live.ledger && LEDGER_PAGES.has(tab) && !sub ? app.live.ledger : null;
+  const rh = rehearsalLine(), lv = lgd && lgd.status !== 'live' && lgd.ts ? { at: lgd.ts, on: false }
+    : app.live && (isLive || rh) ? { at: app.live.at, on: app.live.on && isLive } : null;
   // a page whose live sources are connected: Live and the time of the last event; once they stop, As of that time
   // (a phone gives the time alone: the title, the rehearsal's note and the time share one line)
   const sec = s => `${s.slice(11, 19)} UTC`;
@@ -308,7 +315,8 @@ let tuck = 0;
 function fitHead() {
   const head = $('head'), row = $('subhead'), range = $('range'), small = phone();
   // the lookup reads a base's files: not while a launch is drawn from nothing (launch.js seed)
-  const page = tab && pageOf(tab), wants = !!(page && page.state && page.wallet && !sub && liveOf(page) && walletsAt() && !(peek(page.state.file) || {}).seed);
+  // the lookup asks the relay's ledger (spec 48: /live/wallet/<address>), while the page reads a relay
+  const page = tab && pageOf(tab), wants = !!(page && page.state && page.wallet && !sub && liveOf(page) && walletAt());
   if (wants) {
     const w = walletField(), spot = small ? $('wallet-row') || (() => { const r = h('div', { class: 'wallet-row', id: 'wallet-row' }); $('page').before(r); return r; })() : $('head-in');
     if (w.parentElement !== spot) spot.append(w);
@@ -690,12 +698,14 @@ function walletField() {
 }
 let walletMod = null;
 async function openWallet(address) {
-  if (!walletsAt() || !/^0x[0-9a-fA-F]{40}$/.test(String(address || ''))) { if (walletEl) walletEl.classList.toggle('is-bad', !!address); return; }
+  if (!walletAt() || !/^0x[0-9a-fA-F]{40}$/.test(String(address || ''))) { if (walletEl) walletEl.classList.toggle('is-bad', !!address); return; }
   if (walletEl) walletEl.classList.remove('is-bad');
   if (inspecting) inspector().then(p => p.sync && null);
   if (!walletMod) walletMod = await import('./wallet.js');
-  walletMod.open(app, address.toLowerCase(), walletsAt());
+  walletMod.open(app, address.toLowerCase(), walletAt());
 }
+// where the relay answers a wallet (its state address's folder: /live/wallet/, a rehearsal's /live/r/<secret>/wallet/)
+const walletAt = () => (app.live && app.live.relayUrls && app.live.relayUrls.state ? app.live.relayUrls.state.replace(/state\.json$/, 'wallet/') : null);
 
 // ---------- data-level state ----------
 async function loadMeta() {

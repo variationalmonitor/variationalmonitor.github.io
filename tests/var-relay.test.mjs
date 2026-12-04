@@ -216,3 +216,22 @@ test('the relay\'s ledger: the page shows exactly what lg, lgl and lgs carry, an
     assert.deepEqual(f.hourly.holders, [16000, 16600], 'the series by its tail');
   } finally { s.stop(); }
 });
+
+test('the relay\'s ledger state reaches the header: behind, a rebuild or stopped is As of the figures\' time', async () => {
+  FakeWS.all = [];
+  const f = base();
+  let told = 0;
+  const s = start({ file: f, recipients: recipients(), relay: { stream: 'ws://r/live/stream', state: 'http://r/live/state.json' },
+    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false }), first: 200, quiet: 400, polls: 50 }, redraw: () => {}, status: () => { told++; } });
+  await sleep(5);
+  try {
+    const ws = FakeWS.last();
+    ws.push(snap({ seq: 0, lg: { block: 1, ts: '2026-03-31T05:48:47Z', status: 'behind', note: 'rebuilding', genesis: null } }));
+    assert.deepEqual(s.ledger, { status: 'behind', ts: '2026-03-31T05:48:47Z', note: 'rebuilding' });
+    const before = told;
+    ws.push({ t: 'd', seq: 1, ev: [], lg: { status: 'live', ts: '2026-03-31T12:35:00Z' } });
+    assert.equal(s.ledger.status, 'live');
+    assert.ok(told > before, 'the header is told');
+    assert.equal(f.genesis, null, 'a part the ledger cannot give yet is missing');
+  } finally { s.stop(); }
+});

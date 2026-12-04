@@ -1025,7 +1025,14 @@ export function start({ file, recipients, replay = null, relay = null, relayOpts
       // the exchanges' figures; before the switch the latest is kept and drawn with the first trade
       else if (f === 'market' && v) { if (state.stage !== 'before') mark(ledger.venues(v)); else lastMarket = v; }
       // the relay's ledger (spec 48): its figures, merged by the reader; before the switch the latest is kept for it
-      else if (f === 'lg' && v) { lastLg = v; if (state.stage !== 'before') mark(ledger.applyLg(v)); }
+      else if (f === 'lg' && v) {
+        lastLg = v;
+        // the ledger's own state and time (live, behind, stopped, off; a rebuild is behind): the header follows it
+        const was = state.ledger && state.ledger.status;
+        state.ledger = { status: v.status || 'live', ts: v.ts || null, note: v.note || null };
+        if (was !== state.ledger.status) status();
+        if (state.stage !== 'before') mark(ledger.applyLg(v));
+      }
       else if (f === 'lgl' && v) { lastLgl = v; if (state.stage !== 'before') mark(ledger.applyLgl(v)); }
       else if (f === 'lgs' && v) { lastLgs = v; if (state.stage !== 'before') mark(ledger.applyLgs(v)); }
     };
@@ -1065,6 +1072,7 @@ export function start({ file, recipients, replay = null, relay = null, relayOpts
   state.ledger = ledger;
   state.sink = sink;      // the events' one door (tests drive it)
   state.relay = src;
+  state.relayUrls = relay;      // the relay's addresses (the wallet lookup asks it too)
   state.stop = () => { sources.forEach(s => s && s.stop()); clearTimeout(timer); state.on = false; };
   return state;
 }
