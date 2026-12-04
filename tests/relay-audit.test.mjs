@@ -536,3 +536,14 @@ test("item 6, the mechanism: a head that no endpoint moves for STUCK_MS on the r
   await o.step();
   assert.equal(o.r.hub.lg.status, "live");
 });
+
+// ---------- B38: equal claims ranked by the documented tie-break, in SQL, before the limit ----------
+test("B38: 160 equal claims: the largest recipients are the 100 lowest addresses (ties by address, ascending)", () => {
+  const { L } = ledgerR2({ flows_from: 5 });
+  const who = Array.from({ length: 160 }, (_, j) => A(0x10000 + j));
+  L.apply({ from: 1, to: 4, ts: TS0R2, transfers: [TT(1, ZERO, DIST, 1000)] });
+  L.apply({ from: 5, to: 6, ts: TS0R2 + 72, transfers: who.map((a, j) => TT(6, DIST, a, 1, j)) });
+  const got = L.listsExact(L.s.ts).recipients.map((r) => r.address);
+  assert.equal(got.length, 100);
+  assert.deepEqual(got, who.slice(0, 100));
+});

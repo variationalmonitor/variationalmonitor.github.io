@@ -88,7 +88,8 @@ CREATE TABLE IF NOT EXISTS lg_addr (a TEXT PRIMARY KEY, bal TEXT NOT NULL, claim
   locked TEXT NOT NULL, ex TEXT NOT NULL, pool TEXT NOT NULL, kind TEXT, owner TEXT, until INTEGER, lk_in TEXT, h INTEGER, dep INTEGER,
   n INTEGER) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS lg_addr_bal ON lg_addr (bal) WHERE bal > '${ZPAD}';
-CREATE INDEX IF NOT EXISTS lg_addr_claimed ON lg_addr (claimed) WHERE claimed > '${ZPAD}';
+DROP INDEX IF EXISTS lg_addr_claimed;
+CREATE INDEX IF NOT EXISTS lg_addr_claim ON lg_addr (claimed, a DESC) WHERE claimed > '${ZPAD}';
 CREATE TABLE IF NOT EXISTS lg_pending (dest TEXT NOT NULL, sender TEXT NOT NULL, amount TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS lg_pending_dest ON lg_pending (dest);
 CREATE TABLE IF NOT EXISTS lg_vmin (m INTEGER PRIMARY KEY, amount TEXT NOT NULL);
@@ -1190,8 +1191,9 @@ export class Ledger {
   listsExact(now = this.s.ts) {
     const t = (x) => this.tokens(x), D = this.distribution(), funded = D === null ? null : t(D), supply = this.cfg.supply || null;
     const h24 = Math.floor((now - 86400) / 3600), h7 = Math.floor((now - 7 * 86400) / 3600);
-    const recipients = this.rows(`SELECT * FROM lg_addr WHERE claimed > '${ZPAD}' ORDER BY claimed DESC LIMIT ${TOP + 20}`).map((r) => this.row(r))
-      .sort((a, b) => (a.claimed === b.claimed ? (a.a < b.a ? -1 : 1) : a.claimed > b.claimed ? -1 : 1)).slice(0, TOP).map((r) => {
+    // the documented tie-break (equal claims by address, ascending) in SQL before the limit (B38: 160 equal claims kept the
+    // wrong 120 of them when the order was finished in JS)
+    const recipients = this.rows(`SELECT * FROM lg_addr WHERE claimed > '${ZPAD}' ORDER BY claimed DESC, a ASC LIMIT ${TOP}`).map((r) => this.row(r)).map((r) => {
         const sp = split(r), still = sp[0] + sp[1], p = this.pastOf(r, h24), got = t(r.claimed);
         return { address: r.a, tokens: got, held: t(still), share: funded ? got / funded : null, held_24h: t(p.kept), claimed_24h: t(p.claimed),
           change_24h: t(still - p.kept - (r.claimed - p.claimed)), exited: sp[5],
