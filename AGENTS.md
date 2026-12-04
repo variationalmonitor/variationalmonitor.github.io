@@ -2223,7 +2223,13 @@ claim was reproduced with a failing test first (`tests/test_execution_verdict.py
   left as any unknown parameter is. In the mode the page reads `/live/r/<secret>/stream` and `state.json` only, takes the
   launch facts from that snapshot (no launch file, no base read again, no real base mixed in), carries `robots noindex,
   nofollow` and `referrer no-referrer`, and the header says `Rehearsal` on every page, `Rehearsal not running` once the
-  path answers 404 (the first snapshot poll comes as soon as the socket has failed twice). Previews ignore it.
+  path answers 404 (the first snapshot poll comes as soon as the socket has failed twice). Previews ignore it. Close
+  code 4001 "rehearsal key changed" (relay5 entry 14): the page reads the secret the tab holds again
+  (`rehearsal.js secretNow`, relay.js `rekey`) and reconnects at once (0 to 2 s) from the copy on that path; with the
+  old secret the path answers 404 like any unknown path and the header says `Rehearsal not running`. The page never
+  sends on its socket, so 1003 "readers send nothing" cannot happen (`tests/var-relay5.test.mjs`: frames, a reset, a
+  stale resume, a key change and a drop, on the live and the rehearsal paths, and no `.send(` in relay.js or
+  varlive.js).
 - The relay's ledger on the page (spec 48, from relay4's steps 1 and 2): the reader takes `lg` whole or merged by part,
   and `Ledger.applyLg` writes only what a card can take from it today (`LG_TAKES`: genesis tokens, claimed, share and
   recipients for `Genesis Distribution claimed`; buyback and burn with its chart's days and the first burn); the page's

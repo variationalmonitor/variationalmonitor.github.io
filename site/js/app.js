@@ -5,7 +5,7 @@
 // History API; an old `#/...` link is turned into its path (route.js adopt).
 
 // first: a rehearsal's secret is taken out of the address before anything reads it (rehearsal.js)
-import { SECRET as REHEARSAL } from './rehearsal.js';
+import { SECRET as REHEARSAL, secretNow } from './rehearsal.js';
 import { NAV, FOOT, HOME, CATALOG, PAGES, cardsOf, pageCard, byId, assertResidency, pageReady, own } from './catalog.js';
 import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture, previewed, previewStart, forget, ROOT, loadLaunch, loadTreasury, pin, unpin, isPinned, relayFor } from './data.js';
 import { Card, applyParams, paramsOf } from './card.js';
@@ -687,7 +687,8 @@ async function startLive(seq) {
   const rereadBase = async () => { const t = await loadTreasury(); return t && t.treasury ? { treasury: t.treasury, treasury_daily: t.treasury_daily } : null; };
   app.live = start({ file, relay, launch, redraw, status: drawAsOf, rereadLaunch: rh ? null : loadLaunch, rereadBase: rh ? null : rereadBase,
     // a preview's market clock is its recording's (the local relay plays it)
-    relayOpts: preview ? { market: true } : {},
+    // in a rehearsal, the secret the tab holds is read again when the relay says the key changed (close code 4001)
+    relayOpts: { ...(preview ? { market: true } : {}), ...(rh ? { rekey: () => relayUrls(undefined, secretNow()) } : {}) },
     // the launch's stages: the page shows the file the engine keeps (the seed) and switches state
     onStage: (stage, doc) => { pin(page.state.file, doc); if (livePage && sameSection(livePage, page)) restate(); } });
   if (!app.live) { livePage = null; return; }

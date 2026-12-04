@@ -40,5 +40,8 @@ export function mark(doc) {
 }
 
 const browser = typeof location !== 'undefined' && typeof history !== 'undefined';
-export const SECRET = browser ? take(location, (() => { try { return sessionStorage; } catch { return null; } })(), history) : null;
+const storage = () => { try { return sessionStorage; } catch { return null; } };
+export const SECRET = browser ? take(location, storage(), history) : null;
+/** The secret the tab holds now (read again when the relay says the rehearsal's key changed: close code 4001). */
+export const secretNow = () => (browser ? take(location, storage(), history) : null);
 if (SECRET && typeof document !== 'undefined') mark(document);

@@ -219,3 +219,71 @@ test('null is drawn as nothing: net buying before a minute is counted, a burn be
     assert.equal(s.file.market.net_buy_24h, 0, 'an observed 0 is 0');
   } finally { s.stop(); }
 });
+
+// relay5 entry 14: the close codes a reader's socket can get, and a reader that never sends.
+import { relaySource, relayUrls } from '../site/js/relay.js';
+const OLD = 'a'.repeat(32), NEW = 'b'.repeat(32);
+const loc = { protocol: 'https:', host: 'varmonitor.xyz' };
+
+test('4001 "rehearsal key changed": the secret the tab holds is read again and the socket reconnects with it', async () => {
+  FakeWS.all = [];
+  let held = NEW;
+  const asked = [];
+  const fetchImpl = async u => { asked.push(u); return u.includes(`/r/${NEW}/`) ? { ok: true, status: 200, json: async () => snap() } : { ok: false, status: 404 }; };
+  const urls = relayUrls(loc, OLD);
+  const src = relaySource(urls, {}, {}, { WS: FakeWS, fetchImpl, first: 1e5, quiet: 1e5, polls: 1e5, boot: 50, random: () => 0, rekey: () => relayUrls(loc, held) });
+  try {
+    for (let i = 0; i < 40 && !FakeWS.all.length; i++) await sleep(10);
+    assert.match(FakeWS.last().url, new RegExp(`/live/r/${OLD}/stream`));
+    FakeWS.last().push(snap());
+    FakeWS.last().close(4001);
+    for (let i = 0; i < 100 && FakeWS.all.length < 2; i++) await sleep(10);
+    assert.match(FakeWS.last().url, new RegExp(`/live/r/${NEW}/stream`), 'reconnected with the secret the tab holds now');
+    assert.ok(asked.some(u => u.includes(`/r/${NEW}/state.json`)), 'its copy read from the new path');
+  } finally { src.stop(); }
+  // the tab still holds the old secret: its path answers 404, as any unknown path, and the page says it is not running
+  FakeWS.all = [];
+  held = OLD;
+  const missing = [];
+  const src2 = relaySource(relayUrls(loc, OLD), {}, { missing: v => missing.push(v) }, { WS: FakeWS, fetchImpl: async () => ({ ok: false, status: 404 }), first: 1e5, quiet: 1e5, polls: 1e5, boot: 50, random: () => 0,
+    rekey: () => relayUrls(loc, held) });
+  try {
+    for (let i = 0; i < 40 && !FakeWS.all.length; i++) await sleep(10);
+    FakeWS.last().push(snap());
+    missing.length = 0;
+    FakeWS.last().close(4001);
+    for (let i = 0; i < 100 && FakeWS.all.length < 2; i++) await sleep(10);
+    assert.deepEqual(missing.slice(0, 1), [true], 'Rehearsal not running (app.js drawAsOf reads `missing`)');
+  } finally { src2.stop(); }
+});
+
+test('1003 "readers send nothing": the page never sends on its socket, through frames, reconnects and a rehearsal', async () => {
+  const sent = [];
+  class Quiet extends FakeWS { send(m) { sent.push(m); } }
+  for (const urls of [{ stream: 'ws://r/live/stream', state: 'http://r/live/state.json' }, relayUrls(loc, OLD)]) {
+    Quiet.all = FakeWS.all = [];
+    const fetchImpl = async () => ({ ok: true, status: 200, json: async () => snap({ epoch: 'e1', seq: 1 }) });
+    const s = start({ file: { as_of: '2026-03-31T11:58:00Z', token: null }, relay: urls, relayOpts: { WS: Quiet, fetchImpl, first: 1e5, quiet: 1e5, polls: 1e5, boot: 50, random: () => 0, rekey: () => urls },
+      redraw: () => {}, status: () => {} });
+    try {
+      for (let i = 0; i < 40 && !FakeWS.all.length; i++) await sleep(10);
+      const ws = FakeWS.last();
+      ws.push(snap({ first: { trade: '2026-03-31T12:00Z' }, bars: [bar('12:00')], lg: LG() }));
+      ws.push({ t: 'd', seq: 2, ev: [[2, 'bar', bar('12:01')]] });
+      ws.push({ t: 'hb', at: 0, seq: 2 });
+      // a reset, a stale resume, a key change, a drop: each reconnects, and none of them sends
+      for (const code of [1012, 4000, 4001, 1006]) {
+        const n = FakeWS.all.length;
+        FakeWS.last().close(code);
+        for (let i = 0; i < 400 && FakeWS.all.length === n; i++) await sleep(10);
+        assert.ok(FakeWS.all.length > n, `reconnected after ${code}`);
+        FakeWS.last().push(snap({ epoch: 'e1', seq: 3 }));
+        FakeWS.last().push({ t: 'stale', epoch: 'e2', seq: 9 });
+        await sleep(30);
+      }
+    } finally { s.stop(); }
+  }
+  assert.deepEqual(sent, [], 'nothing sent');
+  const { readFileSync } = await import('node:fs');
+  for (const f of ['relay.js', 'varlive.js']) assert.doesNotMatch(readFileSync(new URL(`../site/js/${f}`, import.meta.url), 'utf8'), /\.send\(/, `${f} has no send`);
+});
