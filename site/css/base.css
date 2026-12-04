@@ -228,7 +228,8 @@ main { flex: 1; padding: var(--sp-5) var(--pad) var(--sp-8); }
 .foot { flex: none; padding: 0 var(--pad); border-top: 1px solid var(--line); }
 .foot-in { height: 64px; display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: var(--sp-2); }
 .foot .by { font: var(--fw-label) var(--fs-12)/1 var(--sans); letter-spacing: var(--tr-12); color: var(--text-3); }
-.foot .by span { color: var(--text-2); }
+.foot .by a { color: var(--text-2); text-decoration: none; }
+.foot .by a:hover, .foot .by a:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
 .foot .no { font: var(--fw-text) var(--fs-11)/1 var(--sans); letter-spacing: var(--tr-11); color: var(--text-3); }
 
 /* ---------- floating layer ---------- */
