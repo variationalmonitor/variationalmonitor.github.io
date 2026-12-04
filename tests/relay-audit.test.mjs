@@ -365,3 +365,21 @@ test("B20: 101 burns of one token in a day: the list carries the latest 100, the
   // after a restart, the same from storage
   assert.deepEqual(new Ledger(st, { key: "t", decimals: 18, distributor: DIST, flows_from: 5, supply: 1000, exclude: [], exchange: [], pools: [], vesting: {}, burn: [] }).wire().burn.days, b.days);
 });
+
+// ---------- B21 (the relay's half): an unobserved net buying is null, an observed zero 0 ----------
+test("B21: a venue that reports sides configured but no minute observed: net buying, buys, sells and their start are null, not 0", async (t) => {
+  quiet(t);
+  const w = chain([]);
+  const o = object(w, { launch: { venues: [{ venue: "bybit", symbol: "VARUSDT" }] } });
+  await o.r.ready;
+  const now = Date.now();
+  o.r.market.add("bybit", "bybit", "VARUSDT", "USDT", { sides: true, now });
+  const n = o.r.net24(now, null);
+  assert.deepEqual([n.net_24h, n.buy_24h, n.sell_24h, n.net_from], [null, null, null, null]);
+  assert.ok(Array.isArray(n.sides), "the coverage label as before");
+  // a minute observed with no taker volume either way: an observed 0
+  o.r.hub.bars.push({ start: Math.floor(now / 60e3) * 60e3 - 60e3, o: 1, h: 1, l: 1, c: 1, v: 0, closed: true, buy: 0, sell: 0, net: 0 });
+  const m = o.r.net24(now, null);
+  assert.deepEqual([m.net_24h, m.buy_24h, m.sell_24h], [0, 0, 0]);
+  assert.ok(Number.isFinite(m.net_from));
+});

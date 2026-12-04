@@ -467,7 +467,8 @@ export class Relay {
       buy += b.buy; sell += b.sell; gaps += b.gaps || 0;
       if (from === null || b.start < from) from = b.start;
     }
-    const r = (v) => Math.round(v * 100) / 100;
+    // no minute counted yet: unobserved, so null (B21: never a measured 0); a counted minute with no taker volume is 0
+    const r = (v) => (from === null ? null : Math.round(v * 100) / 100);
     return { net_24h: r(buy - sell), buy_24h: r(buy), sell_24h: r(sell), net_from: from, sides: live.filter((k) => !this.market.down.has(k)), side_gaps_24h: gaps };
   }
 
