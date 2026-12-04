@@ -345,15 +345,18 @@ def build(data=SITE_DATA):
     # a description written for the dormant state (`dormant_only`: the $VAR page's points before the launch) is not used
     # once the token trades
     for_now = lambda entry: entry if entry and not (entry.get("dormant_only") and not dormant) else None
+    # a page's plain description: once the launch is named, its launch-state one where it has one (`pages_live`)
+    plain = lambda pid: ((None if dormant else (cfg.get("pages_live") or {}).get(pid)) or cfg["pages"][pid]).format(listed=len(latest))
+    desc_of = lambda pid: described(for_now((cfg.get("described") or {}).get(pid)), read, day, {"listed": len(latest)}) or plain(pid)
     for p in pages:
         if p["id"] in asleep:
+            # exactly its group home's head (the home's own description, figures included), noindex
             g = by_id.get(p["id"].rsplit("/", 1)[0]) or by_id[home]
             gt = page_title(g, home)
-            files[p["id"] + "/index.html"] = shell(head_block(gt, cfg["pages"][g["id"]].format(listed=len(latest)), "%s/%s" % (origin, g["id"]), image_of(g["id"]), gt, noindex=True))
+            files[p["id"] + "/index.html"] = shell(head_block(gt, desc_of(g["id"]), "%s/%s" % (origin, g["id"]), image_of(g["id"]), gt, noindex=True))
             continue
         title = page_title(p, home)
-        desc = (described(for_now((cfg.get("described") or {}).get(p["id"])), read, day, {"listed": len(latest)})
-                or cfg["pages"][p["id"]].format(listed=len(latest)))
+        desc = desc_of(p["id"])
         files[p["id"] + "/index.html"] = shell(head_block(title, desc, "%s/%s" % (origin, p["id"]), image_of(p["id"]), title))
         images.append({"file": "og/%s.png" % p["id"], "path": "/" + p["id"], "title": title, "name": p["label"],
                        "section": p["section"], "figures": figures_of(cfg, p["id"], data)})

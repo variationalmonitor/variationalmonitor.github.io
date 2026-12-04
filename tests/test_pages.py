@@ -149,6 +149,15 @@ class Pages(Fixture):
         self.assertNotIn("noindex", head)
         self.assertIn("https://varmonitor.xyz/token/var/holders</loc>", files["sitemap.xml"])
         self.assertIn('"og/token/var/holders.png"', files["og/index.json"])
+        # the $VAR page's launch-state description: no points (that was before launch), no price, value or multiple
+        var_desc = re.search(r'<meta name="description" content="([^"]+)"', B.HEAD.findall(files["token/var/index.html"])[0]).group(1)
+        self.assertEqual(html.unescape(var_desc), B.read_json(B.CONFIG)["pages_live"]["token/var"])
+        self.assertNotRegex(html.unescape(var_desc), r"points|FDV|market cap|valuation|\$\d|\u00d7")
+
+    def test_dormant_pages_carry_their_home_s_own_description(self):
+        home = self.tag("token/var/index.html", r'<meta name="description" content="([^"]+)"')
+        for sub in ("buyback", "genesis", "holders"):
+            self.assertEqual(self.tag("token/var/%s/index.html" % sub, r'<meta name="description" content="([^"]+)"'), home, sub)
 
     def test_fallback_sitemap_and_robots(self):
         self.assertIn('content="noindex"', self.head("404.html"))

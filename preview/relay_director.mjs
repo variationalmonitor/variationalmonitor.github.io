@@ -41,8 +41,10 @@ async function startFor(site, name) {
 }
 
 http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://x'), site = url.searchParams.get('site') || '', name = url.searchParams.get('start') || 'main';
-  const cors = { 'Access-Control-Allow-Origin': `http://127.0.0.1:${/^\d+$/.test(site) ? site : '0'}`, 'Cache-Control': 'no-store', 'Content-Type': 'application/json' };
+  // a site this config does not name (qa/render.mjs serves a copy on a port of its own) takes the `default` site's starts
+  const url = new URL(req.url, 'http://x'), asked = url.searchParams.get('site') || '', name = url.searchParams.get('start') || 'main';
+  const site = CONFIG[asked] ? asked : (/^\d+$/.test(asked) && CONFIG.default && CONFIG[CONFIG.default] ? CONFIG.default : asked);
+  const cors = { 'Access-Control-Allow-Origin': `http://127.0.0.1:${/^\d+$/.test(asked) ? asked : '0'}`, 'Cache-Control': 'no-store', 'Content-Type': 'application/json' };
   if (url.pathname !== '/start' || !CONFIG[site]) { res.writeHead(404, cors); res.end('{}'); return; }
   const key = `${site}/${name}`;
   try {

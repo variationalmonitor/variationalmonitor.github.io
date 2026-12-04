@@ -18,6 +18,10 @@
     "token/var/genesis": "$VAR Genesis Distribution: tokens claimed, still held, where they went and the largest recipients.",
     "token/var/holders": "$VAR holders: the count over time, holders by balance and the largest holders."
   },
+  "pages_live_note": "A page's description once the $VAR token trades, where its before-launch one no longer fits (build_pages.py: used when the launch is named; no price, no market value and no multiple on any $VAR description).",
+  "pages_live": {
+    "token/var": "$VAR since launch: the price with its volume, net buy volume and volume by exchange."
+  },
   "market": {
     "perp": "Trading volume, open interest and funding for {ticker}, the {name} perpetual, on Variational Omni.",
     "swap": "Trading volume, open interest and financing for {ticker}, {name}, on Variational Omni.",

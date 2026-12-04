@@ -3830,7 +3830,8 @@ def check_pages(rep, docs):
             g = pid.rsplit("/", 1)[0]
             page(pid + "/index.html", "%s, Variational Monitor" % labels.get(g, label), "%s/og/%s.png?v=%s" % (origin, g, v), canonical=g)
             continue
-        plain = cfg["pages"].get(pid, "").format(listed=listed)
+        # once the launch is named a page's launch-state description stands where it has one (build_pages.py `pages_live`)
+        plain = ((None if dormant else (cfg.get("pages_live") or {}).get(pid)) or cfg["pages"].get(pid, "")).format(listed=listed)
         entry = (cfg.get("described") or {}).get(pid)
         if entry and entry.get("dormant_only") and not dormant:
             entry = None                  # the $VAR page's points description holds only before the launch
