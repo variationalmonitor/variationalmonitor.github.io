@@ -32,8 +32,8 @@ TAKEOVER.
   - :27 and :57: one minute before the boundary it asks GitHub whether a tick.yml run for that boundary has started
     (in progress or completed); if so it does nothing. Otherwise it runs tick.yml's two steps with the workflow's
     entry points (ci/tick_mode.sh, then ci/capture.py once), and after an on-the-hour reading publish.yml's hourly
-    build: build, gate against the live site with the page render and --no-shift, deploy to Cloudflare with the store
-    copy only on a pass. After a :30 reading it builds only when the site is behind.
+    build: build, gate against the live site with the page render (--no-shift only for code with a recorded pass of the
+    full page check in store/, ci/full_check.py), deploy to Cloudflare with the store copy only on a pass. After a :30 reading it builds only when the site is behind.
   - :08 and :38: back to NORMAL, with a second notification, when GitHub's own tick runs succeeded for the last two
     boundaries. Otherwise a catch-up when the site is behind (its build is older than the last hour, 12 minutes after
     the hour) or the boundary just passed has no snapshot and passed less than 10 minutes ago.
@@ -187,11 +187,15 @@ WORKFLOW_STEPS = {
                     "Chrome and downloads no browser"},
         {"name": "Gate", "if": "steps.due.outputs.fresh != '1'",
          "run": 'python3 ci/live.py fetch --out qa/out/previous case "$EVENT:$REASON" in '
-                'push:*|workflow_dispatch:manual|workflow_dispatch:) SHIFT="" ;; *) SHIFT=" --no-shift" ;; esac python3 '
+                'push:*|workflow_dispatch:manual|workflow_dispatch:) SHIFT="" ;; *) if python3 ci/full_check.py passed '
+                '--store .store; then SHIFT=" --no-shift"; else SHIFT=""; fi ;; esac python3 '
                 'qa/gate.py --previous qa/out/previous --render --render-args "--shots qa/out/shots$SHIFT" --out qa/out '
-                '\\ --build-outcome "${{ steps.build.outcome }}" --build-log qa/out/build.log',
+                '\\ --build-outcome "${{ steps.build.outcome }}" --build-log qa/out/build.log if [ -z "$SHIFT" ]; then '
+                'python3 ci/full_check.py record --store .store || echo "::warning title=Full check::the pass could not be '
+                'recorded; the next hourly run runs the full check"; fi',
          "env": ["VM_SUPPLIED_KEY", "EVENT", "REASON"],
-         "standby": "build(): the same two commands, as an hourly run (--no-shift); the key from the Mac's key file"},
+         "standby": "build(): the same commands as an hourly run: ci/full_check.py passed on store/ decides --no-shift, "
+                    "a full pass is recorded in store/ (gate_render_args, record_full_pass); the key from the Mac's key file"},
         {"name": "Read the verdict", "if": "always() && steps.due.outputs.fresh != '1'",
          "run": "numbers=$(python3 -c \"import json; print(int(json.load(open('qa/out/report.json'))['numbers_ok']))\" "
                 "2>/dev/null || echo 0) deploy=0; [ \"${{ steps.gate.outcome }}\" = \"success\" ] && deploy=1 echo "
@@ -1039,10 +1043,13 @@ class Standby(object):
         code, out = self.sh(self.py("ci/live.py", "fetch", "--out", "qa/out/previous"), 600, cwd=self.code, env=env,
                             name="previous")
         self.log(last_line(out))
+        render_args, full = self.gate_render_args(env)
         gate, out = self.sh(self.py("qa/gate.py", "--previous", "qa/out/previous", "--render", "--render-args",
-                                    "--shots qa/out/shots --no-shift", "--out", "qa/out", "--build-outcome", outcome,
+                                    render_args, "--out", "qa/out", "--build-outcome", outcome,
                                     "--build-log", "qa/out/build.log"), min(20 * 60, self.left()), cwd=self.code,
                             env=env, name="gate")
+        if gate == 0 and full and commit:
+            self.record_full_pass(env)
         result = {"gate": gate, "numbers": False, "line": last_line(out, "RESULT:"), "last": last_line(out),
                   "blocking": []}
         try:
@@ -1072,6 +1079,21 @@ class Standby(object):
         shutil.rmtree(work, ignore_errors=True)
         result["seconds"] = round(self.clock() - started_at)
         return result
+
+    def gate_render_args(self, env):
+        """(render.mjs's arguments, full): as an hourly run on GitHub, the layout-shift check is left out (--no-shift) only
+        when this code has a recorded pass of the full page check in store/ (ci/full_check.py passed); otherwise the full
+        check runs, controls blocking, about three minutes more on this Mac (audit B13)."""
+        code, out = self.sh(self.py("ci/full_check.py", "passed", "--store", self.store), 120, cwd=self.code, env=env,
+                            name="full-check")
+        self.log(last_line(out) or "full page check: no answer from ci/full_check.py (exit %s): the full check runs" % code)
+        return ("--shots qa/out/shots --no-shift", False) if code == 0 else ("--shots qa/out/shots", True)
+
+    def record_full_pass(self, env):
+        """A full page check passed on this code: recorded in store/ (ci/full_check.py record), committed with the build."""
+        code, out = self.sh(self.py("ci/full_check.py", "record", "--store", self.store), 120, cwd=self.code, env=env,
+                            name="full-check")
+        self.log(last_line(out) or "full page check: the pass could not be recorded (exit %s)" % code)
 
     def preview_images(self, env):
         """publish.yml's two image steps after a passing gate: the pages' preview images (30 s), then the deployed copy of

@@ -85,22 +85,27 @@ class NoCallerTextInAScript(unittest.TestCase):
 
 
 class TheReasonIsData(unittest.TestCase):
-    def shift(self, event, reason):
+    def shift(self, event, reason, recorded=True):
+        """The Gate step's decision; ci/full_check.py is a stand-in that says whether this code passed the full check
+        (tests/test_full_check.py holds the real one), removed again before the folder is listed."""
         body = script_of("Gate")
         a, b = next(i for i, l in enumerate(body) if l.startswith("case ")), next(i for i, l in enumerate(body) if l == "esac")
-        return bash("\n".join(body[a:b + 1]) + "\nprintf '%s' \"$SHIFT\"", EVENT=event, REASON=reason)
+        stub = "mkdir -p ci; printf 'import sys\\nsys.exit(%d)\\n' > ci/full_check.py\n" % (0 if recorded else 1)
+        return bash(stub + "\n".join(body[a:b + 1]) + "\nrm -rf ci\nprintf '%s' \"$SHIFT\"", EVENT=event, REASON=reason)
 
     def why(self, event, reason):
         body = script_of("Save the store to the data branch")
         line = next(l for l in body if l.startswith("case "))
         return bash(line + "\nprintf '%s' \"$WHY\"", EVENT=event, REASON=reason)
 
-    def test_the_layout_shift_check_runs_on_a_push_and_by_hand_and_not_on_data_runs(self):
+    def test_the_layout_shift_check_runs_on_a_push_and_by_hand_and_on_data_runs_of_code_that_never_passed_it(self):
         for event, reason, want in [("push", "", ""), ("workflow_dispatch", "manual", ""), ("workflow_dispatch", "", ""),
                                     ("workflow_dispatch", "hourly", " --no-shift"), ("workflow_dispatch", "report", " --no-shift"),
                                     ("schedule", "", " --no-shift")]:
             out, ran, _ = self.shift(event, reason)
             self.assertEqual((out, ran), (want, False), "%s:%s" % (event, reason))
+            out, ran, _ = self.shift(event, reason, recorded=False)
+            self.assertEqual((out, ran), ("", False), "%s:%s, no recorded pass" % (event, reason))
 
     def test_the_commit_names_a_known_reason_or_the_event(self):
         for event, reason, want in [("push", "", "push"), ("schedule", "", "schedule"), ("workflow_dispatch", "manual", "manual"),

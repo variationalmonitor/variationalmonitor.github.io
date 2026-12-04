@@ -158,13 +158,16 @@ jobs:
           REASON: ${{ inputs.reason }}
         run: |
           python3 ci/live.py fetch --out qa/out/previous
-          # the layout-shift check runs when the code changes: on a push and on a run by hand, not on hourly data runs
+          # the full page check (layout shift; controls blocking) runs on a push and on a run by hand; any other run leaves
+          # the layout-shift check out only when this code passed it before (ci/full_check.py, recorded in the store), so a
+          # revision whose push check failed never ships on an hourly run without it
           case "$EVENT:$REASON" in
             push:*|workflow_dispatch:manual|workflow_dispatch:) SHIFT="" ;;
-            *) SHIFT=" --no-shift" ;;
+            *) if python3 ci/full_check.py passed --store .store; then SHIFT=" --no-shift"; else SHIFT=""; fi ;;
           esac
           python3 qa/gate.py --previous qa/out/previous --render --render-args "--shots qa/out/shots$SHIFT" --out qa/out \
             --build-outcome "${{ steps.build.outcome }}" --build-log qa/out/build.log
+          if [ -z "$SHIFT" ]; then python3 ci/full_check.py record --store .store || echo "::warning title=Full check::the pass could not be recorded; the next hourly run runs the full check"; fi
       - name: Read the verdict
         id: verdict
         if: always() && steps.due.outputs.fresh != '1'

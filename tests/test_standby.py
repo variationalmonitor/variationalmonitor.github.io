@@ -526,6 +526,22 @@ class States(unittest.TestCase):
         self.assertEqual(" ".join(cmds[0]), steps["Draw the link-preview images"]["run"])
         self.assertTrue(" ".join(cmds[1]).endswith(steps["Keep the deployed image where none was drawn"]["run"][len("python3 "):]))
 
+    def test_the_gate_leaves_the_layout_shift_check_out_only_for_code_with_a_recorded_full_pass(self):
+        # audit B13: as publish.yml's Gate step, ci/full_check.py passed on store/ decides; a full pass is recorded there
+        for answer, want in ((0, ("--shots qa/out/shots --no-shift", False)), (1, ("--shots qa/out/shots", True))):
+            s = self.fake(HALF + 8 * MIN, mode=sb.LIVE)
+            s.sh = lambda cmd, timeout, cwd=None, env=None, name=None, raw=False, s=s, answer=answer: (
+                s.calls.append(("sh", list(cmd), dict(env or {}))) or (answer, "full page check: ..."))
+            self.assertEqual(s.gate_render_args({}), want)
+            self.assertEqual(s.subprocesses()[-1][-4:], ["ci/full_check.py", "passed", "--store", s.store])
+            s.record_full_pass({})
+            self.assertEqual(s.subprocesses()[-1][-4:], ["ci/full_check.py", "record", "--store", s.store])
+        import inspect
+        src = inspect.getsource(sb.Standby.build)
+        self.assertIn("render_args, full = self.gate_render_args(env)", src)
+        self.assertIn("if gate == 0 and full and commit:", src)
+        self.assertNotIn("--shots qa/out/shots --no-shift", src, "no fixed --no-shift left in build()")
+
     def test_the_lock_lets_one_run_at_a_time(self):
         s = self.fake(HALF + 8 * MIN, mode=sb.LIVE)
         with s.locked() as got:
