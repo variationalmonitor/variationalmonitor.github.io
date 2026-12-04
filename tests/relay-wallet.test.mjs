@@ -104,7 +104,7 @@ test("the row: the reader's wallet-file shape, ties sharing a rank, the latest m
   assert.deepEqual([half[1], half[2], half[3], half[6]], [300, 282, null, null], "where needs the pools, a balance the token's first block");
 });
 
-test("the object answers /wallet/<address> from its ledger, 404 for an unknown one or while the ledger is off", async () => {
+test("the object answers /wallet/<address> from its ledger, 404 for an unknown one, 503 while the ledger is off (B25)", async () => {
   const { st } = ledger();
   const store = new Map();
   const ctx2 = { storage: { get: async (k) => store.get(k), put: async (k, v) => { store.set(k, JSON.parse(JSON.stringify(v))); }, getAlarm: async () => 1, setAlarm: async () => {},
@@ -117,5 +117,6 @@ test("the object answers /wallet/<address> from its ledger, 404 for an unknown o
   assert.equal((await ok.json()).row[1], 300);
   assert.equal((await r.fetch(new Request(`https://relay/wallet/${A(999)}`))).status, 404);
   r.lgc.status = "off";
-  assert.equal((await r.fetch(new Request(`https://relay/wallet/${R1}`))).status, 404);
+  // (since the audit's B25: a ledger off is unavailable, not an address without a record)
+  assert.equal((await r.fetch(new Request(`https://relay/wallet/${R1}`))).status, 503);
 });

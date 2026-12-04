@@ -175,7 +175,8 @@ test("item 7: wallet lookups that miss the edge cache are limited per caller and
   o.r.cfg.WALLET_RPS = 3;
   const s = [];
   for (let i = 0; i < 5; i++) s.push((await o.r.fetch(new Request(`https://relay/wallet/0x${"1".repeat(40)}`))).status);
-  assert.deepEqual(s, [404, 404, 404, 429, 429]);
+  // (no ledger here: unavailable, 503, since the audit's B25; past the ceiling 429 either way)
+  assert.deepEqual(s, [503, 503, 503, 429, 429]);
   forgetWalletLimits();
 });
 

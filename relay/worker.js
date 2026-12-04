@@ -268,7 +268,12 @@ export class Relay {
       const sec = Math.floor(Date.now() / 1000);
       if (!this.walletSec || this.walletSec.at !== sec) this.walletSec = { at: sec, n: 0 };
       if (++this.walletSec.n > this.cfg.WALLET_RPS) return new Response("Too many lookups", { status: 429, headers: { "Retry-After": "2" } });
-      const row = this.ledger && this.lgc.status !== "off" ? this.ledger.walletRow(w[1]) : null;
+      // 404 only for a lookup made that found no such recipient or holder (B25): a ledger off, not open, with nothing
+      // applied yet, or a lookup that failed is unavailable (503), which nobody caches
+      const l = this.ledger, gone = () => new Response("The ledger is not available", { status: 503, headers: { "Retry-After": "30" } });
+      if (!l || this.lgc.status === "off" || l.cursor === null) return gone();
+      let row;
+      try { row = l.walletRow(w[1]); } catch (e) { console.log(`wallet lookup failed: ${short(e)}`); return gone(); }
       return row ? new Response(JSON.stringify(row), { headers: { "Content-Type": "application/json; charset=utf-8" } }) : new Response("Not found", { status: 404 });
     }
     if (url.pathname === "/state") {
@@ -1374,6 +1379,12 @@ export function walletLimit(ip, now = Date.now()) {
 export function forgetWalletLimits() { walletSeen.clear(); walletSec = { at: 0, n: 0 }; }
 const tooMany = (after) => new Response("Too many lookups: try again shortly", { status: 429, headers: { "Retry-After": String(after), "Cache-Control": "no-store",
   "Content-Type": "text/plain; charset=utf-8" } });
+// the wallet lookup unavailable (B25): the object answered neither a row nor a 404, or could not be reached; never
+// cached, never a 404 (a 404 says the address has no record, and is cached for a minute)
+const unavailable = (after, more = {}) => new Response("The wallet lookup is not available right now: try again shortly", { status: 503, headers: { "Retry-After": String(after || 30),
+  "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8", ...more } });
+/** The object's answer to a wallet lookup, or null when it could not be reached. */
+async function askWallet(stub, req) { try { return await stub.fetch(req); } catch { return null; } }
 let secretSeen = { at: 0, value: null };
 export function forgetSecret() { secretSeen = { at: 0, value: null }; }
 async function rehearsalSecret(env) {
@@ -1419,8 +1430,9 @@ export default {
       if (hit) return hit;
       const wait = walletLimit(request.headers.get("CF-Connecting-IP") || "unknown");
       if (wait) return tooMany(wait);
-      const res = await relayOf(env).fetch(asked(request, `/wallet/${a}`, "live"));
-      if (res.status === 429) return tooMany(res.headers.get("Retry-After") || "2");
+      const res = await askWallet(relayOf(env), asked(request, `/wallet/${a}`, "live"));
+      if (res && res.status === 429) return tooMany(res.headers.get("Retry-After") || "2");
+      if (!res || (res.status !== 200 && res.status !== 404)) return unavailable(res && res.headers.get("Retry-After"));
       const ok = res.status === 200;
       const out = new Response(ok ? res.body : "Not found", { status: ok ? 200 : 404, headers: { "Content-Type": ok ? "application/json; charset=utf-8" : "text/plain; charset=utf-8",
         "Cache-Control": `public, max-age=${ok ? 10 : 60}` } });
@@ -1440,8 +1452,9 @@ export default {
       if (m[2].startsWith("wallet/")) {
         const wait = walletLimit(request.headers.get("CF-Connecting-IP") || "unknown");
         if (wait) return tooMany(wait);
-        const res = await stub.fetch(asked(request, `/${m[2].toLowerCase()}`, "rehearsal"));
-        if (res.status === 429) return tooMany(res.headers.get("Retry-After") || "2");
+        const res = await askWallet(stub, asked(request, `/${m[2].toLowerCase()}`, "rehearsal"));
+        if (res && res.status === 429) return tooMany(res.headers.get("Retry-After") || "2");
+        if (!res || (res.status !== 200 && res.status !== 404)) return unavailable(res && res.headers.get("Retry-After"), { "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" });
         return new Response(res.status === 200 ? res.body : "Not found", { status: res.status === 200 ? 200 : 404, headers: { "Content-Type": "application/json; charset=utf-8",
           "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" } });
       }

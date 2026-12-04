@@ -383,3 +383,23 @@ test("B21: a venue that reports sides configured but no minute observed: net buy
   assert.deepEqual([m.net_24h, m.buy_24h, m.sell_24h], [0, 0, 0]);
   assert.ok(Number.isFinite(m.net_from));
 });
+
+// ---------- B25: an unavailable wallet lookup is not a nonexistent wallet ----------
+test("B25: the object's 503 (or no answer) reaches the reader as 503, no-store, never a cached 404; a real 404 stays a 404", async (t) => {
+  const worker = (await import("../relay/worker.js")).default;
+  const puts = [], store = new Map();
+  globalThis.caches = { default: { match: async (req) => store.get(req.url), put: async (req, res) => { puts.push([req.url, res.status]); store.set(req.url, res.clone()); } } };
+  t.after(() => { delete globalThis.caches; });
+  const ctx = { waitUntil: (p) => p };
+  const envWith = (fetch) => ({ OPS: { get: async () => null }, RELAY: { idFromName: (n) => n, get: () => ({ fetch }) } });
+  const a = "0x" + "ab".repeat(20);
+  let r = await worker.fetch(new Request(`https://varmonitor.xyz/live/wallet/${a}`), envWith(async () => new Response("upstream busy", { status: 503 })), ctx);
+  assert.equal(r.status, 503);
+  assert.equal(r.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual(puts, [], "nothing cached");
+  r = await worker.fetch(new Request(`https://varmonitor.xyz/live/wallet/${a}`), envWith(async () => { throw new Error("object unreachable"); }), ctx);
+  assert.equal(r.status, 503);
+  r = await worker.fetch(new Request(`https://varmonitor.xyz/live/wallet/${a}`), envWith(async () => new Response("Not found", { status: 404 })), ctx);
+  assert.equal(r.status, 404);
+  assert.equal(r.headers.get("Cache-Control"), "public, max-age=60");
+});
