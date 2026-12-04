@@ -24,7 +24,13 @@ const glyph = name => { const s = h('span', { class: 'ic', 'aria-hidden': 'true'
 const short = a => `${a.slice(0, 6)}…${a.slice(-4)}`;
 const phone = () => window.matchMedia('(max-width: 760px)').matches;
 const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const files = new Map();
+// the lookups kept (10 s, as the relay's edge keeps them), no more than KEEP_MAX: what has expired is dropped as the next
+// lookup is made, and the oldest beyond the cap (audit E12: a tab kept every lookup it had made)
+const files = new Map(), KEEP_MS = 10000, KEEP_MAX = 32;
+function prune(now) {
+  for (const [k, v] of files) if (now - v.t >= KEEP_MS) files.delete(k);
+  while (files.size > KEEP_MAX) files.delete(files.keys().next().value);
+}
 
 let root = null, head = null, body = null, A = null, cur = null, all = false, back = null;
 
@@ -65,16 +71,27 @@ const linkOf = a => `${location.origin}${pathTo('token/var')}?wallet=${a}`;
 // lookup files' own shape, so the panel draws it as before; null for an address it does not hold (404) or none answering.
 // Too many lookups (429, relay4 review): { retry: the seconds its Retry-After states }, never kept
 async function rowOf(address, at) {
-  const key = `${at}${address}`, hit = files.get(key);
-  if (hit && Date.now() - hit.t < 10000) return hit.p;
+  const key = `${at}${address}`, now = Date.now();
+  prune(now);
+  const hit = files.get(key);
+  if (hit) return hit.p;
   const p = fetch(key, { cache: 'no-store' }).then(r => {
     if (r.status === 429) { files.delete(key); const s = parseInt(r.headers.get('Retry-After'), 10); return { retry: Number.isFinite(s) && s > 0 ? Math.min(s, 120) : 10 }; }
     return r.ok ? r.json().then(d => (d && d.row ? { ...d, rows: { [address.slice(2)]: d.row } } : null)) : null;
   }).catch(() => null);
-  files.set(key, { t: Date.now(), p });
+  files.set(key, { t: now, p });
+  prune(now);
   return p;
 }
-let again = 0;
+/** How many lookups the tab keeps (tests). */
+export const kept = () => files.size;
+let again = 0, asked = 0;
+/** The answer to the latest lookup only: { f, mine }, or null for a lookup a later one (or the panel closing) has overtaken,
+ *  so a reply that arrives late never puts an earlier wallet back in the panel (audit B24). */
+export async function latest(address, at) {
+  const mine = ++asked, f = await rowOf(address, at);
+  return mine === asked ? { f, mine } : null;
+}
 
 /** Open the panel on a wallet (lowercase 0x address); `at`: the folder of lookup files. */
 export async function open(app, address, at) {
@@ -96,9 +113,12 @@ export async function open(app, address, at) {
   // a panel opening heads itself with the address at once, never blank while its row is asked for; one already open keeps
   // what it shows until the new row arrives
   if (opening || !cur) head.title.replaceChildren(h('a', { class: 'addr', href: `${explorerOf()}/address/${address}`, target: '_blank', rel: 'noopener noreferrer', title: address, text: short(address) }));
-  const f = await rowOf(address, at);
-  // too many lookups right now: what the panel shows stays, quietly, and it asks again after the seconds stated
-  if (f && f.retry) { again = setTimeout(() => { if (root && !root.hidden) open(app, address, at); }, f.retry * 1000); return; }
+  const got = await latest(address, at);
+  if (!got) return;
+  const { f, mine } = got;
+  // too many lookups right now: what the panel shows stays, quietly, and it asks again after the seconds stated, unless
+  // another lookup or the panel closing has come first
+  if (f && f.retry) { again = setTimeout(() => { if (mine === asked && root && !root.hidden) open(app, address, at); }, f.retry * 1000); return; }
   root.classList.remove('is-busy');
   const row = f && f.rows ? f.rows[address.slice(2)] : null;
   cur = { address, f, row };
@@ -107,6 +127,8 @@ export async function open(app, address, at) {
 }
 
 function close() {
+  // a lookup still on its way, or a retry waiting, is dropped with the panel
+  asked++; clearTimeout(again);
   if (!root || root.hidden) return;
   const done = () => { root.hidden = true; body.replaceChildren(); };
   if (calm()) done();
