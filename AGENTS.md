@@ -346,7 +346,9 @@ How it works:
   minute; nothing is filled in.
 - The chain (`relay/chain.js`): public JSON-RPC endpoints, at least two per chain (`CHAINS`: Arbitrum, Ethereum, Base,
   Optimism, BSC, HyperEVM), the last that answered first, the next on any failure; a range an endpoint refuses is
-  halved; an empty `eth_getLogs` answer is asked again of every other endpoint and kept only if none has logs (`relay2`;
+  halved; an empty `eth_getLogs` answer is asked again of another endpoint and kept once a second endpoint answers
+  empty too (`relay4`, spec 49; from `relay2` until then every other endpoint was asked, which tripled the treasury
+  reader's requests on its empty "out" filter) (`relay2`;
   the reader as deployed at `ea666df` keeps an empty answer and moves past the range for good, so a throttled endpoint,
   or one a little behind the head, could cost it a payment until the next hourly base; the page builder's treasury
   readers hold the same rule since `4e8a3ad`). From a block on: the token's `Transfer` logs (`burn: true` on those to the burn address or zero) and every log
@@ -453,8 +455,10 @@ How it works:
   most once a minute per isolate; with no secret set, a wrong one or any other shape the answer is the same 404 as any
   unknown path, so nobody can tell it exists. Without its secret the object closes its venues and readers and stops its
   clock within a minute; it wakes only on a request, which needs the secret. Everything else is the real object's code
-  path: venues, chain, treasury, docs, buys and sells, alerts (its lines start "(rehearsal)"). The Worker says which
-  object it asks (`X-Relay-Role`); the object also takes its name from the runtime where it gives it.
+  path: venues, chain, treasury, docs, buys and sells, alerts (its lines start "(rehearsal)"). The Worker names the
+  object it asks in a header on its own request to the object (`X-Relay-Role`, read by the object, never on the answer a
+  reader gets: corrected 4 Dec 2026 after the dress rehearsal looked for it there); a snapshot's `src.role` names the
+  object that answered. The object also takes its name from the runtime where it gives it.
 - What the page must do to read the rehearsal (the page builder's part; nothing here touches the page): enter rehearsal
   mode only when the address carries `?rehearsal=<secret>`; keep the secret for the tab in `sessionStorage`, take it out
   of the address bar (`history.replaceState`) and never write it into a link, a share card, a copied link or a link
@@ -769,6 +773,130 @@ whenever the socket has given none for 90 s; `src.venues.coinbase.rest` shows th
 Trades add messages: the trade streams roughly double a busy venue's messages (BTC: Bybit 168 in 20 s, Binance's
 trades would be about 150 a second, which is why Binance's sides come from its candle). If Cloudflare counts the
 object's incoming venue messages as requests (not documented), the Paid plan is for launch week either way.
+
+The relay on a viral day (spec 49, `relay4`, 4 Dec 2026; local measurements on the owner's Mac, never the deployed relay):
+- The ledger on workerd's own SQLite (`relay/e2e/ledger_workerd.mjs`: the object under `wrangler dev`, its
+  `ctx.storage.sql` and `transactionSync`, EDGE from `token_block` to 31 Mar 2026 24:00 UTC at the deployed cadence,
+  compared through a local-only debug door, `LEDGER_DEBUG=on`, which only that script sets): every figure agrees with
+  the unrounded reader, as on Node's SQLite. The runtime's own counts (the cursors' `rowsRead` and `rowsWritten`, what
+  Cloudflare bills, index entries included): 1,016,832 rows written and 533,294 read for the day's 187,045 transfers
+  that move tokens (319 move nothing and are skipped), 5.44 and 2.85 a transfer while catching up 3,000 a tick, against
+  the note's estimate of about 8; the schema statement on a wake reads 1 row and writes 2; 106.6 MB of SQLite at day's
+  end; 65 ticks, the longest 3.6 s, workerd's CPU 25 s in all. While catching up, the ledger's own share of a tick was
+  at most 0.73 s (the rest of the longest ticks, up to 3.8 s, was the chain reader reading 2,000 blocks a poll and
+  turning their transfers into events; that happens only after downtime). Nothing the real SQL
+  does differed from the Node stand-in for the ledger: the largest statement binds 90 values (Cloudflare's limit is
+  100), statements are short, no value is large, `transactionSync` holds only synchronous work, and the stand-in now
+  reports `rowsWritten` (table rows only; workerd's count is the billed one). `tests/relay-workerd.test.mjs` runs five
+  of EDGE's blocks through `wrangler dev` and the same through Node in the local suite (skipped without `wrangler`):
+  the same figures to the base unit. The busiest hour at its own pace (31 Mar 2026 18:00 UTC, four minutes): 1,120 transfers, 45 ticks
+  of 102 ms on average, the ledger's share at most 10 ms and workerd's CPU 13 ms a tick; the longest tick, 4.5 s, was the
+  first after waking (the docs and the token's opening), not the ledger. At that pace the runtime counted 6.06 rows
+  written and 9.5 read a transfer (the reads include the two lists' fixed 400 rows every 30 s, about 48,000 an hour
+  whatever the pace: at a launch's 20,000 transfers an hour, 2.4 of those a transfer).
+- The ledger's share of a tick is bounded (amendment 1): at most 3,000 transfers (`LEDGER_CAP`), eight reads of its own
+  (`LEDGER_READS`), 500 new addresses looked up for one range (`LEDGER_KINDS`: a range bringing more is cut at a block
+  boundary) and 1.5 s of the tick's wall time between ranges (`LEDGER_MS`); what is left waits for the next tick.
+  `src.ledger` shows `tick_ms`, `tick_max_ms` and the runtime's `rows`.
+- Readers at once (`relay/e2e/load.mjs`: the relay under `wrangler dev` with the ledger on, a stand-in Bybit sending a
+  ticker every 100 ms whose price is its sequence number, twenty trades a second, EDGE's busiest hour on the chain at
+  its own pace; delay is from the stand-in's send to a reader holding that price): 500 readers, workerd 0.08 s of CPU a
+  second, the delay 93 ms at the median and 134 ms at the 99th percentile, 150 KB and 115 frames a reader a minute;
+  2,000 readers, 0.19 s a second, 116 and 173 ms, 133 KB and 109 frames; 10,000 readers, 8,118 of them opened and the
+  object fell behind (frames 26 s late, `state.json` unanswered, 0.57 s a second of CPU and 3 GB in workerd's
+  processes); 5,000 readers, 0.17 s a second, frames every 1.5 s by the rule below, the delay 165 ms at the median and
+  996 ms at the 99th percentile, 116 KB and 45 frames a reader a minute, and the object's own broadcast to all 5,000
+  took 27 ms (43 at most). So sending is cheap inside the object (about 5 µs a socket and frame); what failed at 8,000
+  to 10,000 readers, and in a storm of 5,000 closed and reopened at once, was `wrangler dev`'s local proxy, before the
+  object. workerd's numbers include `wrangler dev`'s own local proxy (which also drops upgrades that
+  arrive by the hundred: the script opens 50 at a time); Cloudflare's edge is not in that path, so these place the
+  limit rather than measure Cloudflare. Of Cloudflare's limits the one met first is the one thread's time (sending to
+  every socket, then building what readers are sent), not the 32,768 sockets an object may hold: at 27 ms a broadcast
+  for 5,000, 20,000 readers would take about 110 ms a frame, which the rule spaces to every 5 s (2% of the thread). The
+  128 MB applies to the isolate, not to workerd's processes measured here, and was not what stopped any run; the dress
+  rehearsal on Cloudflare is where it can be read.
+- What the relay does when it cannot keep up, by rule (`frameMs()`): frames every 500 ms up to 2,000 readers, 500 ms
+  more for each 2,000 more (`FRAME_READERS`), at most every 5 s (`FRAME_MAX_MS`), and never oftener than four times the
+  last broadcast took (sending at most a quarter of the object's time); the figures stay right (state is latest-wins,
+  events are chunked, nothing queues beyond a frame's events). Past `MAX_READERS` (20,000) a new socket is refused
+  with 503 and `Retry-After: 30`; the page's relay source then reads `/live/state.json` every 30 s from the edge and
+  says `As of`. `src.readers` shows connected, the frame interval, refused, and the last and largest broadcast's ms.
+- A reconnect storm (every socket closed and reopened at once, as after a deploy): a snapshot built per reader cost
+  workerd 0.48 s for 500 readers and 1.79 s for 2,000 (52 KB a reader; readers asking the same now share one build, and
+  the state text is built once per change); 10,000 took 85 s of CPU and 153 s, with 2,960 failing. The edge path: the
+  reader reads `/live/state.json` (cached at the edge two seconds, three hours of bars, the last 100 events) and opens
+  its socket with that snapshot's `epoch`, `seq` and `ver` and `snap=edge`; the object resumes it from its seq (found
+  by arithmetic, not a scan of the ring) and sends only the state fields changed since `ver`: 500 readers in 2.3 s at
+  471 bytes each. A reader asking `snap=edge` that cannot resume (a new epoch after a deploy) is told
+  `{"t":"stale","epoch","seq"}` instead of a snapshot built for it, and reads the edge's copy. The page today
+  (`site/js/relay.js` `relaySource`): after a drop it tries again in 2 s, doubling to 60 s, with no jitter, and opens
+  with its base's place (a snapshot built per reader). For the page builder: jitter the first retry over 0 to 5 s and
+  each later one by plus or minus half; on every (re)connect read `/live/state.json` first, then connect with its
+  `epoch`, `seq`, `ver` and `snap=edge`; on `stale`, read it again and reconnect.
+- Messages on the object's own outbound sockets: Cloudflare's pricing page
+  (https://developers.cloudflare.com/durable-objects/platform/pricing/, read 4 Dec 2026) says "There is no charge for
+  outgoing WebSocket messages, nor for incoming WebSocket protocol pings. For compute requests billing-only, a 20:1
+  ratio is applied to incoming WebSocket messages" and "The 20:1 ratio does not affect Durable Object metrics and
+  analytics, which reflect actual usage"; it does not say whether messages arriving on sockets the object opened itself
+  count. To settle it on the dress rehearsal: read the relay's Durable Objects requests in the dashboard (or GraphQL
+  `durableObjectsInvocationsAdaptiveGroups`) for an hour with the venues open and no reader: about 720 an hour (the
+  alarms) means they are not counted; about 120,000 more (the venues' 34 messages a second) means they are. The
+  rehearsal of 4 Dec 2026 (HYPE on eleven exchanges, 12:52 to 13:10 UTC) read 36,181 messages in 18 minutes, 34 a
+  second on a quiet market (OKX 9,173, Bybit 6,664, Bitget 4,944, Coinbase 4,739, Gate 2,368, Upbit 2,068, MEXC 1,790,
+  Hyperliquid 1,655, Binance 1,324, KuCoin 1,074, Bithumb 382): if counted at 20 to 1, 4.3 million requests a month,
+  $0.50 beyond the Paid plan's included million; at ten times that rate all month, $6.40; counted one for one, $13. On
+  the Free plan they alone would pass its 100,000 requests a day.
+- The chain endpoints. The deployed relay's counters could not answer "since 08:33 UTC": they lived in memory, and before
+  the venues open the object hibernates between alarms, so they started again at every wake. They are now kept per
+  endpoint (its host only), by how each request ended (`ok`, `http_429`, `http_5xx`, `http`, `timeout`, `empty`: an
+  empty `eth_getLogs` another endpoint answered with logs, `range`, `other`), saved with the state across wakes, in
+  `src.endpoints` with the time they start from. The rehearsal's treasury reader made 289 requests in 18 minutes (16 a
+  minute) with 12 failures, the last `arbitrum.gateway.tenderly.co: HTTP 429` (the live object's
+  `arbitrum-one-rpc.publicnode.com: HTTP 429`). Why 16 and not the 3 to 9 written before: every 20 s the head, the
+  logs (both filters in one request), and since `relay2` each empty answer asked again of every other endpoint until
+  one had logs: the "out" filter is almost always empty, two more requests each poll, "in" often too. Now an empty answer
+  stands once a second endpoint answers empty too (the ledger's own rule): 3 or 4 requests a poll, 9 to 12 a minute. A
+  page's `?treasury=<block>` adds nothing: a reader's place only chooses what its snapshot sends; no reader makes the
+  object read. With the ledger's rule (two endpoints must agree): at the rehearsal's 4.2% failed requests and three
+  Ethereum endpoints failing independently, about 0.5% of polls stall (three or four an hour), each for one poll; the
+  page says `As of` only once the ledger is more than 36 s behind the chain reader (`LEDGER_LAG_S`, three Ethereum
+  blocks), about seven polls in a row, which takes an outage, not chance: one endpoint throttled for minutes (strangers
+  share the Worker's addresses) leaves the other two to agree, two throttled stop the ledger until one is back.
+- A keyed endpoint (optional): the relay asks it first on its chain and keeps the public endpoints behind it (the
+  agreement's second vote, about 0.2 requests a second), and works the same without it. The owner's two minutes: make a
+  free account with a JSON-RPC provider that serves Ethereum mainnet (Alchemy, Infura, QuickNode or dRPC, say) and copy
+  the HTTPS endpoint it gives (the key is in it); then in Terminal `cd ~/variational-monitor/relay && wrangler secret put
+  CHAIN_KEYED` and paste `{"ethereum":"https://…"}` when asked. It goes to Cloudflare only (never the repository, a file
+  or a log; the relay shows only its host), and `wrangler secret put` deploys the Worker's current version with it at
+  once. `wrangler secret delete CHAIN_KEYED` takes it away.
+- One rule for the first minute (the rehearsal's net of -$631K against the page's +$140K): bars, and the 24-hour buys,
+  sells and net, start with the minute that begins a minute before `at`; minutes before it (a stand-in that trades
+  already, a market that opens early) are neither sent nor counted. The page's first trade is the same rule (a candle
+  starting no earlier than a minute before `at`), so the two agree; the exchanges' own 24-hour volume and the price stay
+  theirs. A launch time moved earlier after the fact does not bring back minutes already skipped.
+- Coinbase's 24-hour volume, which the rehearsal read 0.76% behind its own ticker: from Cloudflare its ticker channel is
+  refused, so the volume comes from its public REST stats, now every 10 s (was once a minute) once the socket has given
+  none for 30 s (was 90). Coinbase's published limit for public endpoints is 10 requests a second per IP, 15 in bursts
+  (https://docs.cdp.coinbase.com/exchange/rest-api/rate-limits): one read in 10 s is 1% of it, even from an address
+  Cloudflare shares; a refused read only leaves the last volume standing (`src.venues.coinbase.rest`).
+- The operator's launch tool (`relay/tools/facts.mjs`, run on the owner's Mac): from a chain and a token address it
+  proposes `decimals`, `supply`, `token_block` (a search on `eth_getCode`; an endpoint without old state says so),
+  `distributor` (the contract paying the most distinct addresses while paid by few), `from_block` (ten blocks before its
+  first payment), `claim_topics` (its most frequent event around then), `pools: []` and `vesting: {}` (the relay finds
+  token0 pools and OpenZeppelin vesting itself; other contracts among the largest holders are listed to identify) and
+  `burn`, each with a transaction or call to open on the explorer and a confidence word (a guess is printed and left out
+  of the JSON); with `--symbol`, each of the eleven exchanges' spot market for that base, its listing time where the
+  exchange gives it, price and 24-hour volume in USD, flagging a price more than 20% from the median as perhaps another
+  token, each venue left out of the proposal to confirm against its announcement; `exclude`, `exchange`, `names` and
+  `at` it leaves to the issuer's pages, saying so. It prints the proposed JSON, the diff against OPS (`--ops`, read with
+  wrangler) and the `wrangler kv key put` line; it puts nothing. Dry run on EDGE (`tests/relay-facts-tool.test.mjs`, the
+  agreement fixture's stand-in chain at day one): exactly the facts the agreement tests open the relay with for
+  `decimals`, `supply`, `token_block`, `distributor`, `from_block`, `pools`, `vesting` and `burn`; it differs where only
+  the issuer's pages can say (`exclude`, `exchange`, `names`) and on `claim_topics` (the stand-in serves no distributor
+  events; the agreement tests do not use it); edgeX's spot contract is listed among the contracts to identify. Its
+  exchange part on the answers recorded 4 Dec 2026 for base EDGE: nine exchanges list one, and the four whose price
+  stands apart (Upbit, Bithumb, Coinbase, Gate, about $0.07 against $0.21) list another token called EDGE, as spec 42
+  found.
 
 State: deployed 4 Dec 2026 08:30 UTC from `ea666df` (the watch with `Notify`, the KV namespace as `OPS`,
 `LOCATION_HINT = apac`), then `relay2` (`721171c`) at 10:15 UTC: buys and sells, Coinbase's volume, `src.docs` (it

@@ -174,20 +174,20 @@ test("Coinbase: each channel subscribed on its own, a refusal named with its rea
     open: async () => { const s = new Sock(); s.addEventListener = () => {}; return s; },
     fetchImpl: async (url) => { asked.push(String(url)); return new Response(STATS, { status: 200 }); }, onUpdates: (k, ups) => got.push(...ups) });
   await link.ensure(now);
-  now = 60e3; await link.ensure(now);
-  assert.equal(asked.length, 0, "not before 90 s");
-  now = 91e3; await link.ensure(now);
+  now = 20e3; await link.ensure(now);
+  assert.equal(asked.length, 0, "not before 30 s");
+  now = 31e3; await link.ensure(now);
   assert.deepEqual(asked, ["https://api.exchange.coinbase.com/products/BTC-USD/stats"]);
   assert.equal(got.at(-1).vb, +JSON.parse(STATS).volume);
-  now = 120e3; await link.ensure(now);
-  assert.equal(asked.length, 1, "once a minute");
-  now = 152e3; await link.ensure(now);
+  now = 36e3; await link.ensure(now);
+  assert.equal(asked.length, 1, "every 10 s");
+  now = 41e3; await link.ensure(now);
   assert.equal(asked.length, 2);
   assert.equal(link.status(now).rest.ok, true);
   // once the socket's ticker gives the volume, the REST read stops
   link.message(link.legs[0], JSON.stringify({ type: "ticker", product_id: "BTC-USD", price: "51000", volume_24h: "69000", time: "2026-12-04T09:00:00Z" }));
-  now = 220e3; await link.ensure(now);
-  assert.equal(asked.length, 2);
+  now = 60e3; await link.ensure(now);
+  assert.equal(asked.length, 2, "the socket's volume is 19 s old: no REST read");
 });
 
 test("a local run's REST stand-ins: KuCoin's connect token and Coinbase's stats from VENUE_REST", async () => {

@@ -26,6 +26,9 @@ export function edgeChain(fx) {
   for (const a of I.pools) code.set(serve(a), a === short(POOL_MANAGER.ethereum) ? {} : { [SEL.token0]: pad(TOKEN) });
   for (const [c, o] of Object.entries(I.vesting)) code.set(serve(c), { [SEL.start]: word(VEST_END - 31536000), [SEL.duration]: word(31536000), [SEL.end]: word(VEST_END), [SEL.owner]: pad(serve(o)) });
   for (const a of [I.distributor, ...I.exchange]) if (!code.has(serve(a))) code.set(serve(a), {});
+  // the token's own calls: decimals, totalSupply, symbol, name
+  const abi = (t) => "0x" + (32).toString(16).padStart(64, "0") + t.length.toString(16).padStart(64, "0") + Buffer.from(t).toString("hex").padEnd(64, "0");
+  code.set(TOKEN, { "0x313ce567": word(18), "0x18160ddd": word(BigInt(I.supply) * 10n ** 18n), "0x95d89b41": abi("EDGE"), "0x06fdde03": abi("Edge") });
   const lower = (b) => { let lo = 0, hi = blocks.length; while (lo < hi) { const m = (lo + hi) >> 1; if (blocks[m] < b) lo = m + 1; else hi = m; } return lo; };
   const tsOf = (b) => { const i = lower(b + 1) - 1; return i >= 0 ? list[i].ts : 0; };
   const state = { head: null, calls: 0 };
@@ -43,7 +46,10 @@ export function edgeChain(fx) {
       const a = parseInt(f.fromBlock, 16), b = parseInt(f.toBlock, 16);
       return { id, result: list.slice(lower(a), lower(b + 1)).map(log) };
     }
+    // the token has code from its first block on (a search for its creation block finds it)
+    if (method === "eth_getCode" && params[0] === TOKEN) return { id, result: params[1] === "latest" || parseInt(params[1], 16) >= list[0].block ? "0x6080" : "0x" };
     if (method === "eth_getCode") return { id, result: code.has(params[0]) ? "0x6080" : "0x" };
+    if (method === "eth_blockNumber") return { id, result: hex(state.head) };
     if (method === "eth_call") {
       const c = code.get(params[0].to), v = c && c[params[0].data];
       return v ? { id, result: v } : { id, error: { code: 3, message: "execution reverted" } };

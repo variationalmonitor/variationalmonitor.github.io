@@ -51,6 +51,15 @@ const DEFAULTS = { TICK_MS: 5000, IDLE_TICK_MS: 20000, CHAIN_MS: 5000, TREASURY_
   // the ledger's own reads (what the queue lost, the blocks before the facts' first): at most this many a tick, each up
   // to LEDGER_SPAN chain spans long (a range refused is halved), so catching up from the token's first block is not a burst
   LEDGER_READS: 8, LEDGER_SPAN: 20,
+  // and at most LEDGER_MS of a tick's wall time: what is left waits for the next tick, so the ticker is never late for it
+  LEDGER_MS: 1500,
+  // and at most LEDGER_KINDS new addresses looked up for one range (five batched requests): a range with more is cut
+  LEDGER_KINDS: 500,
+  // readers (spec 49): frames come every FRAME_MS up to FRAME_READERS sockets, then FRAME_MS more for each FRAME_READERS
+  // more, never slower than FRAME_MAX_MS; past MAX_READERS a new socket is refused (503, Retry-After) and its page reads
+  // the snapshot from the edge every 30 s instead, saying `As of`. The ledger counts as live while within LEDGER_LAG_S of
+  // the chain reader's block.
+  FRAME_READERS: 2000, FRAME_MAX_MS: 5000, MAX_READERS: 20000, LEDGER_LAG_S: 36,
   // alerts: a venue down this long; this many failed reads in a row (the treasury every 20 s, the chain every 5 s); the
   // docs unread this long; one message of a kind per cooldown; at most ALERT_CAP messages an hour
   ALERT_VENUE_MS: 300000, ALERT_TREASURY_FAILS: 6, ALERT_CHAIN_FAILS: 12, ALERT_DOCS_MS: 3600000, ALERT_COOLDOWN_MS: 1800000, ALERT_CAP: 10 };
@@ -76,7 +85,13 @@ export function settings(env = {}) {
   const s = {};
   for (const [k, v] of Object.entries(DEFAULTS)) s[k] = Number.isFinite(+env[k]) && +env[k] > 0 ? +env[k] : v;
   const rpc = parse(env.CHAIN_RPC) || {};
-  s.chains = Object.fromEntries(Object.entries(CHAINS).map(([k, c]) => [k, { ...c, rpc: rpc[k] || c.rpc, lookback: Number.isFinite(+env.LOOKBACK) && env.LOOKBACK !== undefined ? +env.LOOKBACK : c.lookback }]));
+  // CHAIN_KEYED (a secret the owner types with `wrangler secret put CHAIN_KEYED`, never in the repository): {"chain":
+  // "https://<a keyed endpoint>"}, asked first on its chain; the public endpoints stay behind it, and without it nothing
+  // changes. Only its host is ever shown (`src.endpoints`).
+  const keyed = parse(env.CHAIN_KEYED) || {};
+  s.keyed = Object.keys(keyed).filter((k) => CHAINS[k] && /^https:\/\//.test(keyed[k]));
+  s.chains = Object.fromEntries(Object.entries(CHAINS).map(([k, c]) => [k, { ...c, rpc: [...(s.keyed.includes(k) ? [keyed[k]] : []), ...(rpc[k] || c.rpc)],
+    lookback: Number.isFinite(+env.LOOKBACK) && env.LOOKBACK !== undefined ? +env.LOOKBACK : c.lookback }]));
   s.venueUrls = parse(env.VENUE_URLS) || {};
   s.venueRest = parse(env.VENUE_REST) || {};
   s.docsUrl = env.DOCS_URL || DOCS_URL;
@@ -178,6 +193,8 @@ export class Relay {
       if (!this.role && ROLES[saved.role]) this.role = saved.role;
       if (saved.alerts) this.alerts = saved.alerts;
       if (saved.ledger) this.lgc = { ...this.lgc, ...saved.ledger };
+      // the endpoints' counters, kept across wakes (they used to start again at every alarm)
+      if (saved.endpoints) { this.endpointsSince = saved.endpoints.since; this.savedBy = saved.endpoints.by || {}; }
       this.dormant = !!saved.dormant;
     } else this.cursors = {};
     if (!this.dormant && (await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + 1000);
@@ -188,6 +205,7 @@ export class Relay {
 
   async save(now) {
     const clean = this.links.size === 0;
+    if (!this.endpointsSince) this.endpointsSince = iso(now);
     const cursors = {
       chain: this.token ? { key: this.token.key, next: this.token.reader.next } : this.cursors.chain || null,
       treasury: this.treasury ? { next: this.treasury.reader.next } : this.cursors.treasury || null,
@@ -197,6 +215,7 @@ export class Relay {
       facts: { operator: this.cfg.launchVar ? null : this.operator, found: this.found, conflicts: this.conflicts, seen: this.seen.slice(-20), notified: this.notified },
       next: this.next, ticks: this.ticks, docsMeta: this.docsMeta, docs: this.docs, reset: this.resetDone, reset_at: this.resetAt,
       role: this.role, alerts: this.alerts, dormant: this.dormant, ledger: this.lgc,
+      endpoints: { since: this.endpointsSince || iso(now), by: Object.fromEntries([...this.rpcs].map(([k, r]) => [k, r.stats.by])) },
       checked: Object.fromEntries(Object.entries(this.checked).filter(([, v]) => v.var || now - v.at < 3600e3).slice(-50)),
     });
     this.lastSave = now;
@@ -213,11 +232,23 @@ export class Relay {
       if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + 1000);
     }
     if (url.pathname === "/live/stream" && request.headers.get("Upgrade") === "websocket") {
+      if (this.readerCount() >= this.cfg.MAX_READERS) {
+        this.refused = (this.refused || 0) + 1;
+        return new Response("Too many readers: read /live/state.json", { status: 503, headers: { "Retry-After": "30" } });
+      }
+      this.readers = this.readerCount() + 1;
       const [client, server] = Object.values(new WebSocketPair());
       this.ctx.acceptWebSocket(server);
       const q = Object.fromEntries(url.searchParams);
       for (const f of this.hub.greet(q)) server.send(f);
       return new Response(null, { status: 101, webSocket: client });
+    }
+    // a local run's look at the ledger's own figures, unrounded (LEDGER_DEBUG=on, a var only `wrangler dev` is given)
+    if (url.pathname === "/debug/ledger" && this.env.LEDGER_DEBUG === "on" && this.ledger) {
+      const l = this.ledger, now = +url.searchParams.get("now") || l.s.ts, lists = l.listsExact(now);
+      const body = { cursor: l.cursor, exact: l.exact(now), lists, series: l.seriesWire(now), learned: l.rows("SELECT a FROM lg_addr WHERE dep = 1").map((r) => r.a),
+        stats: l.stats, size: this.ctx.storage.sql.databaseSize, ticks: this.ticks, transfers: l.s.transfers };
+      return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
     }
     const w = url.pathname.match(/^\/wallet\/(0x[0-9a-f]{40})$/);
     if (w) {
@@ -230,6 +261,21 @@ export class Relay {
     return new Response("Not found", { status: 404 });
   }
 
+  /** How many readers are connected: counted from the runtime once per wake and each tick, kept between. */
+  readerCount() {
+    if (this.readers === undefined) this.readers = this.ctx.getWebSockets().length;
+    return this.readers;
+  }
+
+  /** The interval between frames for the readers connected now (spec 49): FRAME_MS up to FRAME_READERS sockets, FRAME_MS
+   *  more for each FRAME_READERS more, at most FRAME_MAX_MS. */
+  frameMs() {
+    const c = this.cfg;
+    // and never so often that sending takes more than a quarter of the object's time: four times the last broadcast's
+    const rule = c.FRAME_MS * Math.max(1, Math.ceil(this.readerCount() / c.FRAME_READERS));
+    return Math.min(c.FRAME_MAX_MS, Math.max(rule, 4 * (this.sendMs || 0)));
+  }
+
   // readers send nothing; whatever they send is ignored
   webSocketMessage() {}
   webSocketClose(ws, code) { try { ws.close(code === 1005 ? 1000 : code, "closed"); } catch { /* gone */ } }
@@ -237,10 +283,13 @@ export class Relay {
 
   broadcast(frames) {
     if (!frames.length) return;
+    const t = Date.now();
     for (const ws of this.ctx.getWebSockets()) {
       for (const f of frames) { try { ws.send(f); } catch { break; } }
     }
     this.lastSent = Date.now();
+    this.sendMs = this.lastSent - t;
+    this.sendMax = Math.max(this.sendMax || 0, this.sendMs);
   }
 
   // ---------- the clock ----------
@@ -281,6 +330,7 @@ export class Relay {
     if (this.token && this.ledger && this.ledger.cursor !== null && this.lgc.status !== "off" && this.due("audit", this.cfg.AUDIT_MS, now)) await this.auditLedger(now);
     for (const link of this.links.values()) await link.ensure(Date.now());
     await this.checkAlerts(now);
+    this.readers = this.ctx.getWebSockets().length;
     const ms = Date.now() - now, t = this.ticks;
     t.n++; t.last_ms = ms; t.max_ms = Math.max(t.max_ms, ms); t.total_ms += ms; t.last_at = now;
     this.toHub(Date.now(), true);
@@ -297,9 +347,18 @@ export class Relay {
   }
 
   // the market's figures into the hub: ticker, forming bar, closed minutes; status at most every STATUS_MS
+  /** The first minute that counts (spec 49, one rule for the relay and the page): a minute starting a minute before the
+   *  launch time or later. Minutes before it (a stand-in that trades already, a market that opens early) are neither sent
+   *  as bars nor counted in the 24-hour buys and sells; the exchanges' own 24-hour volume and the price are theirs. */
+  firstMinute() {
+    const at = Date.parse((this.hub.launch && this.hub.launch.at) || "");
+    return Number.isFinite(at) ? at - 60e3 : -Infinity;
+  }
+
   toHub(now, withStatus = false) {
-    for (const b of this.market.close(this.market.clock(now))) this.hub.event("bar", b);
-    const forming = this.market.forming(now), tk = this.market.ticker(now);
+    const from = this.firstMinute();
+    for (const b of this.market.close(this.market.clock(now))) if (b.start >= from) this.hub.event("bar", b);
+    const f = this.market.forming(now), forming = f && f.start >= from ? f : null, tk = this.market.ticker(now);
     this.hub.set("tk", tk && { ...tk, ...this.net24(now, forming) });
     this.hub.set("bar", forming);
     if (withStatus || now - this.lastStatus >= this.cfg.STATUS_MS) {
@@ -316,7 +375,7 @@ export class Relay {
   net24(now, forming) {
     const live = [...this.market.venues.entries()].filter(([, v]) => v.reportsSides).map(([k]) => k);
     if (!live.length) return {};
-    const cut = this.market.clock(now) - 1440 * 60e3;
+    const cut = Math.max(this.market.clock(now) - 1440 * 60e3, this.firstMinute());
     let buy = 0, sell = 0, from = null, gaps = 0;
     const bars = this.hub.bars.filter((b) => b.start >= cut && Number.isFinite(b.buy));
     for (const b of forming && Number.isFinite(forming.buy) && forming.start >= cut ? bars.concat([forming]) : bars) {
@@ -333,9 +392,12 @@ export class Relay {
     const rs = (r) => r && { up: r.ok, endpoint: r.rpc.stats.endpoint, requests: r.rpc.stats.requests, failures: r.rpc.stats.failures, last_error: r.rpc.stats.last_error, next: r.reader.next };
     const lg = this.ledger && { block: this.ledger.cursor, at: this.ledger.s.ts ? iso(this.ledger.s.ts * 1000) : null, transfers: this.ledger.s.transfers,
       status: this.lgc.status, since: this.lgc.since ? iso(this.lgc.since) : null, queue: this.lgQueue.length, switch: this.lgSwitch,
+      tick_ms: this.lgMs || 0, tick_max_ms: this.lgMaxMs || 0, rows: { written: this.ledger.stats.rt_written, read: this.ledger.stats.rt_read },
       dropped: this.ledger.dropped && this.ledger.dropped.length ? this.ledger.dropped : null,
       rows_written: this.ledger.stats.rows_written, rows_read: this.ledger.stats.rows_read, audit: this.lgAudit || null, error: this.ledgerErr || null };
     return { venues, chain: rs(this.token), treasury: rs(this.treasury), ledger: lg || null, docs: this.docs, reset: this.resetAt ? { at: this.resetAt } : null,
+      readers: { connected: this.readerCount(), frame_ms: this.frameMs(), refused: this.refused || 0, send_ms: this.sendMs || 0, send_max_ms: this.sendMax || 0 }, keyed: this.cfg.keyed,
+      endpoints: { since: this.endpointsSince || null, by: Object.fromEntries([...this.rpcs].map(([k, r]) => [k, r.stats.by])) },
       role: this.keys === ROLES.rehearsal ? "rehearsal" : "live",
       alerts: { open: Object.keys(this.alerts.open).filter((k) => this.alerts.open[k].told), last_hour: this.alerts.win.n },
       ticks: { n: this.ticks.n, last_ms: this.ticks.last_ms, max_ms: this.ticks.max_ms, mean_ms: this.ticks.n ? Math.round(this.ticks.total_ms / this.ticks.n) : null,
@@ -418,7 +480,11 @@ export class Relay {
   }
 
   rpcFor(chain) {
-    if (!this.rpcs.has(chain)) this.rpcs.set(chain, new Rpc(this.cfg.chains[chain].rpc, { ua: UA }));
+    if (!this.rpcs.has(chain)) {
+      const r = new Rpc(this.cfg.chains[chain].rpc, { ua: UA });
+      if (this.savedBy && this.savedBy[chain]) r.stats.by = this.savedBy[chain];
+      this.rpcs.set(chain, r);
+    }
     return this.rpcs.get(chain);
   }
 
@@ -646,7 +712,7 @@ export class Relay {
     let changed = false;
     for (const u of ups) changed = this.market.apply(key, u, now) || changed;
     if (!changed || this.timer) return;
-    this.timer = setTimeout(() => { this.timer = 0; this.toHub(Date.now()); this.flush(); }, this.cfg.FRAME_MS);
+    this.timer = setTimeout(() => { this.timer = 0; this.toHub(Date.now()); this.flush(); }, this.frameMs());
   }
 
   async pollTreasury() {
@@ -775,10 +841,11 @@ export class Relay {
     const t = this.token, filter = tokenFilters({ token: t.key.split(":")[1] })[0], q = this.lgQueue;
     const target = t.reader.next === null || t.reader.next === undefined ? null : t.reader.next - 1;
     let budget = this.cfg.LEDGER_CAP, reads = this.cfg.LEDGER_READS, err = null, stopped = false;
+    const began = Date.now();
     const spanMax = t.reader.maxSpan * this.cfg.LEDGER_SPAN;
     this.lgSpan = this.lgSpan || t.reader.maxSpan;
     try {
-      while (budget > 0 && this.ledger === l) {
+      while (budget > 0 && this.ledger === l && Date.now() - began < this.cfg.LEDGER_MS) {
         // the block it needs next: after its cursor, or its first block (the token's, else the facts') before it has applied anything
         const next = l.cursor !== null ? l.cursor + 1 : Number.isInteger(l.start) ? l.start : null;
         while (q.length && next !== null && q[0].to < next) q.shift();
@@ -814,7 +881,15 @@ export class Relay {
           q.unshift(r);
           if (transfers.length < 1000) this.lgSpan = Math.min(spanMax, this.lgSpan * 2);
         }
-        const part = cut(r, budget), need = l.needKinds(part.transfers);
+        let part = cut(r, budget), need = l.needKinds(part.transfers);
+        // a range that brings more new addresses than a tick should look up: cut it at a block boundary, the rest waits
+        while (need.length > this.cfg.LEDGER_KINDS && part.transfers.length > 1) {
+          const smaller = cut(part, Math.floor(part.transfers.length / 2));
+          if (smaller === part) break;
+          // the first answer narrowed to the smaller part's destinations (no second read of the same rows)
+          const dests = new Set(smaller.transfers.map((x) => String(x.to).toLowerCase()));
+          part = smaller; need = need.filter((a) => dests.has(a));
+        }
         const kinds = need.length ? await kindsOf(t.rpc, t.key.split(":")[1], need) : null;
         if (this.ledger !== l) return;
         try {
@@ -832,11 +907,14 @@ export class Relay {
       if (e && e.reorg) { await this.stopLedger(now, e.message); stopped = true; } else err = short(e);
     }
     if (!stopped) {
-      const caught = l.cursor !== null && target !== null && l.cursor >= target;
+      const lag = l.cursor !== null && target !== null ? target - l.cursor : Infinity;
+      const caught = lag <= 0 || (t.slot > 0 && lag * t.slot <= this.cfg.LEDGER_LAG_S);
       if (c.status === "stopped") await this.ledgerBack(now);
       this.lgState(caught || target === null ? "live" : "behind", now, caught ? null : err || "catching up");
     }
     if (err) { this.ledgerErr = err; console.log(`ledger: ${err}`); } else if (c.status !== "stopped") this.ledgerErr = null;
+    // the ledger's share of the tick (amendment 1: bounded by LEDGER_MS between ranges, and by the caps within one)
+    this.lgMs = Date.now() - began; this.lgMaxMs = Math.max(this.lgMaxMs || 0, this.lgMs);
     await this.ledgerBehind(now);
     if (this.ledger === l) this.toHubLedger(l);
   }
@@ -999,6 +1077,7 @@ export default {
       if (cache && res.ok) ctx.waitUntil(cache.put(key, out.clone()));
       return out;
     }
+    if (url.pathname === "/live/debug/ledger" && env.LEDGER_DEBUG === "on") return relayOf(env).fetch(asked(request, `/debug/ledger${url.search}`, "live"));
     const wm = url.pathname.match(WALLET_PATH);
     if (wm) {
       if (request.method !== "GET" && request.method !== "HEAD") return notFound();

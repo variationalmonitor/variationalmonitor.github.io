@@ -144,8 +144,11 @@ export class Ledger {
     // claims need the distributor and the block they count from (before the distributor's first payment): without either
     // a claim figure would be a confident part of the truth
     this.claimsFrom = !!this.dist && Number.isFinite(cfg.flows_from) && cfg.flows_from > 0;
-    this.stats = { rows_read: 0, rows_written: 0, statements: 0 };
-    this.sql.exec(SCHEMA);
+    this.stats = { rows_read: 0, rows_written: 0, statements: 0, rt_read: 0, rt_written: 0, schema: null };
+    // the schema on every wake: what it costs, counted by the runtime
+    const sc = this.sql.exec(SCHEMA);
+    this.stats.schema = { read: Number.isFinite(sc.rowsRead) ? sc.rowsRead : null, written: Number.isFinite(sc.rowsWritten) ? sc.rowsWritten : null };
+    this.tally(sc);
     this.load();
     this.setLists(cfg);
   }
@@ -181,7 +184,7 @@ export class Ledger {
     const any = LISTS.some((k) => add[k].length) || Object.keys(add.vesting).length;
     if (!any || this.s.cursor === null) {
       this.s.lists = merged; this.useLists(merged);
-      if (JSON.stringify(cur) !== JSON.stringify(merged)) this.exec("INSERT INTO lg_meta (k, v) VALUES ('state', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", toText(this.s));
+      if (JSON.stringify(cur) !== JSON.stringify(merged)) this.run("INSERT INTO lg_meta (k, v) VALUES ('state', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", toText(this.s));
       return { added: 0, dropped };
     }
     const saved = toText(this.s);
@@ -210,9 +213,25 @@ export class Ledger {
     return c;
   }
 
+  /** The runtime's own count of what a statement read and wrote (a cursor's rowsRead and rowsWritten, which is what
+   *  Cloudflare bills, index entries included), kept beside the ledger's own. */
+  tally(c) {
+    if (Number.isFinite(c.rowsRead)) this.stats.rt_read += c.rowsRead;
+    if (Number.isFinite(c.rowsWritten)) this.stats.rt_written += c.rowsWritten;
+  }
+
+  /** A statement whose rows are not read, run to its end and counted. */
+  run(q, ...b) {
+    const c = this.exec(q, ...b);
+    c.toArray();
+    this.tally(c);
+    return c;
+  }
+
   rows(q, ...b) {
-    const r = this.exec(q, ...b).toArray();
+    const c = this.exec(q, ...b), r = c.toArray();
     this.stats.rows_read += r.length;
+    this.tally(c);
     return r;
   }
 
@@ -238,7 +257,7 @@ export class Ledger {
 
   /** Every table emptied (another token, or the operator's reset). */
   wipe() {
-    for (const t of TABLES) this.exec(`DELETE FROM ${t}`);
+    for (const t of TABLES) this.run(`DELETE FROM ${t}`);
     this.s = fresh(this.cfg.key);
     this.sizes = []; this.vmin = new Map(); this.burnList = []; this.series = new Map();
     this.useLists(this.s.lists);
@@ -251,7 +270,8 @@ export class Ledger {
    *  which mints make negative, included) sum to nothing. */
   audit() {
     let sum = 0n, claimed = 0n, recipients = 0, holders = 0, rows = 0, dist = 0n;
-    for (const r of this.exec("SELECT a, bal, claimed FROM lg_addr")) {
+    const scan = this.exec("SELECT a, bal, claimed FROM lg_addr");
+    for (const r of scan) {
       rows++;
       const b = dec(r.bal), c = dec(r.claimed);
       sum += b;
@@ -260,6 +280,7 @@ export class Ledger {
       if (r.a === this.dist) dist = b;
     }
     this.stats.rows_read += rows;
+    this.tally(scan);
     const s = this.s, t = (x) => this.tokens(x).toLocaleString("en-US", { maximumFractionDigits: 6 }), bad = [];
     const parts = s.did.reduce((a, x) => a + x, 0n);
     if (sum !== 0n) bad.push(`balances sum to ${t(sum)}, not 0`);
@@ -356,7 +377,7 @@ export class Ledger {
       this.batch = { rows: new Map(), hist: [], xfer: [] };
       for (const [a, k] of Object.entries(kinds)) this.know(this.get(lc(a)), k);
       this.flushRows();
-      this.exec("INSERT INTO lg_meta (k, v) VALUES ('state', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", toText(this.s));
+      this.run("INSERT INTO lg_meta (k, v) VALUES ('state', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", toText(this.s));
     });
     this.batch = null;
   }
@@ -745,19 +766,19 @@ export class Ledger {
     for (const r of b.rows.values()) {
       if (!r.dirty) continue;
       const v = [enc(r.bal), enc(r.claimed), String(r.inn), String(r.sent), String(r.locked), String(r.ex), String(r.pool), r.kind, r.owner, r.until, String(r.lkIn), r.h, r.dep, r.n];
-      if (r.isNew) this.exec("INSERT INTO lg_addr (a, bal, claimed, inn, sent, locked, ex, pool, kind, owner, until, lk_in, h, dep, n) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", r.a, ...v);
-      else if (r.claimedDirty) this.exec("UPDATE lg_addr SET bal = ?, claimed = ?, inn = ?, sent = ?, locked = ?, ex = ?, pool = ?, kind = ?, owner = ?, until = ?, lk_in = ?, h = ?, dep = ?, n = ? WHERE a = ?", ...v, r.a);
-      else this.exec("UPDATE lg_addr SET bal = ?, inn = ?, sent = ?, locked = ?, ex = ?, pool = ?, kind = ?, owner = ?, until = ?, lk_in = ?, h = ?, dep = ?, n = ? WHERE a = ?", v[0], ...v.slice(2), r.a);
+      if (r.isNew) this.run("INSERT INTO lg_addr (a, bal, claimed, inn, sent, locked, ex, pool, kind, owner, until, lk_in, h, dep, n) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", r.a, ...v);
+      else if (r.claimedDirty) this.run("UPDATE lg_addr SET bal = ?, claimed = ?, inn = ?, sent = ?, locked = ?, ex = ?, pool = ?, kind = ?, owner = ?, until = ?, lk_in = ?, h = ?, dep = ?, n = ? WHERE a = ?", ...v, r.a);
+      else this.run("UPDATE lg_addr SET bal = ?, inn = ?, sent = ?, locked = ?, ex = ?, pool = ?, kind = ?, owner = ?, until = ?, lk_in = ?, h = ?, dep = ?, n = ? WHERE a = ?", v[0], ...v.slice(2), r.a);
       r.isNew = false; r.dirty = false; r.claimedDirty = false;
       w++;
     }
     for (const [a, h, bal, claimed, kept, inn, sent, locked] of b.hist) {
-      this.exec("INSERT INTO lg_hist (a, h, bal, claimed, kept, inn, sent, locked) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (a, h) DO NOTHING", a, h, String(bal), String(claimed),
+      this.run("INSERT INTO lg_hist (a, h, bal, claimed, kept, inn, sent, locked) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (a, h) DO NOTHING", a, h, String(bal), String(claimed),
         String(kept), String(inn), String(sent), String(locked)); w++;
     }
     b.hist = [];
     for (const [a, block, idx, other, amount, kind, c, rc, ts] of b.xfer || []) {
-      this.exec("INSERT INTO lg_xfer (a, block, idx, other, amount, kind, c, rc, ts) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT (a, block, idx) DO NOTHING",
+      this.run("INSERT INTO lg_xfer (a, block, idx, other, amount, kind, c, rc, ts) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT (a, block, idx) DO NOTHING",
         a, block, idx, other, String(amount), kind, c, rc, ts); w += 2;
     }
     if (b.xfer) b.xfer = [];
@@ -768,46 +789,46 @@ export class Ledger {
     const b = this.batch;
     this.flushRows();
     let w = 0;
-    for (const d of b.learned) { this.exec("DELETE FROM lg_pending WHERE dest = ?", d); w++; }
+    for (const d of b.learned) { this.run("DELETE FROM lg_pending WHERE dest = ?", d); w++; }
     for (const [a, block, idx, c, kind, rc] of b.recls || []) {
-      if (kind === null) this.exec("UPDATE lg_xfer SET rc = ? WHERE a = ? AND block = ? AND idx = ?", rc, a, block, idx);
-      else this.exec("UPDATE lg_xfer SET c = ?, kind = ?, rc = ? WHERE a = ? AND block = ? AND idx = ?", c, kind, rc, a, block, idx);
+      if (kind === null) this.run("UPDATE lg_xfer SET rc = ? WHERE a = ? AND block = ? AND idx = ?", rc, a, block, idx);
+      else this.run("UPDATE lg_xfer SET c = ?, kind = ?, rc = ? WHERE a = ? AND block = ? AND idx = ?", c, kind, rc, a, block, idx);
       w++;
     }
     for (const [dest, sender] of b.pendDel || []) {
-      if (dest !== null && sender !== null) this.exec("DELETE FROM lg_pending WHERE dest = ? AND sender = ?", dest, sender);
-      else if (dest !== null) this.exec("DELETE FROM lg_pending WHERE dest = ?", dest);
-      else this.exec("DELETE FROM lg_pending WHERE sender = ?", sender);
+      if (dest !== null && sender !== null) this.run("DELETE FROM lg_pending WHERE dest = ? AND sender = ?", dest, sender);
+      else if (dest !== null) this.run("DELETE FROM lg_pending WHERE dest = ?", dest);
+      else this.run("DELETE FROM lg_pending WHERE sender = ?", sender);
       w++;
     }
-    for (const x of b.claimsDel || []) { this.exec("DELETE FROM lg_xfer WHERE a = ? AND c = ?", x, CLAIM); w++; }
+    for (const x of b.claimsDel || []) { this.run("DELETE FROM lg_xfer WHERE a = ? AND c = ?", x, CLAIM); w++; }
     for (const [a, h, v] of b.histUpd || []) {
       const set = Object.keys(v).map((k) => `${k} = ?`).join(", ");
-      this.exec(`UPDATE lg_hist SET ${set} WHERE a = ? AND h = ?`, ...Object.values(v).map(String), a, h); w++;
+      this.run(`UPDATE lg_hist SET ${set} WHERE a = ? AND h = ?`, ...Object.values(v).map(String), a, h); w++;
     }
-    for (const [dest, sender, x] of b.pend) { this.exec("INSERT INTO lg_pending (dest, sender, amount) VALUES (?,?,?)", dest, sender, String(x)); w++; }
+    for (const [dest, sender, x] of b.pend) { this.run("INSERT INTO lg_pending (dest, sender, amount) VALUES (?,?,?)", dest, sender, String(x)); w++; }
     // the minutes to exchanges and DEXs: a day's, the older ones dropped
     const last = Math.max(0, ...this.vmin.keys()), edge = last - MINUTES * 60;
     for (const m of b.vmin) {
-      if (this.vmin.has(m)) this.exec("INSERT INTO lg_vmin (m, amount) VALUES (?, ?) ON CONFLICT (m) DO UPDATE SET amount = excluded.amount", m, String(this.vmin.get(m)));
-      else this.exec("DELETE FROM lg_vmin WHERE m = ?", m);
+      if (this.vmin.has(m)) this.run("INSERT INTO lg_vmin (m, amount) VALUES (?, ?) ON CONFLICT (m) DO UPDATE SET amount = excluded.amount", m, String(this.vmin.get(m)));
+      else this.run("DELETE FROM lg_vmin WHERE m = ?", m);
       w++;
     }
     if ([...this.vmin.keys()].some((m) => m <= edge)) {
       for (const m of [...this.vmin.keys()]) if (m <= edge) this.vmin.delete(m);
-      this.exec("DELETE FROM lg_vmin WHERE m <= ?", edge); w++;
+      this.run("DELETE FROM lg_vmin WHERE m <= ?", edge); w++;
     }
-    for (const x of b.burns) { this.exec("INSERT INTO lg_burn (block, idx, ts, amount, usd, sender, tx) VALUES (?,?,?,?,?,?,?) ON CONFLICT (block, idx) DO NOTHING", x.block, x.index, x.ts, String(x.amount), x.usd, x.from, x.tx); w++; }
+    for (const x of b.burns) { this.run("INSERT INTO lg_burn (block, idx, ts, amount, usd, sender, tx) VALUES (?,?,?,?,?,?,?) ON CONFLICT (block, idx) DO NOTHING", x.block, x.index, x.ts, String(x.amount), x.usd, x.from, x.tx); w++; }
     // the hour in progress, as it stands (its wallets' holding is taken when it closes), with the hours closed in this batch
     if (closeHour && this.s.hour !== null) this.close(this.s.hour, false);
     for (const h of b.hours) {
       const x = this.series.get(h);
-      this.exec("INSERT INTO lg_series (h, claimed, kept, holders, joined, left, wallets) VALUES (?,?,?,?,?,?,?) ON CONFLICT (h) DO UPDATE SET claimed = excluded.claimed, " +
+      this.run("INSERT INTO lg_series (h, claimed, kept, holders, joined, left, wallets) VALUES (?,?,?,?,?,?,?) ON CONFLICT (h) DO UPDATE SET claimed = excluded.claimed, " +
         "kept = excluded.kept, holders = excluded.holders, joined = excluded.joined, left = excluded.left, wallets = excluded.wallets",
         h, String(x.claimed), String(x.kept), x.holders, x.joined, x.left, x.wallets === null || x.wallets === undefined ? null : String(x.wallets));
       w++;
     }
-    this.exec("INSERT INTO lg_meta (k, v) VALUES ('state', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", toText(this.s)); w++;
+    this.run("INSERT INTO lg_meta (k, v) VALUES ('state', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", toText(this.s)); w++;
     this.stats.rows_written += w;
   }
 

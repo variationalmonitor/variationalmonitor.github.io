@@ -8,6 +8,9 @@
 //       (connect with ?chain=<block>[.<index>]&treasury=<block>[.<index>]&bar=<minute ms>, and epoch&seq on a reconnect)
 //       on connect, then k frames {"t":"catch","ev":[...]} with the rest of the events the reader asked for
 //   {"t":"resume","epoch","from","seq"} then the missed events as "d" frames, when the reader's epoch and seq are held
+//       (with &ver=<the snapshot's ver>, the last frame carries only the state fields changed since; a reader that asks
+//       `snap=edge` and cannot resume gets {"t":"stale","epoch","seq"}: it reads /live/state.json, cached at the edge,
+//       and comes back with that snapshot's epoch, seq and ver)
 //   {"t":"d","seq","ev":[[seq,kind,data],...],"tk"?,"bar"?,"heads"?,"src"?,"launch"?,"market"?}   every change after
 //   {"t":"hb","at","seq"}                                                                       after 30 s of nothing
 // The token's ledger (relay/ledger.js): `lg` (its figures) and `lgl` (the two lists) are state sent by part: the
@@ -46,7 +49,7 @@ export class Hub {
     this.cover = { chain: null, treasury: null };   // the first block from which every event of the domain is held
     this.tk = null; this.bar = null; this.heads = {}; this.src = {}; this.launch = {}; this.market = null; this.lg = null; this.lgl = null; this.lgs = null;
     this.bars = [];
-    this.pending = []; this.dirty = new Set(); this.parts = {}; this.tails = {};
+    this.pending = []; this.dirty = new Set(); this.parts = {}; this.tails = {}; this.version = 0; this.fv = {}; this.memo = new Map();
     Object.assign(this, { ringMax, ringBytes, chunk, barsKept, recentTreasury, clock });
   }
 
@@ -84,6 +87,7 @@ export class Hub {
     if (was === now) return false;
     this[field] = value === undefined ? null : JSON.parse(now);
     this.dirty.add(field);
+    this.fv[field] = ++this.version;
     return true;
   }
 
@@ -100,6 +104,7 @@ export class Hub {
     if (at === Infinity) return false;
     this[field] = JSON.parse(JSON.stringify(value));
     this.tails[field] = Math.min(this.tails[field] ?? Infinity, at);
+    this.fv[field] = ++this.version;
     return true;
   }
 
@@ -111,11 +116,19 @@ export class Hub {
       if (JSON.stringify(cur[k] === undefined ? null : cur[k]) !== s) { cur[k] = JSON.parse(s); ch.add(k); }
     }
     for (const k of Object.keys(cur)) if (!(k in value)) { delete cur[k]; ch.add(k); }
-    if (ch.size) this.parts[field] = ch;
+    if (ch.size) { this.parts[field] = ch; this.fv[field] = ++this.version; }
     return ch.size > 0;
   }
 
   stateFields(fields) {
+    // every field, whole: built once per change and shared by every snapshot, resume and state.json until the next
+    if (fields === STATE) {
+      if (this.allState && this.allState.v === this.version) return this.allState.s;
+      let s = "";
+      for (const f of fields) s += `,${JSON.stringify(f)}:${JSON.stringify(this[f])}`;
+      this.allState = { v: this.version, s };
+      return s;
+    }
     let s = "";
     for (const f of fields) s += `,${JSON.stringify(f)}:${JSON.stringify(this[f])}`;
     return s;
@@ -148,7 +161,8 @@ export class Hub {
       const part = ev.slice(i, i + this.chunk);
       seq += part.length;
       const last = i + this.chunk >= ev.length;
-      out.push(`{"t":"d","seq":${seq},"ev":[${part.join(",")}]${last ? this.changedFields() : ""}}`);
+      // the last frame carries the state's version: a reader that resumes later says it (`ver`) and gets only what changed
+      out.push(`{"t":"d","seq":${seq},"ev":[${part.join(",")}]${last ? `${this.changedFields()},"ver":${this.version}` : ""}}`);
     }
     this.pending = []; this.dirty.clear(); this.parts = {}; this.tails = {};
     return out;
@@ -162,7 +176,11 @@ export class Hub {
    *  the closed bars after its `bar` (a minute's start in ms; all held, up to a day's, when it gives none). */
   greet(q = {}) {
     const r = this.resume(q);
-    return r || this.snapshot(q);
+    if (r) return r;
+    // a reader that takes its snapshot from the edge (`snap=edge`, spec 49): told to, instead of one being built here for
+    // it; it reads /live/state.json (cached at the edge) and comes back with that snapshot's epoch and seq to resume
+    if (q.snap === "edge") return [JSON.stringify({ t: "stale", epoch: this.epoch, seq: this.seq })];
+    return this.snapshot(q);
   }
 
   resume(q) {
@@ -170,7 +188,8 @@ export class Hub {
     if (!q.epoch || q.epoch !== this.epoch || !Number.isFinite(seq) || seq > this.seq) return null;
     const first = this.ring.length ? this.ring[0].seq : this.seq + 1;
     if (seq < first - 1) return null;                         // some of what it missed has left the ring
-    const missed = this.ring.filter((e) => e.seq > seq).map((e) => e.s);
+    // the ring holds consecutive seqs: what it missed starts at a known place (no scan of the ring per reader)
+    const missed = this.ring.slice(Math.max(0, seq - first + 1)).map((e) => e.s);
     const out = [JSON.stringify({ t: "resume", epoch: this.epoch, from: seq, seq: this.seq })];
     let s = seq;
     for (let i = 0; i < missed.length; i += this.chunk) {
@@ -178,18 +197,41 @@ export class Hub {
       s += part.length;
       out.push(`{"t":"d","seq":${s},"ev":[${part.join(",")}]}`);
     }
-    out.push(`{"t":"d","seq":${this.seq},"ev":[]${this.stateFields(STATE)}}`);
+    // the state: whole, or (when the reader says which version of it it holds, `ver`, from a snapshot or state.json) only
+    // the fields changed since
+    const ver = parseInt(q.ver, 10);
+    out.push(`{"t":"d","seq":${this.seq},"ev":[]${Number.isFinite(ver) && ver <= this.version ? this.since(ver) : this.stateFields(STATE)},"ver":${this.version}}`);
     return out;
   }
 
+  /** The state fields changed since version `ver`: built once per (ver, version), since a reconnect storm's readers all
+   *  read the same state.json. */
+  since(ver) {
+    const m = this.sinceMemo;
+    if (m && m.ver === ver && m.v === this.version) return m.s;
+    const s = this.stateFields(STATE.filter((f) => (this.fv[f] || 0) > ver));
+    this.sinceMemo = { ver, v: this.version, s };
+    return s;
+  }
+
   snapshot(q = {}) {
+    // readers that ask the same (pages loaded from the same base ask from the same place) share one build per change
+    const key = `${this.seq}:${this.version}:${q.chain || ""}:${q.treasury || ""}:${q.bar || ""}`;
+    if (this.memo.has(key)) return this.memo.get(key);
+    const out = this.buildSnapshot(q);
+    if (this.memo.size >= 4) this.memo.delete(this.memo.keys().next().value);
+    this.memo.set(key, out);
+    return out;
+  }
+
+  buildSnapshot(q) {
     const ck = keyOf(q.chain), tk = keyOf(q.treasury), gap = {};
     if (ck && this.cover.chain !== null && ck.block + 1 < this.cover.chain) gap.chain = this.cover.chain;
     if (tk && this.cover.treasury !== null && tk.block + 1 < this.cover.treasury) gap.treasury = this.cover.treasury;
     const tre = this.ring.filter((e) => TREASURY_KINDS.has(e.kind));
     const keepT = new Set((tk ? tre.filter((e) => after(e, tk)) : tre.slice(-this.recentTreasury)).map((e) => e.seq));
     const events = this.ring.filter((e) => (CHAIN_KINDS.has(e.kind) ? !ck || after(e, ck) : keepT.has(e.seq))).map((e) => e.s);
-    const head = { t: "snap", v: 1, epoch: this.epoch, seq: this.seq, at: this.clock() };
+    const head = { t: "snap", v: 1, epoch: this.epoch, seq: this.seq, ver: this.version, at: this.clock() };
     const more = Math.max(0, Math.ceil((events.length - this.chunk) / this.chunk));
     const first = events.slice(0, this.chunk);
     const bk = parseInt(q.bar, 10), bars = Number.isFinite(bk) ? this.bars.filter((b) => b.start > bk) : this.bars;
@@ -198,11 +240,17 @@ export class Hub {
     return out;
   }
 
-  /** The snapshot for GET /live/state.json: the same, with the last `recent` events and the last hour's bars only. */
+  /** The snapshot for GET /live/state.json: the same, with the last `recent` events and the last three hours' bars
+   *  (a page whose hourly base is up to two hours old joins it). Built once per sequence and state: the Worker caches it at
+   *  the edge for two seconds, and a reader in a reconnect storm reads it there and resumes on its socket from its seq. */
   state(recent = 100) {
-    const head = { t: "snap", v: 1, epoch: this.epoch, seq: this.seq, at: this.clock() };
+    const key = `${this.seq}:${this.version}`;
+    if (this.stateCache && this.stateCache.key === key) return this.stateCache.text;
+    const head = { t: "snap", v: 1, epoch: this.epoch, seq: this.seq, ver: this.version, at: this.clock() };
     const events = this.ring.slice(-recent).map((e) => e.s);
-    return `${JSON.stringify(head).slice(0, -1)}${this.stateFields(STATE)},"bars":${JSON.stringify(this.bars.slice(-60))},"cover":${JSON.stringify(this.cover)},"events":[${events.join(",")}]}`;
+    const text = `${JSON.stringify(head).slice(0, -1)}${this.stateFields(STATE)},"bars":${JSON.stringify(this.bars.slice(-180))},"cover":${JSON.stringify(this.cover)},"events":[${events.join(",")}]}`;
+    this.stateCache = { key, text };
+    return text;
   }
 
   /** What is kept across a restart: everything when the ring is small (before launch), else its last `tail` events. */

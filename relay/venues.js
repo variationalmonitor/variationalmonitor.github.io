@@ -150,13 +150,14 @@ export const ADAPTERS = {
   // itself (Coinbase answers {"type":"error","message":"Failed to subscribe","reason":...} per channel). From Cloudflare
   // (4 Dec 2026) the ticker was refused while matches flowed: Coinbase rejects a subscription past ten per product per
   // channel per account, and an unauthenticated connection from a Worker leaves from addresses Cloudflare shares (our
-  // inference; the reason was not kept then). So the 24-hour volume also comes from the public REST stats (`rest`, once a
-  // minute) whenever the socket has given none for 90 s.
+  // inference; the reason was not kept then). So the 24-hour volume also comes from the public REST stats (`rest`, every
+  // 10 s: a launch's first hour moves fast, and the dress rehearsal of 4 Dec 2026 read Coinbase 0.76% behind its own
+  // ticker at once a minute) whenever the socket has given none for 30 s.
   coinbase: {
     legs: (s) => [{ url: "wss://ws-feed.exchange.coinbase.com", subscribe: ["matches", "heartbeat", "ticker"].map((c) => ({ type: "subscribe", product_ids: [s], channels: [c] })), ping: null }],
     quote: (s) => s.split("-")[1],
     sides: "trade",      // a match's `side` is the maker's order: the taker's is the other
-    rest: { every: 60e3, after: 90e3, url: (s, base) => `${base || "https://api.exchange.coinbase.com"}/products/${encodeURIComponent(s)}/stats`,
+    rest: { every: 10e3, after: 30e3, url: (s, base) => `${base || "https://api.exchange.coinbase.com"}/products/${encodeURIComponent(s)}/stats`,
       parse: (d) => (d && Number.isFinite(n(d.volume)) ? [{ k: "tick", vb: n(d.volume), price: n(d.last), ts: undefined }] : []) },
     parse(raw, s) {
       const m = json(text(raw));

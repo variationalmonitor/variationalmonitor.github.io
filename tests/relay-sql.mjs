@@ -12,12 +12,13 @@ export function sqlStorage(path = ":memory:") {
   const db = new DatabaseSync(path);
   const cache = new Map(), count = { statements: 0, returned: 0, changed: 0 };
   let depth = 0;
-  const cursor = (rows) => ({
+  const cursor = (rows, written = 0) => ({
     toArray: () => rows,
     one: () => { if (rows.length !== 1) throw new Error(`expected one row, got ${rows.length}`); return rows[0]; },
     raw: () => rows.map((r) => Object.values(r))[Symbol.iterator](),
     [Symbol.iterator]: () => rows[Symbol.iterator](),
     rowsRead: rows.length,
+    rowsWritten: written,
   });
   const sql = {
     exec(query, ...bindings) {
@@ -35,7 +36,8 @@ export function sqlStorage(path = ":memory:") {
       }
       const r = st.run(...args);
       count.changed += Number(r.changes || 0);
-      return cursor([]);
+      // the table rows changed (Cloudflare's count adds index entries: workerd's own cursor says how many)
+      return cursor([], Number(r.changes || 0));
     },
     get databaseSize() { return db.prepare("SELECT page_count * page_size AS n FROM pragma_page_count(), pragma_page_size()").get().n; },
   };
