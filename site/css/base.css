@@ -70,18 +70,18 @@ h1, h2, h3, p { margin: 0; }
 .rail > .lockup { height: var(--row-h); flex: none; margin: 0 -12px 10px; padding: 0 20px; } /* as on main */
 .nav { display: flex; flex-direction: column; padding-bottom: var(--sp-4); }
 .nav-h { margin: var(--sp-6) 0 var(--sp-1); padding: 0 var(--sp-2); font: var(--fw-label) var(--fs-11)/var(--lh-11) var(--sans); letter-spacing: var(--tr-11); color: var(--text-3); }
-/* an item is its label, 32px tall, so the list keeps a 4px rhythm */
+/* an item is its label, 32px tall, so the list keeps a 4px rhythm; a label that does not fit beside its tag is never cut:
+   it takes a second line (the item 48px), and the tag stays whole on the first */
 .nav-a, .nav-p {
   position: relative;
-  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);
-  height: 32px; flex: none; padding: 0 var(--sp-2);
+  display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2);
+  min-height: 32px; flex: none; padding: 8px var(--sp-2);
   border-radius: var(--r-ctl);
-  font: var(--fw-label) var(--fs-13)/1 var(--sans);
+  font: var(--fw-label) var(--fs-13)/16px var(--sans);
   letter-spacing: var(--tr-13);
   color: var(--text-2);
-  white-space: nowrap;
 }
-.nav-l { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.nav-l { flex: 1 1 auto; min-width: 0; overflow-wrap: break-word; }
 .nav-a { transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease); }
 a.nav-a:hover { color: var(--text); background: var(--fill); text-decoration: none; }
 a.nav-a:active { background: var(--fill-hover); }
@@ -97,7 +97,7 @@ a.nav-a:active { background: var(--fill-hover); }
 .nav-g::before { content: ""; position: absolute; left: 0; top: var(--sp-1); bottom: var(--sp-1); width: 1px; background: var(--line-strong); }
 .nav-g .nav-a { padding-left: 10px; }
 .nav-g .nav-a[aria-current="page"]::before { left: -8px; }
-.nav-tag { flex: none; font: var(--fw-label) var(--fs-11)/1 var(--sans); letter-spacing: var(--tr-11); color: var(--text-3); }
+.nav-tag { flex: none; white-space: nowrap; font: var(--fw-label) var(--fs-11)/16px var(--sans); letter-spacing: var(--tr-11); color: var(--text-3); }
 .rail-foot { flex: none; display: flex; align-items: center; height: 64px; margin: auto calc(-1 * var(--sp-3)) 0; padding: 0 var(--sp-3); border-top: 1px solid var(--line); }
 .rail-foot .nav-a { flex: 1; }
 .scrim { position: fixed; inset: 0; z-index: 55; background: rgba(1, 6, 18, 0.72); }

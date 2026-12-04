@@ -4,7 +4,7 @@
 // stand in for the relay, speaking its wire format (relay/hub.js).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { StreamReader, relaySource, joins, relayUrls } from '../site/js/relay.js';
+import { StreamReader, relaySource, edgePlan, relayUrls } from '../site/js/relay.js';
 import { start, placeOf, relayLaunch } from '../site/js/varlive.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -46,18 +46,34 @@ test('the reader applies each event once from its place, and resumes with its ep
   assert.deepEqual(got.slice(3), [['transfer', 102]], 'a repeat is not applied twice');
 });
 
-test('a state.json joins the place only with no hole between', () => {
-  const r = new StreamReader({ chain: 100 });
-  assert.ok(joins(r, { events: [tr(1, 99, 0, A(1), A(2), 1), tr(2, 101, 0, A(1), A(2), 1)] }));
-  assert.ok(!joins(r, { events: [tr(1, 105, 0, A(1), A(2), 1)] }), 'its first event after the place: a hole may lie between');
-  assert.ok(!joins(new StreamReader({}), { events: [tr(1, 105, 0, A(1), A(2), 1)] }), 'no place: a partial history is not taken');
+test('the edge\'s copy (spec 49): taken only where it joins with no hole, and resumed from when it does', () => {
+  const tin = (seq, block) => [seq, 'tin', { block, index: 0, ts: 'x', usd: 1, n: 1, tx: 't' }];
+  // by place: each domain needs an event of its own at or before the reader's place
+  const r = new StreamReader({ chain: 100, treasury: 50 });
+  const both = edgePlan(r, snap({ seq: 4, events: [tr(1, 99, 0, A(1), A(2), 1), tin(2, 49), tr(3, 101, 0, A(1), A(2), 1), tin(4, 51)] }));
+  assert.equal(both.resume, 'edge');
+  assert.deepEqual(both.take.map(e => e[0]), [1, 2, 3, 4], 'the reader\'s own apply drops what it holds');
+  const noTre = edgePlan(r, snap({ seq: 2, events: [tr(1, 99, 0, A(1), A(2), 1), tr(2, 101, 0, A(1), A(2), 1)] }));
+  assert.equal(noTre.resume, null, 'no treasury event in the copy: nothing shows none was missed, a snapshot is built');
+  assert.deepEqual(noTre.take.map(e => e[0]), [1, 2], 'the chain\'s events still join');
+  assert.equal(edgePlan(r, snap({ events: [tr(1, 105, 0, A(1), A(2), 1), tin(2, 49)] })).resume, null, 'its first transfer after the place: a hole may lie between');
+  assert.equal(edgePlan(new StreamReader({}), snap({ events: [tr(1, 105, 0, A(1), A(2), 1)] })).take.length, 0, 'no place: a partial history is not taken');
+  // the same epoch: exact by sequence
+  const s1 = new StreamReader({ chain: 100 }); s1.frame(snap({ seq: 7, ver: 3 }));
+  const by = edgePlan(s1, snap({ seq: 9, ver: 5, events: [tr(7, 101, 0, A(1), A(2), 1), tr(8, 102, 0, A(1), A(2), 1), tr(9, 103, 0, A(1), A(2), 1)] }));
+  assert.equal(by.resume, 'edge'); assert.deepEqual(by.take.map(e => e[0]), [8, 9]);
+  assert.equal(edgePlan(s1, snap({ seq: 200, ver: 9, events: [tr(150, 300, 0, A(1), A(2), 1)] })).resume, 'own', 'away longer than the copy holds: from its own seq');
+  assert.deepEqual(edgePlan(s1, snap({ seq: 6, ver: 2 })), { state: false, take: [], resume: 'own' }, 'an older copy changes nothing');
+  // the address: the copy's epoch, seq and version with snap=edge
+  s1.edge = true;
+  assert.match(s1.url('wss://x/live/stream'), /\?epoch=e1&seq=7&snap=edge&ver=3&chain=100/);
   assert.deepEqual(relayUrls({ protocol: 'https:', host: 'varmonitor.xyz' }), { stream: 'wss://varmonitor.xyz/live/stream', state: 'https://varmonitor.xyz/live/state.json', rehearsal: false });
 });
 
 test('a drop and a resume: the page carries on from its place, and every transfer counts once', async () => {
   FakeWS.all = [];
   const f = base(), s = start({ file: f, recipients: recipients(), relay: { stream: 'ws://r/live/stream', state: 'http://r/live/state.json' },
-    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false }), first: 200, quiet: 400, polls: 50 }, redraw: () => {}, status: () => {} });
+    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false }), first: 200, quiet: 400, polls: 50, random: () => 0.3 }, redraw: () => {}, status: () => {} });
   await sleep(5);
   const ws1 = FakeWS.last();
   assert.match(ws1.url, /\?chain=100&bar=\d+$/);
@@ -66,7 +82,8 @@ test('a drop and a resume: the page carries on from its place, and every transfe
   assert.ok(s.on, 'Live once the relay greets');
   ws1.close();
   assert.ok(!s.on, 'As of while the socket is down');
-  await sleep(2100);
+  // the first try again within 0 to 5 s (here 1.5 s), from the place it holds
+  for (let i = 0; i < 100 && FakeWS.last() === ws1; i++) await sleep(25);
   const ws2 = FakeWS.last();
   assert.notEqual(ws2, ws1);
   assert.match(ws2.url, /epoch=e1&seq=1&chain=101\.0/);
@@ -81,7 +98,7 @@ test('a relay that never answers: the files stay with As of, it is tried again q
   const f = base(), asks = [];
   const fetchImpl = async url => { asks.push(url); return { ok: true, json: async () => snap({ seq: 2, tk: { price: 0.61, turnover: 5000, ts: Date.parse('2026-03-31T12:41:00Z'), venues: { bybit: [0.61, 5000] } }, events: [tr(1, 99, 0, A(1), A(2), 1), tr(2, 101, 0, DIST, A(3), 9)] }) }; };
   const s = start({ file: f, recipients: recipients(), relay: { stream: 'ws://r/live/stream', state: 'http://r/live/state.json' },
-    relayOpts: { WS: FakeWS, fetchImpl, first: 30, quiet: 400, polls: 40 }, redraw: () => {}, status: () => {} });
+    relayOpts: { WS: FakeWS, fetchImpl, first: 30, quiet: 400, polls: 40, random: () => 0.3 }, redraw: () => {}, status: () => {} });
   await sleep(2200);
   assert.ok(FakeWS.all.length >= 2, 'tried again');
   assert.ok(!s.on, 'never Live without a socket');
@@ -95,7 +112,7 @@ test('a launch fact arriving mid-session switches the page on with no push: time
   FakeWS.all = [];
   const stages = [];
   const s = start({ file: { as_of: '2026-12-09T00:00:00Z', token: null }, relay: { stream: 'ws://r/live/stream', state: 'http://r/s' },
-    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false }), first: 200, quiet: 400, polls: 50 }, redraw: () => {}, status: () => {}, onStage: st => stages.push(st) });
+    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false }), first: 200, quiet: 400, polls: 50, random: () => 0.3 }, redraw: () => {}, status: () => {}, onStage: st => stages.push(st) });
   assert.ok(s, 'a page with no launch facts still reads the relay, to hear them');
   await sleep(5);
   const ws = FakeWS.last();
@@ -135,7 +152,7 @@ test('net buy volume from the relay: the bars move the chart once a minute, the 
   f.market.net_minutes = [[m0 / 1000 - 60, 500]];           // 12:33 in the base, before the relay's first minute
   f.candles.m1.n = [0]; f.hourly = { ts: ['2026-03-31T12:00Z'], claimed_share: [0], held_share: [0], net_buy: [500] }; f.daily = { dates: ['2026-03-31'], burned: [0], burned_usd: [0], net_buy: [500] };
   const s = start({ file: f, recipients: recipients(), relay: { stream: 'ws://r/live/stream', state: 'http://r/live/state.json' },
-    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false }), first: 200, quiet: 400, polls: 50 }, redraw: () => {}, status: () => {} });
+    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false }), first: 200, quiet: 400, polls: 50, random: () => 0.3 }, redraw: () => {}, status: () => {} });
   await sleep(5);
   const ws = FakeWS.last(), m1 = m0 + 60e3;
   ws.push(snap({ seq: 0, bar: { start: m1, o: 0.5, h: 0.5, l: 0.5, c: 0.5, v: 20, closed: false, buy: 300, sell: 100, net: 200, sides: 2, gaps: 0 } }));
@@ -164,7 +181,7 @@ test('the relay\'s ledger: the page shows exactly what lg, lgl and lgs carry, an
   f.burn = { tokens: 0, usd: 0, share: 0, list: [], transfers: 0 };
   f.hourly = { ts: ['2026-03-31T12:00Z'], claimed_share: [0.7], held_share: [0.6], net_buy: [5] };
   const s = start({ file: f, recipients: recipients(), relay: { stream: 'ws://r/live/stream', state: 'http://r/live/state.json' },
-    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false }), first: 200, quiet: 400, polls: 50 }, redraw: () => {}, status: () => {} });
+    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false }), first: 200, quiet: 400, polls: 50, random: () => 0.3 }, redraw: () => {}, status: () => {} });
   await sleep(5);
   try {
     const ws = FakeWS.last();
@@ -203,7 +220,7 @@ test('the relay\'s ledger state reaches the header: behind, a rebuild or stopped
   const f = base();
   let told = 0;
   const s = start({ file: f, recipients: recipients(), relay: { stream: 'ws://r/live/stream', state: 'http://r/live/state.json' },
-    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false }), first: 200, quiet: 400, polls: 50 }, redraw: () => {}, status: () => { told++; } });
+    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false }), first: 200, quiet: 400, polls: 50, random: () => 0.3 }, redraw: () => {}, status: () => { told++; } });
   await sleep(5);
   try {
     const ws = FakeWS.last();
@@ -262,7 +279,7 @@ test('the hourly fallback: only when the socket and the snapshot both fail, As o
   FakeWS.all = [];
   let ok = false;
   const s = start({ file: JSON.parse(JSON.stringify(fb)), relay: { stream: 'ws://r/live/stream', state: 'http://r/live/state.json' },
-    relayOpts: { WS: FakeWS, fetchImpl: async () => (ok ? { ok: true, status: 200, json: async () => snap({ seq: 1 }) } : { ok: false, status: 503 }), first: 400, quiet: 800, polls: 40 },
+    relayOpts: { WS: FakeWS, fetchImpl: async () => (ok ? { ok: true, status: 200, json: async () => snap({ seq: 1 }) } : { ok: false, status: 503 }), first: 400, quiet: 800, polls: 40, random: () => 0.3 },
     redraw: () => {}, status: () => {} });
   try {
     assert.equal(s.fallbackAt, undefined, 'not used while the relay may still answer');
@@ -282,4 +299,47 @@ test('the hourly fallback: only when the socket and the snapshot both fail, As o
     assert.ok(s.on);
     assert.equal(s.file.genesis.recipients, st.lg.genesis.recipients + 1);
   } finally { s.stop(); }
+});
+
+// Spec 49: every (re)connect reads the edge's copy first and resumes from it; `stale` reads it again; the back-off is
+// jittered; a socket refused (past the relay's 20,000 readers) leaves the page reading the copy every `polls` ms.
+test('reconnects from the edge: the copy first, snap=edge with its epoch, seq and version, stale read again, jittered back-off', async () => {
+  FakeWS.all = [];
+  const order = [];
+  const tin = (seq, block) => [seq, 'tin', { block, index: 0, ts: 'x', usd: 1, n: 1, tx: 't' }];
+  let doc = snap({ epoch: 'e1', seq: 5, ver: 9, events: [tin(4, 49), tr(5, 99, 0, A(1), A(2), 1)] });
+  const fetchImpl = async u => { order.push('state'); return { ok: true, status: 200, json: async () => doc }; };
+  class WS extends FakeWS { constructor(u) { super(u); order.push('socket'); } }
+  const realSet = globalThis.setTimeout;
+  const src = relaySource({ stream: 'ws://r/live/stream', state: 'http://r/live/state.json' }, { chain: 100, treasury: 50 }, {},
+    { WS, fetchImpl, first: 100, quiet: 400, polls: 60, random: () => 0.5 });
+  try {
+    await sleep(10);
+    assert.deepEqual(order, ['state', 'socket'], 'the copy before the socket');
+    assert.match(FakeWS.last().url, /\?epoch=e1&seq=5&snap=edge&ver=9&chain=100&treasury=50/, 'resumed from the copy');
+    // a new epoch after a deploy: told stale, the copy is read again and the socket opened from it
+    doc = snap({ epoch: 'e2', seq: 6, ver: 1, events: [tin(5, 49), tr(6, 99, 0, A(1), A(2), 1)] });
+    FakeWS.last().push({ t: 'stale', epoch: 'e2', seq: 6 });
+    for (let i = 0; i < 80 && order.length < 4; i++) await sleep(25);
+    assert.deepEqual(order.slice(2), ['state', 'socket']);
+    assert.match(FakeWS.last().url, /\?epoch=e2&seq=6&snap=edge&ver=1/);
+    // refused (a 503 is a socket that closes at once): the copy is read every `polls` ms meanwhile, never an error
+    const n = order.filter(x => x === 'state').length;
+    FakeWS.last().close();
+    await sleep(2600 + 2200);                            // first try again 2.5 s, the second 2 s later
+    const states = order.filter(x => x === 'state').length - n;
+    assert.ok(states >= 3, `the copy read while refused (${states})`);
+  } finally { src.stop(); }
+  // the back-off's numbers, from the source itself: the first try in 0 to 5 s, then 2 s doubling to 60 s, each by plus or
+  // minus half (random 0 is the low end, 1 the high)
+  const seen = [], rs = [0, 1, 0, 1, 0.5, 0.5, 0.5, 0.5];
+  let k = 0;
+  class Refused extends FakeWS { constructor(u) { super(u); realSet(() => this.close(), 0); } }
+  globalThis.setTimeout = (fn, ms, ...a) => { if (ms !== 100000) seen.push(ms); return realSet(fn, 0, ...a); };
+  let s2;
+  try {
+    s2 = relaySource({ stream: 'ws://r/live/stream' }, {}, {}, { WS: Refused, fetchImpl: null, first: 100000, quiet: 100000, polls: 100000, random: () => rs[k++ % rs.length] });
+    await new Promise(r => realSet(r, 40));
+  } finally { globalThis.setTimeout = realSet; if (s2) s2.stop(); }
+  assert.deepEqual(seen.slice(0, 8), [0, 3000, 2000, 12000, 16000, 32000, 60000, 60000]);
 });

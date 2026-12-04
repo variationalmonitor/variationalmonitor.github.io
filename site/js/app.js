@@ -711,7 +711,13 @@ async function openWallet(address) {
   walletMod.open(app, address.toLowerCase(), walletAt());
 }
 // where the relay answers a wallet (its state address's folder: /live/wallet/, a rehearsal's /live/r/<secret>/wallet/)
-const walletAt = () => (app.live && app.live.relayUrls && app.live.relayUrls.state ? app.live.relayUrls.state.replace(/state\.json$/, 'wallet/') : null);
+// the wallet lookup asks the relay's ledger: offered only while that ledger can answer, with the token named and the
+// ledger's own state given and not off (never on the hourly copy, nor before the relay has sent its ledger)
+const walletAt = () => {
+  const L = app.live, lg = L && L.ledger, tk = L && L.file && L.file.token;
+  if (!L || !L.relayUrls || !L.relayUrls.state || !tk || !tk.contract || !lg || lg.status === 'off' || lg.status === 'fallback') return null;
+  return L.relayUrls.state.replace(/state\.json$/, 'wallet/');
+};
 
 // ---------- data-level state ----------
 async function loadMeta() {

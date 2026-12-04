@@ -28,7 +28,7 @@ export class StreamReader {
   /** base: the page's place as its base file holds it, {chain, treasury, bar}: a block, `block.index` or {block, index},
    *  and the start (ms) of its last closed minute (all optional: a page without a base starts from the relay's first) */
   constructor(base = {}, on = {}) {
-    this.epoch = null; this.seq = 0;
+    this.epoch = null; this.seq = 0; this.ver = null; this.edge = false;
     this.chain = place(base.chain);
     this.treasury = place(base.treasury);
     this.lastBar = Number.isFinite(base.bar) ? base.bar : -Infinity;
@@ -41,6 +41,8 @@ export class StreamReader {
   url(base) {
     const p = new URLSearchParams();
     if (this.epoch) { p.set('epoch', this.epoch); p.set('seq', String(this.seq)); }
+    // resuming from the edge's snapshot (spec 49): the relay sends only what changed since its state version
+    if (this.edge && this.epoch) { p.set('snap', 'edge'); if (Number.isFinite(this.ver)) p.set('ver', String(this.ver)); }
     const pos = x => (x ? (x.index === Infinity ? String(x.block) : `${x.block}.${x.index}`) : null);
     if (pos(this.chain)) p.set('chain', pos(this.chain));
     if (pos(this.treasury)) p.set('treasury', pos(this.treasury));
@@ -54,6 +56,7 @@ export class StreamReader {
     const m = typeof text === 'string' ? JSON.parse(text) : text, applied = [];
     if (m.t === 'snap') {
       this.epoch = m.epoch; this.seq = m.seq; this.gap = m.gap || {};
+      if (Number.isFinite(m.ver)) this.ver = m.ver;
       this.state = {};
       if (this.on.snapshot) this.on.snapshot(m);
       for (const f of STATE) if (f in m) this.setState(f, m[f]);
@@ -66,6 +69,7 @@ export class StreamReader {
     } else if (m.t === 'd') {
       for (const e of m.ev || []) this.apply(e, applied);
       this.seq = Math.max(this.seq, m.seq);
+      if (Number.isFinite(m.ver)) this.ver = m.ver;
       for (const f of STATE) if (f in m) this.setState(f, PARTS.has(f) && m[f] && this.state[f] ? { ...this.state[f], ...m[f] }
         : TAILS.has(f) && m[f] && this.state[f] && Number.isFinite(m[f].at) ? tail(this.state[f], m[f]) : m[f]);
     }
@@ -103,39 +107,90 @@ export const relayUrls = (loc, secret = null) => {
   return { stream: `${o.protocol === 'https:' ? 'wss' : 'ws'}://${o.host}${at}/stream`, state: `${o.protocol}//${o.host}${at}/state.json`, rehearsal: !!secret };
 };
 
-/** Whether a state.json's events (the last 100) join the reader's place with no hole: for each domain, the reader has a
- *  place and the first event held of that domain is at or before it, or none of that domain is held. A reader with no
- *  place takes none of a domain's events this way: a partial history read from zero would be false. */
-export function joins(reader, doc) {
-  const first = {};
-  for (const [, kind, d] of doc.events || []) {
-    const dom = CHAIN.has(kind) ? 'chain' : TREASURY.has(kind) ? 'treasury' : null;
-    if (dom && !first[dom]) first[dom] = d;
+/** What a reader does with the edge's copy of the snapshot, `/live/state.json` (spec 49: cached two seconds at the edge,
+ *  the last 100 events and three hours of bars). `state`: its state fields are newer than the reader's (latest wins);
+ *  `take`: its events and bars that join the reader's place with no hole; `resume`: 'edge' (the socket resumes from the
+ *  copy's seq and version: the reader then holds all it would have held), 'own' (from the reader's own seq, same epoch),
+ *  or null (a snapshot built from the reader's place: the copy cannot show that nothing lies between). By domain, a
+ *  copy joins only where it holds an event of that domain at or before the reader's place: a domain with none in the
+ *  last 100 events (the treasury's are rare beside the token's transfers) cannot be shown to have nothing missing. */
+export function edgePlan(reader, doc) {
+  const evs = (doc && doc.events) || [], none = { state: false, take: [], resume: null };
+  if (!doc || doc.t !== 'snap') return none;
+  if (reader.epoch && reader.epoch === doc.epoch && Number.isFinite(reader.seq)) {
+    // the same epoch: exact by sequence (the ring's seqs are consecutive)
+    const newer = doc.seq >= reader.seq && !(Number.isFinite(reader.ver) && Number.isFinite(doc.ver) && doc.ver < reader.ver);
+    if (!newer) return { state: false, take: [], resume: 'own' };
+    const first = evs.length ? evs[0][0] : doc.seq + 1;
+    if (reader.seq >= first - 1) return { state: true, take: evs.filter(e => e[0] > reader.seq), resume: 'edge' };
+    return { state: true, take: [], resume: 'own' };
   }
-  return ['chain', 'treasury'].every(dom => !first[dom] || (reader[dom] && !gt(first[dom], reader[dom])));
+  // by place, per domain
+  const firsts = {};
+  for (const e of evs) { const d = domOf(e[1]); if (d && !firsts[d]) firsts[d] = e[2]; }
+  const at = (d, p) => !!p && !!firsts[d] && !gt(firsts[d], p);
+  const bars = doc.bars || [], b0 = bars.length ? bars[0].start : null, la = doc.launch && Date.parse(doc.launch.at);
+  const ok = {
+    chain: at('chain', reader.chain), treasury: at('treasury', reader.treasury),
+    // bars: none held, or the copy's first at or before the minute after the reader's last, or the copy's first the
+    // first minute counted (a minute before the launch time: the relay holds none before it)
+    bar: b0 === null || (Number.isFinite(reader.lastBar) && reader.lastBar >= b0 - 60000) || (Number.isFinite(la) && b0 <= la - 60000),
+  };
+  const take = evs.filter(e => { const d = e[1] === 'bar' ? 'bar' : domOf(e[1]); return d && ok[d]; });
+  return { state: true, take, bars: ok.bar, resume: ok.chain && ok.treasury && ok.bar ? 'edge' : null };
 }
+const domOf = kind => (CHAIN.has(kind) ? 'chain' : TREASURY.has(kind) ? 'treasury' : null);
 
 /** Read the relay: `urls` {stream, state}, `base` the base's place, `on` the reader's callbacks plus `gap()` (the place is
  *  older than the relay holds: the page reads its base again and calls `restart(newPlace)`), `up()`, `down()`.
  *  `WS` and `fetchImpl` for tests. Returns { stop, restart(base), reader }. */
 export function relaySource(urls, base, on, { WS = typeof WebSocket === 'function' ? WebSocket : null, fetchImpl = typeof fetch === 'function' ? fetch : null,
-  first = 15000, quiet = 75000, polls = 30000 } = {}) {
-  let reader = new StreamReader(base, on), ws = null, dead = false, wait = 2000, timer = 0, watchdog = 0, pollTimer = 0, fails = 0, opened = 0;
+  first = 15000, quiet = 75000, polls = 30000, random = Math.random } = {}) {
+  let reader = new StreamReader(base, on), ws = null, dead = false, timer = 0, watchdog = 0, pollTimer = 0, fails = 0;
   const clear = () => { clearTimeout(timer); clearTimeout(watchdog); };
   const down = () => { if (on.down) on.down(); };
-  // nothing heard for `quiet` ms (the relay sends a heartbeat after 30 s of nothing): the socket is dead
+  // nothing heard for `quiet` ms (the relay sends a heartbeat after 30 s of nothing, frames at most every 5 s): dead
   const alive = () => { clearTimeout(watchdog); watchdog = setTimeout(() => { try { ws && ws.close(); } catch { /* gone */ } }, quiet); };
-  const open = () => {
-    if (dead || !WS || !urls || !urls.stream) { schedulePoll(); return; }
+  // the edge's copy of the snapshot (spec 49: /live/state.json, cached two seconds at the edge): applied where it joins
+  // the page's place, and its epoch, seq and version kept for the socket to resume from. Its plan when it answered.
+  const edge = async () => {
+    if (!fetchImpl || !urls || !urls.state) return null;
+    try {
+      const r = await fetchImpl(urls.state, { cache: 'no-store' });
+      // a rehearsal's path that answers 404 (its secret wrong or removed): not running; nothing else is asked instead
+      if (on.missing) on.missing(r.status === 404);
+      if (!r.ok) return null;
+      const doc = await r.json();
+      if (dead || !doc || doc.t !== 'snap') return null;
+      const plan = edgePlan(reader, doc);
+      if (plan.state) for (const f of STATE) if (f in doc) reader.setState(f, doc[f]);
+      if (plan.bars) for (const b of doc.bars || []) reader.apply(['', 'bar', b], []);
+      for (const e of plan.take) reader.apply(e, []);
+      if (plan.resume === 'edge') { reader.epoch = doc.epoch; reader.seq = doc.seq; if (Number.isFinite(doc.ver)) reader.ver = doc.ver; }
+      return plan;
+    } catch { return null; }
+  };
+  const open = async () => {
+    if (dead) return;
+    if (!WS || !urls || !urls.stream) { schedulePoll(); return; }
+    // every (re)connect reads the edge's snapshot first, then resumes from it (a snapshot built per reader only when the
+    // edge cannot be read)
+    const plan = await edge();
+    if (dead) return;
+    if (!plan && fails >= 2 && on.unreachable) on.unreachable();
+    // resuming (from the copy, or from its own seq in the same epoch) says `snap=edge`: told `stale` rather than given a
+    // snapshot built for it when it cannot; with neither, the snapshot is built from its place
+    reader.edge = !!plan && plan.resume !== null;
     let greeted = false;
     try { ws = new WS(reader.url(urls.stream)); } catch { retry(); return; }
-    opened = Date.now();
-    // a socket that opens and never greets is no relay: closed after `first` ms
+    // a socket that opens and says nothing for longer than the relay's heartbeat is no relay
     clearTimeout(watchdog); watchdog = setTimeout(() => { if (!greeted) { try { ws.close(); } catch { /* gone */ } } }, first);
     ws.onmessage = e => {
       let m;
       try { m = JSON.parse(e.data); } catch { return; }
-      if (!greeted) { greeted = true; fails = 0; wait = 2000; stopPoll(); if (on.missing) on.missing(false); if (on.up) on.up(); }
+      // a resume the relay cannot make (a new epoch after a deploy): the edge's copy again, and connect from it
+      if (m.t === 'stale') { reader.epoch = null; ws.onclose = null; ws.onmessage = null; clearTimeout(watchdog); try { ws.close(); } catch { /* gone */ } ws = null; timer = setTimeout(open, jitter(0, 2000)); return; }
+      if (!greeted) { greeted = true; fails = 0; stopPoll(); if (on.missing) on.missing(false); if (on.up) on.up(); }
       alive();
       reader.frame(m);
       if (m.t === 'snap' && m.gap && (m.gap.chain || m.gap.treasury) && on.gap) on.gap(m.gap);
@@ -143,40 +198,27 @@ export function relaySource(urls, base, on, { WS = typeof WebSocket === 'functio
     ws.onerror = () => {};
     ws.onclose = () => { ws.onmessage = ws.onclose = null; clearTimeout(watchdog); down(); retry(); };
   };
+  // the back-off (spec 49), so thousands of readers do not come back in the same second after a deploy: the first try
+  // again anywhere in 0 to 5 s, then 2 s doubling to 60 s, each by plus or minus half. Past the relay's reader limit a
+  // socket is refused (503): the page reads the edge's snapshot every `polls` ms meanwhile, As of
+  const jitter = (lo, hi) => lo + random() * (hi - lo);
+  const backoff = n => (n <= 1 ? jitter(0, 5000) : Math.min(60000, 2000 * 2 ** (n - 2)) * jitter(0.5, 1.5));
   const retry = () => {
     if (dead) return;
     fails++;
     if (fails >= 2) schedulePoll();
-    timer = setTimeout(open, wait);
-    wait = Math.min(60000, wait * 2);
+    timer = setTimeout(open, backoff(fails));
   };
   // no socket: the snapshot over HTTP, at most every `polls` ms, applied only where it joins the page's place
   const poll = async () => {
     pollTimer = 0;
-    if (dead || !fetchImpl || !urls || !urls.state) return;
-    try {
-      const r = await fetchImpl(urls.state, { cache: 'no-store' });
-      // a rehearsal's path that answers 404 (its secret wrong or removed): not running; nothing else is asked instead
-      if (on.missing) on.missing(r.status === 404);
-      // neither the socket nor the snapshot answers: the page may fall back to the hourly copy of the relay's figures
-      if (!r.ok && on.unreachable) on.unreachable();
-      if (r.ok) {
-        const doc = await r.json();
-        if (doc && doc.t === 'snap') {
-          for (const f of STATE) if (f in doc) reader.setState(f, doc[f]);
-          if (joins(reader, doc)) {
-            for (const b of doc.bars || []) reader.apply(['', 'bar', b], []);
-            for (const e of doc.events || []) reader.apply(e, []);
-          }
-        }
-      }
-    } catch { if (on.unreachable) on.unreachable(); /* quiet: the files stay on the page with their As of */ }
+    if (dead) return;
+    const got = !!(await edge());
+    // neither the socket nor the snapshot answers: the page may fall back to the hourly copy of the relay's figures
+    if (!got && on.unreachable) on.unreachable();
     schedulePoll();
   };
-  // the first poll as soon as the socket has failed twice (a rehearsal's missing path is then said within seconds), then
-  // every `polls` ms
-  let polled = false;
-  const schedulePoll = () => { if (!pollTimer && !dead) { pollTimer = setTimeout(poll, polled ? polls : 0); polled = true; } };
+  const schedulePoll = () => { if (!pollTimer && !dead) pollTimer = setTimeout(poll, polls); };
   const stopPoll = () => { clearTimeout(pollTimer); pollTimer = 0; };
   open();
   return {
@@ -187,7 +229,7 @@ export function relaySource(urls, base, on, { WS = typeof WebSocket === 'functio
       reader = new StreamReader(next || {}, on);
       clear(); stopPoll();
       if (ws) { ws.onclose = null; ws.onmessage = null; try { ws.close(); } catch { /* gone */ } ws = null; }
-      wait = 2000; fails = 0;
+      fails = 0;
       open();
     },
     stop() { dead = true; clear(); stopPoll(); if (ws) { ws.onclose = null; try { ws.close(); } catch { /* gone */ } } },

@@ -59,7 +59,7 @@ test('a rehearsal path that answers 404 says not running, and nothing else is as
   FakeWS.all = [];
   const asked = [], urls = relayUrls(loc('https://varmonitor.xyz/token/var'), S);
   let missing = null;
-  const src = relaySource(urls, {}, { missing: v => { missing = v; } }, { WS: FakeWS, fetchImpl: async u => { asked.push(u); return { ok: false, status: 404 }; }, first: 50, quiet: 100, polls: 20 });
+  const src = relaySource(urls, {}, { missing: v => { missing = v; } }, { WS: FakeWS, fetchImpl: async u => { asked.push(u); return { ok: false, status: 404 }; }, first: 50, quiet: 100, polls: 20, random: () => 0.3 });
   await sleep(2600);
   src.stop();
   assert.equal(missing, true, 'not running');
@@ -72,7 +72,7 @@ test('the engine in the mode: no launch file, no base read again, the header tol
   FakeWS.all = [];
   let told = 0;
   const s = start({ file: { as_of: '2026-12-04T11:00:00Z', token: null }, recipients: null, relay: relayUrls(loc('https://varmonitor.xyz/token/var'), S),
-    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false, status: 404 }), first: 50, quiet: 100, polls: 20 },
+    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false, status: 404 }), first: 50, quiet: 100, polls: 20, random: () => 0.3 },
     redraw: () => {}, status: () => { told++; }, reread: null, rereadLaunch: null, rereadBase: null });
   await sleep(2600);
   assert.equal(s.missing, true, 'Rehearsal not running');

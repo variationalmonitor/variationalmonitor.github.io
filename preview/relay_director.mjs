@@ -51,18 +51,33 @@ http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x'), asked = url.searchParams.get('site') || '', name = url.searchParams.get('start') || 'main';
   const site = CONFIG[asked] ? asked : (/^\d+$/.test(asked) && CONFIG.default && CONFIG[CONFIG.default] ? CONFIG.default : asked);
   const cors = { 'Access-Control-Allow-Origin': `http://127.0.0.1:${/^\d+$/.test(asked) ? asked : '0'}`, 'Cache-Control': 'no-store', 'Content-Type': 'application/json' };
+  // the relay's HTTP answers (its snapshot, a wallet) for a page on another port: the relay sends no CORS header (on the
+  // site they are the page's own origin), so they come through here, `/relay/<site>/<start>/<path>`, with one
+  const via = url.pathname.match(/^\/relay\/(\d+)\/([a-z0-9-]+)\/((?:state\.json)|(?:wallet\/0x[0-9a-fA-F]{40}))$/);
+  if (via) {
+    // the path names the page's own port (a copy qa/render.mjs serves takes the `default` site's relay)
+    const r = running.get(`${CONFIG[via[1]] ? via[1] : CONFIG.default}/${via[2]}`);
+    const hdr = { ...cors, 'Access-Control-Allow-Origin': `http://127.0.0.1:${via[1]}` };
+    if (!r) { res.writeHead(404, hdr); res.end('{}'); return; }
+    try {
+      const a = await fetch(r.state.replace(/state\.json$/, via[3]), { signal: AbortSignal.timeout(15000) });
+      res.writeHead(a.status, hdr); res.end(Buffer.from(await a.arrayBuffer()));
+    } catch { res.writeHead(502, hdr); res.end('{}'); }
+    return;
+  }
   if (url.pathname !== '/start' || !CONFIG[site]) { res.writeHead(404, cors); res.end('{}'); return; }
   const key = `${site}/${name}`;
   try {
     // a start that keeps its relay (`keep`: a day's view, whose ledger reads the token's whole history once) answers with
     // the one running; any other starts afresh on every load (a dry run plays from its start)
     const st = CONFIG[site].starts[name];
-    if (st && st.keep && running.has(key) && !busy.has(key)) { const r = running.get(key); res.writeHead(200, cors); res.end(JSON.stringify({ stream: r.stream, state: r.state })); return; }
+    const answer = r => JSON.stringify({ stream: r.stream, state: `http://127.0.0.1:${PORT}/relay/${asked}/${name}/state.json` });
+    if (st && st.keep && running.has(key) && !busy.has(key)) { const r = running.get(key); res.writeHead(200, cors); res.end(answer(r)); return; }
     // one start at a time per page: a second ask while one starts waits for it
     if (!busy.has(key)) busy.set(key, startFor(site, name).finally(() => busy.delete(key)));
     const r = await busy.get(key);
     res.writeHead(200, cors);
-    res.end(JSON.stringify({ stream: r.stream, state: r.state }));
+    res.end(answer(r));
   } catch (e) {
     say(`${key}: ${e.message}`);
     res.writeHead(503, cors); res.end('{}');

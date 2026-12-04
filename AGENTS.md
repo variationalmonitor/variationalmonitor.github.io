@@ -295,7 +295,11 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 --persist-to <dir>`, then `/cdn-cgi/handler/scheduled?cron=6,36+*+*+*+*`, and `ci/recorder.py restore --kv-local
 <dir>` reads what it stored. Every named export of `worker.js` must be a function, or workerd will not start it.
 
-## The relay (deployed 4 Dec 2026: `relay2` at `721171c` since 10:15 UTC; branch `relay3` not deployed)
+## The relay (deployed: `relay3` at `b50897b` since 4 Dec 2026 11:16 UTC)
+
+What is deployed: `relay3` at `b50897b`, since 4 Dec 2026 11:16 UTC. The ledger (spec 48) and everything after it
+(spec 49 included: workerd's SQLite, the reader limit, the edge path for reconnects) is in the repository and not
+deployed, until the coordinator says otherwise. Notes below that describe the ledger or spec 49 describe the repository.
 
 Why: the `$VAR` page is to be live from the token's first minute, with volume summed over every exchange that lists
 it. If each reader's browser read the exchanges and the chain itself, a reader in a country an exchange blocks would
@@ -1542,8 +1546,25 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   connects with its base's place (`placeOf`: `place`, else `chain.block[.index]`, `treasury.block`, the last closed
   minute), applies only what is past it, resumes with epoch and seq after a drop, and on a `gap` reads its base again
   (production: `var_live.json` and `var_treasury.json` afresh; a treasury-only gap takes a newer treasury base and keeps
-  the chain's place), quietly. With no socket the header reads `As of`, it tries again with backoff (2 s doubling to a
-  minute) and reads `/live/state.json` at most every 30 s, applying its events only where they join the place. The
+  the chain's place), quietly. With no socket the header reads `As of`; it tries again with a jittered backoff (spec 49:
+  the first try anywhere in 0 to 5 s, then 2 s doubling to 60 s, each by plus or minus half, so 30 to 90 s at most) and
+  reads `/live/state.json` every 30 s meanwhile (a socket refused past the relay's 20,000 readers is the same case:
+  `As of`, never an error). Every (re)connect reads `/live/state.json` first (`edgePlan` in `site/js/relay.js`) and
+  resumes from it with its epoch, seq and version and `snap=edge` when it joins the page's place with no hole: in the
+  same epoch by sequence; by place only where the copy holds an event of each domain at or before the page's place.
+  The copy's last 100 events seldom hold a treasury event at launch rates (about 18 s of transfers), so after a deploy
+  a page whose treasury place the copy cannot prove takes a snapshot built from its place (shared by every reader at
+  the same place); a reader away longer than the copy in the same epoch resumes from its own seq with `snap=edge`; on
+  `stale` it reads the copy again. For the relay builder: state.json carrying the last treasury events (as the
+  snapshot's `recentTreasury`) would let those resume from the edge too. A page with no chain place (a seed, or the
+  hourly copy after launch) still asks for every chain event the relay holds, though only Latest claims reads them.
+  Frames as slow as one in 5 s (spec 49's `frameMs()` past 18,000 readers): nothing on the page counts frames. `Live`
+  is the socket being open (no clock behind it); a socket silent for 75 s (`quiet`; the relay's heartbeat comes after
+  30 s of nothing) is closed and the header reads `As of`. A socket that opens and never greets is closed after 15 s
+  (`first`; the greeting is sent on accept, not on the frame timer). The header's time is the last event's, so it
+  steps with the frames. A figure's fade (480 ms, at most once a second) and a line's pulse (700 ms, when its last
+  point changes) run once per change, whatever the spacing. The Wallet field shows only while the relay's ledger can
+  answer (a token named, `lg` given and not `off`, never on the hourly copy). The
   launch facts come from the relay's snapshot; `var_launch.json` is read only while the relay cannot be reached. With no
   base the page starts from the relay's events; the token's cards start from zero only when the relay holds the chain
   from the facts' `from_block` (`cover.chain`), else they wait for a base. A destination none of the recipients file's
@@ -1558,7 +1579,10 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   that page's start (`preview/relay_local.mjs`: R's `relay/worker.js` under `wrangler dev`, fed by
   `preview/relay_stub.mjs` from the start's recording with the chain's real blocks, the treasury real from Arbitrum, the
   docs from the stub), refreshes the treasury base from the relay's first look on, and answers with the relay's
-  addresses (`<meta name="vm-relay">`, `build_sites.py --relay`, honoured only beside the var_live switch). The replay's
+  addresses (`<meta name="vm-relay">`, `build_sites.py --relay`, honoured only beside the var_live switch): the socket
+  direct, the snapshot and the wallet lookup through the director (`/relay/<page port>/<start>/state.json`, with the
+  CORS header the relay never sends, since on the site they are the page's own origin). A start with `keep` answers
+  with its running relay; `stopAfter` stops it that many seconds after the page has it. The replay's
   transfers carry their block and log index (`preview/rehearsal.py`). Agreement across the relay:
   `preview/agree_relay.mjs` (two bases 30 market minutes apart, the transfers and ten real minutes of treasury inflows
   through a local relay, every figure at the second base equal to it). The page checks stub the relay
