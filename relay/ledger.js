@@ -150,7 +150,22 @@ export class Ledger {
     this.stats.schema = { read: Number.isFinite(sc.rowsRead) ? sc.rowsRead : null, written: Number.isFinite(sc.rowsWritten) ? sc.rowsWritten : null };
     this.tally(sc);
     this.load();
+    this.notePublished();
     this.setLists(cfg);
+  }
+
+  /** The exchanges' published addresses are bundled, so they change only with a deploy (a new archive snapshot). The
+   *  ledger keeps a digest of those it filed with; a deploy that changes them under a ledger already running leaves
+   *  what was filed before as it was (transfers to a newly published address stay where they were filed, and its
+   *  senders are not learned as deposit addresses back then), so it says so (`pubChanged`, the relay tells the owner
+   *  once): a rebuild files everything with the new list. The digest is saved with the next range. */
+  notePublished() {
+    let h = 0x811c9dc5;
+    for (const a of [...this.published].sort()) for (let i = 2; i < a.length; i++) h = Math.imul(h ^ a.charCodeAt(i), 0x01000193) >>> 0;
+    const now = { n: this.published.size, h: h.toString(16) };
+    const was = this.s.pub;
+    this.pubChanged = this.s.cursor !== null && !!was && (was.n !== now.n || was.h !== now.h) ? { was: was.n, now: now.n } : null;
+    this.s.pub = now;
   }
 
   /** The lists in force (those the ledger has applied), as sets for classify(). */

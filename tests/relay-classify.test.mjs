@@ -39,7 +39,7 @@ test("kindsOf: wallet, delegated wallet, pool, vesting with its owner and end, c
 test("the published exchange addresses: the reader's, for the token's chain", () => {
   const fx = JSON.parse(gunzipSync(readFileSync(new URL("../relay/fixtures/ledger/edge.json.gz", import.meta.url))).toString());
   const short = (a) => "0x" + a.slice(2, 8) + "0".repeat(28) + a.slice(-6);
-  assert.deepEqual(publishedOn(EXCHANGES, "ethereum").map(short), fx.inputs.published, "the 196 the reader classified EDGE with");
+  assert.deepEqual(publishedOn(EXCHANGES, "ethereum").map(short), fx.inputs.published, "the addresses the reader classified EDGE with (17,690 since Binance's and OKX's archives, 5 Dec 2026)");
   for (const a of publishedOn(EXCHANGES, "ethereum")) assert.match(a, /^0x[0-9a-f]{40}$/);
   assert.deepEqual(publishedOn({ exchanges: { X: { addresses: [{ chain: "base", address: A(7), source: "https://x.example/por.csv" },
     { chain: "base", address: A(8), source: "a forum post" }] } } }, "base"), [A(7)], "only with the exchange's own https source");

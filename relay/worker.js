@@ -859,6 +859,13 @@ export class Relay {
    *  failure stops the ledger, nothing else). */
   async ledgerFacts(facts, now) {
     if (!this.ledger || !this.token || this.lgSwitch === "off" || this.lgc.status === "stopped") return;
+    const pc = this.ledger.pubChanged;
+    if (pc && !pc.told) {
+      pc.told = true;
+      const msg = `The exchanges' published addresses changed with this deploy (${pc.was} on the token's chain before, ${pc.now} now). The ledger files new transfers with the new list; what it filed before stays as filed until a rebuild (the OPS key \`${this.keys.ledger}\` set to "rebuild" and the time, AGENTS.md).`;
+      console.log(`ledger: ${msg}`);
+      await this.alert("ledger:published", msg, now);
+    }
     try {
       const r = this.ledger.setLists({ ...this.ledgerLists(facts, this.token.key.split(":")[0]), supply: facts.supply });
       if (r.added) { console.log(`ledger: ${r.added} addresses new to the launch facts' lists, re-filed`); this.toHubLedger(this.ledger, true); }

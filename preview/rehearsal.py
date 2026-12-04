@@ -374,8 +374,10 @@ def exchange_addresses():
     if not f.exists():
         return set()
     doc = json.loads(f.read_text(encoding="utf-8"))
-    return {a["address"].lower() for e in doc.get("exchanges", {}).values() for a in e.get("addresses", [])
-            if str(a.get("chain", "")).lower() in ("ethereum", "eth") and str(a.get("source", "")).startswith("https://")}
+    ok = lambda x: str(x.get("chain", "")).lower() in ("ethereum", "eth") and str(x.get("source", "")).startswith("https://")
+    # per-address entries, and the bulk lists read from an exchange's archive (tools/exchange_archives.py)
+    return ({a["address"].lower() for e in doc.get("exchanges", {}).values() for a in e.get("addresses", []) if ok(a)}
+            | {a.lower() for e in doc.get("exchanges", {}).values() for l in e.get("lists", []) if ok(l) for a in l.get("addresses", [])})
 
 
 def by_exchange(rows):

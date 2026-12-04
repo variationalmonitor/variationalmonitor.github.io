@@ -572,18 +572,18 @@ How it works:
   addresses 50 MB, history 48 MB, pending rows 23 MB and their index 11 MB, the claim index 22 MB). Kinds are looked up
   again in a rebuild (keeping them would rewrite every address row).
 - Day fourteen (step 8): the worker-path test above compares every figure at 14 Apr 2026 00:00 UTC too (213,808
-  recipients, 18,544 holders, 625 deposit addresses, 12 burns, the largest wallets' 7-day change); the direct test below
+  recipients, 18,544 holders, 628 deposit addresses, 12 burns, the largest wallets' 7-day change); the direct test below
   stays at day one.
 - The ledger's agreement test (`tests/relay-ledger.test.mjs`): EDGE from the token's deployment (block 24,488,809) to
   31 Mar 2026 24:00 UTC (block 24,781,026: 187,364 transfers, 96,432 addresses), applied in ranges of up to 3,000
   transfers with an eviction half way, against the reader's own `build()` at that block with `round()` the identity
   (`relay/e2e/ledger_fixture.py`, run offline on the rehearsal's cache and reproducible byte for byte; the fixture,
-  `relay/fixtures/ledger/edge.json.gz`, 5.2 MB, keeps addresses as their first and last six hex characters). Recipients
+  `relay/fixtures/ledger/edge.json.gz`, 5.4 MB, keeps addresses as their first and last six hex characters). Recipients
   92,328, exited 65,094 (the one wallet the page's agreement test found off was the recipients file's 1e-4 rounding),
-  holders 28,697, every band's count and the same 388 deposit addresses learned agree exactly; every token sum within a
+  holders 28,697, every band's count and the same 389 deposit addresses learned agree exactly; every token sum within a
   thousandth of a token (the reader's float sums move in the fifth decimal with the order of Python's sets). The same
   fixture holds 14 Apr 2026 00:00 UTC for the day-fourteen test: run by hand, it agrees too (213,808 recipients, 18,544
-  holders, 625 deposit addresses, 12 burns). Measured on day one (Node's SQLite, one range per block, as a live poll sees
+  holders, 628 deposit addresses, 12 burns). Measured on day one (Node's SQLite, one range per block, as a live poll sees
   them): 1.45 table rows written per transfer (the distributor's row once a block), about 3.3 with the index entries,
   0.56 rows read, the slowest block 19 ms for 446 transfers, 41.6 MB of SQLite (addresses 17.6 MB, the claim index 9.3,
   pending rows 7.1 and their index 3.5, the balance index 4.0). With step 3's history and series: 2.3 table rows
@@ -619,8 +619,8 @@ How it works:
   contract locks only until its end (the reader counts it only while its end is after the as-of time): when the end
   passes, what its owner sent it moves from locked to the owner's other places and the contract is a plain contract.
   The published exchange addresses (spec 42 rule (a)) are `pipeline/config/exchange_addresses.json`'s for the token's
-  chain, bundled into the Worker (the reader's 196 for Ethereum: `publishedOn()`), so a new list reaches the relay with
-  its next deploy. A largest holder's `what`: a name from the facts, else "DEX pool", "Vesting contract", "Contract" or
+  chain, bundled into the Worker (the reader's 17,690 for Ethereum: `publishedOn()`), so a new list reaches the relay
+  with its next deploy. A largest holder's `what`: a name from the facts, else "DEX pool", "Vesting contract", "Contract" or
   nothing for a wallet (an EIP-7702 account is a wallet here, where the reader's older kinds cache, read before
   delegations, could say "Contract"). The 100 largest wallets' share (`lg.holders.wallets_top`): of the 400 largest
   holders that are not an exchange's (its contracts, its published addresses, the deposit addresses learned), those that
@@ -806,6 +806,38 @@ The review of `relay4` at `7e78104` (4 Dec 2026, an independent reader; each fix
   deployed relay3 took as the time (12 of its last 100 treasury payments at 14:56 UTC dated 1970-01-01, outside every
   24-hour window); a zero time is now read from the block. Compared with the hourly treasury file, relay3 passed over no
   payment from 12:11 to 12:58 UTC: the one minute it seemed to lack (12:13, $160.58) was its two 1970-dated transactions.
+
+The exchanges' published addresses from Binance's and OKX's own archives (item 9, 5 Dec 2026, on the owner's go):
+- `pipeline/config/exchange_addresses.json` keeps its per-address entries and gains bulk lists (`lists`, one per chain
+  and label: `chain`, `network` as the exchange names it, `as_published`, `kind`, `source` the archive's address on the
+  exchange's own server, `file`, `snapshot`, `sha256_16`, `addresses` sorted), written by `tools/exchange_archives.py`
+  from the downloaded zips (read as text, `python3 -I`; a re-run reproduces the file byte for byte). Binance,
+  `PR12NOV26_HotCold.csv` (12 Nov 2026): Ethereum 111, BSC 75, Arbitrum 39, Base 23, Optimism 18, HyperEVM 11 (its
+  "HYPE" network), 19 of them filed under "third party custodian name: Ceffu"; its 881 MB deposit file is not read.
+  OKX, `okx_por_2026110100_V1.csv` (1 Nov 2026): Ethereum 17,383 (165 signed "I am an Okcoin address", filed under OKX
+  with that label), Base 572, Arbitrum 119, Optimism 104. With the per-address entries, on the relay's chains:
+  Ethereum 17,690, Base 595, Arbitrum 197, Optimism 122, BSC 75, HyperEVM 11. A new snapshot: download both archives
+  from the exchanges' servers, run the tool with their paths and URLs, change the dates in the file's note, re-make the
+  agreement fixture (`relay/e2e/ledger_fixture.py`: the reader's figures depend on the list), deploy.
+- `publishedOn()` (`relay/classify.js`) and the reader's `exchange_addresses()` take both forms. `publishersOn(doc,
+  chain)` is the coverage the page's line is made from, never typed: `[{exchange, addresses, snapshot}]`, the largest
+  first (Ethereum: OKX, Bybit, Binance, KuCoin, MEXC).
+- Cost: the Worker's bundle went from 279.29 KiB (68.70 KiB gzipped) to 1,333.12 KiB (485.59 KiB gzipped), by
+  `wrangler deploy --dry-run`, against 3 MB gzipped on the Free plan and 10 MB on the Paid plan; evaluating the module
+  8.5 ms before, 13.4 ms after (Node). Memory: the parsed file, 1.5 MB in every isolate; the object's set for the
+  token's chain, 1.8 MB for Ethereum's 17,690, 0.04 MB for Arbitrum's 197. Should it matter: one file per chain,
+  loaded with `await import()` in `openLedger()`, so only the token's chain's list is ever evaluated and the edge
+  Worker evaluates none (the bundle stays the same size).
+- EDGE: two OKX addresses appear in its fortnight. `0x91d40e…8debe` (an OKX hot wallet: LINK, UNI, PEOPLE, USDG in the
+  archive) received 4,086.81 EDGE by 14 Apr; `0xe2be15…32bb2d` (8.20 USDC in the archive) received 4,057.55 from
+  edgeX's spot contract and swept it to the first. Figures moved: on day one, recipients' tokens sent to exchanges
+  +7.20 (17,810,919.31 to 17,810,926.51, out of "elsewhere") and one more deposit address learned (389); on day
+  fourteen +28.26 (22,119,165.89 to 22,119,194.15) and three more (628). Recipients, holders, bands and the largest
+  wallets did not move. The fixture was re-made from the reader with the new list; the agreement tests pass unchanged
+  at both blocks and on workerd.
+- A deploy that changes the list under a running ledger: the ledger keeps a digest of the list it filed with
+  (`s.pub`) and says so once (`pubChanged`; the owner is told, `ledger:published`): new transfers are filed with the
+  new list, earlier ones stay as filed until the rebuild command above.
 
 The relay on a viral day (spec 49, `relay4`, 4 Dec 2026; local measurements on the owner's Mac, never the deployed relay):
 - The ledger on workerd's own SQLite (`relay/e2e/ledger_workerd.mjs`: the object under `wrangler dev`, its
@@ -1578,7 +1610,8 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   `Holders` (the count; the chart prints none) and `100 largest wallets` (code-less addresses, a delegation-only account
   counts, exchanges left out). The wallet field on all four pages. What counts as an exchange: (a) an address the
   exchange publishes itself, `pipeline/config/exchange_addresses.json` (Bybit, KuCoin and MEXC on Ethereum and
-  Arbitrum, Hyperliquid's bridge; each with its source; Binance's superseded list left out), (b) an address that
+  Arbitrum, Hyperliquid's bridge, each with its source; Binance and OKX from their own archives, 5 Dec 2026; Binance's
+  superseded 2022 list left out), (b) an address that
   forwarded tokens into one of (a), from that transfer on (Ledger `learnDeposit`, the reader the same; the recipients
   file carries the learned ones and the transfers still pending). A tile with nothing to count is not drawn (`hideZero`).
   Rehearsal: Bitget's real candles beside Bybit's (the stub speaks its protocol); net buy volume from Bybit's own public
