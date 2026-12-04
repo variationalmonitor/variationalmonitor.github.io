@@ -16,6 +16,9 @@ never touch the same file:
     ci/datastore.py prune --dir .store            delete raw snapshots past retention whose UTC day is sealed
     ci/datastore.py status --dir .store           size of the checkout by folder, snapshot span, housekeeping state
 
+commit-push never commits a clear file of the team's or a key file (ci/confidential.py, by name and by content; audit
+S04, 5 Dec 2026): it commits everything else, names each refused path with its reason in an error line, and exits 1.
+
 commit-push never rebases. When the push is rejected (the other job pushed first, or the branch was squashed)
 it fetches the new tip, resets to it and writes its own changed files again on top, then retries. That is safe
 because each job owns its files, and it works in a depth-1 checkout and across a history rewrite, where
@@ -41,6 +44,9 @@ import subprocess
 import sys
 import tempfile
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import confidential  # noqa: E402  (what never leaves: the team's clear files, a key)
 
 BRANCH = "data"
 REMOTE = "origin"
@@ -145,8 +151,17 @@ def reapply(d, stash, present, deleted, old_base):
             os.remove(target)
 
 
-def commit_push(d, message, daily_if_new=None, squash_if_due=False, force_squash=False, retries=6, push=True):
+def commit_push(d, message, daily_if_new=None, squash_if_due=False, force_squash=False, retries=6, push=True, refused=None):
+    """Commit this job's changes and push them (see the module's text). `refused`: a list that receives every path left
+    out because it is a clear file of the team's or a key file."""
     present, deleted = changed_paths(d)
+    blocked = confidential.screen(d, present)
+    for path in sorted(blocked):
+        log("::error title=Store commit::%s is not committed: %s. Remove it from the store folder; the team's files are "
+            "committed sealed on main only (AGENTS.md rule 4)" % (path, blocked[path]))
+    present = [p for p in present if p not in blocked]
+    if refused is not None:
+        refused.extend(sorted(blocked))
     # paths committed once a day: put them back unless this run seals a day (or they were never committed)
     if daily_if_new is not None:
         sealing = any(p.startswith(daily_if_new) for p in present if blob_at(d, "HEAD", p) is None)
@@ -182,6 +197,8 @@ def commit_push(d, message, daily_if_new=None, squash_if_due=False, force_squash
         base = git(d, "rev-parse", "HEAD").stdout.strip()
         for attempt in range(1, retries + 1):
             git(d, "add", "-A")
+            if blocked:
+                git(d, "reset", "-q", "--", *sorted(blocked))       # staged by add -A: taken out again, never committed
             if git(d, "diff", "--cached", "--quiet", check=False).returncode == 0 and not squash:
                 log("  nothing to commit after syncing with the branch")
                 return "unchanged"
@@ -315,11 +332,15 @@ def main():
     p.add_argument("--dir", required=True)
     args = parser.parse_args()
     if args.cmd == "commit-push":
+        refused = []
         try:
             commit_push(args.dir, args.message, daily_if_new=args.daily_if_new, squash_if_due=args.squash_if_due,
-                        force_squash=args.squash, push=not args.no_push)
+                        force_squash=args.squash, push=not args.no_push, refused=refused)
         except RuntimeError as exc:
             log("FAILED: %s" % exc)
+            return 1
+        if refused:
+            log("FAILED: %d file(s) left out of the commit as the team's clear files or key files (above)" % len(refused))
             return 1
         return 0
     if args.cmd == "prune":
