@@ -773,8 +773,8 @@ export const CATALOG = [
     ],
   },
   {
-    id: 'fin.cumulative', tab: 'financials/results', span: 6, title: 'Cumulative results',
-    info: "Running totals of the figures reported in Variational's biweekly updates since 6 Mar 2026.",
+    id: 'fin.cumulative', tab: 'financials/results', span: 6, title: 'Cumulative revenue and profit',
+    info: "Running totals of gross revenue, net revenue and net profit as reported in Variational's biweekly updates since 6 Mar 2026.",
     source: 'Variational reports', file: 'financials', shape: 'ends:cumulative',
     unit: 'usd', agg: 'last', mark: 'line',
     series: [S('spreads_paid', 'Gross revenue', 'blue'), S('net_revenue', 'Net revenue', 'teal'), S('net_profit', 'Net profit', 'amber')],
