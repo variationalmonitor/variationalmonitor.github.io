@@ -599,7 +599,7 @@ function lighten(hex, f) {
 // Apache ECharts 5.6.0, the official minified build from the npm package (dist/echarts.min.js), vendored; Apache-2.0.
 // At 1 MB it is kept off the first frame: the page draws its figures and the plot boxes at their final size, then
 // loads it (loadCharts), and charts made before it arrived draw into their boxes, one per task (drawCharts).
-let lib = null, drawn = false;
+let lib = null, drawn = false, asked = null;
 const waiting = new Set();
 export function loadCharts() {
   if (!lib) {
@@ -616,7 +616,15 @@ export function loadCharts() {
 const nextTask = () => new Promise(r => { const ch = new MessageChannel(); ch.port1.onmessage = () => r(); ch.port2.postMessage(0); });
 /** Load the library if it is not in yet (and wait for `before`, the faces), then draw every chart that was waiting
  *  for it, yielding between charts. */
+/** The shell's call once the first screen is up: the library loads now if a chart is waiting for it, else with the
+ *  first chart a page makes (Research Library and Data make none, so they never download it: audit E06). */
+export function chartsWhenNeeded(before) {
+  if (drawn || waiting.size) return drawCharts(before);
+  asked = before || Promise.resolve();
+  return Promise.resolve();
+}
 export async function drawCharts(before) {
+  asked = null;
   await Promise.all([loadCharts(), before]);
   drawn = true;    // from here a new chart draws at once
   while (waiting.size) {
@@ -672,7 +680,13 @@ export class Chart {
     this.cv.addEventListener('blur', () => this.leave());
     ro.observe(host);
     live.add(this);
-    if (drawn) this.init(); else waiting.add(this);
+    if (drawn) this.init();
+    else {
+      waiting.add(this);
+      // the first chart on a page that had none when the first screen came up (a link followed in place from Research
+      // Library or Data) loads the library
+      if (asked) drawCharts(asked).catch(() => { /* the plots stay empty; figures and tables still read */ });
+    }
   }
 
   // the ECharts instance, made once the library is in; a model set before then is drawn now

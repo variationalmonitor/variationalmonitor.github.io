@@ -12,7 +12,7 @@ import { Card, applyParams, paramsOf } from './card.js';
 import { MarketsTable, MarketPage } from './markets.js';
 import { LibraryPage } from './research.js';
 import { DataPage } from './datasets.js';
-import { Chart, drawCharts, markAt } from './chart.js';
+import { Chart, chartsWhenNeeded, markAt } from './chart.js';
 import { fmtDate, fmtDay, fmtTime, RANGE_DAYS } from './format.js';
 import { h, icon, infoPop, closePop } from './ui.js';
 import { parse, prefetch, pageOf, faces, FACES, firstScreen, hasTable, filesOf, pathTo, current, adopt, isRoute, routeOf, onNavigate } from './route.js';
@@ -817,10 +817,11 @@ async function start() {
   $('scrim').addEventListener('click', () => setRail(false));
   $('rail').addEventListener('click', e => { if (e.target instanceof Element && e.target.closest('a') && phone()) setRail(false); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('rail').classList.contains('is-open')) { setRail(false); $('menu').focus(); } });
-  // Once the first screen is up (two frames on): the chart library. The charts, whose canvas text cannot reflow,
-  // draw into their boxes once every face is in.
+  // Once the first screen is up (two frames on): the chart library, where the page has a chart (Research Library and
+  // Data have none: the library then waits for the first chart a later page makes). The charts, whose canvas text cannot
+  // reflow, draw into their boxes once every face is in.
   app.onShown = () => {
-    app.charts = drawCharts(faces(FACES.sans.concat(FACES.mono))).catch(() => { /* the plots stay empty; figures and tables still read */ });
+    app.charts = chartsWhenNeeded(faces(FACES.sans.concat(FACES.mono))).catch(() => { /* the plots stay empty; figures and tables still read */ });
   };
   // Whatever goes wrong while the first page is prepared, a reader is never left with an empty window: after eight
   // seconds everything still held back is shown as it is.
