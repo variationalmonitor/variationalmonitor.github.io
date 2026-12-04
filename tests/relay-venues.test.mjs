@@ -146,7 +146,7 @@ test("a venue link subscribes on open, pings on time, hands updates on, reconnec
   await link.ensure(now);
   assert.equal(opened.length, 1);
   assert.equal(opened[0].url, "wss://stream.bybit.com/v5/public/spot");
-  assert.deepEqual(JSON.parse(opened[0].sent[0]), { op: "subscribe", args: ["tickers.BTCUSDT", "kline.1.BTCUSDT"] });
+  assert.deepEqual(JSON.parse(opened[0].sent[0]), { op: "subscribe", args: ["tickers.BTCUSDT", "kline.1.BTCUSDT", "publicTrade.BTCUSDT"] });
   for (const m of sample("bybit").msgs.slice(0, 5)) opened[0].emit("message", m.data);
   assert.ok(got.some((u) => u.k === "tick") && got.some((u) => u.k === "kline"));
   now = 20e3; await link.ensure(now);
@@ -172,10 +172,10 @@ test("a venue link re-sends its subscription while a symbol not yet trading send
     open: async (url) => { const s = new FakeSocket(url); opened.push(s); return s; }, onUpdates: () => {} });
   await link.ensure(now);
   const subs = () => opened[0].sent.filter((s) => JSON.parse(s).event === "subscribe").length;
-  assert.equal(subs(), 2);
+  assert.equal(subs(), 3, "the ticker, the candle and the trades");
   opened[0].emit("message", JSON.stringify({ channel: "spot.pong", event: "", result: null }));   // alive, but no data
   now = 61e3; opened[0].emit("message", JSON.stringify({ channel: "spot.pong" })); await link.ensure(now);
-  assert.equal(subs(), 4, "subscribed again after a minute without data");
+  assert.equal(subs(), 6, "subscribed again after a minute without data");
   now = 200e3; await link.ensure(now);
   assert.equal(opened[0].closed, true, "quiet past 90 s: closed");
 });
