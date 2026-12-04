@@ -377,7 +377,7 @@ def check(args):
         if os.path.exists(fin_path) and isinstance(doc.get("inflow"), list):
             table = inflow_table(doc, load(fin_path))
             print("Protocol Treasury inflow: reported two-week figure against on-chain USDC received over UTC days start+1..end "
-                  "(tolerance %.0f%% per period, %.0f%% on the total)" % (100 * INFLOW_TOLERANCE, 100 * INFLOW_TOLERANCE_TOTAL))
+                  "(a warning past %.0f%% per period or %.0f%% on the total)" % (100 * INFLOW_TOLERANCE, 100 * INFLOW_TOLERANCE_TOTAL))
             print("  %-10s %-10s %12s %14s %12s %8s %16s" % ("start", "end", "reported", "on-chain", "residual", "pct", "start..end-1"))
             sum_reported = sum_onchain = 0.0
             for start, end, reported, onchain, residual, share, late, note in table:
@@ -387,13 +387,13 @@ def check(args):
                 print("  %-10s %-10s %12.0f %14.2f %12.2f %7.2f%% %16s" % (start, end, reported, onchain, residual, 100 * share, "%.2f" % late if late is not None else "-"))
                 sum_reported += reported
                 sum_onchain += onchain
-                if abs(share) > INFLOW_TOLERANCE:
-                    bad("treasury.json", "on-chain inflow %s to %s is %.2f%% from the reported inflow (tolerance %.0f%%)" % (start, end, 100 * share, 100 * INFLOW_TOLERANCE))
+                if abs(share) > INFLOW_TOLERANCE:      # a warning since 4 Dec 2026 (the owner's call): told, never a failed check
+                    print("  warning: on-chain inflow %s to %s is %.2f%% from the reported inflow (past %.0f%%)" % (start, end, 100 * share, 100 * INFLOW_TOLERANCE))
             if sum_reported:
                 total_share = sum_onchain / sum_reported - 1
                 print("  %-10s %-10s %12.0f %14.2f %12.2f %7.2f%%" % ("all", "covered", sum_reported, sum_onchain, sum_onchain - sum_reported, 100 * total_share))
                 if abs(total_share) > INFLOW_TOLERANCE_TOTAL:
-                    bad("treasury.json", "on-chain inflow over all covered report periods is %.2f%% from the reported total (tolerance %.0f%%)" % (100 * total_share, 100 * INFLOW_TOLERANCE_TOTAL))
+                    print("  warning: on-chain inflow over all covered report periods is %.2f%% from the reported total (past %.0f%%)" % (100 * total_share, 100 * INFLOW_TOLERANCE_TOTAL))
             by_day = dict(zip(doc["dates"], doc["balance"]))
             for item in doc.get("reported", []):
                 if item["date"] in by_day and abs(by_day[item["date"]] / item["holdings"] - 1) > HOLDINGS_TOLERANCE:

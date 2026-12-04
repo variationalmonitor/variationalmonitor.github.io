@@ -1043,7 +1043,9 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   `report-alert` issue past 10%, from `revenue_check.json`, and never blocks. The gate's own tie of the same figures
   (`spreads_daily: within 5% of reported spreads paid per period and 1.5% overall`) is a warning too; the structural
   half (implied equals treasury inflow over the share in force) still blocks. The on-chain treasury inflow's tie to
-  the reported inflow (5% a period, 1% overall) still blocks: the owner has not been asked about that one.
+  the reported inflow (5% a period, 1% overall) is a warning too since the owner's "2 warning" later the same day
+  (it stood at +0.73% overall): the gate's tie warns and `pipeline/build_chain.py --check` prints the difference
+  without failing; that a report period is covered on-chain at all, and the reported holdings, still block.
 - The credit `by Ponyo` in the foot links to the owner's X profile (his call, 4 Dec 2026): the same words, a link
   that looks as the text did and underlines on hover and focus, opening in a new tab.
 

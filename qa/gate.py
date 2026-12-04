@@ -1904,7 +1904,7 @@ def check_v3(rep, docs, now):
     # Protocol Treasury: on-chain inflow per report period against the reported two-week inflow
     tre, fin = docs.get("treasury") or {}, docs.get("financials") or {}
     by_day = dict(zip(tre.get("dates", []), tre.get("inflow", [])))
-    bad, covered, sum_rep, sum_chain = [], 0, 0.0, 0.0
+    bad, apart, covered, sum_rep, sum_chain = [], [], 0, 0.0, 0.0     # apart: the differences, a warning (the owner, 4 Dec 2026)
     for p in fin.get("periods", []):
         reported = p.get("treasury_inflow")
         if not reported or not is_date(p.get("start")) or not is_date(p.get("end")):
@@ -1922,11 +1922,11 @@ def check_v3(rep, docs, now):
         sum_rep += reported
         sum_chain += total
         if abs(total / reported - 1) > INFLOW_TOLERANCE:
-            bad.append("%s to %s: on-chain inflow %.2f is %+.2f%% from the reported %s (tolerance %.0f%%)"
-                       % (p["start"], p["end"], total, 100 * (total / reported - 1), reported, 100 * INFLOW_TOLERANCE))
+            apart.append("%s to %s: on-chain inflow %.2f is %+.2f%% from the reported %s (past %.0f%%)"
+                         % (p["start"], p["end"], total, 100 * (total / reported - 1), reported, 100 * INFLOW_TOLERANCE))
     if covered and abs(sum_chain / sum_rep - 1) > INFLOW_TOLERANCE_TOTAL:
-        bad.append("all covered periods: on-chain %.2f is %+.2f%% from the reported %.0f (tolerance %.0f%%)"
-                   % (sum_chain, 100 * (sum_chain / sum_rep - 1), sum_rep, 100 * INFLOW_TOLERANCE_TOTAL))
+        apart.append("all covered periods: on-chain %.2f is %+.2f%% from the reported %.0f (past %.0f%%)"
+                     % (sum_chain, 100 * (sum_chain / sum_rep - 1), sum_rep, 100 * INFLOW_TOLERANCE_TOTAL))
     if not covered:
         bad.append("no report period is covered by the on-chain inflow series")
     try:
@@ -1936,9 +1936,13 @@ def check_v3(rep, docs, now):
             bad.append("treasury.reported differs from the holdings printed in the reports store (%d against %d)" % (len(tre.get("reported", [])), len(want)))
     except (OSError, ValueError, KeyError) as exc:
         bad.append("reports store unreadable: %s" % str(exc)[:100])
-    rep.check("ties", "treasury: on-chain inflow within %.0f%% of each reported two-week inflow and %.0f%% in total; reported holdings from the reports"
-              % (100 * INFLOW_TOLERANCE, 100 * INFLOW_TOLERANCE_TOTAL), bad,
-              "%d periods, on-chain %+.2f%% in total" % (covered, 100 * (sum_chain / sum_rep - 1)) if covered else None)
+    # the owner, 4 Dec 2026: a difference between the two is told, it never holds the site; that a period is covered at
+    # all, and the reported holdings, still block
+    rep.check("ties", "treasury: a report period covered by the on-chain inflow series; reported holdings from the reports", bad,
+              "%d periods covered" % covered if covered else None)
+    rep.check("ties", "treasury: on-chain inflow within %.0f%% of each reported two-week inflow and %.0f%% in total (a warning: it never holds the site)"
+              % (100 * INFLOW_TOLERANCE, 100 * INFLOW_TOLERANCE_TOTAL), apart,
+              "%d periods, on-chain %+.2f%% in total" % (covered, 100 * (sum_chain / sum_rep - 1)) if covered else None, warn=True)
 
     # execution_venue against the sample store, venue by venue; refused ticks are counted, never failed
     ev = docs.get("execution_venue") or {}
