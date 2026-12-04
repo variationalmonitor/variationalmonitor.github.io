@@ -965,6 +965,18 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   the block the distributor was funded in, so the relay holds the token's whole history) set there when public, or found
   by the relay's docs watcher (token and chain only); the same facts may go in `pipeline/config/var_launch.json` for the
   page's fallback.
+- Sub-pages (spec 37, the owner: "as the token matures so will the token data"): from the switch `$VAR` is a group in
+  the rail like Omni (`group: true` in NAV), four pages sharing one state (`VAR_STATE`) and one live tier: `Price`
+  (`/token/var`, heading `$VAR`: the five tiles and `$VAR price`; the buyback and burn, claimed and still held tiles open
+  their home pages, `opens`), `Buyback and Burn` (`/token/var/buyback`: the card and its days), `Genesis Distribution`
+  (`/token/var/genesis`: claimed and still held, where, allocation sizes, largest recipients), `Holders`
+  (`/token/var/holders`: holders, by balance, largest). The wallet field sits on Price and Holders (`wallet`). Before the
+  switch the rail shows one `$VAR` link with `Not Live`, and a group page's address draws the before-launch page under
+  `$VAR` (`liveOnly`, `groupHome`), becoming its own page at the switch. Moving between the group's pages keeps the
+  relay socket (`sameSection` in app.js). Old `card=` links land on the card's new page (its `tab`). Each page has its
+  own title, description and preview image (`heading` in build_pages.py and the gate's page check; pages.json `live`:
+  Price its price and share claimed, the others their headline card). Not built: Price repeating each page's headline
+  chart as Overview does; the catalog's residency assertion allows a `pointer` card only on the summary page.
 - Wallet lookup (`site/js/wallet.js`): a `Wallet` field in the title row of the live page (a row of its own on a phone)
   and a row of the recipients table open the side panel (`aside.ins.ins-wallet`, the chart panel's parts) for one
   address: rank, Received and Held (with their value at the latest price), its bar of where its tokens are, its

@@ -121,7 +121,10 @@ class Pages(Fixture):
         # the $VAR page's first figures are multiples: its image carries its name only, and its text names no FDV
         bare = {m["path"]: m["figures"] for m in manifest[:len(self.pages)]}
         self.assertIs(bare["/token/var"], False)
-        self.assertTrue(all(v for k, v in bare.items() if k != "/token/var"))
+        # the $VAR group's other pages (spec 37) carry their name alone before the launch too
+        var_group = {"/token/var", "/token/var/buyback", "/token/var/genesis", "/token/var/holders"}
+        self.assertTrue(all(bare[k] is False for k in var_group))
+        self.assertTrue(all(v for k, v in bare.items() if k not in var_group))
         self.assertNotIn("FDV", self.tag("token/var/index.html", r'<meta name="description" content="([^"]+)"'))
 
     def test_a_live_page_prints_the_figures_its_config_names(self):

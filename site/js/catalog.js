@@ -18,6 +18,8 @@
 //          others are in both. In the live state the page keeps a range of its own: the options `ranges` (one longer
 //          than the series at `span` is shown disabled), opening at `range`; the rail's tag is not shown
 // A card names its page in its own entry (`tab`); no code refers to a page by name.
+// the $VAR pages' one state: the file whose `token` makes them live, their ranges and their span
+const VAR_STATE = { file: 'var_live', live: 'token', ranges: ['24h', '7d', '30d', 'all'], range: 'all', span: 'hourly.ts' };
 export const NAV = [
   { pages: [{ id: 'overview', label: 'Overview' }] },
   {
@@ -56,9 +58,24 @@ export const NAV = [
     ],
   },
   { section: 'Financials', pages: [{ id: 'financials/results', label: 'Operating Results', minRange: '30d' }, { id: 'financials/treasury', label: 'Protocol Treasury' }] },
-  // $VAR: before the token trades, and live once var_live.json carries the token (`state`; until a launch indexer is
-  // built, only a preview build's rehearsal of a past launch does)
-  { section: 'Token', pages: [{ id: 'token/var', label: '$VAR', tag: 'Not Live', state: { file: 'var_live', live: 'token', ranges: ['24h', '7d', '30d', 'all'], range: 'all', span: 'hourly.ts' } }, { id: 'token/rewards', label: 'Rewards and Points' }] },
+  // $VAR: one page before the token trades (`Not Live`), and from the switch a group of four, as Omni is under Products
+  // (spec 37, the owner: "as the token matures so will the token data"): Price at /token/var, then Buyback and Burn,
+  // Genesis Distribution and Holders. They share one state (`state`: live once var_live.json, or the launch's seed, carries
+  // the token) and one relay socket; a group page before the switch opens Price (`liveOnly`). `heading` names the page
+  // where its rail name alone would not ($VAR, not Price)
+  {
+    section: 'Token', pages: [
+      {
+        label: '$VAR', product: true, group: true, pages: [
+          { id: 'token/var', label: 'Price', heading: '$VAR', tag: 'Not Live', wallet: true, state: VAR_STATE },
+          { id: 'token/var/buyback', label: 'Buyback and Burn', liveOnly: true, state: VAR_STATE },
+          { id: 'token/var/genesis', label: 'Genesis Distribution', liveOnly: true, state: VAR_STATE },
+          { id: 'token/var/holders', label: 'Holders', liveOnly: true, wallet: true, state: VAR_STATE },
+        ],
+      },
+      { id: 'token/rewards', label: 'Rewards and Points' },
+    ],
+  },
   // one list of pieces; an old link to a piece (`/research/<slug>`, or `#/research/<slug>`) lands on the list
   { section: 'Research', pages: [{ id: 'research', label: 'Research Library', kind: 'research', range: false }] },
 ];
@@ -989,19 +1006,19 @@ export const CATALOG = [
     // the money for buyback and burn, live from the first minute: the Protocol Treasury's inflow on Arbitrum, moving
     // with every settlement transaction into it (varlive.js). The face says only `For buyback and burn` (the owner,
     // 4 Dec 2026): never inflow, never that a buyback happened; the source and meaning are in the info text
-    id: 'var.t_burn24', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'For buyback and burn, 24h', titleShort: 'For buyback, 24h',
+    id: 'var.t_burn24', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'For buyback and burn, 24h', titleShort: 'For buyback, 24h', opens: 'var.burn',
     info: "Revenue directed to Variational's Protocol Treasury on Arbitrum in the 24 hours to the time stated, read from every USDC transfer into its address. Variational states it intends to use 100% of it to buy and burn $VAR.",
     source: 'Arbitrum', file: 'var_live', asOfPath: 'treasury.as_of',
     figure: { path: 'treasury.inflow_24h', unit: 'usd', whole: true },
   },
   {
-    id: 'var.t_claimed', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Genesis Distribution claimed', titleShort: 'Claimed',
+    id: 'var.t_claimed', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Genesis Distribution claimed', titleShort: 'Claimed', opens: 'var.claimed',
     info: 'Tokens that have left the Genesis Distribution contract for recipients, as a share of the tokens the contract received, and the number of distinct recipient addresses.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
     figure: { path: 'genesis.share', unit: 'pct', label: '{n} recipients', n: 'genesis.recipients', nUnit: 'count' },
   },
   {
-    id: 'var.t_held', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Claimed tokens still held', titleShort: 'Still held',
+    id: 'var.t_held', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Claimed tokens still held', titleShort: 'Still held', opens: 'var.where',
     info: "Share of the claimed tokens their recipients still hold: in the recipient's own address, or locked in a vesting contract the recipient owns. Tokens a recipient received from elsewhere count as moved first.",
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
     figure: { path: 'genesis.held_share', unit: 'pct', label: '{n} tokens', n: 'genesis.held', nUnit: 'tokens' },
@@ -1022,7 +1039,7 @@ export const CATALOG = [
     // (live), no pace figures, no line over the plot, no list of burns; per day in USD (the treasury's inflow, with spend
     // beside it once buys are on chain: `spend`, USDC sent where the token file's `treasury.buy_to` names) or tokens
     // burned; beside the plot the latest transactions into the treasury, moving live. The days as a table are the next card
-    id: 'var.burn', tab: 'token/var', span: 12, state: 'live', title: 'Buyback and burn',
+    id: 'var.burn', tab: 'token/var/buyback', span: 12, state: 'live', title: 'Buyback and burn',
     info: 'Tokens sent to the burn address to date, against total supply. USD: revenue directed to the Protocol Treasury per UTC day, which Variational states it intends to use in full to buy and burn $VAR. Tokens: tokens burned per day, once burns occur. The list: its latest incoming transactions.',
     source: 'On-chain, Arbitrum, Bybit', file: 'var_live', asOfAlso: { path: 'treasury.as_of', label: 'Protocol Treasury' },
     mark: 'bar', agg: 'sum', dailyUpTo: 90, toggles: ['cum'], unitLabel: false, siteEvents: false,
@@ -1035,7 +1052,7 @@ export const CATALOG = [
   {
     // the same days as a table, its own card under the chart (the owner, 4 Dec 2026: "daily buyback table should belong
     // independently"): newest first, today's row moving live, ten rows and the pager; its own Unit, as cards keep theirs
-    id: 'var.burn_days', tab: 'token/var', span: 12, form: 'days', state: 'live', title: 'Buyback and burn, by day', tableOf: 'var.burn',
+    id: 'var.burn_days', tab: 'token/var/buyback', span: 12, form: 'days', state: 'live', title: 'Buyback and burn, by day', tableOf: 'var.burn',
     info: 'The amount of each UTC day, newest first. USD: revenue directed to the Protocol Treasury that day, which Variational states it intends to use in full to buy and burn $VAR. Tokens: tokens burned that day, once burns occur.',
     source: 'On-chain, Arbitrum', file: 'var_live', asOfAlso: { path: 'treasury.as_of', label: 'Protocol Treasury' },
     mark: 'bar', agg: 'sum', dailyUpTo: 90, siteEvents: false,
@@ -1043,7 +1060,7 @@ export const CATALOG = [
   },
   {
     // lines from the first hours on (`thin: false`): a launch's first day has fewer than 14 hours
-    id: 'var.claimed', tab: 'token/var', span: 6, rows: 2, state: 'live', thin: false, title: 'Genesis Distribution, claimed and still held',
+    id: 'var.claimed', tab: 'token/var/genesis', span: 6, rows: 2, state: 'live', thin: false, title: 'Genesis Distribution, claimed and still held',
     info: "Tokens claimed from the Genesis Distribution and the part of them still held by their recipients (in their own address or a vesting contract they own), cumulative at the end of each hour, as shares of the distribution. The gap is what recipients moved on.",
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', shape: 'sub:hourly',
     unit: 'pct', agg: 'last', mark: 'line',
@@ -1054,13 +1071,13 @@ export const CATALOG = [
     tape: { list: 'claims_latest', n: 5, title: 'Latest claims', wallet: true },
   },
   {
-    id: 'var.where', tab: 'token/var', span: 6, form: 'segmented', state: 'live', title: 'Claimed tokens, by where they are',
+    id: 'var.where', tab: 'token/var/genesis', span: 6, form: 'segmented', state: 'live', title: 'Claimed tokens, by where they are',
     info: "Claimed tokens by where they were at the time stated; tokens a recipient received from elsewhere count as moved first. Locked: a VestingWallet contract the recipient owns. Exchange: a deposit contract the exchange documents. DEX pools: sales and liquidity. Elsewhere: any other address, undocumented exchange wallets included.",
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['did.rows'],
     list: 'did.rows', asOf: 'did.at', colorsBy: WHERE_COLORS,
   },
   {
-    id: 'var.bands', tab: 'token/var', span: 6, form: 'hbar', state: 'live', title: 'Recipients, by allocation size',
+    id: 'var.bands', tab: 'token/var/genesis', span: 6, form: 'hbar', state: 'live', title: 'Recipients, by allocation size',
     info: 'Recipient addresses by tokens claimed from the Genesis Distribution, in bands of size: how many sit in each band, or the band\'s share of the distribution. The median allocation is the middle recipient\'s claim.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['bands.rows'],
     list: 'bands.rows', category: 'Tokens received', oneHue: true, rowH: 32,
@@ -1075,7 +1092,7 @@ export const CATALOG = [
   {
     // each wallet's own bar of where its claim is, in the colours of the card above; Holding and Exited filter by what
     // is still held; Received, Held and Share sort
-    id: 'var.top', tab: 'token/var', span: 12, form: 'rows', state: 'live', title: 'Largest Genesis Distribution recipients',
+    id: 'var.top', tab: 'token/var/genesis', span: 12, form: 'rows', state: 'live', title: 'Largest Genesis Distribution recipients',
     info: 'Recipient addresses ranked by tokens claimed from the Genesis Distribution, each with where its claim is at the time stated, what of it the recipient still holds and the claim as a share of the distribution. Exited: under 0.1% of the claim still held.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['top'], list: 'top', pageSize: 10, sortable: true, opens: 'wallet',
     controls: [{
@@ -1101,7 +1118,7 @@ export const CATALOG = [
   },
   // ---- live: holders, from the chain
   {
-    id: 'var.holders', tab: 'token/var', span: 6, state: 'live', thin: false, title: 'Holders',
+    id: 'var.holders', tab: 'token/var/holders', span: 6, state: 'live', thin: false, title: 'Holders',
     info: 'Addresses holding more than a millionth of a token, other than the zero and burn addresses, at the end of each hour, from every transfer since the token was deployed. The change is against 24 hours earlier, or against launch in the first day.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', shape: 'sub:hourly',
     unit: 'count', agg: 'last', mark: 'line',
@@ -1109,7 +1126,7 @@ export const CATALOG = [
     headline: { rule: 'value', path: 'holders.count', unit: 'count', label: '24 hours', deltaPath: 'holders.change_24h', or: { deltaPath: 'holders.since_launch', label: 'Since launch' } },
   },
   {
-    id: 'var.holder_bands', tab: 'token/var', span: 6, form: 'hbar', state: 'live', title: 'Holders, by balance',
+    id: 'var.holder_bands', tab: 'token/var/holders', span: 6, form: 'hbar', state: 'live', title: 'Holders, by balance',
     info: 'Holding addresses by balance, in bands of size: how many sit in each band, or the band\'s share of supply.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['holders.bands'],
     list: 'holders.bands', category: 'Balance', oneHue: true, rowH: 32,
@@ -1122,7 +1139,7 @@ export const CATALOG = [
   },
   {
     // a contract says what it is where the chain shows it, or where the project's own pages name it; a wallet, nothing
-    id: 'var.holders_top', tab: 'token/var', span: 12, form: 'rows', state: 'live', title: 'Largest holders',
+    id: 'var.holders_top', tab: 'token/var/holders', span: 12, form: 'rows', state: 'live', title: 'Largest holders',
     info: 'Addresses ranked by balance, with the balance as a share of total supply and its change over the last seven days. A contract is named only where the chain shows what it is or the project documents it.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['holders.top'], list: 'holders.top', pageSize: 10, sortable: true, opens: 'wallet',
     columns: [
@@ -1190,6 +1207,7 @@ export const CATALOG = [
     headline: { rule: 'value', path: 'top10_share', label: 'Top 10 share', unit: 'pct' },
   },
 ];
+
 
 // an alias may carry presets (`mk.volume?asset=tradfi`): the card id is the part before the `?`
 export const byId = id => CATALOG.find(c => c.id === (CARD_ALIAS[id] || id).split('?')[0]);

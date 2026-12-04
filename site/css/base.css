@@ -305,6 +305,7 @@ main { flex: 1; padding: var(--sp-5) var(--pad) var(--sp-8); }
   .page-title, .page-title.is-trail { grid-row: 1; flex-wrap: wrap; white-space: normal; overflow: visible; margin-left: 0; padding-left: 0; line-height: var(--lh-20); }
   .page-title.is-trail > .crumb-n { flex: 0 1 100%; margin-left: 0; white-space: normal; }
   .asof, .head.no-range .asof { grid-column: 2; grid-row: 1; }
+  .asof.has-note, .head.no-range .asof.has-note { grid-column: 1 / -1; grid-row: 2; justify-self: start; margin-top: var(--sp-2); }
   .asof .long { display: none; }
   .asof .short { display: inline; }
   .subhead { top: calc(var(--fx-h) + var(--row-h)); padding: 0; }

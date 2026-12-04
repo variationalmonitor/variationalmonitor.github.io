@@ -13,7 +13,10 @@
     "token/var": "$VAR before launch: points distributed, supply at genesis and supply unlocks.",
     "token/rewards": "Referral rewards, loss refunds and weekly points Variational has paid.",
     "research": "Published research on Variational.",
-    "data": "Definitions and sources of every figure on Variational Monitor."
+    "data": "Definitions and sources of every figure on Variational Monitor.",
+    "token/var/buyback": "$VAR buyback and burn: revenue directed to the Protocol Treasury per day and tokens burned.",
+    "token/var/genesis": "$VAR Genesis Distribution: tokens claimed, still held, where they went and the largest recipients.",
+    "token/var/holders": "$VAR holders: the count over time, holders by balance and the largest holders."
   },
   "market": {
     "perp": "Trading volume, open interest and funding for {ticker}, the {name} perpetual, on Variational Omni.",
@@ -21,9 +24,44 @@
     "removed": "Trading volume, open interest and funding history for {ticker}, the {name} perpetual, removed from Variational Omni on {removed}.",
     "removed_swap": "Trading volume, open interest and financing history for {ticker}, {name}, removed from Variational Omni on {removed}."
   },
-  "bare_note": "Pages whose preview image carries the page's name and no headline figure: the $VAR page's first figures are valuation multiples, which no preview prints.",
-  "bare": ["token/var"],
-  "live_note": "A page with a live state (pages of site/js/catalog.js with `state`): once its state file holds a value at its `live` path, its preview image prints the figures of these cards, in this order, and `bare` no longer applies to it. The $VAR page once the token trades: its price and the share of the Genesis Distribution claimed.",
-  "live": {"token/var": {"file": "var_live", "path": "token", "figures": ["var.t_price", "var.t_claimed"]}},
+  "bare_note": "Pages whose preview image carries the page's name and no headline figure: the $VAR page's first figures are valuation multiples, which no preview prints. The $VAR group's other pages carry their name alone before the launch too (they open Price until then).",
+  "bare": [
+    "token/var",
+    "token/var/buyback",
+    "token/var/genesis",
+    "token/var/holders"
+  ],
+  "live_note": "A page with a live state (pages of site/js/catalog.js with `state`): once its state file holds a value at its `live` path, its preview image prints the figures of these cards, in this order, and `bare` no longer applies to it. The $VAR page once the token trades: its price and the share of the Genesis Distribution claimed. The group's other pages, once live: Buyback and Burn its tokens burned, Genesis Distribution its median allocation, Holders its holder count.",
+  "live": {
+    "token/var": {
+      "file": "var_live",
+      "path": "token",
+      "figures": [
+        "var.t_price",
+        "var.t_claimed"
+      ]
+    },
+    "token/var/buyback": {
+      "file": "var_live",
+      "path": "token",
+      "figures": [
+        "var.burn"
+      ]
+    },
+    "token/var/genesis": {
+      "file": "var_live",
+      "path": "token",
+      "figures": [
+        "var.bands"
+      ]
+    },
+    "token/var/holders": {
+      "file": "var_live",
+      "path": "token",
+      "figures": [
+        "var.holders"
+      ]
+    }
+  },
   "fallback": "Independent analytics for Variational, updated hourly. Not affiliated with Variational."
 }

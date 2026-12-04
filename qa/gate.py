@@ -3597,7 +3597,9 @@ def nav_pages():
     with open(os.path.join(ROOT, "site", "js", "catalog.js"), encoding="utf-8") as fh:
         text = fh.read()
     nav = text[text.index("export const NAV"):text.index("export const ROUTE_ALIAS")]
-    pages = re.findall(r"\bid:\s*'([a-z][a-z0-9/]*)',\s*label:\s*'([^']+)'", nav)
+    # a page's title is its heading where it has one (the $VAR group's Price page is `$VAR`), else its label
+    pages = [(pid, heading or label) for pid, label, heading in
+             re.findall(r"\bid:\s*'([a-z][a-z0-9/]*)',\s*label:\s*'([^']+)'(?:,\s*heading:\s*'([^']+)')?", nav)]
     m = re.search(r"\bid:\s*'([a-z][a-z0-9/]*)',[^\n]*\bsub:\s*'market'", nav)
     return pages, (m.group(1) if m else None)
 

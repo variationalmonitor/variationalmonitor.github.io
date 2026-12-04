@@ -224,6 +224,9 @@ function drawAsOf() {
   if (rh || live) {
     els.forEach(e => {
       e.classList.remove('is-stale');
+      // a preview's rehearsal note: on a phone it takes a line of its own under the title (`has-note`), so a longer page
+      // name ($VAR group, spec 37) never runs under it
+      e.classList.toggle('has-note', !!rh);
       e.replaceChildren(...(rh ? [h('b', { text: rh })] : []), ...(rh && live ? [h('span', { class: 'asof-gap' })] : []), ...(live || []));
     });
     fitHead(); return;
@@ -232,6 +235,7 @@ function drawAsOf() {
   const stale = Date.now() - Date.parse(m.data_as_of) > (m.stale_after_minutes || 120) * 60000;
   const day = m.data_as_of.slice(0, 10);
   els.forEach(e => {
+    e.classList.remove('has-note');
     e.classList.toggle('is-stale', stale);
     e.replaceChildren(...[
       h('span', { class: 'long', text: 'As of ' }),
@@ -289,7 +293,7 @@ let tuck = 0;
 function fitHead() {
   const head = $('head'), row = $('subhead'), range = $('range'), small = phone();
   // the lookup reads a base's files: not while a launch is drawn from nothing (launch.js seed)
-  const page = tab && pageOf(tab), wants = !!(page && page.state && !sub && liveOf(page) && walletsAt() && !(peek(page.state.file) || {}).seed);
+  const page = tab && pageOf(tab), wants = !!(page && page.state && page.wallet && !sub && liveOf(page) && walletsAt() && !(peek(page.state.file) || {}).seed);
   if (wants) {
     const w = walletField(), spot = small ? $('wallet-row') || (() => { const r = h('div', { class: 'wallet-row', id: 'wallet-row' }); $('page').before(r); return r; })() : $('head-in');
     if (w.parentElement !== spot) spot.append(w);
@@ -342,6 +346,16 @@ async function setFilters(set) {
 function navItem(p) {
   // a page with two states shows its tag (Not Live) only before it is live
   const tag = p.tag && !(p.state && liveOf(p)) ? h('span', { class: 'nav-tag', text: p.tag }) : null;
+  // a group of pages that share one state ($VAR, spec 37): before the switch one link under the group's name, with its
+  // first page's tag; from it a group like Omni's
+  if (p.group) {
+    const first = p.pages[0];
+    if (!liveOf(first)) {
+      const t = first.tag ? h('span', { class: 'nav-tag', text: first.tag }) : null;
+      const cur = p.pages.some(c => c.id === tab);
+      return [h('a', { class: 'nav-a', href: pathTo(first.id), 'aria-current': cur ? 'page' : null }, h('span', { class: 'nav-l', text: p.label }), t)];
+    }
+  }
   if (p.product) {
     // a product label is not a link; it is strong while one of its pages is open, and dimmed when it has none
     const kids = p.pages || [], cur = kids.some(c => c.id === tab);
@@ -408,12 +422,17 @@ function build() {
     // a card that names a state is on the page only in that state
     const state = builtState = stateOf(page);
     const shown = e => !(few && e.few === 'hide') && (!e.state || e.state === state) && (!e.only || Object.entries(e.only).every(([k, v]) => (k === 'scope' ? key === v : G.f[k] === v)));
-    cards = cardsOf(tab).filter(shown).map(e => {
+    // a page of the $VAR group before the switch is the group's one page: its first page's cards under its name, at its
+    // own address, which becomes its own page at the switch (spec 37)
+    const home = groupHome(page, state);
+    cards = cardsOf(home ? home.id : tab).filter(shown).map(e => {
       const c = e.form === 'table' ? new MarketsTable(e, app) : new Card(e, app);
       // a card's width in a scope with few markets (`few: { span }`), or in one named scope (`spanIn: { 'all.all': 4 }`)
       const sp = (few && e.few && e.few.span) || (e.spanIn && e.spanIn[key]);
       if (sp) c.el.classList.replace(`span-${e.span}`, `span-${sp}`);
       if (e.pointer) point(c, e);
+      // a tile whose home is another page of its section opens it (`opens`: the $VAR tiles, spec 37); not a copy
+      else if (e.opens) point(c, { ...e, pointer: e.opens });
       return c;
     });
   }
@@ -422,7 +441,8 @@ function build() {
   // a page with no cards yet (a product that is not live) shows the quiet empty state
   $('page').replaceChildren(...(cards.length ? cards.map(c => c.el) : [h('div', { class: 'nodata span-12', text: 'No data yet' })]));
   // a market page is titled by its trail (Markets › BTC-PERP, then the name once its file arrives); every other page by its label
-  const label = sub && page.sub === 'market' ? sub : page.label;
+  const gh = groupHome(page, builtState);
+  const label = sub && page.sub === 'market' ? sub : gh ? gh.heading || gh.label : page.heading || page.label;
   $('title').classList.toggle('is-trail', !!sub && page.sub === 'market');
   if (sub && page.sub === 'market') {
     // the sub-page may keep controls beside its name (`crumb-x`: a market's previous and next, markets.js); the heading
@@ -555,8 +575,13 @@ async function route(first) {
 // A preview's replay of a past launch runs through the same code. Leaving the page stops the sources and drops the file
 // from memory, so a return reads it afresh.
 let livePage = null, armTimer = 0;
+// the pages that share a state file are one section: one live tier and one relay socket across moves between them
+const sameSection = (a, b) => !!(a && b && a.state && b.state && a.state.file === b.state.file);
+// the group's first page, for a page of the group drawn before the switch
+const groupHome = (page, state) => (page && page.liveOnly && state === 'before' ? PAGES.find(x => sameSection(x, page) && !x.liveOnly) : null);
 function liveFor(page) {
   clearTimeout(armTimer);
+  if (livePage && livePage !== page && sameSection(livePage, page) && app.live) { livePage = page; return; }
   if (livePage && livePage !== page) {
     if (app.live) app.live.stop();
     app.live = null;
@@ -567,6 +592,8 @@ function liveFor(page) {
 }
 async function startLive(seq) {
   const page = pageOf(tab), f = peek(page.state.file);
+  // a move within the section: the tier that runs carries on, and this page's cards are live
+  if (app.live && sameSection(livePage, page)) { livePage = page; cards.forEach(c => { c.live = true; }); return; }
   if (app.live || !f) return;
   // after the first paint: the relay (spec 36: the one source of the live tier, on the site's own origin; a preview's
   // local relay), the recipients file the transfers need, the launch file (read only while the relay cannot be reached)
@@ -602,7 +629,7 @@ async function startLive(seq) {
     relayOpts: preview ? { market: true, previewRecipients: true } : {},
     recipientsFor: live => loadRecipients(live),
     // the launch's stages: the page shows the file the engine keeps (the seed, then the base) and switches state
-    onStage: (stage, doc) => { pin(page.state.file, doc); if (livePage === page) restate(); } });
+    onStage: (stage, doc) => { pin(page.state.file, doc); if (livePage && sameSection(livePage, page)) restate(); } });
   if (!app.live) { livePage = null; return; }
   if (!f.token && app.live.stage !== 'before') pin(page.state.file, app.live.file);
 }
@@ -623,7 +650,8 @@ async function restate() {
 }
 /** Redraw the cards a live event changed (null: every card, a base file read afresh). */
 function redraw(ids) {
-  cards.filter(c => c.entry && (!ids || ids.includes(c.entry.id))).forEach(c => { c.live = true; c.update().catch(err => console.error(err)); });
+  // a copy of a card on another page (`pointer`) moves with its home
+  cards.filter(c => c.entry && (!ids || ids.includes(c.entry.id) || (c.entry.pointer && ids.includes(c.entry.pointer)))).forEach(c => { c.live = true; c.update().catch(err => console.error(err)); });
   drawAsOf();
 }
 

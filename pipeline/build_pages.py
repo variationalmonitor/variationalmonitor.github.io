@@ -68,7 +68,7 @@ def pages_of(text):
                 continue
             props = dict(re.findall(r"(\w+):\s*'([^']*)'", m.group(5) or ""))
             out.append({"id": m.group(3), "label": m.group(4), "section": section if src and out else None,
-                        "sub": props.get("sub")})
+                        "sub": props.get("sub"), "heading": props.get("heading")})
     ids = [p["id"] for p in out]
     if not out or len(set(ids)) != len(ids):
         raise ValueError("catalog.js: no pages, or a page twice, in NAV and FOOT")
@@ -76,8 +76,9 @@ def pages_of(text):
 
 
 def page_title(page, home):
-    """The title the page sets itself (site/js/app.js build): the label, then the site's name; the front page its name."""
-    return SITE_NAME if page["id"] == home else "%s, %s" % (page["label"], SITE_NAME)
+    """The title the page sets itself (site/js/app.js build): its heading (the $VAR group's Price page is `$VAR`) or its
+    label, then the site's name; the front page its name."""
+    return SITE_NAME if page["id"] == home else "%s, %s" % (page.get("heading") or page["label"], SITE_NAME)
 
 
 def fmt_date(day):
