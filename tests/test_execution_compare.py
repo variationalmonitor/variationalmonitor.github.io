@@ -13,6 +13,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "pipeline"))
 import compare as C  # noqa: E402
 from market import outputs  # noqa: E402
+import importlib.util  # noqa: E402
+
+SPEC = importlib.util.spec_from_file_location("gate_ec", os.path.join(ROOT, "qa", "gate.py"))
+gate = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(gate)
 
 with open(os.path.join(ROOT, "pipeline", "config", "venues.json")) as fh:
     CONFIG = json.load(fh)
@@ -131,6 +136,39 @@ class Compare(unittest.TestCase):
         self.assertEqual({m["omni"] for m in C.reviewed(CONFIG)} - {m["omni"] for m in CONFIG["markets"]},
                          {"UKOIL-SWAP", "COPP-SWAP", "HOIL-SWAP"})
         self.assertTrue(all(m["underlying"].get("match") for m in C.reviewed(CONFIG)))
+
+    def test_hyperliquid_rounding_rides_with_its_cost(self):
+        # the coarser book's rounding: the median over the samples the venue's cost counts in, 0 on the finest book; null
+        # exactly where the count is 0; Lighter's books are exact and carry none
+        rows = [dict(cost("20261202T0700Z", "AAA-PERP", "1m", 9.0, hl=6.0, lt=8.0), hl_round_bps=1.2, hl_agg="nsf4"),
+                dict(cost("20261202T0730Z", "AAA-PERP", "1m", 9.0, hl=6.4, lt=8.0), hl_round_bps=0.8, hl_agg="nsf4"),
+                dict(cost("20261202T0800Z", "AAA-PERP", "1m", 9.0, hl=5.0, lt=8.0), hl_round_bps=0.0, hl_agg="finest"),
+                dict(cost("20261202T0830Z", "AAA-PERP", "1m", 9.0, hl=9.9, hl_gap=60.0, lt=8.0), hl_round_bps=7.0),   # out of the window
+                dict(cost("20261202T0700Z", "AAA-PERP", "100k", 3.0, hl=None, lt=4.0))]
+        write(self.store, "compare", "2026-12-02", rows)
+        doc = C.build(CONFIG, self.store, self.latest)
+        c = doc["range"]["7D"]["AAA-PERP"]["1m"]
+        self.assertEqual((c["hl"], c["hl_n"], c["hl_round"]), (6.0, 3, 0.8))
+        self.assertNotIn("lighter_round", c)
+        k = doc["range"]["7D"]["AAA-PERP"]["100k"]
+        self.assertEqual((k["hl_n"], k["hl_round"]), (0, None))
+        self.assertEqual(C.check(CONFIG, self.store, doc, self.latest), [])
+        # the gate recomputes it from the store as it recomputes the medians
+        saved = gate.STORE
+        gate.STORE = self.store
+        try:
+            def problems(d):
+                rep = gate.Report()
+                gate.check_execution_compare(rep, {"execution_compare": d, "markets_latest": self.latest})
+                return rep.rows[-1][3] if rep.rows[-1][2] == "fail" else []
+            self.assertEqual(problems(doc), [])
+            changed = json.loads(json.dumps(doc))
+            changed["range"]["All"]["AAA-PERP"]["1m"]["hl_round"] = 1.2
+            self.assertTrue(any("hl_round" in p for p in problems(changed)))
+        finally:
+            gate.STORE = saved
+        doc["range"]["7D"]["AAA-PERP"]["100k"]["hl_round"] = 0.0
+        self.assertTrue(any("hl_round must be" in e for e in C.check(CONFIG, self.store, doc, self.latest)))
 
     def test_no_samples_no_rows(self):
         doc = C.build(CONFIG, self.store, self.latest)

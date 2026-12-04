@@ -788,6 +788,34 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 - The credit `by Ponyo` in the foot links to the owner's X profile (his call, 4 Dec 2026): the same words, a link
   that looks as the text did and underlines on hover and focus, opening in a new tab.
 
+### Execution's wider comparison, controls that always do something, descriptions with figures (spec 46, branch `ops2`)
+
+- Hyperliquid's rounding: `execution_compare.json` carries `hl_round` in every cost cell, the median of the samples'
+  `hl_round_bps` over the samples the venue's cost counts in (0 on the finest book, null exactly where `hl_n` is 0;
+  `compare.ROUND` names the venues whose books may be aggregated: Lighter's are exact and carry none). `ex.venue`
+  counts a market cheapest on Omni only where Omni's cost is below every venue's cost less that venue's rounding (the
+  same rule for any venue that carries one), and a Hyperliquid dot drawn from a coarser book says `coarser book` in its
+  tooltip. The builder's check holds the field's shape and the rebuild; the gate's tie recomputes it from the store.
+  On the nine pairs on 4 Dec 2026 the rule changes no count in any range, size, fee setting or group.
+- A control offers an option only where choosing it draws something different for what is in view (`Card.compose`):
+  the venue comparison's choices on the rows of the page's range, the group shown and the size chosen (`venueOffer`:
+  a group with another venue's figure in the range, All where its rows hold two groups or more, Funding and a size
+  where a venue has a figure for them in the group, Fees Excluded only where a venue's cost in view carries a known fee
+  above zero, Included always, so an unknown fee still says so); a series of a daily file within the range shown
+  (`inWindow`); the waterfall's Period without the latest report date (it is the latest two weeks) and with Selected
+  range only where the range holds more than the latest period. A control left with one option is not shown. On 4 Dec
+  2026 this hid only the waterfall's latest report date.
+- `qa/render.mjs` tries every option of every card control, the Interval and the toggles, on every route and range it
+  visits at the first width, in the page by the card's own code (`Card.probe`, `figuresOf`: the numbers, rows, buckets
+  and headline a choice would draw, never its labels), without drawing, and reports two options that draw the same
+  figures. It blocks on a push and on a run by hand and warns on an hourly publish (`--no-shift`), which must not freeze
+  the site over a display fault. It adds well under a second to a run.
+- Page descriptions carry two or three of the page's own headline figures as of the latest complete UTC day (the day
+  before `data_as_of`): `described` and `market_described` in `pipeline/config/pages.json` name each figure's file and
+  field, `build_pages.py` formats them as `format.js` does and keeps the plain sentence when a figure is missing or the
+  text would run to 160 characters; `check_pages` recomputes every description from the data files with its own code.
+  Execution, Research Library and Data keep their sentences; the $VAR page carries points only, never a valuation figure.
+
 ## Checks before a push
 
     /usr/bin/python3 -m unittest discover -s tests -p "test_*.py"

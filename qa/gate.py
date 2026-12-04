@@ -59,9 +59,11 @@ import calendar
 import csv
 import datetime as dt
 import decimal
+import functools
 import glob
 import gzip
 import hashlib
+import html
 import importlib.util
 import io
 import json
@@ -1994,7 +1996,8 @@ def compare_samples(cfg):
 def check_execution_compare(rep, docs):
     """execution_compare recomputed from the sample store: compare/ readings, the nine pairs' exec/ samples where a
     reading has no compare line; rows ranked by the latest table's 24-hour volume; medians per venue over the samples
-    whose book is within window_s of Omni's quote, Omni's over those where it quoted and a venue counts; funding means.
+    whose book is within window_s of Omni's quote, Omni's over those where it quoted and a venue counts; Hyperliquid's
+    rounding (hl_round, the median of hl_round_bps over the samples its cost counts); funding means.
     Rows: at most 50 in each group (crypto perpetuals, TradFi perpetuals, swaps)."""
     doc, bad = docs.get("execution_compare") or {}, []
     try:
@@ -2045,6 +2048,9 @@ def check_execution_compare(rep, docs):
                     exp = {"omni": med([r["omni_bps"] for r in rs if r.get("omni_bps") is not None and (counts(r, "hl") or counts(r, "lighter"))])}
                     for v in ("hl", "lighter"):
                         exp[v] = med([r[v + "_book_bps"] for r in rs if counts(r, v)])
+                    # how much Hyperliquid's aggregated book can overstate its cost, over the same samples (0 on the finest
+                    # book): the page counts a market Omni's only where Omni is below the venue's cost less this
+                    exp["hl_round"] = med([r.get("hl_round_bps") or 0.0 for r in rs if counts(r, "hl")])
                     for k, x in exp.items():
                         n += 1
                         if (x is None) != (c.get(k) is None) or (x is not None and abs(x - c[k]) > 0.011):
@@ -2057,7 +2063,7 @@ def check_execution_compare(rep, docs):
                     n += 1
                     if (x is None) != (fu.get(k) is None) or (x is not None and abs(x - fu[k]) > 2e-6):
                         bad.append("%s %s funding %s: %r, the store gives %r" % (label, t, k, fu.get(k), x))
-    rep.check("ties", "execution_compare against the sample store (rows, medians, funding means)", bad[:12],
+    rep.check("ties", "execution_compare against the sample store (rows, medians, roundings, funding means)", bad[:12],
               "%d markets, %d figures recomputed, readings %s" % (len(want), n, doc.get("readings")))
 
 
@@ -3570,6 +3576,93 @@ def nav_pages():
     return pages, (m.group(1) if m else None)
 
 
+def _js_fixed(x, n):
+    """JavaScript's toFixed for x >= 0 (the exact binary value, a tie rounded up)."""
+    return str(decimal.Decimal(x).quantize(decimal.Decimal(1).scaleb(-n), rounding=decimal.ROUND_HALF_UP))
+
+
+def page_fmt(value, unit):
+    """A figure as site/js/format.js fmt prints it, for the descriptions' tie (an implementation of its own, not the
+    builder's): usd, count, pct, date, plain."""
+    months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    if unit == "date":
+        return "%d %s %s" % (int(value[8:10]), months[int(value[5:7]) - 1], value[:4])
+    if unit == "plain":
+        return "%d" % value if float(value).is_integer() else str(value)
+    a = abs(value)
+    group = lambda t: re.sub(r"\B(?=(\d{3})+(?!\d))", ",", t)
+    sig3 = lambda x: _js_fixed(x, 0 if x >= 100 else 1 if x >= 10 else 2)
+    if unit == "usd":
+        if a >= 9999.5:
+            units = [(1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")]
+            i = next(k for k, (d, _) in enumerate(units) if a >= d or k == len(units) - 1)
+            t = sig3(a / units[i][0]) + units[i][1]
+            if float(t[:-1]) >= 1000 and i > 0:
+                t = sig3(a / units[i - 1][0]) + units[i - 1][1]
+            body = "$" + t
+        else:
+            body = "$0" if a < 0.005 else "$" + group(_js_fixed(a, 0)) if a >= 100 else "$" + _js_fixed(a, 2)
+    elif unit == "count":
+        body = group(_js_fixed(a, 0)) if float(a).is_integer() or a >= 100 else re.sub(r"\.?0+$", "", _js_fixed(a, 1))
+    elif unit == "pct":
+        body = group(_js_fixed(a * 100, 0)) + "%" if a * 100 >= 999.95 else _js_fixed(a * 100, 1) + "%"
+    else:
+        raise ValueError(unit)
+    return body if not re.search(r"[1-9]", body) else ("\u2212" if value < 0 else "") + body
+
+
+def page_figure(spec, docs, day, ticker=None):
+    """The text of one figure of pages.json as of `day`, read here from the data file it names, or None when the file
+    does not hold it there (pipeline/build_pages.py figure, recomputed)."""
+    doc = docs.get(spec["file"].replace("<TICKER>", ticker or ""))
+    walk = lambda d, path: functools.reduce(lambda o, k: o.get(k) if isinstance(o, dict) else None, path.split("."), d)
+    if not isinstance(doc, dict):
+        return None
+    if "col" in spec:
+        root = doc.get(spec["root"]) if spec.get("root") else doc
+        dates, col = (root or {}).get("dates") or [], walk(root or {}, spec["col"])
+        at = {d: v for d, v in zip(dates, col)} if isinstance(col, list) and len(col) == len(dates) else {}
+        if at.get(day) is None:
+            return None
+        if spec.get("days") is None:
+            value = at[day]
+        else:
+            first = dates[0] if spec["days"] == "all" else (dt.date.fromisoformat(day) - dt.timedelta(days=spec["days"] - 1)).isoformat()
+            if first < dates[0]:
+                return None
+            value = 0.0
+            for d in dates:
+                if first <= d <= day and at[d] is not None:
+                    value += at[d]
+        if spec.get("scale"):
+            value = value * spec["scale"][0] / spec["scale"][1]
+        return page_fmt(value, spec["unit"])
+    if "list" in spec:
+        key = spec.get("date", "end")
+        dated = [x for x in doc.get(spec["list"]) or [] if isinstance(x, dict) and str(x.get(key))[:10] <= day]
+        return page_fmt(dated[-1][spec["field"]], spec["unit"]) if dated and dated[-1].get(spec["field"]) is not None else None
+    value, when = walk(doc, spec["path"]), walk(doc, spec["dated"]) if spec.get("dated") else None
+    if value is None or (spec.get("dated") and not (isinstance(when, str) and when[:10] <= day)):
+        return None
+    if spec.get("of"):
+        whole = walk(doc, spec["of"])
+        return None if whole is None else "%s of %s" % (page_fmt(value, spec["unit"]), page_fmt(whole, spec["unit"]))
+    return page_fmt(value, spec["unit"])
+
+
+def page_description(entry, plain, docs, day, fields, ticker=None):
+    """What a page's description must read: its text with every figure as of `day` when the files hold them all and it
+    runs to fewer than 160 characters, else its sentence without figures."""
+    if entry and day:
+        texts = {k: page_figure(spec, docs, day, ticker) for k, spec in entry["figures"].items()}
+        if all(t is not None for t in texts.values()):
+            months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+            text = entry["text"].format(day="%d %s %s" % (int(day[8:10]), months[int(day[5:7]) - 1], day[:4]), **dict(fields, **texts))
+            if len(text) < 160:
+                return text
+    return plain
+
+
 def check_pages(rep, docs):
     problems = []
     with open(os.path.join(ROOT, "site", "index.html"), encoding="utf-8") as fh:
@@ -3583,8 +3676,26 @@ def check_pages(rep, docs):
     rank = {t: ((docs.get("market/" + t) or {}).get("facts") or {}).get("rank") for t in tickers}
     own = {t for t, r in rank.items() if isinstance(r, int) and r <= OWN_IMAGES}
     tag = lambda text, pat: (re.search(pat, text) or [None, None])[1]
+    # descriptions: a page's own headline figures as of the latest complete UTC day, each tied here to its data file
+    cfg = strict_load(os.path.join(ROOT, "pipeline", "config", "pages.json"))
+    day = (dt.date.fromisoformat(as_of[:10]) - dt.timedelta(days=1)).isoformat() if re.match(r"^\d{4}-\d\d-\d\d", as_of) else None
+    listed = len((docs.get("markets_latest") or {}).get("rows") or [])
+    latest_rows = {r.get("ticker"): r for r in (docs.get("markets_latest") or {}).get("rows") or []}
+    described = {"n": 0}
 
-    def page(rel, title, image, canonical=True):
+    def market_description(t):
+        """(the description a market's page must carry, its sentence without figures)"""
+        info = latest_rows.get(t)
+        if info is None:
+            doc = docs.get("market/" + t) or {}
+            info = {"name": doc.get("name"), "type": doc.get("type"), "removed": (doc.get("facts") or {}).get("removed")}
+        name, swap, removed = (info.get("name") or t).strip(), info.get("type") == "swap", info.get("removed")
+        key = ("removed_swap" if swap else "removed") if removed else ("swap" if swap else "perp")
+        fields = {"ticker": t, "name": (("the swap on " + name[len("Swap on "):]) if name.startswith("Swap on ") else "the %s swap" % name) if swap else name}
+        plain = cfg["market"][key].format(removed=page_fmt(removed, "date") if removed else "", **fields)
+        return (plain if removed else page_description((cfg.get("market_described") or {}).get(key), plain, docs, day, fields, t)), plain
+
+    def page(rel, title, image, canonical=True, desc=None, plain=None):
         try:
             with open(os.path.join(SITE_ROOT, rel), encoding="utf-8") as fh:
                 text = fh.read()
@@ -3604,17 +3715,35 @@ def check_pages(rep, docs):
                "og:title": tag(head, r'<meta property="og:title" content="([^"]*)"')}
         want = {"title": title, "canonical": url, "og:url": url, "og:image": image, "twitter:image": image, "og:title": title}
         bad = ["%s %r, not %r" % (k, got[k], want[k]) for k in want if got[k] != (want[k] and html_escape(want[k]))]
-        if not tag(head, r'<meta name="description" content="([^"]+)"'):
+        got_desc = tag(head, r'<meta name="description" content="([^"]+)"')
+        if not got_desc:
             bad.append("no description")
+        elif desc is not None and got_desc != html_escape(desc):
+            bad.append("description %r, the data files give %r" % (html.unescape(got_desc), desc))
+        elif desc is not None and desc != plain:
+            described["n"] += 1
         if bad:
             problems.append("%s: %s" % (rel, "; ".join(bad)))
 
     for i, (pid, label) in enumerate(pages):
-        page(pid + "/index.html", "Variational Monitor" if i == 0 else "%s, Variational Monitor" % label, "%s/og/%s.png?v=%s" % (origin, pid, v))
+        plain = cfg["pages"].get(pid, "").format(listed=listed)
+        page(pid + "/index.html", "Variational Monitor" if i == 0 else "%s, Variational Monitor" % label, "%s/og/%s.png?v=%s" % (origin, pid, v),
+             desc=page_description((cfg.get("described") or {}).get(pid), plain, docs, day, {"listed": listed}), plain=plain)
+    # no valuation figure on the $VAR page's description
+    var_desc = None
+    try:
+        with open(os.path.join(SITE_ROOT, "token", "var", "index.html"), encoding="utf-8") as fh:
+            var_desc = tag(fh.read(), r'<meta name="description" content="([^"]+)"')
+    except OSError:
+        pass
+    if var_desc and re.search(r"FDV|valuation|per point|\u00d7|\$\d", html.unescape(var_desc)):
+        problems.append("token/var/index.html: the description carries a valuation figure: %r" % html.unescape(var_desc))
     if markets:
         for t in tickers:
             path = "%s/%s" % (markets, t)
-            page(path + "/index.html", "%s, Variational Monitor" % t, "%s/og/%s.png?v=%s" % (origin, path if t in own else markets, v))
+            desc, plain = market_description(t)
+            page(path + "/index.html", "%s, Variational Monitor" % t, "%s/og/%s.png?v=%s" % (origin, path if t in own else markets, v),
+                 desc=desc, plain=plain)
     page("404.html", "Variational Monitor", origin + "/og.png", canonical=False)
     try:
         with open(os.path.join(SITE_ROOT, "404.html"), encoding="utf-8") as fh:
@@ -3646,7 +3775,8 @@ def check_pages(rep, docs):
         problems.append("og/index.json: %s" % str(exc)[:120])
     rep.check("page", "page files: one per page and market address, the shell with its own head, sitemap, robots, images to draw",
               problems[:40] + (["... and %d more" % (len(problems) - 40)] if len(problems) > 40 else []),
-              "%d page and %d market files in %s, %d preview images to draw" % (len(pages), len(tickers), SITE_ROOT, len(pages) + len(own)))
+              "%d page and %d market files in %s, %d preview images to draw; %d descriptions carry figures as of %s, each tied to "
+              "its data file" % (len(pages), len(tickers), SITE_ROOT, len(pages) + len(own), described["n"], day))
 
 
 def html_escape(text):

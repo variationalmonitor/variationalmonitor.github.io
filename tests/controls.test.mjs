@@ -1,0 +1,128 @@
+// A control never offers an option that changes nothing (spec 46): the venue comparison's choices are judged on the rows
+// in view (the range, the group shown, the size chosen), a choice of a daily series within the range shown, the Period
+// control without its duplicates; and the signature the page checks compare (figuresOf) sees figures, never labels. With
+// it, Execution's count of markets cheapest on Omni leaves out a market whose difference Hyperliquid's coarser book could
+// explain, and the dot's tooltip says when a figure comes from one.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { CATALOG } from '../site/js/catalog.js';
+
+async function cardModule() {
+  const noop = () => {};
+  globalThis.document ??= { createElement: () => ({ getContext: () => ({ measureText: () => ({ width: 0 }) }) }), addEventListener: noop, documentElement: {} };
+  globalThis.window ??= { addEventListener: noop, matchMedia: () => ({ matches: false }) };
+  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} };
+  return import('../site/js/card.js');
+}
+const venue = CATALOG.find(c => c.id === 'ex.venue');
+const cell = (omni, hl, extra = {}) => ({ omni, omni_n: omni == null ? 0 : 3, hl, hl_n: hl == null ? 0 : 3, hl_fee: null, lighter: null, lighter_n: 0, lighter_fee: null, ...extra });
+const none = cell(null, null);
+// two swaps whose Hyperliquid fee is known only in the longer range, a crypto perpetual priced on Lighter alone (no fee),
+// and a TradFi perpetual compared only before the last seven days
+const FILE = {
+  venues: [{ key: 'hl', label: 'Hyperliquid' }, { key: 'lighter', label: 'Lighter' }],
+  markets: [{ key: 'AAA-SWAP', group: 'swap' }, { key: 'BBB-SWAP', group: 'swap' }, { key: 'CCC-PERP', group: 'crypto' }, { key: 'DDD-PERP', group: 'tradfi_perp' }],
+  range: {
+    '7D': {
+      'AAA-SWAP': { '100k': cell(2, 3), '1m': none, funding: { n: 0 } },
+      'BBB-SWAP': { '100k': cell(2, 1), '1m': none, funding: { n: 0 } },
+      'CCC-PERP': { '100k': cell(5, null, { lighter: 4, lighter_n: 3, lighter_fee: 0 }), '1m': none, funding: { n: 2, omni: 0.1, hl: null, lighter: 0.2 } },
+      'DDD-PERP': { '100k': none, '1m': none, funding: { n: 0 } },
+    },
+    All: {
+      'AAA-SWAP': { '100k': cell(2, 3, { hl_fee: 1.8 }), '1m': cell(6, 5, { hl_fee: 1.8 }), funding: { n: 0 } },
+      'BBB-SWAP': { '100k': cell(2, 1, { hl_fee: 1.8 }), '1m': none, funding: { n: 0 } },
+      'CCC-PERP': { '100k': cell(5, null, { lighter: 4, lighter_n: 3, lighter_fee: 0 }), '1m': none, funding: { n: 2, omni: 0.1, hl: null, lighter: 0.2 } },
+      'DDD-PERP': { '100k': cell(3, 4), '1m': none, funding: { n: 0 } },
+    },
+  },
+};
+
+test('ex.venue: Excluded carries the fee test, Included stays, and All asks for two groups', () => {
+  const fees = venue.controls.find(c => c.key === 'fees');
+  assert.deepEqual(fees.options.map(o => [o.v, o.needs]), [['1', undefined], ['0', 'fee']]);
+  assert.equal(venue.controls.find(c => c.key === 'group').options[0].needs, 'groups');
+});
+
+test('the venue choices are judged on the rows of the range, group and size in view', async () => {
+  const { venueOffer } = await cardModule();
+  const at = (range, path, cfg) => venueOffer(FILE, range, path, cfg);
+  // a group is offered where another venue has a figure in the range: TradFi perpetuals only over All
+  assert.deepEqual(['crypto', 'tradfi_perp', 'swap'].map(g => at('7d', `group:${g}`)), [true, false, true]);
+  assert.equal(at('all', 'group:tradfi_perp'), true);
+  assert.equal(at('7d', 'groups'), true);                                   // swaps and a crypto perpetual
+  assert.equal(venueOffer({ ...FILE, markets: FILE.markets.filter(m => m.group === 'swap') }, '7d', 'groups'), false);
+  // Funding where a venue's funding is in view: the crypto group, not the swaps
+  assert.equal(at('7d', 'funding', { group: 'crypto' }), true);
+  assert.equal(at('7d', 'funding', { group: 'swap' }), false);
+  // a size where a venue has a figure in the group shown: $1M only for the swaps over All
+  assert.equal(at('7d', 'size:1m', { group: 'swap' }), false);
+  assert.equal(at('all', 'size:1m', { group: 'swap' }), true);
+  assert.equal(at('all', 'size:1m', { group: 'crypto' }), false);
+  // Excluded only where a known fee above zero is in view: not on the swaps at 7D (no fee read), not on Lighter's zero
+  assert.equal(at('7d', 'fee', { group: 'swap', size: '100k' }), false);
+  assert.equal(at('all', 'fee', { group: 'swap', size: '100k' }), true);
+  assert.equal(at('all', 'fee', { group: 'crypto', size: '100k' }), false);
+  assert.equal(at('all', 'other', {}), undefined);                          // anything else is judged on the file
+});
+
+test('a series choice is judged inside the range shown; anything not a dated column on the file', async () => {
+  const { inWindow } = await cardModule();
+  const dates = Array.from({ length: 40 }, (_, i) => new Date(Date.UTC(2026, 9, 26 + i)).toISOString().slice(0, 10));
+  const file = { dates, early: dates.map((_, i) => (i < 20 ? 1 : null)), late: dates.map((_, i) => (i > 35 ? 1 : null)), cost: { '1k': { omni: dates.map(() => null), hl: dates.map((_, i) => (i === 39 ? 2 : null)) } }, periods: [{ end: 'x' }] };
+  const e = { id: 'x' };
+  assert.equal(inWindow(file, e, '7d', 'early'), false);
+  assert.equal(inWindow(file, e, 'all', 'early'), true);
+  assert.equal(inWindow(file, e, '7d', 'late'), true);
+  assert.equal(inWindow(file, e, '7d', 'cost.1k'), true);                   // a block of dated columns: any of them
+  assert.equal(inWindow(file, e, '7d', 'periods'), undefined);              // not a dated column
+  assert.equal(inWindow(file, { shape: 'periods' }, '7d', 'early'), undefined);
+  assert.equal(inWindow(file, { form: 'dots' }, '7d', 'early'), undefined);
+});
+
+test('the Period control offers no duplicate of the latest two weeks', async () => {
+  const { periodChoices } = await cardModule();
+  const file = { periods: [{ end: '2026-10-30' }, { end: '2026-11-13' }, { end: '2026-11-27' }] };
+  const base = [{ v: 'latest', label: 'Latest two weeks' }, { v: 'range', label: 'Selected range' }];
+  // 30 days to 4 Dec hold two periods: the selected range adds them up; the latest report date is the latest two weeks
+  assert.deepEqual(periodChoices(base, file, '30d', '2026-12-04').map(o => o.v), ['latest', 'range', '2026-11-13', '2026-10-30']);
+  // 7 days to 4 Dec hold none, 7 days to 30 Nov only the latest: either way the selected range adds nothing
+  assert.deepEqual(periodChoices(base, file, '7d', '2026-12-04').map(o => o.v), ['latest', '2026-11-13', '2026-10-30']);
+  assert.deepEqual(periodChoices(base, file, '7d', '2026-11-30').map(o => o.v), ['latest', '2026-11-13', '2026-10-30']);
+});
+
+test('figuresOf: the same figures under other words compare equal; another figure, row or headline does not', async () => {
+  const { figuresOf } = await cardModule();
+  const m = (values, labels, cats = ['A', 'B']) => ({ type: 'dots', cats, legend: [{ label: 'x' }], plotH: 100, series: [{ label: 'Omni', values }, { label: 'Hyperliquid', labels, values: [3, 4] }] });
+  assert.equal(figuresOf(m([1, 2], ['Hyperliquid, fee not included', 'Hyperliquid'])), figuresOf(m([1, 2], ['Hyperliquid', 'Hyperliquid'])));
+  assert.notEqual(figuresOf(m([1, 2], [])), figuresOf(m([1, 2.5], [])));
+  assert.notEqual(figuresOf(m([1, 2], []), { value: 1 }), figuresOf(m([1, 2], []), { value: 2 }));
+  assert.notEqual(figuresOf(m([1, 2], [], ['A', 'B'])), figuresOf(m([1, 2], [], ['A', 'C'])));
+  assert.equal(figuresOf(null), 'none');
+});
+
+test('cheapest on Omni only beyond the rounding of a coarser book, and the tooltip says when one is drawn', async () => {
+  const { buildDots } = await cardModule();
+  const file = {
+    venues: [{ key: 'hl', label: 'Hyperliquid' }, { key: 'lighter', label: 'Lighter' }],
+    markets: [{ key: 'A-PERP', group: 'crypto' }, { key: 'B-PERP', group: 'crypto' }, { key: 'C-PERP', group: 'crypto' }],
+    range: { '90D': {
+      // Omni 9 against Hyperliquid 10 read on a coarser book that may overstate it by 1.5: not settled, not Omni's
+      'A-PERP': { '1m': cell(9, 10, { hl_round: 1.5 }) },
+      // Omni 7 against 10 less 1.5: Omni's
+      'B-PERP': { '1m': cell(7, 10, { hl_round: 1.5 }) },
+      // the finest book (rounding 0) and a Lighter book (none): plain comparison
+      'C-PERP': { '1m': cell(4, 5, { hl_round: 0, lighter: 6, lighter_n: 3, lighter_fee: 0 }) },
+    } },
+  };
+  const view = buildDots({ ...venue, group: 'crypto', metric: 'cost', size: '1m', fees: '1' }, file, {}, { G: { range: '90d' }, open() {} });
+  assert.equal(view.headline.text, '2 of 3');
+  const hl = view.series.find(s => s.label === 'Hyperliquid');
+  assert.deepEqual(hl.labels, ['Hyperliquid, coarser book, fee not included', 'Hyperliquid, coarser book, fee not included', 'Hyperliquid, fee not included']);
+  const lt = view.series.find(s => s.label === 'Lighter');
+  assert.deepEqual(lt.labels, ['Lighter', 'Lighter', 'Lighter']);
+  // without the rounding the old rule counted all three
+  const plain = JSON.parse(JSON.stringify(file));
+  Object.values(plain.range['90D']).forEach(m => { delete m['1m'].hl_round; });
+  assert.equal(buildDots({ ...venue, group: 'crypto', metric: 'cost', size: '1m', fees: '1' }, plain, {}, { G: { range: '90d' }, open() {} }).headline.text, '3 of 3');
+});

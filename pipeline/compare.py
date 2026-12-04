@@ -27,7 +27,13 @@ Figures, per range (7D to All, ending on the newest reading's day), market and s
   omni, hl, lighter     medians over the samples each counts in (bps of mid, round trip, full bid-ask)
   hl_fee, lighter_fee   two base taker fees in bps (median of the fee readings of the counted samples), null when
                         no sample carries one or one is not a verified rate
-  omni_n, hl_n, lighter_n   the samples behind each median; a median is null exactly where its count is 0
+  hl_round              the most Hyperliquid's book aggregation can overstate `hl` (bps): the median of the samples'
+                        hl_round_bps over the same counted samples, 0 where the finest book filled (pipeline/capture_hl.py:
+                        a coarser view is read only where the finest cannot fill the size; it never understates). A venue
+                        whose samples carry no rounding (Lighter's books are exact price levels) has no such field. The
+                        page counts a market cheapest on Omni only where Omni's cost is below every venue's cost less its
+                        rounding, so a difference the rounding could explain is never Omni's.
+  omni_n, hl_n, lighter_n   the samples behind each median; a median (and a rounding) is null exactly where its count is 0
   funding               mean of each venue's readings over the range (omni, hl, lighter, and n readings)
 
 The same figures per UTC day for one market, fees added (daily, the market page's cost card): market_cost/<TICKER>.json
@@ -46,6 +52,7 @@ VENUES = ("hl", "lighter")
 GAP = {"hl": "gap_s", "lighter": "lighter_gap_s"}
 BOOK = {"hl": "hl_book_bps", "lighter": "lighter_book_bps"}
 FEE = {"hl": "hl_fee_side_bps", "lighter": "lighter_fee_side_bps"}
+ROUND = {"hl": "hl_round_bps"}      # a venue whose book may be read aggregated: how much that can overstate its cost
 RANGES = [("7D", 7), ("30D", 30), ("90D", 90), ("180D", 180), ("YTD", "ytd"), ("1Y", 365), ("All", None)]
 GROUP = {"crypto_majors": "crypto", "other_crypto": "crypto", "unclassified": "crypto", "tradfi_perp": "tradfi_perp",
          "tradfi_swap": "swap"}       # the page's Markets control: crypto is one group
@@ -183,6 +190,8 @@ def cell(sp, rows):
         out[v] = r2(median([r[BOOK[v]] for r in vr]))
         out[v + "_fee"] = r2(fee(sp, v, vr)) if vr else None
         out[v + "_n"] = len(vr)
+        if v in ROUND:          # over the same samples as the cost; a sample on the finest book carries 0
+            out[v + "_round"] = r2(median([r.get(ROUND[v]) or 0.0 for r in vr])) if vr else None
     return out
 
 
@@ -373,6 +382,11 @@ def check(config, store, doc, latest):
                         errors.append("execution_compare %s %s %s: %s must be null exactly where its count is 0" % (label, tk, size, k))
                     if v is not None and (v < 0 or round(v, 2) != v):
                         errors.append("execution_compare %s %s %s: %s is not a non-negative bps figure" % (label, tk, size, k))
+                for k in ROUND:
+                    n, v = c.get(k + "_n"), c.get(k + "_round")
+                    if (not n) != (v is None) or (v is not None and (v < 0 or round(v, 2) != v)):
+                        errors.append("execution_compare %s %s %s: %s_round must be a non-negative bps figure exactly where "
+                                      "its count is not 0" % (label, tk, size, k))
                 coin = next((m.get("hl") for m in doc["markets"] if m["key"] == tk), None)
                 for v in VENUES:
                     f = c.get(v + "_fee")

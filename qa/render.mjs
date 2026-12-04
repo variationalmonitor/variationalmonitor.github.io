@@ -3,7 +3,8 @@
 //   node qa/render.mjs --out qa/out/render.json            every route, every range, 1440 / 1280 / 390 wide
 //   node qa/render.mjs --widths 390 --ranges 90d,all       a subset
 //   node qa/render.mjs --shots qa/out/shots                also save one full-page screenshot per route and width
-//   node qa/render.mjs --no-shift                          skip the layout-shift check (hourly data publishes)
+//   node qa/render.mjs --no-shift                          skip the layout-shift check, and the controls check only warns
+//                                                          (hourly data publishes)
 //   node qa/render.mjs --probe                             exit 0 if a browser can be launched, 1 if not
 //
 // Pages are addresses under the site's root (`/omni/markets?range=30d`), served as the host serves them: a page path
@@ -40,6 +41,12 @@
 //   fixture     the FIXTURE DATA bar is never shown
 //   links       old #/ links (shared before the site had paths) land on their path with their parameters, drawn, and
 //               without a history entry of their own
+//   controls    no two options of one card control draw the same figures: at the first width, on every route and range
+//               the sweep visits, each card's own controls, its Interval and its toggles are tried in the page by the
+//               card's own code (card.js probe and figuresOf: the numbers, rows and buckets a choice would draw and its
+//               headline, never its labels), without drawing. It blocks on a push and on a run by hand; an hourly data
+//               publish (--no-shift) only warns, as a display fault must never freeze the site's data (the owner, 4 Dec
+//               2026). An option the card cannot compute is reported the same way.
 //   shift       layout shift: every route loaded cold in installed Chrome at each width of SHIFT_BUDGET, once as
 //               served and once with its faces, data and chart library held back by different delays, adds up to
 //               no more than the width's budget from navigation until a second after the page has settled
@@ -501,7 +508,8 @@ async function main() {
   const server = await serve();
   const base = `http://127.0.0.1:${server.address().port}/`;
   const { browser, label } = await launch();
-  const found = { console: [], empty: [], blank: [], scroll: [], fixture: [], settle: [], missing: [], headline: new Map(), budget: [], inspect: [], interval: [] };
+  const found = { console: [], empty: [], blank: [], scroll: [], fixture: [], settle: [], missing: [], headline: new Map(), budget: [], inspect: [], interval: [], controls: [] };
+  const tried = { controls: 0, options: 0, seconds: 0 };
   // the headline figures of the Interval's cards on their range's own bar, for the views that change only the bar
   const ownFigures = new Map();
   let states = 0, stale = false, intervalStates = 0, intervalSeconds = 0;
@@ -561,6 +569,30 @@ async function main() {
           found.missing.push(`${route}: card ${c.id} is not on the page`);
         }
         if (width === WIDTHS[0]) for (const [r, id, rg] of INTERVAL_VIEWS) if (r === route && rg === range) { const c = visible.find(x => x.id === id); if (c) ownFigures.set(`${route}|${range}|${id}`, JSON.stringify(c.figures)); }
+        // every option of every card control, at the first width: two options that draw the same figures (card.js probe)
+        if (width === WIDTHS[0]) {
+          const t0 = Date.now();
+          const probes = await page.evaluate(async () => {
+            const out = [];
+            for (const el of document.querySelectorAll('section.card')) {
+              const card = el.__card;
+              if (!card || typeof card.probe !== 'function' || el.hidden) continue;
+              out.push({ id: el.getAttribute('data-card') || el.id.replace(/^card-/, ''), controls: await card.probe() });
+            }
+            return out;
+          });
+          tried.seconds += (Date.now() - t0) / 1000;
+          for (const p of probes) {
+            for (const c of p.controls) {
+              tried.controls++;
+              tried.options += c.options.length;
+              const by = new Map();
+              c.options.forEach(o => { if (!by.has(o.sig)) by.set(o.sig, []); by.get(o.sig).push(o.label); });
+              c.options.filter(o => /^error: /.test(o.sig)).forEach(o => found.controls.push(`${route} ${range}: ${p.id} ${c.label} ${o.label} could not be computed (${o.sig.slice(7, 120)})`));
+              for (const [sig, labels] of by) if (labels.length > 1 && !/^error: /.test(sig)) found.controls.push(`${route} ${range}: ${p.id} ${c.label}: ${labels.join(' and ')} draw the same figures`);
+            }
+          }
+        }
         for (const c of visible) {
           const entry = byId.get(c.id);
           if (c.empty) {
@@ -648,6 +680,10 @@ async function main() {
   check('page: the fixture bar is never shown', collapse(found.fixture));
   check('page: old #/ links land on their path with their parameters, in one history entry', links.problems, { note: links.note });
   check('page: no layout shift over the budget on any route, at a phone and a desktop width', shift.problems, { note: shift.note });
+  // an hourly data publish (--no-shift) only warns: a control that changes nothing is a display fault, and the owner has
+  // ruled out freezing the site's data over one (4 Dec 2026); a push or a run by hand blocks on it
+  check('page: no card control offers two options that draw the same figures', collapse(found.controls),
+    { blocking: !argv.includes('--no-shift'), note: `${tried.controls} controls, ${tried.options} options on ${routes.length} routes x ${RANGES.length} ranges at ${WIDTHS[0]} px in ${tried.seconds.toFixed(1)}s${argv.includes('--no-shift') ? ' (an hourly publish: a warning)' : ''}` });
   check('page: the Interval draws a weekly and a monthly view, named on the control, the unit line and the address, with the headline unchanged', found.interval,
     { note: `${intervalStates} views (${INTERVAL_VIEWS.map(([, id, r, g]) => `${id} ${r} ${g}`).join(', ')}) at ${WIDTHS[0]} px in ${intervalSeconds.toFixed(1)}s` });
   // qa/accept.json may list pairs of cards whose figures are allowed to coincide: {"headline": [{"cards": ["a.x", "b.y"], "reason": "..."}]}

@@ -21,7 +21,249 @@
     "removed": "Trading volume, open interest and funding history for {ticker}, the {name} perpetual, removed from Variational Omni on {removed}.",
     "removed_swap": "Trading volume, open interest and financing history for {ticker}, {name}, removed from Variational Omni on {removed}."
   },
+  "described_note": "A description that carries the page's own headline figures as of the latest complete UTC day (the day before meta.json's data_as_of), so the page files change once a day as the preview images do: `text` with a {name} per figure and {day}, the day; {listed} as above. Each figure reads the file the page reads: `col` a dated column (`root` the block holding `dates`) on the day, or summed over `days` ending on it (`all` every day through it), times `scale` [a, b] (times a, then divided by b, as the page does); `list` the last entry of a list dated on or before the day (`date` its date field, `end` by default), its `field`; `path` a value of the file as it stands, `of` a second for 'N of M', `dated` the field that dates it, which must be on or before the day. Units as the page formats them (site/js/format.js): usd, count, pct, date, plain. A page whose figure is missing, or whose text runs to 160 characters, keeps its sentence under `pages`. qa/gate.py check_pages ties every figure to its file. Not described with figures: Execution (its headline is a count over the range ending at the latest reading, and execution_compare.json holds no complete-day cut), Research Library and Data (no figures). No valuation figure on the $VAR page.",
+  "described": {
+    "overview": {
+      "text": "Variational Omni traded {volume} on {day}, with {oi} in open interest and {revenue} in gross revenue over 30 days. Updated hourly.",
+      "figures": {
+        "volume": {
+          "file": "volume_daily",
+          "col": "total",
+          "unit": "usd"
+        },
+        "oi": {
+          "file": "oi_daily",
+          "col": "total",
+          "unit": "usd"
+        },
+        "revenue": {
+          "file": "spreads_daily",
+          "col": "implied",
+          "days": 30,
+          "unit": "usd"
+        }
+      }
+    },
+    "omni/markets": {
+      "text": "The {listed} markets on Variational Omni by asset class and instrument: {volume} traded and {oi} in open interest on {day}.",
+      "figures": {
+        "volume": {
+          "file": "markets_scope/all.all",
+          "root": "scope",
+          "col": "volume.total",
+          "unit": "usd"
+        },
+        "oi": {
+          "file": "markets_scope/all.all",
+          "root": "scope",
+          "col": "oi.total",
+          "unit": "usd"
+        }
+      }
+    },
+    "omni/share": {
+      "text": "Variational Omni's open interest was {oi_hl} of Hyperliquid's and {oi_bn} of Binance's on {day}, with volume against exchanges and perp DEXs.",
+      "figures": {
+        "oi_hl": {
+          "file": "share",
+          "col": "oi.hyperliquid",
+          "unit": "pct"
+        },
+        "oi_bn": {
+          "file": "share",
+          "col": "oi.binance",
+          "unit": "pct"
+        }
+      }
+    },
+    "omni/accounts": {
+      "text": "{traded} accounts traded on Variational Omni on {day} and {traded30} within 30 days, with accounts first funded and settlement pools by state.",
+      "figures": {
+        "traded": {
+          "file": "accounts",
+          "col": "traded_1d",
+          "unit": "count"
+        },
+        "traded30": {
+          "file": "accounts",
+          "col": "traded_30d",
+          "unit": "count"
+        }
+      }
+    },
+    "omni/deposits": {
+      "text": "Settlement pools on Variational Omni held {balance} in on-chain USDC on {day}, after {deposits} in deposits and {withdrawals} in withdrawals that day.",
+      "figures": {
+        "balance": {
+          "file": "accounts",
+          "col": "pool_balance",
+          "unit": "usd"
+        },
+        "deposits": {
+          "file": "accounts",
+          "col": "deposits",
+          "unit": "usd"
+        },
+        "withdrawals": {
+          "file": "accounts",
+          "col": "withdrawals",
+          "unit": "usd"
+        }
+      }
+    },
+    "omni/olp": {
+      "text": "Variational's OLP reported PnL of {pnl} for the two weeks to {end} and {lifetime} lifetime, in profit in {profitable} two-week periods.",
+      "figures": {
+        "pnl": {
+          "file": "financials",
+          "list": "periods",
+          "field": "olp_pnl",
+          "unit": "usd"
+        },
+        "end": {
+          "file": "financials",
+          "list": "periods",
+          "field": "end",
+          "unit": "date"
+        },
+        "lifetime": {
+          "file": "financials",
+          "path": "olp_summary.lifetime",
+          "dated": "olp_summary.lifetime_as_of",
+          "unit": "usd"
+        },
+        "profitable": {
+          "file": "financials",
+          "path": "olp_summary.positive",
+          "of": "olp_summary.periods",
+          "unit": "count"
+        }
+      }
+    },
+    "financials/results": {
+      "text": "Variational reported {gross} in gross revenue and {profit} in net profit for the two weeks to {end}, with net revenue and rewards per period.",
+      "figures": {
+        "gross": {
+          "file": "financials",
+          "list": "periods",
+          "field": "spreads_paid",
+          "unit": "usd"
+        },
+        "profit": {
+          "file": "financials",
+          "list": "periods",
+          "field": "net_profit",
+          "unit": "usd"
+        },
+        "end": {
+          "file": "financials",
+          "list": "periods",
+          "field": "end",
+          "unit": "date"
+        }
+      }
+    },
+    "financials/treasury": {
+      "text": "Variational's Protocol Treasury held {balance} in on-chain USDC on {day}; its inflow over the last 30 days annualises to {annual}.",
+      "figures": {
+        "balance": {
+          "file": "treasury",
+          "col": "balance",
+          "unit": "usd"
+        },
+        "annual": {
+          "file": "treasury",
+          "col": "inflow",
+          "days": 30,
+          "scale": [365, 30],
+          "unit": "usd"
+        }
+      }
+    },
+    "token/var": {
+      "text": "{points} points distributed to week {week} before the $VAR launch, with supply at genesis and supply unlocks.",
+      "figures": {
+        "points": {
+          "file": "var",
+          "path": "points.total",
+          "dated": "points.through",
+          "unit": "count"
+        },
+        "week": {
+          "file": "var",
+          "path": "points.last_week",
+          "dated": "points.through",
+          "unit": "plain"
+        }
+      }
+    },
+    "token/rewards": {
+      "text": "Variational has paid {referral} in referral rewards and {refunds} in loss refunds; {accounts} accounts received points in week {week}.",
+      "figures": {
+        "referral": {
+          "file": "rewards",
+          "col": "referral",
+          "days": "all",
+          "unit": "usd"
+        },
+        "refunds": {
+          "file": "rewards",
+          "col": "loss_refund",
+          "days": "all",
+          "unit": "usd"
+        },
+        "accounts": {
+          "file": "token",
+          "list": "points",
+          "date": "date",
+          "field": "accounts",
+          "unit": "count"
+        },
+        "week": {
+          "file": "token",
+          "list": "points",
+          "date": "date",
+          "field": "week",
+          "unit": "plain"
+        }
+      }
+    }
+  },
+  "market_described": {
+    "perp": {
+      "text": "{ticker}, the {name} perpetual on Variational Omni, traded {volume} on {day} with {oi} in open interest. Volume, open interest and funding.",
+      "figures": {
+        "volume": {
+          "file": "market/<TICKER>",
+          "col": "vol24h",
+          "unit": "usd"
+        },
+        "oi": {
+          "file": "market/<TICKER>",
+          "col": "oi",
+          "unit": "usd"
+        }
+      }
+    },
+    "swap": {
+      "text": "{ticker}, {name} on Variational Omni, traded {volume} on {day} with {oi} in open interest. Volume, open interest and financing.",
+      "figures": {
+        "volume": {
+          "file": "market/<TICKER>",
+          "col": "vol24h",
+          "unit": "usd"
+        },
+        "oi": {
+          "file": "market/<TICKER>",
+          "col": "oi",
+          "unit": "usd"
+        }
+      }
+    }
+  },
   "bare_note": "Pages whose preview image carries the page's name and no headline figure: the $VAR page's first figures are valuation multiples, which no preview prints.",
-  "bare": ["token/var"],
+  "bare": [
+    "token/var"
+  ],
   "fallback": "Independent analytics for Variational, updated hourly. Not affiliated with Variational."
 }

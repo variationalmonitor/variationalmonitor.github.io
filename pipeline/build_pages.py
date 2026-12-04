@@ -19,6 +19,12 @@ keeps the deployed image wherever one was not drawn. The image address carries t
 preview cached by its image address is at most a day old, and the 700-odd page files change once a day, not at every
 hourly deploy (the images themselves are redrawn every hour at the same address).
 
+Descriptions with figures (pages.json `described` and `market_described`): a page's description carries two or three of
+its own headline figures as of the latest complete UTC day, the day before meta.json's data_as_of, read from the files the
+page reads and formatted as the page formats them (fmt, site/js/format.js's rules); a figure that is missing, or a text
+that runs to 160 characters, leaves the page its sentence without figures. The gate's page check ties each figure to its
+file. No valuation figure on the $VAR page's description.
+
 Pages come from the navigation in site/js/catalog.js (NAV and FOOT); markets from market/index.json, with their name
 and type from markets_latest.json, or from their own file once they are no longer listed. Paths: VM_SITE_DATA (the
 data folder); the site root is VM_SITE_ROOT, else the data folder's parent (site/ on the runner, the preview folder).
@@ -27,6 +33,7 @@ It never holds the build: a failure is printed and the gate's page check (qa/gat
 """
 import argparse
 import datetime as dt
+from decimal import Decimal, ROUND_HALF_UP
 import html
 import json
 import os
@@ -84,6 +91,132 @@ def fmt_date(day):
     return "%d %s %s" % (int(day[8:10]), MONTHS[int(day[5:7]) - 1], day[:4])
 
 
+# ---- figures as the page prints them (site/js/format.js fmt): three significant digits, K, M, B or T from 10,000 up
+MINUS = "\u2212"
+UNITS = [(1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")]
+DESC_MAX = 160          # a description with figures runs to fewer characters than this
+
+
+def to_fixed(x, n):
+    """JavaScript's Number.prototype.toFixed for x >= 0: the exact binary value, a tie rounded up."""
+    return str(Decimal(x).quantize(Decimal(1).scaleb(-n), rounding=ROUND_HALF_UP))
+
+
+def _group(text):
+    head, dot, tail = text.partition(".")
+    return re.sub(r"\B(?=(\d{3})+(?!\d))", ",", head) + dot + tail
+
+
+def _trim(text):
+    return re.sub(r"\.?0+$", "", text) if "." in text else text
+
+
+def _sig3(a):
+    return to_fixed(a, 0) if a >= 100 else to_fixed(a, 1) if a >= 10 else to_fixed(a, 2)
+
+
+def _compact(a):
+    for i, (div, suf) in enumerate(UNITS):
+        if a >= div or i == len(UNITS) - 1:
+            text = _sig3(a / div)
+            if float(text) >= 1000 and i > 0:
+                return _sig3(a / UNITS[i - 1][0]) + UNITS[i - 1][1]
+            return text + suf
+    return str(a)
+
+
+def fmt(value, unit):
+    """A figure as the page prints it: usd ($4.18B, $609M, $1,234, $12.50), count (12,982), pct (11.8%), date (3 Dec
+    2026), plain (51)."""
+    if unit == "date":
+        return fmt_date(value)
+    if unit == "plain":
+        return str(int(value)) if float(value).is_integer() else str(value)
+    a = abs(value)
+    if unit == "usd":
+        body = ("$" + _compact(a) if a >= 9999.5 else "$0" if a < 0.005 else "$" + _group(to_fixed(a, 0)) if a >= 100
+                else "$" + to_fixed(a, 2))
+    elif unit == "count":
+        body = _group(to_fixed(a, 0) if float(a).is_integer() or a >= 100 else _trim(to_fixed(a, 1)))
+    elif unit == "pct":
+        p = a * 100
+        body = _group(to_fixed(p, 0)) + "%" if p >= 999.95 else to_fixed(p, 1) + "%"
+    else:
+        raise ValueError("unit " + unit)
+    return body if not re.search(r"[1-9]", body) else (MINUS if value < 0 else "") + body
+
+
+def latest_day(as_of):
+    """The latest complete UTC day: the day before the data's day (a reading at 00:00 closes the day before it)."""
+    return (dt.date.fromisoformat(as_of[:10]) - dt.timedelta(days=1)).isoformat() if re.match(r"^\d{4}-\d\d-\d\d", as_of or "") else None
+
+
+def _pick(doc, path):
+    for k in path.split("."):
+        doc = doc.get(k) if isinstance(doc, dict) else None
+    return doc
+
+
+def figure(spec, read, day, ticker=None):
+    """(value, text) of one figure of pages.json as of `day` (an ISO day), or None when the file does not hold it.
+    `read(name)` gives a data file (None when it is missing)."""
+    doc = read(spec["file"].replace("<TICKER>", ticker or ""))
+    if not isinstance(doc, dict) or not day:
+        return None
+    try:
+        if "col" in spec:
+            root = doc.get(spec["root"]) if spec.get("root") else doc
+            dates, col = root.get("dates") or [], _pick(root, spec["col"])
+            if not isinstance(col, list) or len(col) != len(dates) or day not in dates or col[dates.index(day)] is None:
+                return None
+            days = spec.get("days")
+            if days is None:
+                value = col[dates.index(day)]
+            else:
+                start = dates[0] if days == "all" else (dt.date.fromisoformat(day) - dt.timedelta(days=days - 1)).isoformat()
+                if start < dates[0]:
+                    return None             # the file does not reach back over the whole window
+                value = 0.0
+                for d, v in zip(dates, col):     # in date order, as the page adds a range up
+                    if start <= d <= day and v is not None:
+                        value += v
+            if spec.get("scale"):
+                value = value * spec["scale"][0] / spec["scale"][1]
+        elif "list" in spec:
+            key = spec.get("date", "end")
+            items = [x for x in (doc.get(spec["list"]) or []) if isinstance(x, dict) and isinstance(x.get(key), str) and x[key][:10] <= day]
+            if not items or items[-1].get(spec["field"]) is None:
+                return None
+            value = items[-1][spec["field"]]
+        else:
+            value = _pick(doc, spec["path"])
+            dated = _pick(doc, spec["dated"]) if spec.get("dated") else None
+            if value is None or (spec.get("dated") and not (isinstance(dated, str) and dated[:10] <= day)):
+                return None
+            if spec.get("of"):
+                whole = _pick(doc, spec["of"])
+                if whole is None:
+                    return None
+                return (value, whole), "%s of %s" % (fmt(value, spec["unit"]), fmt(whole, spec["unit"]))
+        return value, fmt(value, spec["unit"])
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return None
+
+
+def described(entry, read, day, fields, ticker=None):
+    """A description with its figures as of `day`, or None (a figure missing, or 160 characters or more)."""
+    if not entry or not day:
+        return None
+    texts = {}
+    for name, spec in entry["figures"].items():
+        got = figure(spec, read, day, ticker)
+        if got is None:
+            return None
+        texts[name] = got[1]
+    text = entry["text"].format(day=fmt_date(day), **dict(fields, **texts))
+    return text if len(text) < DESC_MAX else None
+
+
 def ranked(rows):
     """Listed tickers by the latest table's 24-hour volume, largest first, ties by ticker (pipeline/market/facts.py)."""
     return [r["ticker"] for r in sorted(rows, key=lambda r: (-(r.get("vol24h") or 0), r["ticker"]))]
@@ -93,13 +226,18 @@ def swap_phrase(name):
     return "the swap on " + name[len("Swap on "):] if name.startswith("Swap on ") else "the %s swap" % name
 
 
-def market_text(cfg, ticker, info):
+def market_text(cfg, ticker, info, read=None, day=None):
     name = (info.get("name") or ticker).strip()
     swap = info.get("type") == "swap"
     removed = info.get("removed")
     key = ("removed_swap" if swap else "removed") if removed else ("swap" if swap else "perp")
-    return cfg["market"][key].format(ticker=ticker, name=swap_phrase(name) if swap else name,
-                                     removed=fmt_date(removed) if removed else "")
+    fields = {"ticker": ticker, "name": swap_phrase(name) if swap else name}
+    # a listed market's page carries its day's volume and open interest (pages.json market_described)
+    if not removed and read is not None:
+        text = described((cfg.get("market_described") or {}).get(key), read, day, fields, ticker)
+        if text:
+            return text
+    return cfg["market"][key].format(removed=fmt_date(removed) if removed else "", **fields)
 
 
 def origin_of(template):
@@ -161,9 +299,21 @@ def build(data=SITE_DATA):
     image_of = lambda path: "%s/og/%s.png?v=%s" % (origin, path, version)
     files, images = {}, []
     shell = lambda block: HEAD.sub(lambda _: block, template, count=1)
+    cache = {}
+
+    def read(name):
+        """A data file by name (market/BTC-PERP), read once; None when it is missing or not JSON."""
+        if name not in cache:
+            try:
+                cache[name] = read_json(os.path.join(data, name + ".json"))
+            except (OSError, ValueError):
+                cache[name] = None
+        return cache[name]
+    day = latest_day(as_of)
     for p in pages:
         title = page_title(p, home)
-        desc = cfg["pages"][p["id"]].format(listed=len(latest))
+        desc = (described((cfg.get("described") or {}).get(p["id"]), read, day, {"listed": len(latest)})
+                or cfg["pages"][p["id"]].format(listed=len(latest)))
         files[p["id"] + "/index.html"] = shell(head_block(title, desc, "%s/%s" % (origin, p["id"]), image_of(p["id"]), title))
         images.append({"file": "og/%s.png" % p["id"], "path": "/" + p["id"], "title": title, "name": p["label"],
                        "section": p["section"], "figures": p["id"] not in cfg.get("bare", [])})
@@ -182,15 +332,13 @@ def build(data=SITE_DATA):
                 continue        # the router would not open it either
             info = rows.get(t)
             if info is None:
-                try:
-                    doc = read_json(os.path.join(data, "market", t + ".json"))
-                except (OSError, ValueError):
-                    doc = {}
+                doc = read("market/" + t) or {}
                 info = {"name": doc.get("name"), "type": doc.get("type"), "removed": (doc.get("facts") or {}).get("removed")}
             path = "%s/%s" % (markets_page["id"], t)
             title = "%s, %s" % (t, SITE_NAME)
             image = image_of(path) if t in own else image_of(markets_page["id"])
-            files[path + "/index.html"] = shell(head_block(title, market_text(cfg, t, info), "%s/%s" % (origin, path), image, title))
+            files[path + "/index.html"] = shell(head_block(title, market_text(cfg, t, info, read, day), "%s/%s" % (origin, path), image, title))
+            cache.pop("market/" + t, None)      # 700 market files: keep none of them once its page is written
 
     files["404.html"] = shell(head_block(SITE_NAME, cfg["fallback"], None, origin + "/og.png", SITE_NAME, noindex=True))
     paths = [p["id"] for p in pages] + (["%s/%s" % (markets_page["id"], t) for t in tickers if TICKER.match(t)] if markets_page else [])
