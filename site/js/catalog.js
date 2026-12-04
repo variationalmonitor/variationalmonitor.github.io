@@ -814,7 +814,7 @@ export const CATALOG = [
     series: [S('spreads_bps', 'Gross revenue', 'blue'), S('net_revenue_bps', 'Net revenue', 'teal'), S('net_profit_bps', 'Net profit', 'amber')],
   },
   {
-    id: 'fin.daily', tab: 'financials/results', span: 12, title: 'Gross revenue, daily, implied from treasury inflow',
+    id: 'fin.daily', tab: 'financials/results', span: 12, title: 'Gross revenue, implied from treasury inflow',
     info: "Daily gross revenue implied from on-chain data: USDC received by the Protocol Treasury, divided by its share of gross revenue (10%, then 20% from 25 Mar 2026, when loss refunds ended). Totals for each reporting period fall within 5% of the gross revenue Variational reports. Shown from 21 Feb 2026.",
     source: 'Arbitrum, Variational reports', file: 'spreads_daily',
     unit: 'usd', agg: 'sum', mark: 'bar',

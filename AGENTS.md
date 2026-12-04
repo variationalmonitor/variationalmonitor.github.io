@@ -773,6 +773,10 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
   deploy; it is left as it was. The card names its home (`pointer`), so the catalog residency check counts it as
   `fin.daily`'s copy on Overview, which may repeat a page's chart.
 
+- Operating Results' daily card is titled `Gross revenue, implied from treasury inflow` (was `Gross revenue, daily,
+  implied from treasury inflow`): with the Interval control its bars may be weeks or months, and the owner's call on
+  4 Dec 2026 was "drop daily". Its id (`fin.daily`), file and info text are unchanged.
+
 ## Checks before a push
 
     /usr/bin/python3 -m unittest discover -s tests -p "test_*.py"
