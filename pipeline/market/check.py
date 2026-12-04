@@ -8,10 +8,10 @@ import re
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from . import classify, history, listings, outputs, store
+from . import classify, history, intraday, listings, outputs, store
 from sources import defillama, variational
 from .common import (OUT, CONFIG, STORE, GROUPS, CLASSES, TOP, TRADFI_CLASSES, TRADFI_GROUPS, RANGES, span_of, MAX_SPREAD_BPS,
-                     SIZES, SIZE_FIELD, cents, median, read_json, spread_bps)
+                     SIZES, SIZE_FIELD, cents, exact, median, read_json, spread_bps)
 
 FILES = ["meta.json", "events.json", "volume_daily.json", "oi_daily.json", "peers_oi.json",
          "markets_latest.json", "markets_listed.json", "market/index.json",
@@ -40,6 +40,13 @@ def ratio_ok(got, num, den):
     if den <= 0:
         return got is None
     return got is not None and abs(got - num / float(den)) <= 6e-5
+
+
+def ratios_ok(got, vol, long_, short):
+    """turnover, long_share and ls_ratio (got: the three written) against the source figures they are divided from, at
+    the source's precision (audit B43): the builder's own functions, so null where it is null, then four decimals."""
+    want = (outputs.turnover(vol, long_, short), outputs.long_share(long_, short), outputs.ls_ratio(long_, short))
+    return all((g is None) == (w is None) and (w is None or abs(g - w) <= 6e-5) for g, w in zip(got, want)), want
 
 
 def has_history(f):
@@ -482,14 +489,11 @@ def _run(k):
         k.ok(r["quote_at"] is None or TIME.match(r["quote_at"]), "markets_latest %s: quote_at" % t)
         oi_c = c(r["oi_long"]) + c(r["oi_short"])
         k.ok(r["oi"] is not None and c(r["oi"]) == oi_c, "markets_latest %s: oi is not long plus short" % t)
-        k.ok(ratio_ok(r["turnover"], c(r["vol24h"]), oi_c), "markets_latest %s: turnover %s" % (t, r["turnover"]))
-        k.ok(ratio_ok(r["long_share"], c(r["oi_long"]), oi_c) and (r["long_share"] is None or 0 <= r["long_share"] <= 1),
-             "markets_latest %s: long_share %s" % (t, r["long_share"]))
+        k.ok(r["long_share"] is None or 0 <= r["long_share"] <= 1, "markets_latest %s: long_share %s" % (t, r["long_share"]))
         k.ok(all(r[x] is None for x in ("ba1k_bps", "ba100k_bps", "ba1m_bps")) or r["quote_at"] is not None,
              "markets_latest %s: bid-ask without quote time" % t)
         k.ok(all(slip_ok(r["slip%s_bps" % x], r["ba%s_bps" % x]) for x in SIZES), "markets_latest %s: slip is not half the bid-ask" % t)
-        k.ok(ratio_ok(r["ls_ratio"], c(r["oi_long"]), c(r["oi_short"])), "markets_latest %s: ls_ratio %s" % (t, r["ls_ratio"]))
-    # tie to the raw snapshot the table was built from
+    # tie to the raw snapshot the table was built from (turnover, long_share and ls_ratio from its own figures below)
     refs = {r.key: r for r in store.list_refs()}
     if k.ok(m["as_of"] in refs, "markets_latest: snapshot %s no longer on disk" % m["as_of"]):
         snap = refs[m["as_of"]].load()
@@ -500,7 +504,15 @@ def _run(k):
         k.ok(abs(2 * sum(c(r["oi_long"]) + c(r["oi_short"]) for r in rows) - cents(plat["dual_sided_oi"])) <= 2 * len(rows),
              "markets_latest: twice the listings' OI does not equal the API's dual-sided open interest")
         raw = {l["ticker"]: l for l in snap["listings"]}
+        # ranked by the snapshot's 24-hour volume at its precision, ties by ticker (the page's facts follow this order)
+        want_order = sorted(raw, key=lambda t_: (-Decimal(str(raw[t_]["vol24h"] or 0)), t_))
+        k.ok([r["ticker"] for r in rows] == want_order, "markets_latest: rows are not ranked by the snapshot's 24-hour volume")
         for r in rows:
+            l_ = raw[r["ticker"]]
+            ok_, want = ratios_ok((r["turnover"], r["long_share"], r["ls_ratio"]), exact(l_["vol24h"]), exact(l_["oi_long"]),
+                                  exact(l_["oi_short"]))
+            k.ok(ok_, "markets_latest %s: turnover, long_share, ls_ratio %s, the snapshot's own figures give %s"
+                 % (r["ticker"], (r["turnover"], r["long_share"], r["ls_ratio"]), want))
             quotes = raw[r["ticker"]].get("quotes") or {}
             for size in SIZES:
                 want = spread_bps(quotes.get(SIZE_FIELD[size]))
@@ -551,10 +563,42 @@ def _run(k):
                       "samples": raw_["samples"], "lo": end_ - timedelta(days=1) + timedelta(minutes=10),
                       "hi": end_ + timedelta(minutes=10)}
     intra_ts, intra_group, intra_at = [], {}, {}
+    # the source figures each ratio is divided from (audit B43): a day's own listing or supplied row, a point's snapshot
+    own_days = {}
+
+    def day_source(ds, t):
+        if ds not in own_days:
+            own_days[ds] = store.load_day(ds) if ds in own_all else None
+        own = own_days[ds]
+        if own is not None and not own["approx"]:
+            return own["listings"].get(t)
+        if t in supplied.get(ds, {}):
+            return supplied[ds][t]
+        return own["listings"].get(t) if own is not None else None
+
+    points = {}
+    for ref_ in store.list_refs():
+        points.setdefault(intraday.stamp(ref_.t), ref_)
+    loaded = {}
+
+    def point_source(x, t):
+        if x not in loaded:
+            ref_ = points.get(x)
+            loaded[x] = {l_["ticker"]: {"oi_long": l_["oi_long"], "oi_short": l_["oi_short"]}
+                         for l_ in ref_.load()["listings"]} if ref_ is not None else None
+            if ref_ is not None:
+                ref_.drop()
+        return (loaded[x] or {}).get(t)
+
+    def intraday_ratio(l_):
+        lg_x, sh_x = exact(l_.get("oi_long")) or 0.0, exact(l_.get("oi_short")) or 0.0
+        return round(lg_x / sh_x, 4) if sh_x else None
+
     latest_row = {r["ticker"]: r for r in rows}
     latest_stamp = m["as_of"][:16] + "Z"
     # what places a market on its page (facts), recomputed here from the latest table and config/pairs.json
-    ranked = [r["ticker"] for r in sorted(rows, key=lambda r: (-c(r["vol24h"]), r["ticker"]))]
+    # a tie at the cent keeps the table's order, the API's own volume then ticker (tied to the snapshot above)
+    ranked = [r["ticker"] for r in sorted(rows, key=lambda r: -c(r["vol24h"]))]
     vol_total = sum(c(r["vol24h"]) for r in rows)
     twin_of = {}
     for p_ in read_json(os.path.join(CONFIG, "pairs.json"))["pairs"]:
@@ -607,12 +651,18 @@ def _run(k):
                  "market/%s %s: oi is not long plus short" % (t, ds))
             oi_c = c(f["oi_long"][i]) + c(f["oi_short"][i])
             k.ok(ratio_ok(f["turnover"][i], c(f["vol24h"][i]), oi_c), "market/%s %s: turnover %s" % (t, ds, f["turnover"][i]))
-            k.ok(ratio_ok(f["long_share"][i], c(f["oi_long"][i]), oi_c)
-                 and (f["long_share"][i] is None or 0 <= f["long_share"][i] <= 1),
-                 "market/%s %s: long_share %s" % (t, ds, f["long_share"][i]))
+            # long share and the long/short ratio against the day's source figures at their precision: our own exact
+            # day's listing, else the supplied row (history.team_days' rule), else our own approximate day's listing
+            src_ = day_source(ds, t)
+            if k.ok(src_ is not None, "market/%s %s: no source row for the day" % (t, ds)):
+                long_x, short_x = exact(src_.get("oi_long"), 0), exact(src_.get("oi_short"), 0)
+                want = (outputs.long_share(long_x, short_x), outputs.ls_ratio(long_x, short_x))
+                got = (f["long_share"][i], f["ls_ratio"][i])
+                k.ok(all((g is None) == (w is None) and (w is None or abs(g - w) <= 6e-5) for g, w in zip(got, want)),
+                     "market/%s %s: long_share, ls_ratio %s, the day's own figures give %s" % (t, ds, got, want))
+            k.ok(f["long_share"][i] is None or 0 <= f["long_share"][i] <= 1, "market/%s %s: long_share %s" % (t, ds, f["long_share"][i]))
             k.ok(all(slip_ok(f["slip%s_bps" % x][i], f["ba%s_bps" % x][i]) for x in SIZES),
                  "market/%s %s: slip is not half the bid-ask" % (t, ds))
-            k.ok(ratio_ok(f["ls_ratio"][i], c(f["oi_long"][i]), c(f["oi_short"][i])), "market/%s %s: ls_ratio %s" % (t, ds, f["ls_ratio"][i]))
             vols.setdefault(ds, []).append(c(f["vol24h"][i]))
             if f["group"] in TRADFI_GROUPS:
                 tf_listed.setdefault(ds, {x: 0 for x in TRADFI_CLASSES})[f["cls"]] += 1
@@ -638,7 +688,11 @@ def _run(k):
             if not k.ok(lg_ is not None and sh_ is not None and it["oi"][j] is not None and c(it["oi"][j]) == c(lg_) + c(sh_),
                         "market/%s %s: intraday oi is not long plus short" % (t, x)):
                 continue
-            k.ok(ratio_ok(it["ls_ratio"][j], c(lg_), c(sh_)), "market/%s %s: intraday ls_ratio" % (t, x))
+            src_ = point_source(x, t)
+            if k.ok(src_ is not None, "market/%s %s: no snapshot for the intraday point" % (t, x)):
+                want = intraday_ratio(src_)
+                k.ok((it["ls_ratio"][j] is None) == (want is None) and (want is None or abs(it["ls_ratio"][j] - want) <= 6e-5),
+                     "market/%s %s: intraday ls_ratio %s, the snapshot's own figures give %s" % (t, x, it["ls_ratio"][j], want))
             k.ok(all(it[y][j] is None or 0 <= it[y][j] <= MAX_SPREAD_BPS / 2 + 0.01 for y in ("slip1k_bps", "slip100k_bps", "slip1m_bps")),
                  "market/%s %s: intraday slip outside the two-sided range" % (t, x))
             k.ok(it["fin_long_ann"][j] is None and it["fin_short_ann"][j] is None if f["type"] == "perp" else it["funding_ann"][j] is None,

@@ -1105,7 +1105,8 @@ def check_ties(rep, docs):
     # side by that rank, the last daily date of a removed market, the other instrument of a swap_pairs.json pair
     bad = []
     cents = lambda v: int(round((v or 0) * 100))
-    ranked = sorted(latest_rows, key=lambda t: (-cents(latest_rows[t].get("vol24h")), t))
+    # a tie at the cent keeps the table's order: the API's own volume, then ticker (check_latest_against_raw holds it)
+    ranked = sorted(latest_rows, key=lambda t: -cents(latest_rows[t].get("vol24h")))
     at, total = {t: i for i, t in enumerate(ranked)}, sum(cents(r.get("vol24h")) for r in latest_rows.values())
     twin = {}
     for p in (docs.get("swap_pairs") or {}).get("pairs") or []:
@@ -1282,6 +1283,27 @@ def check_latest_against_raw(rep, docs):
             # 133.47 as a float), so the two rounded figures may differ by one cent: the tolerance of close()
             if have != value and not (num(have) and num(value) and abs(have - value) < 0.011):
                 bad.append("%s %s: file %r, snapshot %r" % (r["ticker"], key, have, value))
+        # ratios divided at the API's own precision and rounded once (audit B43), to the four decimals they are written
+        # with: a ratio of the cents above is off for a market with little open interest (UB-PERP 211.8889 for 202.0)
+        x = lambda v: float(v) if v is not None else None
+        lg, sh, vol = x(o.get("long_open_interest")), x(o.get("short_open_interest")), x(l.get("volume_24h"))
+        one = (lg or 0) + (sh or 0)
+        ratios = {"turnover": round((vol or 0) / one, 4) if one > 0 else None,
+                  "long_share": round((lg or 0) / one, 4) if one > 0 else None,
+                  "ls_ratio": round(lg / sh, 4) if lg is not None and sh else None}
+        for key, value in ratios.items():
+            have = r.get(key)
+            if (have is None) != (value is None) or (value is not None and not (num(have) and abs(have - value) <= 6e-5)):
+                bad.append("%s %s: file %r, the snapshot's own figures give %r" % (r["ticker"], key, have, value))
+    # the rows in the order of the snapshot's 24-hour volume at its precision, ties by ticker: the page's ranks (facts)
+    # follow this order, so two markets that print the same cent keep their true order
+    want_order = [t for t, _ in sorted(((t, decimal.Decimal(str(l.get("volume_24h") or 0))) for t, l in listings.items()),
+                                       key=lambda z: (-z[1], z[0]))]
+    have_order = [r["ticker"] for r in rows]
+    if sorted(have_order) == sorted(want_order) and have_order != want_order:
+        k = next(i for i, (a, b) in enumerate(zip(have_order, want_order)) if a != b)
+        bad.append("rows are not ranked by the snapshot's 24-hour volume: place %d holds %s, the snapshot's figures put %s there"
+                   % (k + 1, have_order[k], want_order[k]))
     # nothing newer on disk may be a different reading (a newer file with the same counters is a repeated response)
     newer = []
     for folder in SNAPSHOT_DIRS:
@@ -1587,20 +1609,9 @@ def check_v2(rep, docs):
                 bad.append("cohort %s: size must be a count and active shares must lie in 0..1" % r.get("month"))
         results.append(("%s: months ascending, shares in 0..1" % name, bad, "%d cohorts" % len(rows)))
 
-    rows = (docs.get("markets_latest") or {}).get("rows", [])
-    if rows and ("turnover" in rows[0] or "long_share" in rows[0]):
-        bad = []
-        for r in rows:
-            one = (r.get("oi_long") or 0) + (r.get("oi_short") or 0)
-            if "turnover" in r:
-                want = (r["vol24h"] or 0) / one if one else None
-                if (r["turnover"] is None) != (want is None) or (want is not None and abs(r["turnover"] - want) > max(0.006, 1e-4 * want)):
-                    bad.append("%s: turnover %r, volume over open interest %r" % (r["ticker"], r["turnover"], want))
-            if "long_share" in r:
-                want = r["oi_long"] / one if one and r.get("oi_long") is not None else None
-                if (r["long_share"] is None) != (want is None) or (want is not None and abs(r["long_share"] - want) > 0.00011):
-                    bad.append("%s: long_share %r, long over long + short %r" % (r["ticker"], r["long_share"], want))
-        results.append(("markets_latest: turnover and long_share recomputed", bad, "%d rows" % len(rows)))
+    # markets_latest's turnover, long_share and ls_ratio are tied to the raw snapshot's own figures at four decimals in
+    # check_latest_against_raw (audit B43): recomputed here from the written cents they would be off for a market with
+    # little open interest
 
     for name, problems, note in results:
         rep.check("ties", name, problems, note)

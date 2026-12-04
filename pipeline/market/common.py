@@ -101,6 +101,15 @@ def cents(x):
     return int((Decimal(str(x)) * 100).quantize(Decimal(1), rounding=ROUND_HALF_EVEN))
 
 
+def exact(raw, c=None):
+    """A figure at the API's own precision, for dividing and ranking (audit B43: a ratio of figures already rounded to
+    cents printed UB-PERP's long/short ratio as 211.8889 against 202.0 from its own figures): the decimal string as a
+    float, else `c` (integer cents) in dollars where a row carries no string, else None."""
+    if raw is not None:
+        return float(Decimal(str(raw)))
+    return None if c is None else c / 100.0
+
+
 def usd(c):
     """Integer cents to a JSON number rounded to cents."""
     if c is None:

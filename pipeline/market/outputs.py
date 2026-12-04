@@ -8,11 +8,12 @@ import hashlib
 import os
 import re
 from datetime import timedelta
+from decimal import Decimal
 
 from . import history, store
 from .listings import listed_date
 from .common import (ROOT, OUT, CONFIG, GROUPS, CLASSES, TRADFI_CLASSES, RANGES, span_of, to_date, SIZES, PUBLICATION_DATE, CONTINUOUS_START,
-                     STALE_AFTER_MINUTES, cents, iso, median, read_json, r2, r4, r6, usd, utcnow)
+                     STALE_AFTER_MINUTES, cents, exact, iso, median, read_json, r2, r4, r6, usd, utcnow)
 
 # The API annualises swap financing as the payment's rate times 360 and perpetual funding on 365
 # days. For the carry comparison only, the swap leg is restated to actual/365.
@@ -32,7 +33,8 @@ def _top(group):
 
 
 def turnover(vol_c, long_c, short_c):
-    """24h volume over one-sided open interest (long + short); None when open interest is zero."""
+    """24h volume over one-sided open interest (long + short); None when open interest is zero. The three in one
+    unit, at source precision (exact) for what is published."""
     oi = (long_c or 0) + (short_c or 0)
     return r4((vol_c or 0) / float(oi)) if oi > 0 else None
 
@@ -261,7 +263,7 @@ def latest_json(ref, classifier, first_day, dated):
     """markets_latest.json from the newest snapshot. `dated`: each listing's evidence (listings.listing_dates)."""
     snap = ref.load()
     fin_ref = store.fin_ref_for(ref.t)
-    rows, unresolved_fin = [], []
+    rows, unresolved_fin, volume = [], [], {}
     for l in snap["listings"]:
         r = store.listing_row(l, ref.t, classifier, classifier.fin_cfg, fin_ref)
         if r["type"] == "swap" and r["fin_long_ann"] is None:
@@ -277,13 +279,17 @@ def latest_json(ref, classifier, first_day, dated):
             "fin_long_ann": r6(r["fin_long_ann"]), "fin_short_ann": r6(r["fin_short_ann"]),
             "ba1k_bps": r2(ba["1k"]), "ba100k_bps": r2(ba["100k"]), "ba1m_bps": r2(ba["1m"]),
             "quote_at": r["quote_at"],
-            "turnover": turnover(cents(r["vol24h"]), cents(r["oi_long"]), cents(r["oi_short"])),
-            "long_share": long_share(cents(r["oi_long"]), cents(r["oi_short"])),
+            # divided at the API's precision, rounded once on the way out
+            "turnover": turnover(exact(r["vol24h"]), exact(r["oi_long"]), exact(r["oi_short"])),
+            "long_share": long_share(exact(r["oi_long"]), exact(r["oi_short"])),
             "listed": listed_date(dated.get(l["ticker"]), first_day),
             "slip1k_bps": slip(ba["1k"]), "slip100k_bps": slip(ba["100k"]), "slip1m_bps": slip(ba["1m"]),
-            "ls_ratio": ls_ratio(cents(r["oi_long"]), cents(r["oi_short"])),
+            "ls_ratio": ls_ratio(exact(r["oi_long"]), exact(r["oi_short"])),
         })
-    rows.sort(key=lambda r: (-(r["vol24h"] or 0), r["ticker"]))
+        volume[l["ticker"]] = Decimal(str(r["vol24h"])) if r["vol24h"] is not None else Decimal(0)
+    # ranked by the API's 24-hour volume, not the cent it prints as (two markets at $5.00 keep their true order); an
+    # exact tie by ticker. The page's facts (rank, neighbours) and the gate follow this order
+    rows.sort(key=lambda r: (-volume[r["ticker"]], r["ticker"]))
     platform = snap["platform"]
     ref.drop()
     return {"as_of": ref.key, "rows": rows}, platform, unresolved_fin
@@ -328,9 +334,12 @@ def market_files(days, order_hint, intra=None):
             for s in SIZES:
                 f["ba%s_bps" % s].append(r2(r["ba"][s][0]) if s in r.get("ba", {}) else None)
                 f["slip%s_bps" % s].append(slip(r["ba"][s][0]) if s in r.get("ba", {}) else None)
+            # long share and the long/short ratio from the day's own strings (a sealed day and a supplied row keep them),
+            # not the cents written above
+            long_x, short_x = exact(r.get("oi_long"), r["long_c"]), exact(r.get("oi_short"), r["short_c"])
             f["turnover"].append(turnover(r["vol_c"], r["long_c"], r["short_c"]))
-            f["long_share"].append(long_share(r["long_c"], r["short_c"]))
-            f["ls_ratio"].append(ls_ratio(r["long_c"], r["short_c"]))
+            f["long_share"].append(long_share(long_x, short_x))
+            f["ls_ratio"].append(ls_ratio(long_x or 0, short_x or 0))
             f["approx"].append(d["approx"])
     from .intraday import empty_market
     series = (intra or {}).get("markets") or {}

@@ -1,7 +1,8 @@
 """What places a market, for its own page: `facts` in market/<TICKER>.json. Python standard library only.
 
-  rank, of     its place by trailing 24-hour volume in the latest table (markets_latest.json), largest first; ties by
-               ticker, as the Markets table sorts them; `of` is the number of rows in that table
+  rank, of     its place by trailing 24-hour volume in the latest table (markets_latest.json), largest first; markets
+               that print the same cent keep the table's order, which is the API's own volume (outputs.latest_json,
+               audit B43), then ticker; `of` is the number of rows in that table
   share        its 24-hour volume over the table's total (Omni's own 24-hour volume), six decimals (a small market
                is not a zero)
   prev, next   the tickers ranked one above and one below it, null at either end
@@ -18,8 +19,9 @@ def _cents(v):
 
 
 def order(rows):
-    """The latest table's tickers by 24-hour volume, largest first, ties by ticker."""
-    return [r["ticker"] for r in sorted(rows, key=lambda r: (-_cents(r.get("vol24h")), r["ticker"]))]
+    """The latest table's tickers by 24-hour volume, largest first; a tie at the cent keeps the table's own order (the
+    API's volume at its precision, then ticker: outputs.latest_json writes the rows so)."""
+    return [r["ticker"] for r in sorted(rows, key=lambda r: -_cents(r.get("vol24h")))]
 
 
 def last_day(f):

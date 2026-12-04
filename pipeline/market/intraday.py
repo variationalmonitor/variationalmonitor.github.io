@@ -15,7 +15,7 @@ from datetime import timedelta
 
 from . import store
 from .classify import sum_group
-from .common import GROUPS, SIZES, cents, r2, r4, r6, usd
+from .common import GROUPS, SIZES, cents, exact, r2, r4, r6, usd
 
 WINDOW = timedelta(days=7)
 MAX_POINTS = 336
@@ -64,7 +64,9 @@ def collect(refs, platform_rows, classifier):
             m["oi"].append(usd(lg + sh))
             m["oi_long"].append(usd(lg))
             m["oi_short"].append(usd(sh))
-            m["ls_ratio"].append(r4(lg / float(sh)) if sh else None)
+            # divided at the API's precision (common.exact), as the daily files and the latest table are
+            lg_x, sh_x = exact(r["oi_long"]) or 0.0, exact(r["oi_short"]) or 0.0
+            m["ls_ratio"].append(r4(lg_x / sh_x) if sh_x else None)
             m["funding_ann"].append(r6(r["funding_ann"]))
             m["fin_long_ann"].append(r6(r["fin_long_ann"]))
             m["fin_short_ann"].append(r6(r["fin_short_ann"]))

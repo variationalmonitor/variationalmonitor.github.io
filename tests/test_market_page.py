@@ -32,8 +32,9 @@ def market(ticker, dates=("2026-12-01", "2026-12-02"), ts=()):
 
 class Facts(unittest.TestCase):
     def setUp(self):
+        # in the table's order, as outputs.latest_json writes it (an exact tie by ticker); facts keep it on a tie at the cent
         self.rows = [{"ticker": "BTC-PERP", "vol24h": 300.0}, {"ticker": "XAU-SWAP", "vol24h": 100.0},
-                     {"ticker": "AAA-PERP", "vol24h": 0.004}, {"ticker": "ZZZ-PERP", "vol24h": 0.0}, {"ticker": "YYY-PERP", "vol24h": 0.0}]
+                     {"ticker": "AAA-PERP", "vol24h": 0.004}, {"ticker": "YYY-PERP", "vol24h": 0.0}, {"ticker": "ZZZ-PERP", "vol24h": 0.0}]
         self.files = {r["ticker"]: market(r["ticker"]) for r in self.rows}
         self.files["XAU-PERP"] = market("XAU-PERP", dates=("2026-11-10", "2026-11-16"))      # removed on 16 Nov
         self.files["NEW-PERP"] = market("NEW-PERP", dates=(), ts=("2026-11-20T09:30Z", "2026-11-20T10:00Z"))
@@ -44,7 +45,7 @@ class Facts(unittest.TestCase):
         self.assertEqual(fx["XAU-SWAP"]["rank"], 2)
         self.assertEqual(fx["XAU-SWAP"]["share"], 0.25)
         self.assertEqual(fx["AAA-PERP"]["share"], 0.0)                  # under a cent of 400 dollars rounds to six decimals
-        self.assertEqual([fx[t]["rank"] for t in ("YYY-PERP", "ZZZ-PERP")], [4, 5])     # equal volume: by ticker
+        self.assertEqual([fx[t]["rank"] for t in ("YYY-PERP", "ZZZ-PERP")], [4, 5])     # equal volume: the table's order
         self.assertEqual((fx["ZZZ-PERP"]["prev"], fx["ZZZ-PERP"]["next"]), ("YYY-PERP", None))
 
     def test_a_small_market_keeps_a_share_above_zero(self):
