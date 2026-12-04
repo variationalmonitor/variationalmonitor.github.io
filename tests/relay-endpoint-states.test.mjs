@@ -25,6 +25,12 @@ import { sqlStorage } from "./relay-sql.mjs";
 const STATES = ["healthy", "behind", "far", "stuck", "slow", "down", "ahead"];
 // "healthy" in the review's sense: at the head, or behind it within the margin
 const HEALTHY = new Set(["healthy", "behind"]);
+// left unhandled on purpose (AGENTS.md): when no endpoint is at the real head (none healthy or behind within the margin:
+// 35 of the 84 combinations) no rule can see how far behind the reader is; the lag check is asserted wherever one is
+const SEEN = (states) => states.some((x) => HEALTHY.has(x));
+// the two ways each cell is run: (a) one range a poll, every log with its time; (b) a catch-up of several ranges a poll
+// (100-block ranges, four a poll, from 400 blocks back) with every log's time zero, as Arbitrum's newest blocks have
+const VARIANTS = { a: { from: 900, span: 2000, zero: false }, b: { from: 600, span: 100, zero: true } };
 const MARGIN = 20, PER_POLL = 8, START = 900, TS0 = Math.floor(Date.now() / 1000);
 const TIMEOUT = 400, READ = 200, HEAD = 80;
 const h = (n) => "0x" + n.toString(16), pad = (a) => "0x" + "0".repeat(24) + a.slice(2);
@@ -35,14 +41,14 @@ const cells = [];
 for (let a = 0; a < 7; a++) for (let b = a; b < 7; b++) for (let c = b; c < 7; c++) cells.push([STATES[c], STATES[b], STATES[a]]);
 
 /** The chain and three endpoints in `states`; `w.T` is the chain's head (moved by the test). */
-function world(states, cadence) {
+function world(states, cadence, zero = false) {
   const w = { T: 1000 };
   const tsOf = (b) => TS0 + Math.round(((b - 1000) * cadence) / PER_POLL);
   const headOf = (st) => ({ healthy: w.T, behind: w.T - 3, far: w.T - MARGIN - 20, stuck: 1000, ahead: w.T + 100000 })[st];
   const logsIn = (f, from, to) => {
     const out = [];
     for (let b = Math.max(from, START); b <= to; b++) {
-      const base = { blockNumber: h(b), logIndex: "0x0", blockHash: "0x" + b.toString(16).padStart(64, "0"), blockTimestamp: h(tsOf(b)), removed: false,
+      const base = { blockNumber: h(b), logIndex: "0x0", blockHash: "0x" + b.toString(16).padStart(64, "0"), blockTimestamp: zero ? "0x0" : h(tsOf(b)), removed: false,
         transactionHash: "0x" + (b * 7).toString(16).padStart(64, "0") };
       if (String(f.address).toLowerCase() === TREASURY.usdc && f.topics && f.topics[2]) out.push({ ...base, address: TREASURY.usdc, topics: [TRANSFER, pad(A(0x11)), pad(TREASURY.address)], data: h(1e6) });
       if (String(f.address).toLowerCase() === TOKEN) out.push({ ...base, address: TOKEN, topics: [TRANSFER, pad(b === START ? A(0) : DIST), pad(b === START ? DIST : A(0x5000 + b))], data: h(b === START ? 1e9 : 10) });
@@ -80,37 +86,49 @@ const urls = ["https://e0.example", "https://e1.example", "https://e2.example"];
 const names = (msg) => /e[012]\.example/.test(String(msg));
 
 /** One reader (treasury or token) over `polls` polls on a simulated clock: what each poll did. */
-async function runReader(kind, states, polls) {
-  const cadence = kind === "treasury" ? 20 : 5, w = world(states, cadence);
+async function runReader(kind, states, polls, variant = "a") {
+  const v = VARIANTS[variant], cadence = kind === "treasury" ? 20 : 5, w = world(states, cadence, v.zero);
   let now = TS0 * 1000;
   const rpc = new Rpc(urls, { fetchImpl: w.fetchImpl, timeoutMs: TIMEOUT });
-  const r = new LogReader({ rpc, filters: kind === "treasury" ? treasuryFilters() : tokenFilters({ token: TOKEN, distributor: DIST }), from: START,
-    confirm: kind === "treasury" ? 0 : 2, span: 2000, readMs: READ, headMs: HEAD, margin: MARGIN, stuckMs: 60000, clock: () => now });
+  const r = new LogReader({ rpc, filters: kind === "treasury" ? treasuryFilters() : tokenFilters({ token: TOKEN, distributor: DIST }), from: v.from,
+    confirm: kind === "treasury" ? 0 : 2, span: v.span, maxRanges: 4, readMs: READ, headMs: HEAD, margin: MARGIN, stuckMs: 60000, clock: () => now });
   const seen = new Map(), out = [];
   for (let k = 0; k < polls; k++) {
     now = (TS0 + k * cadence) * 1000;
     const before = r.next, t = performance.now();
     let err = null;
     try {
-      const got = await r.poll();
-      const evs = kind === "treasury" ? treasuryEvents(got.logs, TREASURY).filter(([x]) => x === "tin") : tokenEvents(got.logs, { decimals: 0 }).filter(([x]) => x === "transfer");
-      for (const [, e] of evs) seen.set(e.block, (seen.get(e.block) || 0) + 1);
+      // handed over range by range, as the relay does
+      await r.poll({ hand: (g) => {
+        const evs = kind === "treasury" ? treasuryEvents(g.logs, TREASURY).filter(([x]) => x === "tin") : tokenEvents(g.logs, { decimals: 0 }).filter(([x]) => x === "transfer");
+        for (const [, e] of evs) seen.set(e.block, (seen.get(e.block) || 0) + 1);
+      } });
       err = r.trouble;
     } catch (e) { err = String(e.message || e); }
-    out.push({ k, at: k * cadence, moved: r.next > before, err, ms: performance.now() - t });
+    // how far behind the chain's real head its place is, and whether it read all it could (level with its second head)
+    out.push({ k, at: k * cadence, moved: r.next > before, err, ms: performance.now() - t, lag: w.T - (r.next - 1), level: Number.isFinite(r.safe) && r.next - 1 >= r.safe });
     w.T += PER_POLL;
   }
   return { out, seen, next: r.next, cadence };
 }
 
-/** The four assertions on one reader's run. */
-function check(kind, states, run) {
-  const label = `${kind} [${states.join(", ")}]`, { out, seen, next, cadence } = run;
+/** The assertions on one reader's run. */
+function check(kind, states, run, variant = "a") {
+  const label = `${kind} ${variant} [${states.join(", ")}]`, { out, seen, next, cadence } = run;
   const healthy = states.filter((s) => HEALTHY.has(s)).length;
   // (1) two or more healthy endpoints: it moves every poll
   if (healthy >= 2) for (const p of out) assert.ok(p.moved, `${label}: poll ${p.k} did not move (${p.err})`);
   // (2) nothing passed over: every block from the start to its place, each once
   for (let b = START; b < next; b++) assert.equal(seen.get(b), 1, `${label}: block ${b} delivered ${seen.get(b) || 0} times`);
+  // (5) how far behind the real head: once it has read all it could, within the margin and a poll's blocks, or told
+  const threshold5 = kind === "treasury" ? 6 : 12, bound5 = kind === "treasury" ? 200 : 125, allowed = MARGIN + PER_POLL + (kind === "treasury" ? 0 : 2) + 3;
+  const level = out.findIndex((p) => p.level), behind = level < 0 ? -1 : out.findIndex((p, i) => i >= level && p.lag > allowed);
+  if (SEEN(states) && behind >= 0 && out[out.length - 1].at - out[behind].at >= bound5) {
+    let fails = 0, told = null;
+    for (const p of out) { fails = p.err ? fails + 1 : 0; if (fails >= threshold5 && told === null && p.k >= behind) told = p; }
+    assert.ok(told && told.at - out[behind].at <= bound5, `${label}: ${out[behind].lag} blocks behind the head from poll ${behind}, told ${told ? `${told.at - out[behind].at} s later` : "never"} (${out.slice(behind).map((p) => p.err).join(" | ")})`);
+    assert.ok(names(told.err), `${label}: the line names an endpoint: ${told.err}`);
+  }
   assert.ok([...seen.keys()].every((b) => b < next), `${label}: a block past its place`);
   // (3) stopped: told within the bound, by a line naming an endpoint
   const threshold = kind === "treasury" ? 6 : 12, bound = kind === "treasury" ? 200 : 125;
@@ -127,22 +145,22 @@ function check(kind, states, run) {
   return { stalled: stall < out.length, told: stall < out.length };
 }
 
-for (const kind of ["treasury", "token"]) {
-  test(`every state of three endpoints, the ${kind} reader: moves, passes nothing over, tells when it stops, bounded polls (84 cells)`, { timeout: 600000 }, async () => {
+for (const kind of ["treasury", "token"]) for (const variant of ["a", "b"]) {
+  test(`every state of three endpoints, the ${kind} reader (${variant === "a" ? "one range a poll" : "catch-ups, zero block times"}): moves, passes nothing over, stays near the head or tells, tells when it stops, bounded polls (84 cells)`, { timeout: 600000 }, async () => {
     const polls = kind === "treasury" ? 18 : 34;
     const runs = [];
-    for (let i = 0; i < cells.length; i += 21) runs.push(...(await Promise.all(cells.slice(i, i + 21).map((st) => runReader(kind, st, polls)))));
+    for (let i = 0; i < cells.length; i += 21) runs.push(...(await Promise.all(cells.slice(i, i + 21).map((st) => runReader(kind, st, polls, variant)))));
     let stalled = 0;
-    cells.forEach((st, i) => { if (check(kind, st, runs[i]).stalled) stalled++; });
-    console.log(`# ${kind}: 84 cells, ${stalled} where it stops (each told within its bound)`);
+    cells.forEach((st, i) => { if (check(kind, st, runs[i], variant).stalled) stalled++; });
+    console.log(`# ${kind} ${variant}: 84 cells, ${stalled} where it stops (each told within its bound)`);
   });
 }
 
-test("every state of three endpoints, the ledger: moves with the reader, applies every transfer once, bounded feeds (84 cells)", { timeout: 600000 }, async (t) => {
+test("every state of three endpoints, the ledger (one range a poll; catch-ups with zero block times): moves with the reader, applies every transfer once, bounded feeds (84 cells)", { timeout: 600000 }, async (t) => {
   t.mock.method(console, "log", () => {});
   const LEDGER = 300;
-  async function runLedger(states) {
-    const w = world(states, 5);
+  async function runLedger(states, variant) {
+    const w = world(states, 5, VARIANTS[variant].zero);
     const st = sqlStorage(), store = new Map();
     const ctx = { storage: { get: async (k) => store.get(k), put: async (k, v) => store.set(k, JSON.parse(JSON.stringify(v))), getAlarm: async () => 1, setAlarm: async () => {}, deleteAlarm: async () => {},
       sql: st.sql, transactionSync: st.transactionSync }, blockConcurrencyWhile: (fn) => fn(), acceptWebSocket() {}, getWebSockets: () => [] };
@@ -151,6 +169,7 @@ test("every state of three endpoints, the ledger: moves with the reader, applies
     await r.ready;
     r.rpcs.set("arbitrum", new Rpc(urls, { fetchImpl: w.fetchImpl, timeoutMs: TIMEOUT }));
     await r.arrange(factsOf(r.operator, null), Date.now());
+    if (variant === "b") { r.token.reader.span = r.token.reader.maxSpan = 25; r.token.reader.maxRanges = 4; }       // a catch-up, four ranges a poll
     let now = TS0 * 1000;
     r.token.reader.clock = () => now;                     // the stuck rule on the relay's own minutes (a 5 s poll)
     const out = [];
@@ -165,10 +184,10 @@ test("every state of three endpoints, the ledger: moves with the reader, applies
     return { out, transfers: r.ledger.s.transfers, cursor: r.ledger.cursor, fails: r.token.fails, err: r.token.err };
   }
   let stalled = 0;
-  for (let i = 0; i < cells.length; i += 12) {
-    const part = cells.slice(i, i + 12), runs = await Promise.all(part.map(runLedger));
+  for (const variant of ["a", "b"]) for (let i = 0; i < cells.length; i += 12) {
+    const part = cells.slice(i, i + 12), runs = await Promise.all(part.map((st) => runLedger(st, variant)));
     part.forEach((states, j) => {
-      const label = `ledger [${states.join(", ")}]`, { out, transfers, cursor, err } = runs[j];
+      const label = `ledger ${variant} [${states.join(", ")}]`, { out, transfers, cursor, err } = runs[j];
       const healthy = states.filter((s) => HEALTHY.has(s)).length;
       if (healthy >= 2) for (const p of out) {
         assert.ok(p.moved, `${label}: poll ${p.k}: the ledger did not move (${p.err})`);
@@ -180,7 +199,7 @@ test("every state of three endpoints, the ledger: moves with the reader, applies
       for (const p of out) { assert.ok(p.lgMs <= LEDGER + 150, `${label}: the ledger's share took ${Math.round(p.lgMs)} ms`); assert.ok(p.ms <= READ + LEDGER + 400, `${label}: poll ${p.k} took ${Math.round(p.ms)} ms`); }
     });
   }
-  console.log(`# ledger: 84 cells, ${stalled} where it stops (with the token reader, which tells)`);
+  console.log(`# ledger: 168 runs (84 cells, two ways), ${stalled} where it stops (with the token reader, which tells)`);
 });
 
 test("the relay counts a reader's trouble and tells the owner with its line: a stuck second endpoint under the treasury", async (t) => {
@@ -194,6 +213,7 @@ test("the relay counts a reader's trouble and tells the owner with its line: a s
   await r.arrange(factsOf(r.operator, null), Date.now());
   assert.ok(r.treasury, "the treasury reader");
   let now = TS0 * 1000;
+  r.hub.launch = { at: new Date(Date.now() + 3600e3).toISOString() };     // a launch in sight: troubles are told
   r.treasury.reader.clock = () => now;
   r.treasury.reader.next = START; r.treasury.reader.start = START;
   for (let k = 0; k < 12; k++) {

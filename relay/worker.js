@@ -473,7 +473,10 @@ export class Relay {
   status(now) {
     const venues = {};
     for (const [k, l] of this.links) venues[k] = l.status(now);
-    const rs = (r) => r && { up: r.ok, endpoint: r.rpc.stats.endpoint, requests: r.rpc.stats.requests, failures: r.rpc.stats.failures, last_error: r.rpc.stats.last_error, next: r.reader.next };
+    // `fails`: polls in a row that failed or reported trouble, `trouble` its line (counted and shown here whether or not
+    // it is told: before a launch is in sight nobody is told)
+    const rs = (r) => r && { up: r.ok, endpoint: r.rpc.stats.endpoint, requests: r.rpc.stats.requests, failures: r.rpc.stats.failures, last_error: r.rpc.stats.last_error, next: r.reader.next,
+      fails: r.fails || 0, trouble: r.fails ? r.err || null : null };
     const lg = this.ledger && { block: this.ledger.cursor, at: this.ledger.s.ts ? iso(this.ledger.s.ts * 1000) : null, transfers: this.ledger.s.transfers,
       status: this.lgc.status, since: this.lgc.since ? iso(this.lgc.since) : null, queue: this.lgQueue.length, switch: this.lgSwitch,
       tick_ms: this.lgMs || 0, tick_max_ms: this.lgMaxMs || 0, rows: { written: this.ledger.stats.rt_written, read: this.ledger.stats.rt_read },
@@ -721,18 +724,25 @@ export class Relay {
     if (o) await this.alert(key, backText(now - o.since), now, true);
   }
 
-  /** What is checked on every tick: the chain readers always (the treasury's is live before the launch: a reader that
-   *  cannot move is told whether or not the venues are open; the review's third round), the venues, the price's exchange
-   *  and the docs once the launch facts name venues and their lead time has passed (the venues open). */
+  /** What is checked on every tick: the chain readers once a launch is in sight (the launch facts carry `at` and it is
+   *  within 24 hours, or the venues are open: before that nothing a reader sees is on a page that depends on it, and a
+   *  line the owner cannot act on at night teaches him to ignore the channel; the trouble is counted and shown in `src`,
+   *  told to nobody), the venues, the price's exchange and the docs once the venues open. */
+  launchInSight(now) {
+    const at = Date.parse((this.hub.launch && this.hub.launch.at) || (factsOf(this.operator, this.found).at || ""));
+    return this.links.size > 0 || (Number.isFinite(at) && now >= at - 24 * 3600e3);
+  }
+
   async checkAlerts(now) {
     const a = this.alerts, c = this.cfg;
-    if (this.treasury) {
+    const sight = this.launchInSight(now);
+    if (this.treasury && sight) {
       const t = this.treasury;
       await this.trouble("treasury", (t.fails || 0) >= c.ALERT_TREASURY_FAILS, now, 0,
         () => `The Protocol Treasury reader has not read cleanly ${t.fails} times in a row: ${t.err || "no answer"}. Buyback and burn figures lag or pause until it does.`,
         () => "The Protocol Treasury reader is reading again.");
     }
-    if (this.token) {
+    if (this.token && sight) {
       const t = this.token;
       await this.trouble("chain", (t.fails || 0) >= c.ALERT_CHAIN_FAILS, now, 0,
         () => `The token's ${t.key.split(":")[0]} reader has not read cleanly ${t.fails} times in a row: ${t.err || "no answer"}. Transfers, claims and the ledger lag or pause until it does.`,
@@ -842,9 +852,9 @@ export class Relay {
   async pollTreasury() {
     const t = this.treasury;
     try {
-      const { head, logs } = await t.reader.poll();
+      // each range handed over whole before the reader's place moves past it (relay/chain.js LogReader.poll)
+      const { head } = await t.reader.poll({ hand: (g) => { this.hub.begin("treasury", t.reader.start); this.hub.events(treasuryEvents(g.logs, this.cfg.treasury)); } });
       this.hub.begin("treasury", t.reader.start);
-      for (const [kind, e] of treasuryEvents(logs, this.cfg.treasury)) this.hub.event(kind, e);
       this.hub.set("heads", { ...this.hub.heads, treasury: { chain: this.cfg.treasury.chain, n: head.n, ts: head.ts } });
       this.readOk(t, "treasury");
     } catch (e) {
@@ -857,9 +867,9 @@ export class Relay {
     const t = this.token;
     try {
       const from0 = t.reader.next;
-      const { head, logs, to } = await t.reader.poll();
+      // each range handed over whole before the reader's place moves past it (relay/chain.js LogReader.poll)
+      const { head, logs, to } = await t.reader.poll({ hand: (g) => { this.hub.begin("chain", t.reader.start); this.hub.events(tokenEvents(g.logs, { decimals: t.decimals, burn: t.burn })); } });
       this.hub.begin("chain", t.reader.start);
-      for (const [kind, e] of tokenEvents(logs, { decimals: t.decimals, burn: t.burn })) this.hub.event(kind, e);
       this.hub.set("heads", { ...this.hub.heads, chain: { chain: t.key.split(":")[0], n: head.n, ts: head.ts } });
       this.readOk(t, "chain");
       // a new range for the ledger's queue; with none (the reader at the head), the ledger still catches up on its own
@@ -985,6 +995,11 @@ export class Relay {
     // (which lifts the budget for the rest of the day); then it carries on, and the owner hears it is back
     const day = new Date(now).toISOString().slice(0, 10), cap = this.rowsBudget();
     const spent = this.rowsSpent(l, day);
+    // one notice a day at 80% of the day's budget, so a budget too small for the day is raised before the figures stop
+    if (cap > 0 && c.rows_lift !== day && spent >= 0.8 * cap && spent < cap && c.rows_warn !== day) {
+      const big = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+      if (await this.alert("ledger:budget80", `The token figures have used 80% of today's write budget (${big(spent)} of ${big(cap)}); they stop at 100% until 00:00 UTC unless the budget is raised.`, now)) c.rows_warn = day;
+    }
     if (cap > 0 && c.rows_lift !== day && spent >= cap) {
       c.rows_stop = day;
       if (c.status !== "stopped") {

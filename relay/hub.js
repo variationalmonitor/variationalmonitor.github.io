@@ -66,15 +66,21 @@ export class Hub {
     if (this.cover[dom] === null || this.cover[dom] === undefined) this.cover[dom] = block;
   }
 
-  event(kind, data) {
-    this.seq++;
-    const s = JSON.stringify([this.seq, kind, data]);
-    this.ring.push(entry(this.seq, kind, data, s));
-    this.bytes += s.length;
-    this.pending.push(s);
-    if (kind === "bar") {
-      this.bars.push(data);
-      if (this.bars.length > this.barsKept) this.bars.splice(0, this.bars.length - this.barsKept);
+  event(kind, data) { return this.events([[kind, data]]); }
+
+  /** A reader's range handed over: every event given a seq and its text first (what can throw), then all of them taken
+   *  into the ring and the frames together, or none (the review's fourth round: a range is handed over whole). */
+  events(list) {
+    const made = list.map(([kind, data], j) => [kind, data, JSON.stringify([this.seq + 1 + j, kind, data])]);
+    for (const [kind, data, s] of made) {
+      this.seq++;
+      this.ring.push(entry(this.seq, kind, data, s));
+      this.bytes += s.length;
+      this.pending.push(s);
+      if (kind === "bar") {
+        this.bars.push(data);
+        if (this.bars.length > this.barsKept) this.bars.splice(0, this.bars.length - this.barsKept);
+      }
     }
     while (this.ring.length > this.ringMax || this.bytes > this.ringBytes) this.evict();
     return this.seq;

@@ -237,16 +237,22 @@ export class LogReader {
    *  answer their heads, or no range could be read; it reads but reports `trouble` (counted the same way) when the second
    *  head trails the leader by more than `margin` with no two endpoints agreeing, or when the range's end has not moved
    *  for `stuckMs` while the leader's head has. */
-  async poll() {
+  async poll({ hand = null } = {}) {
     const deadline = Date.now() + this.readMs, now = this.clock(), one = this.rpc.urls.length === 1;
     let heads = await this.rpc.heads({ deadline: Math.min(deadline, Date.now() + this.headMs), margin: this.margin, need: this.next === null ? null : this.next + this.confirm });
     if (!heads.length) throw new Error(`no endpoint answered its head within ${this.headMs} ms`);
     const host = (h) => this.rpc.host(h.i);
     if (!one && heads.length < 2) throw new Error(`only ${host(heads[0])} answered its head (block ${heads[0].n}) within ${this.headMs} ms: a range waits for a second endpoint`);
     this.trouble = null; this.note = null;
-    if (!one && heads.length === 3 && heads[0].n - heads[1].n > this.margin && heads[1].n - heads[2].n <= this.margin) {
+    const outlier = !one && heads.length === 3 && heads[0].n - heads[1].n > this.margin && heads[1].n - heads[2].n <= this.margin;
+    if (!outlier) this.leftOut = null;
+    if (outlier) {
       // the leader alone, far ahead of two that agree: a wrong head, left out of this poll (said in the status, not counted)
       this.note = `${host(heads[0])} reports block ${heads[0].n}, ${heads[0].n - heads[1].n} ahead of ${host(heads[1])} and ${host(heads[2])}: left out`;
+      // the same endpoint left out for stuckMs while its head moves: either it is wrong or the two are behind; the
+      // figures may be that far behind, so it is trouble, told (the review's fourth round: 300 blocks behind for 280 s)
+      const lo = this.leftOut && this.leftOut.i === heads[0].i ? this.leftOut : (this.leftOut = { i: heads[0].i, since: now, n: heads[0].n });
+      if (now - lo.since > this.stuckMs && heads[0].n > lo.n) this.trouble = `${host(heads[0])} has been more than ${this.margin} blocks ahead of ${host(heads[1])} and ${host(heads[2])} for ${Math.max(1, Math.round((now - lo.since) / 60e3))} min while moving (${heads[0].n} against ${heads[1].n}), left out: if it is right, these figures are ${heads[0].n - heads[1].n} blocks behind`;
       this.rpc.headOf.delete(heads[0].i);
       this.rpc.alive = this.rpc.alive.filter((i) => i !== heads[0].i);
       heads = heads.slice(1);
@@ -259,6 +265,8 @@ export class LogReader {
     this.heads = heads;
     this.rpc.at = lead.i;
     const safe = second.n - this.confirm;
+    // a reader with no place yet starts `lookback` blocks back from what it may read (lost in 82289f4, restored)
+    if (this.next === null) this.next = this.start = Math.max(0, safe - this.lookback + 1);
     // the stuck rules: the range's end has stood for stuckMs while the leader's head moved (a second endpoint stuck), or
     // no endpoint's head has moved for stuckMs (every endpoint stuck, or the chain stopped)
     if (!one) {
@@ -271,43 +279,57 @@ export class LogReader {
         else if (now - k.leadAt > this.stuckMs) this.trouble = `no endpoint's head has moved past block ${k.lead} for ${min(now - k.leadAt)} min (${list})`;
       }
     }
+    this.safe = safe;
     const logs = [];
     let ranges = 0;
     this.ranges = [];
     while (this.next <= safe && ranges < this.maxRanges && Date.now() < deadline) {
-      const to = Math.min(safe, this.next + this.span - 1);
-      let got, header;
-      const params = this.filters.map((f) => [{ address: f.address, topics: f.topics, fromBlock: hex(this.next), toBlock: hex(to) }]);
+      const from = this.next, to = Math.min(safe, from + this.span - 1);
+      let range;
       try {
-        // the range's last block in the same request: an endpoint that does not hold it yet answers it null, which counts
-        // as no answer (the next endpoint is asked), so an empty list from an endpoint behind the head never counts
-        got = await this.rpc.batch([...params.map((p) => ["eth_getLogs", p]), ["eth_getBlockByNumber", [hex(to), false]]], { deadline });
-        header = got.pop();
-        this.lastAt = this.rpc.at;                 // the endpoint that gave these logs (the ledger's agreement asks another)
-        // an empty list is kept only once a second endpoint holding the range answers empty too
-        for (let j = 0; j < got.length; j++) if (Array.isArray(got[j]) && !got[j].length && this.rpc.urls.length > 1) got[j] = await this.rpc.askOthers("eth_getLogs", params[j], { deadline });
+        // every await of a range (its logs, the confirmations of empty lists, its blocks' times), then its hand-over to
+        // the caller (the hub's events): all of it, or the range is read again next poll
+        range = await this.readRange(from, to, deadline);
+        if (hand) await hand(range);
       } catch (e) {
         if (e instanceof RangeRefused && this.span > 1) { this.span = Math.max(1, Math.floor(this.span / 2)); continue; }
         // out of time (a slow endpoint, a heavy range): the next poll tries half as wide
         if (Date.now() >= deadline && this.span > 1) this.span = Math.max(1, Math.floor(this.span / 2));
-        // the first range failing: said with the block it ended at and the endpoint whose head set it
-        if (!ranges && !(e instanceof RangeRefused)) throw new Error(`blocks ${this.next} to ${to} (to the second head, ${host(second)}'s) could not be read: ${short(e)}`);
-        // the ranges read before this one stand (their logs go out, the reader's place moves past them only); this one
-        // is read again next time
+        // the ranges handed over before this one stand; this one is read again next poll
         if (ranges) break;
-        throw e;
+        if (e instanceof RangeRefused) throw e;
+        throw new Error(`blocks ${from} to ${to} (to the second head, ${host(second)}'s) could not be read: ${short(e)}`);
       }
-      const batch = [];
-      got.forEach((list, j) => list.forEach((log) => { if (!log.removed) batch.push({ kind: this.filters[j].kind, log }); }));
-      await stampLogs(this.rpc, batch, { deadline: Math.max(deadline, Date.now() + 500) });
-      logs.push(...batch);
-      this.ranges.push({ from: this.next, to, toHash: header.hash, at: this.lastAt });
+      // the reader's place: it moves here and nowhere else, once the range has been handed over whole (the review's
+      // fourth round: a block-time request failing after earlier ranges had moved the place lost their payments)
       this.next = to + 1;
+      logs.push(...range.logs);
+      this.ranges.push({ from, to, toHash: range.toHash, at: range.at });
       ranges++;
       if (this.span < this.maxSpan) this.span = Math.min(this.maxSpan, this.span * 2);
     }
     logs.sort((a, b) => parseInt(a.log.blockNumber, 16) - parseInt(b.log.blockNumber, 16) || parseInt(a.log.logIndex, 16) - parseInt(b.log.logIndex, 16));
     return { head, logs, to: this.next - 1, trouble: this.trouble };
+  }
+
+  /** One range, read whole: its logs with the range's last block from one endpoint, each empty list confirmed by a second
+   *  endpoint holding that block, each log's block time. {from, to, toHash, at (the endpoint), logs: [{kind, log, ts}]}
+   *  sorted by block and log index. Throws if any of it fails; nothing is kept from a range that throws. */
+  async readRange(from, to, deadline) {
+    const params = this.filters.map((f) => [{ address: f.address, topics: f.topics, fromBlock: hex(from), toBlock: hex(to) }]);
+    // the range's last block in the same request: an endpoint that does not hold it yet answers it null, which counts as
+    // no answer (the next endpoint is asked), so an empty list from an endpoint behind the head never counts
+    const got = await this.rpc.batch([...params.map((p) => ["eth_getLogs", p]), ["eth_getBlockByNumber", [hex(to), false]]], { deadline });
+    const header = got.pop(), at = this.rpc.at;
+    this.lastAt = at;                          // the endpoint that gave these logs (the ledger's agreement asks another)
+    // an empty list is kept only once a second endpoint holding the range answers empty too
+    for (let j = 0; j < got.length; j++) if (Array.isArray(got[j]) && !got[j].length && this.rpc.urls.length > 1) got[j] = await this.rpc.askOthers("eth_getLogs", params[j], { deadline });
+    const batch = [];
+    got.forEach((list, j) => list.forEach((log) => { if (!log.removed) batch.push({ kind: this.filters[j].kind, log }); }));
+    await stampLogs(this.rpc, batch, { deadline: Math.max(deadline, Date.now() + 500) });
+    if (batch.some((x) => !Number.isFinite(x.ts))) throw new Error(`a block time in blocks ${from} to ${to} was not answered`);
+    batch.sort((a, b) => parseInt(a.log.blockNumber, 16) - parseInt(b.log.blockNumber, 16) || parseInt(a.log.logIndex, 16) - parseInt(b.log.logIndex, 16));
+    return { from, to, toHash: header.hash, at, logs: batch };
   }
 
   // the block's time: on the log where the endpoint puts it (blockTimestamp), else from the block, 100 to a batch

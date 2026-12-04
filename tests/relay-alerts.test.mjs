@@ -72,14 +72,21 @@ test("a flapping venue sends no fifty: one start per half hour, and no back for 
   assert.ok(f.sent.length < 30);
 });
 
-test("before the venues open: only a chain reader that cannot read is told (the review's third round), no venue or docs alert", async () => {
+test("before a launch is in sight a reader's trouble is counted and shown, told to nobody; within 24 hours of `at`, or with the venues open, it is told", async () => {
   const f = fakes(), r = await relayWith(f);
+  const now = Date.parse("2026-12-04T12:00:00Z");
   r.treasury = { fails: 20, err: "HTTP 429" };
   r.docsMeta.ok_at = 1;
-  await r.checkAlerts(Date.parse("2026-12-04T12:00:00Z"));
-  assert.deepEqual(f.sent, ["The Protocol Treasury reader has not read cleanly 20 times in a row: HTTP 429. Buyback and burn figures lag or pause until it does."]);
+  await r.checkAlerts(now);
+  assert.deepEqual(f.sent, [], "no launch facts: nobody told");
+  r.hub.launch = { at: "2026-12-06T12:00:00Z" };
+  await r.checkAlerts(now);
+  assert.deepEqual(f.sent, [], "a launch 48 hours away: nobody told");
+  r.hub.launch = { at: "2026-12-05T11:00:00Z" };
+  await r.checkAlerts(now);
+  assert.deepEqual(f.sent, ["The Protocol Treasury reader has not read cleanly 20 times in a row: HTTP 429. Buyback and burn figures lag or pause until it does."], "within 24 hours of the launch");
   r.treasury.fails = 0;
-  await r.checkAlerts(Date.parse("2026-12-04T12:05:00Z"));
+  await r.checkAlerts(now + 300e3);
   assert.equal(f.sent[1], "The Protocol Treasury reader is reading again.");
   assert.equal(f.sent.length, 2, "the docs unread before the venues open: nothing");
 });
