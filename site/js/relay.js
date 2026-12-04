@@ -158,6 +158,8 @@ export function relaySource(urls, base, on, { WS = typeof WebSocket === 'functio
       const r = await fetchImpl(urls.state, { cache: 'no-store' });
       // a rehearsal's path that answers 404 (its secret wrong or removed): not running; nothing else is asked instead
       if (on.missing) on.missing(r.status === 404);
+      // neither the socket nor the snapshot answers: the page may fall back to the hourly copy of the relay's figures
+      if (!r.ok && on.unreachable) on.unreachable();
       if (r.ok) {
         const doc = await r.json();
         if (doc && doc.t === 'snap') {
@@ -168,7 +170,7 @@ export function relaySource(urls, base, on, { WS = typeof WebSocket === 'functio
           }
         }
       }
-    } catch { /* quiet: the files stay on the page with their As of */ }
+    } catch { if (on.unreachable) on.unreachable(); /* quiet: the files stay on the page with their As of */ }
     schedulePoll();
   };
   // the first poll as soon as the socket has failed twice (a rehearsal's missing path is then said within seconds), then

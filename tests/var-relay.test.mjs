@@ -252,3 +252,34 @@ test('the dress rehearsal: a page waits for its own figures, the pair is the tok
   const { readFileSync } = await import('node:fs');
   assert.match(readFileSync(new URL('../site/css/components.css', import.meta.url), 'utf8'), /@media \(max-width: 480px\) \{ \.cell-share \.cell-bar \{ display: none; \} \}/);
 });
+
+// Spec 48's fallback: the hourly copy of the relay's figures (var_live.json once the token trades) is shown only when
+// neither the socket nor the snapshot answers, As of its time; the relay's own figures replace it when it answers.
+test('the hourly fallback: only when the socket and the snapshot both fail, As of its time, until the relay answers', async () => {
+  const { readFileSync } = await import('node:fs');
+  const st = JSON.parse(readFileSync(new URL('./fixtures/relay_state.json', import.meta.url), 'utf8'));
+  const fb = { as_of: st.lg.ts, token: { contract: st.launch.token }, fallback: { at: st.lg.ts, lg: st.lg, lgl: st.lgl, lgs: st.lgs, tk: { price: 0.61, turnover: 5000, ts: Date.parse(st.lg.ts), venues: { 'bybit:EDGEUSDT': [0.61, 5000] }, ref: 'bybit:EDGEUSDT' }, market: null, launch: st.launch } };
+  FakeWS.all = [];
+  let ok = false;
+  const s = start({ file: JSON.parse(JSON.stringify(fb)), relay: { stream: 'ws://r/live/stream', state: 'http://r/live/state.json' },
+    relayOpts: { WS: FakeWS, fetchImpl: async () => (ok ? { ok: true, status: 200, json: async () => snap({ seq: 1 }) } : { ok: false, status: 503 }), first: 400, quiet: 800, polls: 40 },
+    redraw: () => {}, status: () => {} });
+  try {
+    assert.equal(s.fallbackAt, undefined, 'not used while the relay may still answer');
+    assert.equal(s.file.genesis, undefined);
+    await sleep(3300);                                    // two sockets failed, then the snapshot
+    assert.equal(s.fallbackAt, fb.as_of, 'As of the copy\'s time');
+    assert.equal(s.stage, 'trading');
+    assert.deepEqual(JSON.parse(JSON.stringify(s.file.genesis)), JSON.parse(JSON.stringify(st.lg.genesis)), 'the copy\'s figures');
+    assert.equal(s.file.market.price, 0.61);
+    assert.ok(!s.on, 'never Live');
+    // the relay answers: its own figures from then on, Live (on the next socket it opens)
+    const n = FakeWS.all.length;
+    for (let i = 0; i < 120 && FakeWS.all.length === n; i++) await sleep(50);
+    const ws = FakeWS.last();
+    ws.push(snap({ seq: 2, lg: { ...st.lg, genesis: { ...st.lg.genesis, recipients: st.lg.genesis.recipients + 1 }, status: 'live' } }));
+    assert.equal(s.fallbackAt, null);
+    assert.ok(s.on);
+    assert.equal(s.file.genesis.recipients, st.lg.genesis.recipients + 1);
+  } finally { s.stop(); }
+});

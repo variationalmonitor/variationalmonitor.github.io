@@ -516,8 +516,12 @@ export function relayLaunch(f) {
  *  from the launch file only while the relay cannot be reached. `rereadBase()` reads the treasury's base again after a
  *  `gap`. Returns { stop, at, on, stage, file, ledger, sink, relay, relayUrls, ledger state }. */
 export function start({ file, relay = null, relayOpts = {}, launch = null, redraw, status, rereadLaunch = null, rereadBase = null, onStage = () => {} }) {
-  const based = !!file.token && !file.seed;
-  let L = launch;
+  // the hourly fallback (var_live.json once the token trades, spec 48: the relay's figures saved by the publish job) is not
+  // a base: the page starts as from the relay's launch facts it carries, and shows those figures only when neither the
+  // socket nor the snapshot answers (useFallback)
+  const fb = file.fallback || null;
+  const based = !!file.token && !file.seed && !fb;
+  let L = launch || (fb && fb.launch ? relayLaunch(fb.launch) : null);
   if (!based && !L && !relay) return null;
   let doc = based ? file : seedDoc(L || { at: '2000-01-01T00:00Z', venues: [{ venue: 'bybit', symbol: 'VARUSDT' }] }, { treasury: file.treasury, treasury_daily: file.treasury_daily }, file.rehearsal || null);
   if (!based && !L) doc.unarmed = true;              // no launch facts yet: nothing is shown until they come
@@ -633,15 +637,34 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
           mark(BURN_CARDS);
         });
       },
-      up: () => { sink.up('relay'); if (fallback) { fallback.stop(); fallback = null; } },
+      up: () => { sink.up('relay'); state.fallbackAt = null; if (fallback) { fallback.stop(); fallback = null; } },
       down: () => { sink.down('relay'); if (!fallback && rereadLaunch && !based) { fallback = launchWatch(rereadLaunch, sink); sources.push(fallback); } },
       // a rehearsal's path answering 404: the header says it is not running (app.js drawAsOf)
       missing: v => { if (state.missing !== v) { state.missing = v; status(); } },
+      unreachable: () => useFallback(),
     }, relayOpts);
     sources.push(src);
   }
   // since launch from the base at once: the page drew its first paint before this, so the tile is drawn again with it
   if (based) since();
+  // the relay's figures as the hourly job saved them, once: the venues' last ticker and figures, the ledger's figures,
+  // lists and series, and the header As of their time (never Live); the relay's own figures replace them when it answers
+  function useFallback() {
+    if (!fb || state.fallbackAt || state.on) return;
+    state.fallbackAt = file.as_of;
+    if (state.stage === 'before' && L) {
+      const t = Date.parse(L.at);
+      trade(doc, { start: Number.isFinite(t) ? Math.floor(t / 60000) * 60000 : Date.now(), o: null, h: null, l: null, c: null, v: 0 }, L);
+      learnToken();
+      go('trading');
+    }
+    if (fb.tk && Number.isFinite(fb.tk.price)) ledger.ticker({ price: fb.tk.price, turnover: fb.tk.turnover, ts: fb.tk.ts, venues: fb.tk.venues, ref: fb.tk.ref || null, net_24h: fb.tk.net_24h, net_from: fb.tk.net_from, sides: fb.tk.sides });
+    if (fb.market) ledger.venues(fb.market);
+    if (fb.lg) { ledger.applyLg(fb.lg); state.ledger = { status: 'fallback', ts: fb.lg.ts || file.as_of, note: null }; }
+    if (fb.lgl) ledger.applyLgl(fb.lgl);
+    if (fb.lgs) ledger.applyLgs(fb.lgs);
+    clearTimeout(timer); timer = 0; pending = new Set(); redraw(null); status();
+  }
   state.ledger = state.ledger || null;
   state.ledgerFigures = ledger;
   state.sink = sink;      // the events' one door (tests drive it)

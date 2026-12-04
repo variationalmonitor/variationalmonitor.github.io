@@ -238,7 +238,10 @@ function drawAsOf() {
   // a page the relay's ledger feeds (spec 48): while the ledger is not live (behind, a rebuild, stopped, off) the header
   // reads As of the figures' own time, as when the relay cannot be reached; nothing on it looks live
   const lgd = app.live && app.live.ledger && LEDGER_PAGES.has(tab) && !sub ? app.live.ledger : null;
-  const rh = rehearsalLine(), lv = lgd && lgd.status !== 'live' && lgd.ts ? { at: lgd.ts, on: false }
+  // the hourly copy of the relay's figures, used while neither the socket nor the snapshot answers: As of its time on
+  // every page of the group
+  const fbAt = app.live && app.live.fallbackAt && pg && pg.state ? app.live.fallbackAt : null;
+  const rh = rehearsalLine(), lv = fbAt ? { at: fbAt, on: false } : lgd && lgd.status !== 'live' && lgd.ts ? { at: lgd.ts, on: false }
     : app.live && (isLive || rh) ? { at: app.live.at, on: app.live.on && isLive } : null;
   // a page whose live sources are connected: Live and the time of the last event; once they stop, As of that time
   // (a phone gives the time alone: the title, the rehearsal's note and the time share one line)

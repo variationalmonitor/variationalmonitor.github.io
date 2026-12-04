@@ -25,6 +25,7 @@ Python standard library only. Safe to re-run.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -190,7 +191,20 @@ def build(args) -> int:
     # made is written in its empty state and the reason said (the page then keeps its pre-launch state, takes the launch
     # facts from the relay, or shows no treasury figure)
     try:
-        live = var.build_live(now)
+        # once the token trades, the relay's current figures (spec 48), read with a short timeout: a reader whose socket
+        # and snapshot both fail sees them As of their time. Before it, or when the relay does not answer, the last saved
+        # figures stay (kept in the store), else the pre-launch state as before
+        saved = STORE / "var" / "live_fallback.json"
+        state = None if args.offline else var.read_relay_state()
+        fb = var.fallback_from_state(state)
+        if fb and not var.check_live(fb):
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            saved.write_text(json.dumps(fb, separators=(",", ":")), encoding="utf-8")
+            live = fb
+            say("VarLive the relay's figures as of %s saved" % fb["as_of"])
+        else:
+            last = read_json_or_none(saved)
+            live = last if last and not var.check_live(last) and (state is None or (state.get("launch") or {}).get("token")) else var.build_live(now)
         errors = var.check_live(live)
         if errors:
             raise ValueError("; ".join(errors))

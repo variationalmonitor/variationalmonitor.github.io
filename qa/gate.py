@@ -1023,10 +1023,16 @@ def check_identities(rep, docs):
         banned = sorted(keys_of(lv, set()) & {"market_cap", "fdv", "polymarket", "valuation", "multiple", "mcap", "implied"})
         if banned:
             bad.append("var_live carries a valuation (%s)" % ", ".join(banned))
-        if lv.get("token") is not None or sorted(lv) != ["as_of", "token"]:
-            bad.append("var_live is not {as_of, token: null}: no launch indexer is built")
-    # a warning: none of the $VAR page's files can hold the site (the build writes each in its empty state if need be)
-    rep.check("identities", "var_live: before launch, {as_of, token: null}; never a valuation", bad, warn=True)
+        if "fallback" in lv:
+            # once the token trades: the relay's figures saved by the publish job (spec 48), of a time not too old
+            fb = lv.get("fallback") or {}
+            if not (lv.get("token") or {}).get("contract") or not isinstance(fb.get("lg"), dict):
+                bad.append("var_live's fallback names no token or carries no ledger figures")
+            elif is_time(lv.get("as_of")) and dt.datetime.now(dt.timezone.utc) - parse_time(lv["as_of"]) > dt.timedelta(hours=3):
+                bad.append("var_live's fallback is more than three hours old (the relay's figures as of %s)" % lv["as_of"])
+        elif lv.get("token") is not None or sorted(lv) != ["as_of", "token"]:
+            bad.append("var_live is neither {as_of, token: null} nor the relay's saved figures")
+    rep.check("identities", "var_live: before launch {as_of, token: null}, after it the relay's saved figures; never a valuation", bad, warn=True)
 
     # var_launch.json: empty, or the time and a venue the page reads, every address well formed, never a valuation
     la, bad = docs.get("var_launch"), []

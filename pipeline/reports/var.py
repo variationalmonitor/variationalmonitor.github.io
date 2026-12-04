@@ -23,6 +23,7 @@ no market cap, no FDV, no multiple, no Polymarket figure (VALUATION_KEYS; the ow
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 
 from sources import docs
 
@@ -263,10 +264,51 @@ def _close(a, b, tol):
     return a is not None and b is not None and abs(a - b) <= tol * max(1.0, abs(b))
 
 
+RELAY_STATE = "https://varmonitor.xyz/live/state.json"
+
+
+def fallback_from_state(state) -> dict | None:
+    """var_live.json once the token trades (spec 48): the relay's current figures as the hourly publish job saves them, for
+    a reader whose socket and snapshot both fail: the time they are of, the token's facts, and under `fallback` the
+    relay's own parts (lg, lgl, lgs, tk, market, launch) exactly as the relay sends them. None when the relay names no
+    token or its ledger has given nothing yet (then nothing is saved)."""
+    if not isinstance(state, dict):
+        return None
+    launch, lg = state.get("launch") or {}, state.get("lg")
+    if not launch.get("token") or not isinstance(lg, dict) or not lg.get("ts"):
+        return None
+    at = state.get("at")
+    at_iso = iso_z(datetime.fromtimestamp(at / 1000, timezone.utc)) if isinstance(at, (int, float)) else lg["ts"]
+    return {"as_of": lg["ts"], "token": {"contract": launch["token"], "chain": launch.get("chain"), "distributor": launch.get("distributor")},
+            "fallback": {"at": at_iso, **{k: state.get(k) for k in ("lg", "lgl", "lgs", "tk", "market", "launch")}}}
+
+
+def read_relay_state(url=RELAY_STATE, timeout=10):
+    """The relay's snapshot over HTTP (a short timeout); None when it does not answer."""
+    import json as _json
+    import urllib.request as _u
+    try:
+        with _u.urlopen(_u.Request(url, headers={"User-Agent": "variationalmonitor-publish/1.0"}), timeout=timeout) as r:
+            return _json.loads(r.read().decode("utf-8"))
+    except Exception:  # noqa: BLE001 - the relay never holds the build
+        return None
+
+
 def check_live(live: dict) -> list[str]:
     """The launch state's contract, for the pipeline's file and the preview's rehearsal file alike (empty = pass)."""
     if not isinstance(live, dict):
         return ["var_live: not an object"]
+    if "fallback" in live:
+        # the relay's figures saved by the publish job: its time, the token, and the relay's own parts
+        fb = live.get("fallback") or {}
+        bad = [] if _STAMP.match(str(live.get("as_of", ""))[:16] + "Z") or isinstance(live.get("as_of"), str) else ["var_live: as_of"]
+        if not (live.get("token") or {}).get("contract"):
+            bad.append("var_live: the fallback names no token")
+        if not isinstance(fb.get("lg"), dict):
+            bad.append("var_live: the fallback carries no ledger figures")
+        if sorted(_keys(live, set()) & VALUATION_KEYS):
+            bad.append("var_live: a valuation key")
+        return bad
     banned = sorted(_keys(live, set()) & VALUATION_KEYS)
     if banned:
         return ["var_live: carries a valuation (%s)" % ", ".join(banned)]
