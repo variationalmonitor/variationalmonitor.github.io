@@ -71,8 +71,12 @@ export function object(w, { launch = {}, kv = {}, env = {}, st = sqlStorage(), s
       r.rpcs.set("arbitrum", w.rpc());
       await r.readOperator(Date.now());
       await r.arrange(o.facts(), Date.now());
+      // the reader's clock stands still unless a test moves it (`o.clock`): the stand-in's head moves only when a test
+      // moves it, and the stuck rule must not depend on how fast this machine runs (round 2, item 6)
+      if (r.token) r.token.reader.clock = () => o.clock;
       return r;
     },
+    clock: Date.now(),
     /** One tick's chain work: the operator's facts read again, the ledger's facts, the chain polled (and so the ledger fed). */
     async step(now = Date.now()) {
       r.next.ops = 0;
@@ -80,6 +84,7 @@ export function object(w, { launch = {}, kv = {}, env = {}, st = sqlStorage(), s
       const f = o.facts();
       r.hub.set("launch", f);
       await r.arrange(f, now);
+      if (r.token && !r.token.reader.kit) { r.token.reader.clock = () => o.clock; r.token.reader.kit = true; }
       if (r.lgc && r.lgc.rebuild) await r.rebuildLedger(f, now);
       await r.ledgerFacts(f, now);
       if (r.token) await r.pollChain();

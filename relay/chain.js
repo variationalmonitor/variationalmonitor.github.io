@@ -43,6 +43,19 @@ const RANGE = /range|too many|more than|limit exceeded|response size|timed out|1
  *  a failing endpoint: how far back it serves is learned from its answers (`Rpc.reach`). */
 export class ArchiveRefused extends Error {}
 const ARCHIVE = /archive|personal token|pruned|history is not available|historical state/i;
+/** What may be shown of an endpoint's failure (S08): never its own text (a keyed provider may echo its key or more in
+ *  an error), only a category and a code. A JSON-RPC error: its code and range, archive, revert or error. Anything else
+ *  the request threw: HTTP and the status, timeout, or no answer. Errors made here carry `safe`. */
+const safeRpc = (err) => { const m = String((err && err.message) || ""); return `${Number.isFinite(err && err.code) ? err.code : "?"} ${RANGE.test(m) ? "range" : ARCHIVE.test(m) ? "archive" : /revert/i.test(m) ? "revert" : "error"}`; };
+const mark = (e) => { e.safe = true; return e; };
+const safeText = (e) => {
+  if (e && e.safe) return e.message;
+  const m = String((e && e.message) || "");
+  if ((e && e.name === "TimeoutError") || /timed? ?out|aborted/i.test(m)) return "timeout";
+  if (/^HTTP \d{3}$/.test(m)) return m;
+  return "no answer";
+};
+
 /** No second endpoint holding a range's last block confirmed an empty list (the range waits, or is read shorter). */
 export class Unconfirmed extends Error {}
 // how long a refusal is remembered: the endpoint's reach may grow back (a plan, a load balancer's other server)
@@ -111,45 +124,46 @@ export class Rpc {
     for (const i of this.order().filter((k) => !only || only(k))) {
       // a caller with a deadline (the ledger's share of a tick) waits no longer than it, however many endpoints are slow
       const wait = this.wait(deadline);
-      if (wait <= 0) throw new Error(`no endpoint answered within the time left: ${last && last.message}`);
+      if (wait <= 0) throw mark(new Error(`no endpoint answered within the time left${last ? `: ${safeText(last)}` : ""}`));
       const url = this.urls[i];
       this.stats.requests++; this.count(i, "request");
       try {
         const body = calls.map(([method, params], id) => ({ jsonrpc: "2.0", id, method, params }));
         const res = await this.fetchImpl(url, { method: "POST", headers: { "content-type": "application/json", "user-agent": this.ua },
           body: JSON.stringify(calls.length === 1 ? body[0] : body), signal: AbortSignal.timeout(wait) });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        let out = await res.json();
+        if (!res.ok) throw mark(new Error(`HTTP ${res.status}`));
+        let out;
+        try { out = await res.json(); } catch { throw mark(new Error("no JSON answer")); }
         if (!Array.isArray(out)) out = [out];
-        const byId = new Map(out.map((r) => [r.id, r]));
+        const byId = new Map(out.map((r) => [r && r.id, r]));
         const results = calls.map((_, id) => byId.get(id));
-        if (results.some((r) => !r)) throw new Error("missing answer");
+        if (results.some((r) => !r)) throw mark(new Error("missing answer"));
         this.noteLogs(i, calls, results);
         if (tolerant) { this.at = i; this.stats.endpoint = new URL(url).host; this.count(i, "ok"); return results.map((r) => (r.error ? null : r.result)); }
         const bad = results.find((r) => r.error);
         if (bad) {
-          const msg = `${bad.error.code} ${bad.error.message}`;
-          if (RANGE.test(bad.error.message || "")) throw new RangeRefused(msg);
-          if (ARCHIVE.test(bad.error.message || "")) throw new ArchiveRefused(msg);
-          throw new Error(msg);
+          const msg = safeRpc(bad.error);
+          if (RANGE.test(bad.error.message || "")) throw mark(new RangeRefused(msg));
+          if (ARCHIVE.test(bad.error.message || "")) throw mark(new ArchiveRefused(msg));
+          throw mark(new Error(msg));
         }
-        if (results.some((r) => r.result === null || r.result === undefined)) throw new Error("empty result");
+        if (results.some((r) => r.result === null || r.result === undefined)) throw mark(new Error("empty result"));
         this.at = i;
         this.stats.endpoint = new URL(url).host;
         this.count(i, "ok");
         return results.map((r) => r.result);
       } catch (e) {
         this.count(i, this.kindOf(e));
-        if (e instanceof RangeRefused) { this.stats.last_error = e.message.slice(0, 160); throw e; }
+        if (e instanceof RangeRefused) { this.stats.last_error = `${new URL(url).host}: ${safeText(e)}`; throw e; }
         last = e;
         this.stats.failures++;
-        this.stats.last_error = `${new URL(url).host}: ${String(e && e.message || e).slice(0, 140)}`;
+        this.stats.last_error = `${new URL(url).host}: ${safeText(e)}`;
       }
     }
-    throw new Error(`no endpoint answered: ${last && last.message}`);
+    throw mark(new Error(`no endpoint answered: ${last ? safeText(last) : "none asked"}`));
   }
 
-  async call(method, params) { return (await this.batch([[method, params]]))[0]; }
+  async call(method, params, { deadline = null } = {}) { return (await this.batch([[method, params]], { deadline }))[0]; }
 
   /** The order endpoints are asked in: the last one that answered, then those that answered the last heads (the highest
    *  first), then the rest (an endpoint that did not answer its head in time, slow or down, is asked last). */
@@ -170,7 +184,7 @@ export class Rpc {
    *  refuses throws RangeRefused; no answer at all throws). */
   async batchAt(i, calls, { deadline = null, again = true } = {}) {
     const url = this.urls[i], wait = this.wait(deadline);
-    if (wait <= 0) throw new Error("no time left");
+    if (wait <= 0) throw mark(new Error("no time left"));
     // an endpoint that answers HTTP 429 is asked once more after a short pause while time is left (item 10: with one
     // endpoint refusing older ranges, two must serve every poll, and arb1 refused 11% of its requests on 4 Dec 2026)
     if (again) {
@@ -186,23 +200,28 @@ export class Rpc {
       const body = calls.map(([method, params], id) => ({ jsonrpc: "2.0", id, method, params }));
       const res = await this.fetchImpl(url, { method: "POST", headers: { "content-type": "application/json", "user-agent": this.ua },
         body: JSON.stringify(calls.length === 1 ? body[0] : body), signal: AbortSignal.timeout(wait) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      let out = await res.json();
+      if (!res.ok) throw mark(new Error(`HTTP ${res.status}`));
+      let out;
+      try { out = await res.json(); } catch { throw mark(new Error("no JSON answer")); }
       if (!Array.isArray(out)) out = [out];
-      const byId = new Map(out.map((r) => [r.id, r]));
+      const byId = new Map(out.map((r) => [r && r.id, r]));
       this.noteLogs(i, calls, calls.map((_, id) => byId.get(id)));
       const got = calls.map((_, id) => {
         const r = byId.get(id);
-        if (!r) throw new Error("missing answer");
-        if (r.error && RANGE.test(r.error.message || "")) throw new RangeRefused(`${r.error.code} ${r.error.message}`);
+        if (!r) throw mark(new Error("missing answer"));
+        if (r.error && RANGE.test(r.error.message || "")) throw mark(new RangeRefused(safeRpc(r.error)));
         return r.error || r.result === undefined ? null : r.result;
       });
       this.count(i, "ok");
       return got;
     } catch (e) {
       this.count(i, this.kindOf(e));
-      if (!(e instanceof RangeRefused)) { this.stats.failures++; this.stats.last_error = `${new URL(url).host}: ${String(e && e.message || e).slice(0, 140)}`; }
-      throw e;
+      if (!(e instanceof RangeRefused)) { this.stats.failures++; this.stats.last_error = `${new URL(url).host}: ${safeText(e)}`; }
+      // (what it threw goes on as a category and a code: S08)
+      if (e && e.safe) throw e;
+      const out = mark(new Error(safeText(e)));
+      if (e && e.name === "TimeoutError") out.name = "TimeoutError";
+      throw out;
     }
   }
 
@@ -579,14 +598,14 @@ export function abiString(h) {
 }
 
 /** {code, symbol, decimals, name} of an address on one chain, in one batch. */
-export async function erc20(rpc, address) {
+export async function erc20(rpc, address, { deadline = null } = {}) {
   const a = lc(address);
   const [code, symbol, decimals, name] = await rpc.batch([
     ["eth_getCode", [a, "latest"]],
     ["eth_call", [{ to: a, data: SEL.symbol }, "latest"]],
     ["eth_call", [{ to: a, data: SEL.decimals }, "latest"]],
     ["eth_call", [{ to: a, data: SEL.name }, "latest"]],
-  ], { tolerant: true });
+  ], { tolerant: true, deadline });
   const d = typeof decimals === "string" && decimals.length > 2 ? parseInt(decimals, 16) : NaN;
   return { code: typeof code === "string" && code.length > 2, symbol: abiString(symbol), decimals: Number.isInteger(d) && d >= 0 && d <= 36 ? d : null, name: abiString(name) };
 }

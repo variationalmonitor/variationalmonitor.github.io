@@ -476,3 +476,249 @@ test("B17: lgl.claims lists the latest claims newest first; a payment to an addr
   await until(n, () => n.r.ledger.cursor === 100);
   assert.equal(n.r.hub.lgl.claims, null, "claims unknown without `exclude`");
 });
+
+// ======== round 2 ========
+const { Ledger: LedgerR2 } = await import("../relay/ledger.js");
+const { sqlStorage: sqlR2 } = await import("./relay-sql.mjs");
+const ledgerR2 = (more = {}) => { const st = sqlR2(); return { st, L: new LedgerR2(st, { key: "t", decimals: 18, distributor: DIST, flows_from: 20, supply: 1000, published: [], exclude: [], exchange: [], pools: [], vesting: {}, burn: [], ...more }) }; };
+const TT = (b, f, to, n, i = 0) => ({ block: b, index: i, ts: TS0R2 + b * 12, from: f, to, amount: BigInt(n) * ONE, tx: null });
+const TS0R2 = 1774900800;                                  // 2026-03-30 20:00 UTC: blocks 0..299 in one hour
+
+// ---------- B37: a transfer to oneself is no join and no leave ----------
+test("B37: the only holder sends its ten tokens to itself: holders stay 1, joined and left do not move (before and inside the window)", () => {
+  const { L } = ledgerR2();
+  const H = R(4);
+  L.apply({ from: 1, to: 5, ts: TS0R2 + 60, transfers: [TT(1, ZERO, H, 10)] });
+  const j0 = L.s.joined, l0 = L.s.left;
+  L.apply({ from: 6, to: 10, ts: TS0R2 + 120, transfers: [TT(8, H, H, 10)] });                  // before flows_from
+  L.apply({ from: 11, to: 30, ts: TS0R2 + 360, transfers: [TT(25, H, H, 10)] });                // inside the window
+  assert.equal(L.exact().holders.count, 1);
+  assert.deepEqual([L.s.joined - j0, L.s.left - l0], [0, 0]);
+  assert.equal(L.exact().holders.bands.reduce((a, x) => a + x.holders, 0), 1);
+});
+
+// ---------- round 2, item 6: "behind" clears on the first clean poll, whatever it reads ----------
+for (const [name, recover] of [
+  ["(i) new logs", (w) => { w.transfers.push(tr(w.head + 2, 0, R(1), R(6), 1)); w.head += 4; }],
+  ["(ii) an empty range", (w) => { w.head += 4; }],
+  ["(iii) no range at all: the reader is at the head", () => {}],
+]) {
+  test(`item 6: twelve failed chain polls, then a clean one with ${name}: "live" again on that poll`, async (t) => {
+    quiet(t);
+    const w = chain([tr(10, 0, ZERO, R(1), 100)]);
+    const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+    await o.start();
+    await until(o, () => o.r.ledger.cursor === w.head);
+    w.down = new Set([0, 1, 2]);
+    for (let k = 0; k < 12; k++) await o.step();
+    assert.equal(o.r.hub.lg.status, "behind");
+    w.down = new Set();
+    recover(w);
+    await o.step();
+    assert.equal(o.r.token.fails, 0);
+    assert.equal(o.r.hub.lg.status, "live", `after one clean poll (cursor ${o.r.ledger.cursor}, head ${w.head})`);
+    assert.equal(o.r.ledger.cursor, w.head);
+  });
+}
+
+test("item 6, the mechanism: a head that no endpoint moves for STUCK_MS on the reader's clock makes every poll a failed one, and from the twelfth the ledger is behind; a moving head clears it", async (t) => {
+  quiet(t);
+  const w = chain([tr(10, 0, ZERO, R(1), 100)]);
+  const o = object(w, { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === w.head);
+  let k = 0;
+  for (; k < 30 && o.r.hub.lg.status === "live"; k++) { o.clock += 5000; await o.step(); }
+  assert.equal(o.r.hub.lg.status, "behind");
+  assert.ok(k >= 12 + 12, `not before a minute and twelve polls (${k})`);
+  assert.match(o.r.token.err, /no endpoint's head has moved past block 100/);
+  w.head += 4; o.clock += 5000;
+  await o.step();
+  assert.equal(o.r.hub.lg.status, "live");
+});
+
+// ---------- B38: equal claims ranked by the documented tie-break, in SQL, before the limit ----------
+test("B38: 160 equal claims: the largest recipients are the 100 lowest addresses (ties by address, ascending)", () => {
+  const { L } = ledgerR2({ flows_from: 5 });
+  const who = Array.from({ length: 160 }, (_, j) => A(0x10000 + j));
+  L.apply({ from: 1, to: 4, ts: TS0R2, transfers: [TT(1, ZERO, DIST, 1000)] });
+  L.apply({ from: 5, to: 6, ts: TS0R2 + 72, transfers: who.map((a, j) => TT(6, DIST, a, 1, j)) });
+  const got = L.listsExact(L.s.ts).recipients.map((r) => r.address);
+  assert.equal(got.length, 100);
+  assert.deepEqual(got, who.slice(0, 100));
+});
+
+// ---------- S07: readers send nothing; a message closes the socket ----------
+test("S07: an application message from a reader closes its socket (1003) and counts it out once", async (t) => {
+  quiet(t);
+  const o = object(chain([]), {});
+  await o.r.ready;
+  const closed = [], ws = { close: (c) => closed.push(c) };
+  o.r.readers = 3;
+  o.r.webSocketMessage(ws, "hello");
+  assert.deepEqual(closed, [1003]);
+  assert.equal(o.r.readers, 2);
+  o.r.webSocketClose(ws, 1003);
+  assert.equal(o.r.readers, 2, "its close is not counted again");
+});
+
+// ---------- S08: public status names the endpoint, a category and a code, never the provider's text ----------
+test("S08: an endpoint's error text (a keyed provider echoing its key) never reaches src; its host, category and code do", async (t) => {
+  quiet(t);
+  const SECRET = "sk_live_SECRET123";
+  const w = chain([tr(10, 0, ZERO, R(1), 100)], { lie: (i, m) => (i === 0 && m === "eth_getLogs" ? { error: { code: -32000, message: `quota exceeded for https://keyed.example/v2/${SECRET}` } } : undefined) });
+  const w2 = chain([tr(10, 0, ZERO, R(1), 100)]);
+  const thrower = async (u, init) => { if (new URL(u).origin === "https://e1.example") throw new Error(`connect ECONNREFUSED https://user:${SECRET}@e1.example`); return w.fetchImpl(u, init); };
+  const o = object({ ...w, rpc: () => new (w.rpc().constructor)(["https://e0.example", "https://e1.example", "https://e2.example"], { fetchImpl: thrower, timeoutMs: 2000 }) },
+    { launch: { token_block: 10, from_block: 25 } });
+  await o.start();
+  for (let k = 0; k < 3; k++) await o.step();
+  const text = JSON.stringify(o.r.status(Date.now())) + JSON.stringify(o.r.hub.src) + o.r.hub.state();
+  assert.ok(!text.includes(SECRET), "no provider text in the public status");
+  const by = o.r.status(Date.now()).endpoints.by.arbitrum;
+  assert.ok(by["e0.example"].other >= 1 || by["e0.example"].error >= 1, JSON.stringify(by));
+  const errs = Object.values(o.r.rpcs.get("arbitrum").stats).filter((v) => typeof v === "string").join(" ");
+  assert.ok(!errs.includes(SECRET), errs);
+  void w2;
+});
+
+// ---------- S06: the wallet limiter's table of callers is bounded ----------
+test("S06: callers refused by the isolate's ceiling leave no entry; the table never passes its bound however many callers come", async () => {
+  const { walletLimit, forgetWalletLimits, walletCallers, WALLET_LIMITS } = await import("../relay/worker.js");
+  forgetWalletLimits();
+  const t0 = 1_800_000_000_000;
+  for (let i = 0; i < WALLET_LIMITS.forward_per_s; i++) assert.equal(walletLimit(`198.51.100.${i}`, t0), 0);
+  for (let i = 0; i < 3000; i++) assert.ok(walletLimit(`10.${i >> 8}.${i & 255}.9`, t0 + 10) > 0, "past the ceiling");
+  assert.equal(walletCallers(), WALLET_LIMITS.forward_per_s, "the refused made no entry");
+  // a crowd over many seconds, each admitted once: the table stays within its bound
+  forgetWalletLimits();
+  let most = 0;
+  for (let s = 0; s < 600; s++) { for (let i = 0; i < 20; i++) walletLimit(`2001:db8:${s}:${i}::1`, t0 + s * 1000); most = Math.max(most, walletCallers()); }
+  assert.ok(most <= WALLET_LIMITS.callers_max, `${most} entries`);
+  forgetWalletLimits();
+});
+
+// ---------- S03: rehearsal access ends with its secret ----------
+test("S03: the Worker's cached secret expires a minute after its last successful read, KV failing or not", async (t) => {
+  const { default: worker, forgetSecret } = await import("../relay/worker.js");
+  forgetSecret();
+  const SECRET = "Zq3v9-wE_7kR2mP8xL4nT6yB";
+  let now = 1_800_000_000_000, broken = false;
+  t.mock.method(Date, "now", () => now);
+  const env = { OPS: { get: async (k) => { if (broken) throw new Error("KV unavailable"); return k === "rehearsal" ? SECRET : null; } },
+    RELAY: { idFromName: (n) => n, get: () => ({ fetch: async () => new Response('{"t":"snap"}') }) } };
+  const go = () => worker.fetch(new Request(`https://varmonitor.xyz/live/r/${SECRET}/state.json`), env, { waitUntil() {} });
+  assert.equal((await go()).status, 200);
+  broken = true;
+  now += 30e3; assert.equal((await go()).status, 200, "within the minute of its last read");
+  now += 31e3; assert.equal((await go()).status, 404, "a minute past its last successful read: gone, though KV could not say");
+  now += 120e3; assert.equal((await go()).status, 404);
+  broken = false; now += 11e3;
+  assert.equal((await go()).status, 200, "read again once KV answers");
+  forgetSecret();
+});
+
+test("S03: the rehearsal object closes its readers' sockets when the secret changes, and sleeps when it cannot read it for a minute", async (t) => {
+  quiet(t);
+  const store = new Map(), socks = [], kv = { rehearsal: "Zq3v9-wE_7kR2mP8xL4nT6yB", rehearsal_launch: "{}" };
+  let broken = false;
+  const sock = () => { const s = { closed: null, send() {}, close(c, w) { this.closed = [c, w]; } }; socks.push(s); return s; };
+  const ctx = { id: { name: "rehearsal" }, storage: { get: async (k) => store.get(k), put: async (k, v) => { store.set(k, JSON.parse(JSON.stringify(v))); }, getAlarm: async () => 1,
+    setAlarm: async () => {}, deleteAlarm: async () => {} }, blockConcurrencyWhile: (fn) => fn(), acceptWebSocket() {}, getWebSockets: () => socks.filter((s) => !s.closed) };
+  const { Relay } = await import("../relay/worker.js");
+  const r = new Relay(ctx, { TREASURY: "off", OPS: { get: async (k) => { if (broken) throw new Error("KV unavailable"); return k in kv ? kv[k] : null; } } });
+  await r.ready;
+  const t0 = Date.now();
+  await r.readOperator(t0);
+  const a = sock();
+  await r.readOperator(t0 + 60e3);
+  assert.equal(a.closed, null, "the same secret: nothing closed");
+  kv.rehearsal = "Nw4x8-qR_2tY7uI1oP3aS5dF";                  // rotated
+  await r.readOperator(t0 + 120e3);
+  assert.deepEqual(a.closed, [4001, "rehearsal key changed"]);
+  assert.equal(r.dormant, false);
+  assert.ok(!JSON.stringify([...store.values()]).includes(kv.rehearsal), "the secret itself is never saved");
+  broken = true;
+  await r.readOperator(t0 + 150e3);
+  assert.equal(r.dormant, false, "half a minute unread: carries on");
+  await r.readOperator(t0 + 181e3);
+  assert.equal(r.dormant, true, "a minute past its last successful read: asleep");
+});
+
+// ---------- E02: the claims in order without moving the whole tail ----------
+test("E02: the claims in order (sorted blocks) agree with a sorted array through 20,000 random inserts and removals; no block outgrows 2 x B", async () => {
+  const { Ordered } = await import("../relay/ledger.js");
+  let seed = 7;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const o = new Ordered([], 16), ref = [];
+  for (let k = 0; k < 20000; k++) {
+    const x = BigInt(rnd(500));
+    if (rnd(3) && ref.length) { const v = ref[rnd(ref.length)]; assert.equal(o.remove(v), true); ref.splice(ref.indexOf(v), 1); }
+    else { o.insert(x); let i = 0; while (i < ref.length && ref[i] < x) i++; ref.splice(i, 0, x); }
+    if (k % 997 === 0) {
+      assert.equal(o.length, ref.length);
+      for (let i = 0; i < ref.length; i += 37) assert.equal(o.at(i), ref[i]);
+      for (const y of [0n, 250n, 499n, 600n]) assert.equal(o.atMost(y), ref.filter((v) => v <= y).length);
+      assert.ok(o.blocks.every((b) => b.length > 0 && b.length <= 32));
+    }
+  }
+  assert.equal(o.remove(10000n), false);
+});
+
+// ---------- E03: the ring evicts without moving every entry ----------
+test("E03: a ring that evicts for a long time (past several compactions) still resumes, snapshots and saves exactly what it holds", async () => {
+  const { Hub } = await import("../relay/hub.js");
+  const h = new Hub({ ringMax: 5000, ringBytes: 1e9 });
+  const ev = (b) => ["transfer", { block: b, index: 0, ts: "2026-03-31T18:00:00Z", from: "0x1", to: "0x2", tokens: 1, tx: "0x3" }];
+  for (let i = 0; i < 40000; i += 500) { h.events(Array.from({ length: 500 }, (_, j) => ev(i + j))); h.frames(); }
+  assert.equal(h.ringLength, 5000);
+  assert.equal(h.ring[0].seq, 35001);
+  assert.equal(h.cover.chain, 35000, "covered from the first block held");
+  const r = h.greet({ epoch: h.epoch, seq: "39000" });
+  assert.equal(JSON.parse(r[0]).t, "resume");
+  assert.deepEqual(r.slice(1, -1).flatMap((f) => JSON.parse(f).ev.map((e) => e[0])), Array.from({ length: 1000 }, (_, j) => 39001 + j));
+  assert.equal(h.greet({ epoch: h.epoch, seq: "30000" })[0].includes('"t":"snap"'), true, "a seq no longer held: a snapshot");
+  assert.equal(JSON.parse(h.state()).events.length, 100);
+  const saved = h.save(1000);
+  assert.deepEqual([saved.ring.length, saved.ring[0][0], saved.cover.chain], [1000, 39001, 39000]);
+  assert.ok(h.buf.length - h.head === 5000 && h.buf.length < 2 * 5000 + 4096, `the array given back (${h.buf.length})`);
+});
+
+// ---------- E05: a late exclusion removes its pending rows by key ----------
+test("E05: an address named in `exclude` late leaves exactly the pending rows a run with it from the first block has", () => {
+  const PUB = A(0xbbb), X = A(0x5eeb), D1 = A(0xd01), D2 = A(0xd02);
+  const run = (exclude) => {
+    const { L, st } = ledgerR2({ published: [PUB], exclude });
+    L.setKinds({ [D1]: { kind: "wallet" }, [D2]: { kind: "wallet" }, [X]: { kind: "wallet" }, [R(1)]: { kind: "wallet" } });
+    L.apply({ from: 1, to: 19, ts: TS0R2, transfers: [TT(1, ZERO, DIST, 1000)] });
+    L.apply({ from: 20, to: 40, ts: TS0R2 + 480, transfers: [TT(21, DIST, X, 50), TT(22, DIST, R(1), 30), TT(23, X, D1, 10), TT(24, X, D2, 5), TT(25, R(1), D1, 7), TT(26, X, D1, 1, 1)] });
+    return { L, st };
+  };
+  const late = run([]);
+  late.L.setLists({ exclude: [X], exchange: [], pools: [], vesting: {}, burn: [] });
+  const early = run([X]);
+  const rows = (st) => st.db.prepare("SELECT dest, sender, amount FROM lg_pending ORDER BY dest, sender, amount").all().map((r) => ({ ...r }));
+  assert.deepEqual(rows(late.st), rows(early.st));
+  assert.deepEqual(rows(late.st).map((r) => r.sender), [R(1)]);
+  assert.deepEqual(late.L.exact(), early.L.exact());
+});
+
+// ---------- round 2, item 3: names from outside never reach an inherited property; a symbol has a bounded shape ----------
+test("item 3: a venue or chain named like an inherited property (constructor, toString, __proto__) is no venue or chain; a symbol outside its shape is refused", async (t) => {
+  quiet(t);
+  const { factsOf, SYMBOL } = await import("../relay/worker.js");
+  const f = factsOf({ venues: [{ venue: "constructor", symbol: "X" }, { venue: "toString", symbol: "Y" }, { venue: "__proto__", symbol: "Z" }, { venue: "hasOwnProperty", symbol: "W" },
+    { venue: "bybit", symbol: "VAR USDT" }, { venue: "bybit", symbol: "<b>VAR</b>" }, { venue: "bybit", symbol: "V".repeat(41) }, { venue: "bybit", symbol: "" }, { venue: "bybit", symbol: "--" },
+    { venue: "bybit", symbol: "VARUSDT" }, { venue: "okx", symbol: "VAR-USDT" }, { venue: "gate", symbol: "VAR_USDT" }, { venue: "upbit", symbol: "KRW-VAR" },
+    { venue: "hyperliquid", symbol: "@107" }, { venue: "hyperliquid", symbol: "VAR/USDC" }, { venue: "kucoin", symbol: "VAR-USDT" }, { venue: "coinbase", symbol: "VAR-USD" }] }, null);
+  assert.deepEqual(f.venues.map((v) => `${v.venue} ${v.symbol}`), ["bybit VARUSDT", "okx VAR-USDT", "gate VAR_USDT", "upbit KRW-VAR", "hyperliquid @107", "hyperliquid VAR/USDC",
+    "kucoin VAR-USDT", "coinbase VAR-USD"]);
+  assert.ok(SYMBOL instanceof RegExp);
+  // a token on a chain named like an inherited property: no reader, nothing thrown
+  for (const chainName of ["constructor", "toString", "__proto__"]) {
+    const o = object(chain([]), { launch: { chain: chainName, venues: [{ venue: "constructor", symbol: "X" }] } });
+    await o.start();
+    assert.equal(o.r.token, null, chainName);
+    assert.equal(o.r.links.size, 0);
+  }
+});

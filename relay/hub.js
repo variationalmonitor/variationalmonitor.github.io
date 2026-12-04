@@ -52,7 +52,9 @@ export class Hub {
   constructor({ epoch, ringMax = 150000, ringBytes = 40e6, chunk = 2000, barsKept = 1440, recentTreasury = 50, clock = Date.now } = {}) {
     this.epoch = epoch || newEpoch();
     this.seq = 0;
-    this.ring = [];                 // {seq, kind, block, index, s}
+    // the ring: entries {seq, kind, block, index, s} in `buf` from `head` on (E03: an eviction moves `head`, not every
+    // entry; the space before it is given back once it is half the array, so each eviction costs a constant amount)
+    this.buf = []; this.head = 0;
     this.bytes = 0;
     this.cover = { chain: null, treasury: null };   // the first block from which every event of the domain is held
     this.tk = null; this.bar = null; this.heads = {}; this.src = {}; this.launch = {}; this.market = null; this.lg = null; this.lgl = null; this.lgs = null; this.first = null;
@@ -75,7 +77,7 @@ export class Hub {
     const made = list.map(([kind, data], j) => [kind, data, JSON.stringify([this.seq + 1 + j, kind, data])]);
     for (const [kind, data, s] of made) {
       this.seq++;
-      this.ring.push(entry(this.seq, kind, data, s));
+      this.buf.push(entry(this.seq, kind, data, s));
       this.bytes += s.length;
       this.pending.push(s);
       if (kind === "bar") {
@@ -83,16 +85,24 @@ export class Hub {
         if (this.bars.length > this.barsKept) this.bars.splice(0, this.bars.length - this.barsKept);
       }
     }
-    while (this.ring.length > this.ringMax || this.bytes > this.ringBytes) this.evict();
+    while (this.ringLength > this.ringMax || this.bytes > this.ringBytes) this.evict();
     return this.seq;
   }
 
   evict() {
-    const e = this.ring.shift();
+    const e = this.buf[this.head];
+    this.buf[this.head++] = undefined;
+    if (this.head >= 4096 && this.head * 2 >= this.buf.length) { this.buf = this.buf.slice(this.head); this.head = 0; }
     this.bytes -= e.s.length;
     const d = domain(e.kind);
     if (d) this.cover[d] = Math.max(this.cover[d] || 0, e.block + 1);
   }
+
+  /** The events held, oldest first (a copy: for tests and the rare whole reads). */
+  get ring() { return this.buf.slice(this.head); }
+  get ringLength() { return this.buf.length - this.head; }
+  /** The events held from position i (0: the oldest) on. */
+  ringFrom(i) { return this.buf.slice(this.head + Math.max(0, i)); }
 
   /** State: kept, and sent with the next frame when it changed. */
   set(field, value) {
@@ -203,11 +213,11 @@ export class Hub {
     if (!q.epoch || q.epoch !== this.epoch || !Number.isFinite(raw) || raw > this.seq) return null;
     // a seq in a skipped range stands for the range's end: nothing was issued between
     const g = this.gaps.find((x) => raw > x.from && raw <= x.to), seq = g ? g.to : raw;
-    const first = this.ring.length ? this.ring[0].seq : this.seq + 1;
+    const first = this.ringLength ? this.buf[this.head].seq : this.seq + 1;
     // some of what it missed has left the ring (unless only a skipped range lies between its seq and the ring's first)
     if (seq < first - 1 && !this.gaps.some((x) => x.from === seq && x.to + 1 >= first)) return null;
     // what it missed: the ring from the first seq after its own (found by search: a restore leaves a gap in the seqs)
-    const missed = this.ring.slice(this.indexAfter(seq));
+    const missed = this.ringFrom(this.indexAfter(seq));
     const out = [JSON.stringify({ t: "resume", epoch: this.epoch, from: raw, seq: this.seq })];
     for (let i = 0; i < missed.length; i += this.chunk) {
       const part = missed.slice(i, i + this.chunk);
@@ -222,9 +232,9 @@ export class Hub {
 
   /** The index in the ring of the first event whose seq is after `seq`. */
   indexAfter(seq) {
-    let lo = 0, hi = this.ring.length;
-    while (lo < hi) { const m = (lo + hi) >> 1; if (this.ring[m].seq <= seq) lo = m + 1; else hi = m; }
-    return lo;
+    let lo = this.head, hi = this.buf.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (this.buf[m].seq <= seq) lo = m + 1; else hi = m; }
+    return lo - this.head;
   }
 
   /** The state fields changed since version `ver`: built once per (ver, version), since a reconnect storm's readers all
@@ -251,9 +261,9 @@ export class Hub {
     const ck = keyOf(q.chain), tk = keyOf(q.treasury), gap = {};
     if (ck && this.cover.chain !== null && ck.block + 1 < this.cover.chain) gap.chain = this.cover.chain;
     if (tk && this.cover.treasury !== null && tk.block + 1 < this.cover.treasury) gap.treasury = this.cover.treasury;
-    const tre = this.ring.filter((e) => TREASURY_KINDS.has(e.kind));
+    const held = this.ring, tre = held.filter((e) => TREASURY_KINDS.has(e.kind));
     const keepT = new Set((tk ? tre.filter((e) => after(e, tk)) : tre.slice(-this.recentTreasury)).map((e) => e.seq));
-    const events = this.ring.filter((e) => (CHAIN_KINDS.has(e.kind) ? !ck || after(e, ck) : keepT.has(e.seq))).map((e) => e.s);
+    const events = held.filter((e) => (CHAIN_KINDS.has(e.kind) ? !ck || after(e, ck) : keepT.has(e.seq))).map((e) => e.s);
     const head = { t: "snap", v: 1, epoch: this.epoch, seq: this.seq, ver: this.version, at: this.clock() };
     const more = Math.max(0, Math.ceil((events.length - this.chunk) / this.chunk));
     const first = events.slice(0, this.chunk);
@@ -270,15 +280,15 @@ export class Hub {
     const key = `${this.seq}:${this.version}`;
     if (this.stateCache && this.stateCache.key === key) return this.stateCache.text;
     const head = { t: "snap", v: 1, epoch: this.epoch, seq: this.seq, ver: this.version, at: this.clock() };
-    let from = Math.max(0, this.ring.length - recent);
+    let from = Math.max(0, this.ringLength - recent);
     // after a restore: every event since it and the `recent` before it, so a reader that was live when the instance before
     // stopped (its seq in the skipped range) finds everything after its seq here and resumes from this copy
     const g = this.gaps[this.gaps.length - 1];
     if (g && this.clock() - g.at < RESTORE_COPY_MS) {
       const i = this.indexAfter(g.to);
-      if (this.ring.length - i <= RESTORE_COPY_MAX) from = Math.min(from, Math.max(0, i - recent));
+      if (this.ringLength - i <= RESTORE_COPY_MAX) from = Math.min(from, Math.max(0, i - recent));
     }
-    const events = this.ring.slice(from).map((e) => e.s);
+    const events = this.ringFrom(from).map((e) => e.s);
     const text = `${JSON.stringify(head).slice(0, -1)}${this.stateFields(STATE)},"bars":${JSON.stringify(this.bars.slice(-180))},"cover":${JSON.stringify(this.cover)},"events":[${events.join(",")}]}`;
     this.stateCache = { key, text };
     return text;
@@ -286,10 +296,10 @@ export class Hub {
 
   /** What is kept across a restart: everything when the ring is small (before launch), else its last `tail` events. */
   save(tail = Infinity) {
-    const ring = this.ring.slice(-tail).map((e) => JSON.parse(e.s));
+    const n = this.ringLength, ring = this.ringFrom(Number.isFinite(tail) ? n - tail : 0).map((e) => JSON.parse(e.s));
     const cover = { ...this.cover };
-    if (ring.length < this.ring.length) {
-      for (const e of this.ring.slice(0, this.ring.length - ring.length)) {
+    if (ring.length < n) {
+      for (const e of this.buf.slice(this.head, this.head + n - ring.length)) {
         const d = domain(e.kind);
         if (d) cover[d] = Math.max(cover[d] || 0, e.block + 1);
       }
@@ -311,7 +321,7 @@ export class Hub {
     if (keep && skip) { h.gaps.push({ from: h.seq, to: h.seq + SKIP, at: h.clock() }); h.seq += SKIP; h.version += SKIP; }
     for (const [seq, kind, data] of saved.ring || []) {
       const s = JSON.stringify([seq, kind, data]);
-      h.ring.push(entry(seq, kind, data, s));
+      h.buf.push(entry(seq, kind, data, s));
       h.bytes += s.length;
     }
     h.cover = { chain: null, treasury: null, ...(saved.cover || {}) };

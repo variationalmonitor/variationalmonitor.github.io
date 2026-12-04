@@ -88,7 +88,8 @@ CREATE TABLE IF NOT EXISTS lg_addr (a TEXT PRIMARY KEY, bal TEXT NOT NULL, claim
   locked TEXT NOT NULL, ex TEXT NOT NULL, pool TEXT NOT NULL, kind TEXT, owner TEXT, until INTEGER, lk_in TEXT, h INTEGER, dep INTEGER,
   n INTEGER) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS lg_addr_bal ON lg_addr (bal) WHERE bal > '${ZPAD}';
-CREATE INDEX IF NOT EXISTS lg_addr_claimed ON lg_addr (claimed) WHERE claimed > '${ZPAD}';
+DROP INDEX IF EXISTS lg_addr_claimed;
+CREATE INDEX IF NOT EXISTS lg_addr_claim ON lg_addr (claimed, a DESC) WHERE claimed > '${ZPAD}';
 CREATE TABLE IF NOT EXISTS lg_pending (dest TEXT NOT NULL, sender TEXT NOT NULL, amount TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS lg_pending_dest ON lg_pending (dest);
 CREATE TABLE IF NOT EXISTS lg_vmin (m INTEGER PRIMARY KEY, amount TEXT NOT NULL);
@@ -105,6 +106,53 @@ CREATE TABLE IF NOT EXISTS lg_series (h INTEGER PRIMARY KEY, claimed TEXT NOT NU
 const TABLES = ["lg_meta", "lg_addr", "lg_pending", "lg_vmin", "lg_burn", "lg_hist", "lg_series", "lg_xfer"];
 
 export class LedgerGap extends Error {}
+
+/** Amounts in order, as sorted blocks of at most 2 x B (E02): an insert or a removal moves at most one block's entries
+ *  (a sorted array moved its whole tail: 1,000 smaller claims into 500,000 shifted 500 million references), the k-th
+ *  and a rank walk the blocks' lengths. */
+export class Ordered {
+  constructor(sorted = [], B = 512) { this.B = B; this.load(sorted); }
+  load(sorted) { this.blocks = []; for (let i = 0; i < sorted.length; i += this.B) this.blocks.push(sorted.slice(i, i + this.B)); this.n = sorted.length; }
+  get length() { return this.n; }
+  /** The first block whose last entry is at least x (the last block when none is), -1 when empty. */
+  block(x) {
+    let lo = 0, hi = this.blocks.length - 1;
+    if (hi < 0) return -1;
+    while (lo < hi) { const m = (lo + hi) >> 1, b = this.blocks[m]; if (b[b.length - 1] < x) lo = m + 1; else hi = m; }
+    return lo;
+  }
+  static low(b, x) { let lo = 0, hi = b.length; while (lo < hi) { const m = (lo + hi) >> 1; if (b[m] < x) lo = m + 1; else hi = m; } return lo; }
+  insert(x) {
+    const k = this.block(x);
+    if (k < 0) { this.blocks.push([x]); this.n = 1; return; }
+    const b = this.blocks[k];
+    b.splice(Ordered.low(b, x), 0, x); this.n++;
+    if (b.length > 2 * this.B) this.blocks.splice(k, 1, b.slice(0, this.B), b.slice(this.B));
+  }
+  /** One entry equal to x taken out; false when there is none. */
+  remove(x) {
+    const k = this.block(x);
+    if (k < 0) return false;
+    const b = this.blocks[k], i = Ordered.low(b, x);
+    if (b[i] !== x) return false;
+    b.splice(i, 1); this.n--;
+    if (!b.length) this.blocks.splice(k, 1);
+    return true;
+  }
+  /** The i-th smallest (from 0). */
+  at(i) { for (const b of this.blocks) { if (i < b.length) return b[i]; i -= b.length; } return undefined; }
+  /** How many entries are at most x. */
+  atMost(x) {
+    let c = 0;
+    for (const b of this.blocks) {
+      if (b[b.length - 1] <= x) { c += b.length; continue; }
+      let lo = 0, hi = b.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (b[m] <= x) lo = m + 1; else hi = m; }
+      return c + lo;
+    }
+    return c;
+  }
+}
 
 function fresh(key) {
   const z = () => 0n;
@@ -331,7 +379,7 @@ export class Ledger {
     } else this.s = s;
     if (!this.s.lists) this.s.lists = noLists();
     this.useLists(this.s.lists);
-    this.sizes = this.rows(`SELECT claimed FROM lg_addr WHERE claimed > '${ZPAD}' ORDER BY claimed`).map((r) => dec(r.claimed));
+    this.sizes = new Ordered(this.rows(`SELECT claimed FROM lg_addr WHERE claimed > '${ZPAD}' ORDER BY claimed`).map((r) => dec(r.claimed)));
     this.vmin = new Map(this.rows("SELECT m, amount FROM lg_vmin").map((r) => [r.m, dec(r.amount)]));
     this.burnList = this.rows("SELECT block, idx, ts, amount, sender, tx FROM lg_burn ORDER BY block, idx")
       .map((r) => ({ block: r.block, index: r.idx, ts: r.ts, amount: dec(r.amount), from: r.sender, tx: r.tx }));
@@ -345,7 +393,7 @@ export class Ledger {
   wipe() {
     for (const t of TABLES) this.run(`DELETE FROM ${t}`);
     this.s = fresh(this.cfg.key);
-    this.sizes = []; this.vmin = new Map(); this.burnList = []; this.series = new Map();
+    this.sizes = new Ordered(); this.vmin = new Map(); this.burnList = []; this.series = new Map();
     this.reburn();
     this.useLists(this.s.lists);
   }
@@ -542,7 +590,7 @@ export class Ledger {
       // before the window: balances (and so holders) only, and what the distributor held as the window opened (B02)
       if (to === this.dist) s.dist_pre = (s.dist_pre || 0n) + N;
       if (from === this.dist) s.dist_pre = (s.dist_pre || 0n) - N;
-      this.balance(F, -N); this.balance(T, N);
+      this.move(F, T, N);
       this.burn(e, from, to, N);
       return;
     }
@@ -572,7 +620,7 @@ export class Ledger {
       this.batch.xfer.push([from, e.block, e.index, to, N, this.moveKind(from, T), CLS[cls], rc, e.ts]);
     }
     if (to === this.dist) s.funded += N;
-    this.balance(F, -N); this.balance(T, N);
+    this.move(F, T, N);
     rows.forEach((r, j) => this.moved(before[j][0], before[j][1], r));
     this.burn(e, from, to, N);
   }
@@ -676,6 +724,13 @@ export class Ledger {
 
   isHolder(b) { return b * 1000000n > this.one; }             // more than a millionth of a token
 
+  /** N tokens from F to T: a transfer to oneself moves no balance, so it is no leave and no join (B37: the only holder
+   *  sending all it holds to itself counted one of each). */
+  move(F, T, N) {
+    if (F === T) return;
+    this.balance(F, -N); this.balance(T, N);
+  }
+
   /** A balance change and what it does to the holders, their bands and the hour's joined and left. */
   balance(r, d) {
     const was = r.bal;
@@ -727,18 +782,9 @@ export class Ledger {
     return i;
   }
 
-  at(x) {
-    let lo = 0, hi = this.sizes.length;
-    while (lo < hi) { const m = (lo + hi) >> 1; if (this.sizes[m] < x) lo = m + 1; else hi = m; }
-    return lo;
-  }
+  size(x) { this.sizes.insert(x); }
 
-  size(x) { this.sizes.splice(this.at(x), 0, x); }
-
-  unsize(x) {
-    const i = this.at(x);
-    if (this.sizes[i] === x) this.sizes.splice(i, 1);
-  }
+  unsize(x) { this.sizes.remove(x); }
 
   // ---------- a list that grows ----------
   /** What already went to the addresses new to a list, filed again (inside setLists()'s transaction). */
@@ -838,11 +884,15 @@ export class Ledger {
     D.sent += total; this.shift(D, cls, total); D.n += claims.length;
     for (const m of claims) b.xfer.push([D.a, m.block, m.idx, x, dec(m.amount), kind, cls, rc, m.ts]);
     b.claimsDel = (b.claimsDel || []).concat([x]);
-    for (const m of this.rows("SELECT block, idx, amount, c, ts FROM lg_xfer WHERE a = ? AND rc = 1", x)) {
+    // its pending rows, by the destinations of its own movements (E05: keyed on the destination's index, where a delete by
+    // sender scanned every pending row: 0.978 ms a sender at 50,000 rows, 0.006 ms this way, and no index to write)
+    const dests = new Set();
+    for (const m of this.rows("SELECT block, idx, amount, c, ts, other FROM lg_xfer WHERE a = ? AND rc = 1", x)) {
       if (VENUE(m.c)) this.venueMinute(m.ts, -dec(m.amount));
       b.recls.push([x, m.block, m.idx, m.c, null, 0]);
+      dests.add(m.other);
     }
-    b.pendDel.push([null, x]);
+    for (const d of dests) b.pendDel.push([d, x]);
   }
 
   /** A burn address named late: what went to it is burned, and it
@@ -990,7 +1040,7 @@ export class Ledger {
   median() {
     const z = this.sizes, n = z.length;
     if (!n) return null;
-    return n % 2 ? this.tokens(z[(n - 1) / 2]) : this.tokens(z[n / 2 - 1] + z[n / 2]) / 2;
+    return n % 2 ? this.tokens(z.at((n - 1) / 2)) : this.tokens(z.at(n / 2 - 1) + z.at(n / 2)) / 2;
   }
 
   /** Tokens recipients sent to an exchange or a DEX pool in the minutes after `now` less 24 hours (the reader's: the
@@ -1088,9 +1138,7 @@ export class Ledger {
     const r = this.row(got), bal = P.holders ? r2(t(r.bal)) : null;
     let row;
     if (r.claimed > 0n && P.claims) {
-      const sp = split(r), z = this.sizes;
-      let lo = 0, hi = z.length;
-      while (lo < hi) { const m = (lo + hi) >> 1; if (z[m] <= r.claimed) lo = m + 1; else hi = m; }
+      const sp = split(r), z = this.sizes, lo = z.atMost(r.claimed);
       const moves = this.rows(`SELECT block, idx, ts, amount, kind, other FROM lg_xfer WHERE a = ? ORDER BY block DESC, idx DESC LIMIT ${MOVES}`, a);
       row = [z.length - lo + 1, r2(t(r.claimed)), P.held ? r2(t(sp[0] + sp[1])) : null,
         P.where ? sp.slice(0, 5).map((x) => Math.round((1000 * t(x)) / t(r.claimed))) : null, r.n,
@@ -1183,8 +1231,9 @@ export class Ledger {
   listsExact(now = this.s.ts) {
     const t = (x) => this.tokens(x), D = this.distribution(), funded = D === null ? null : t(D), supply = this.cfg.supply || null;
     const h24 = Math.floor((now - 86400) / 3600), h7 = Math.floor((now - 7 * 86400) / 3600);
-    const recipients = this.rows(`SELECT * FROM lg_addr WHERE claimed > '${ZPAD}' ORDER BY claimed DESC LIMIT ${TOP + 20}`).map((r) => this.row(r))
-      .sort((a, b) => (a.claimed === b.claimed ? (a.a < b.a ? -1 : 1) : a.claimed > b.claimed ? -1 : 1)).slice(0, TOP).map((r) => {
+    // the documented tie-break (equal claims by address, ascending) in SQL before the limit (B38: 160 equal claims kept the
+    // wrong 120 of them when the order was finished in JS)
+    const recipients = this.rows(`SELECT * FROM lg_addr WHERE claimed > '${ZPAD}' ORDER BY claimed DESC, a ASC LIMIT ${TOP}`).map((r) => this.row(r)).map((r) => {
         const sp = split(r), still = sp[0] + sp[1], p = this.pastOf(r, h24), got = t(r.claimed);
         return { address: r.a, tokens: got, held: t(still), share: funded ? got / funded : null, held_24h: t(p.kept), claimed_24h: t(p.claimed),
           change_24h: t(still - p.kept - (r.claimed - p.claimed)), exited: sp[5],

@@ -14,7 +14,7 @@ import { Relay, factsOf } from "../relay/worker.js";
 import { Rpc } from "../relay/chain.js";
 import { MOVES } from "../relay/ledger.js";
 import { sqlStorage } from "./relay-sql.mjs";
-import { loadFixture, disagreements, forwarders } from "./relay-ledger-fixture.mjs";
+import { loadFixture, disagreements, forwarders, selfMoves } from "./relay-ledger-fixture.mjs";
 import { edgeChain, TOKEN } from "./relay-edge-chain.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -38,12 +38,17 @@ test("agreement through the deployed path: openLedger, the bundled published lis
     while (!(r.ledger && r.ledger.cursor === base.block) && polls++ < 1000) {
       const f = factsOf(r.operator, null);
       await r.arrange(f, Date.now());
+      // the reader's clock stands still: this stand-in's head moves only between the two bases, and on a busy machine the
+      // replay outran a minute of wall time, so the stuck rule (no endpoint's head moved for STUCK_MS) counted every
+      // poll after it as failed and from the twelfth the ledger read "behind" (round 2, item 6); that rule has its own
+      // tests on a clock they move (relay-endpoint-states)
+      if (r.token && !r.token.reader.fixed) { const t0 = Date.now(); r.token.reader.clock = () => t0; r.token.reader.fixed = true; }
       await r.ledgerFacts(f, Date.now());
       await r.pollChain();
     }
     assert.equal(r.ledger.cursor, base.block, `${base.as_of}: the ledger reached the reader's block (${polls} polls, ${r.ledgerErr})`);
     assert.equal(r.hub.lg.status, "live");
-    assert.deepEqual(disagreements(r.ledger, { ...base, forwarders: forwarders(fx, base.block) }, st, chain.canon), [], base.as_of);
+    assert.deepEqual(disagreements(r.ledger, { ...base, forwarders: forwarders(fx, base.block), self: selfMoves(fx, base.block) }, st, chain.canon), [], base.as_of);
   }
   const x = r.ledger.exact(fx.bases[1].as_of_ts);
   assert.equal(x.genesis.recipients, 213808); assert.equal(x.holders.count, 18544);

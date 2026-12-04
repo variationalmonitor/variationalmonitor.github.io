@@ -113,7 +113,11 @@ export function compareView(view, base, canon = (a) => a) {
   // the hourly series
   const ser = view.series;
   same(JSON.stringify(ser.ts), JSON.stringify(R.hourly.ts), "hours");
-  for (const k of ["holders", "joined", "left"]) same(JSON.stringify(ser[k]), JSON.stringify(R.hourly[k]), `hourly ${k}`);
+  // (joined and left: the reader counts a holder sending all it holds to itself as one leave and one join; the ledger,
+  // since the audit's B37, as neither: the reader's less those, when the caller gives them, `selfMoves()`)
+  const fix = R.self || {}, less = (k) => R.hourly[k].map((v, j) => v - (fix[R.hourly.ts[j]] || 0));
+  same(JSON.stringify(ser.holders), JSON.stringify(R.hourly.holders), "hourly holders");
+  for (const k of ["joined", "left"]) same(JSON.stringify(ser[k]), JSON.stringify(less(k)), `hourly ${k}`);
   for (const k of ["claimed_share", "held_share"]) ser[k].forEach((v, j) => ratio(v, R.hourly[k][j], `hourly ${k} ${ser.ts[j]}`, 1e-6));
   // rule (b): the deposit addresses learned. The reader learns a forwarder only when recipients' tokens are pending at it
   // (its `frm in pending`); spec 42's rule, which the ledger applies since the audit's B18, makes every address that
@@ -126,6 +130,26 @@ export function compareView(view, base, canon = (a) => a) {
     same(miss.length, 0, "deposit addresses the reader learned and the relay did not");
   } else same(JSON.stringify(learned), JSON.stringify([...R.deposit_learned].sort()), "deposit addresses learned");
   return bad;
+}
+
+/** The hours (as the base's hourly `ts` writes them) in which a holder sent all it held, to a millionth of a token, to
+ *  itself inside the flows' window, and how many times: the reader's joined and left each count one there, the ledger
+ *  none (B37). Replayed from the fixture's own balances from the token's first block. */
+export function selfMoves(fx, upTo, decimals = 18) {
+  const bal = new Map(), one = 10n ** BigInt(decimals), holder = (b) => b * 1000000n > one, out = {};
+  for (const t of fx.list) {
+    if (t.block > upTo) break;
+    if (t.from === t.to) {
+      const b = bal.get(t.from) || 0n;
+      if (t.block >= fx.inputs.flows_from && holder(b) && !holder(b - t.amount)) {
+        const h = new Date(Math.floor(t.ts / 3600) * 3600e3).toISOString().slice(0, 13) + ":00Z";
+        out[h] = (out[h] || 0) + 1;
+      }
+      continue;
+    }
+    bal.set(t.from, (bal.get(t.from) || 0n) - t.amount); bal.set(t.to, (bal.get(t.to) || 0n) + t.amount);
+  }
+  return out;
 }
 
 /** Spec 42 rule (b) over the fixture's own transfers to block `upTo`: every address that sent tokens, inside the flows'

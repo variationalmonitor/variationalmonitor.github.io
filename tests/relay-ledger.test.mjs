@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Ledger, LedgerGap, split, ZERO, DEAD } from "../relay/ledger.js";
 import { sqlStorage } from "./relay-sql.mjs";
-import { loadFixture, ranges, disagreements, edgeConfig, edgeKinds, forwarders } from "./relay-ledger-fixture.mjs";
+import { loadFixture, ranges, disagreements, edgeConfig, edgeKinds, forwarders, selfMoves } from "./relay-ledger-fixture.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ONE = 10n ** 18n;
@@ -237,7 +237,7 @@ test("agreement: EDGE's first day, relay against the rehearsal reader (unrounded
     // evicted half way: a new object on the same storage carries on from its cursor
     if (!restarted && L.cursor >= half) { L = new Ledger(st, cfg); restarted = true; }
   }
-  assert.deepEqual(disagreements(L, { ...base, forwarders: forwarders(fx, base.block) }, st), []);
+  assert.deepEqual(disagreements(L, { ...base, forwarders: forwarders(fx, base.block), self: selfMoves(fx, base.block) }, st), []);
   const x = L.exact(base.as_of_ts);
   assert.equal(x.genesis.recipients, 92328); assert.equal(x.genesis.exited, 65094); assert.equal(x.holders.count, 28697);
   assert.ok(n > 60);

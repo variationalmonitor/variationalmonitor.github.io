@@ -1232,6 +1232,56 @@ object in `tests/relay-audit-kit.mjs`; item 10's cells in `tests/relay-endpoint-
   saved its state at the end of every tick while no venue was open, with `clean: true`, and relay4 restores with the
   skip only when the last save was not clean.
 
+The audit's round, part two (`relay5`, 5 Dec 2026; the same tests file, each failing before its fix):
+- B37: a transfer to oneself moves no balance (no leave and no join). EDGE's hourly joined and left move on purpose: day
+  one 8 hours, 10 fewer of each; day fourteen 18 hours, 25 fewer (the reader counts them); the agreement takes the
+  reader's less those, replayed from the fixture's own balances (`selfMoves()`).
+- B38: the largest recipients are ranked by claim, then address, in SQL before the limit, on an index ordered that way
+  (`lg_addr_claim (claimed, a DESC)` replaces `lg_addr_claimed`: no extra row written, no sort of a tie group).
+- S03: the Worker's cached rehearsal secret stands a minute from its last successful read (a failed KV read no longer
+  renews it); the rehearsal object sleeps when it cannot read its secret for a minute and closes every reader's socket
+  (4001 "rehearsal key changed") when the secret changes, keeping only a digest of it.
+- S06: the wallet limiter checks the isolate's ceiling before making an entry and holds at most 5,000 callers (3,000
+  refused callers: 3,020 entries before, 20 after).
+- S07: a reader's application message closes its socket (1003).
+- S08: an endpoint's failure is shown as its host, a category and a code (`HTTP 503`, `timeout`, `no answer`,
+  `-32602 archive`), never the provider's text, which a keyed endpoint could fill with its key.
+- E02: the claims in order are sorted blocks (1,000 smaller claims and the median: 100,000 claims 12.16 ms to 0.29 ms;
+  500,000, 60.31 to 0.29 ms). E03: the ring evicts by moving its head (a full ring, 1,000 appended and drained: 50,000
+  retained 7.03 to 0.70 ms; 125,000, 16.46 to 0.61 ms). E05: a late exclusion deletes its pending rows by destination
+  (50,000 pending rows: 0.978 to 0.006 ms a sender, no index added). Node, on the owner's Mac.
+- Names from outside (the launch facts, a path, the docs, a local run's settings) are looked up as a table's own entry
+  (`venues.js` `own()`): a venue or chain named `constructor` or `toString` is none. A venue's symbol must match
+  `SYMBOL` (`venues.js`), else the venue is left out.
+- The tick (the deployed relay's slowest was 19,355 ms): it ends `TICK_SPARE_MS` (1.5 s) before the next is due, and
+  every call it awaits waits no longer than what is left and its own bound (the OPS keys together 1 s, the docs 4 s,
+  the docs' ERC-20 checks 1.5 s in all, the token's decimals 1.5 s, the readers' `READ_MS`, the ledger's `LEDGER_MS`
+  with its synchronous part cut to fit, the venues 1.5 s, the hourly code check and balance read 1.5 s each, a message
+  2 s and at least 500 ms; a socket open times out at 10 s, KuCoin's token at 8 s). The longest a tick can take is its
+  cadence less 1.5 s, plus at most 0.5 s of a range's block times and 0.5 s of one message, plus the synchronous work
+  (under its cadence: at most about 4.5 s at the 5 s cadence; 3.5 s measured with each call hanging in turn,
+  `tests/relay-tick-bounds.test.mjs`). The object's own storage (its saved state, its alarm) is local and not bounded.
+- The worker agreement's intermittent "behind" (round 2, item 6) was the machine: on a busy one the EDGE replay took
+  60 to 74 s of wall time, the stand-in's head stands still within a base, so after a minute the reader's stuck rule
+  counted every poll as failed and from the twelfth the ledger read "behind". The test's reader clock stands still
+  now. "live" returns on the first clean poll after twelve failures with new logs, an empty range, or no range at the
+  head. In production the stuck rule fires only when no endpoint's head moves for a minute (the chain or every
+  endpoint stuck), and a Worker short of CPU is "behind" only when its polls in fact fail to read.
+- S02, the rehearsal secret in the path, stays a design: Cloudflare's tail event records request headers ("Header
+  name/value entries (redacted by default)", https://developers.cloudflare.com/workers/runtime-apis/handlers/tail/),
+  its redaction is by name ("auth", "key", "secret", "token", "jwt") and `getUnredacted()` bypasses it, and Workers
+  Logs says an invocation log "contains details such as the Request, Response, and related metadata" without listing
+  the request's fields; `Sec-WebSocket-Protocol` matches none of those names. So a header can be logged, and the
+  design is a token instead of the secret: the page sends `HMAC-SHA256(secret, "rehearsal:" + the UTC minute)`
+  (base64url, 22 characters) in the path and the socket's subprotocol; the Worker accepts this minute's and the last;
+  a logged token opens nothing two minutes later and says nothing of the secret. Not built.
+- Optimism and BSC list two endpoints each, one of them publicnode. Nothing offline names a third: the repository
+  holds no other endpoint for either chain. Candidates by analogy only, each to be measured from Cloudflare (chain id,
+  a batch, eth_getLogs over an old range, the range limit, how far back it serves) before one is added: dRPC's
+  (`optimism.drpc.org`, `bsc.drpc.org`; the relay already uses its Ethereum and HyperEVM endpoints), Tenderly's
+  gateway (`optimism.gateway.tenderly.co`; its Arbitrum, Ethereum and Base gateways are in use), BNB Chain's other
+  data seeds (`bsc-dataseed1.bnbchain.org`).
+
 For the page builder (what readers are sent that changed in `relay5`; field, before, after, what the page must do):
 1. `lg.genesis.tokens`, `lg.genesis.share`, `lg.bands.rows[].share`, `lgs.claimed_share`, `lgs.held_share`,
    `lgl.recipients[].share`. Before: 0 (and the total 0) when the distributor was funded before `from_block`. After: the
@@ -1278,6 +1328,20 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
    polls (40 s) old.
 12. Operator-facing only (the page reads none): `src.ledger.uncovered`, `first`, `status` "unopened", `audit.{ok,
    complete, checks}`; `src.chain`/`src.treasury` `note` and `reach`; `src.endpoints.by[chain][host].archive`.
+13. A venue's symbol in the launch facts must match `SYMBOL` (`relay/venues.js`):
+   `/^(?=[^]*[A-Za-z0-9])[A-Za-z0-9@._:\/-]{1,40}$/` (letters, digits and `-` `_` `/` `.` `:` `@`, 1 to 40, at least
+   one letter or digit), and its venue must be one of the eleven adapters' names as an own key. The relay leaves any
+   other venue out of `launch.venues`; the page applies the same pattern before reading `var_launch.json` or the relay's
+   `launch`, and looks a venue's name up as an own key.
+14. Close codes a reader's socket can get: 1012 the operator's reset (reconnect, a new epoch), 4000 `stale` (read
+   `state.json`, then reconnect), 1001 "rehearsal over" (the rehearsal's secret removed), and new: 4001 "rehearsal key
+   changed" (the rehearsal's secret rotated: re-read the secret and reconnect; with the old secret the path is the same
+   404 as any unknown path and the page says "Rehearsal not running"), 1003 "readers send nothing" (the page sent a
+   message: it must send none).
+15. `lgs.joined`, `lgs.left`: a holder sending all it holds to itself is no longer a leave and a join (EDGE day one: 10
+   fewer of each). `lgl.recipients`: equal claims ordered by address. Nothing for the page to change.
+16. `src.*.last_error`, `src.chain.trouble`, `src.treasury.trouble`: an endpoint's failure as its host, a category and
+   a code, never the provider's text (operator-facing).
 
 ## Changes on 24 Nov 2026
 
