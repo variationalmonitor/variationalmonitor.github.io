@@ -638,6 +638,8 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
     src = relaySource(relay, placeOf(doc), {
       event: ev, state: st,
       snapshot: m => { if (src) src.reader.cover = m.cover || {}; },
+      // the relay's copy does not show the claims this page held join its own: Latest claims starts again from the copy's
+      chainFrom: () => { const f = ledger.f; if (f.claims_latest && f.claims_latest.length) { f.claims_latest = []; mark(['var.claimed']); } },
       // the treasury's place is older than the relay holds: a newer treasury base takes over its figures (the token's
       // figures come whole from the ledger, so nothing else needs reading again)
       gap: g => {

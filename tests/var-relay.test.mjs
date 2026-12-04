@@ -56,8 +56,14 @@ test('the edge\'s copy (spec 49): taken only where it joins with no hole, and re
   const noTre = edgePlan(r, snap({ seq: 2, events: [tr(1, 99, 0, A(1), A(2), 1), tr(2, 101, 0, A(1), A(2), 1)] }));
   assert.equal(noTre.resume, null, 'no treasury event in the copy: nothing shows none was missed, a snapshot is built');
   assert.deepEqual(noTre.take.map(e => e[0]), [1, 2], 'the chain\'s events still join');
-  assert.equal(edgePlan(r, snap({ events: [tr(1, 105, 0, A(1), A(2), 1), tin(2, 49)] })).resume, null, 'its first transfer after the place: a hole may lie between');
-  assert.equal(edgePlan(new StreamReader({}), snap({ events: [tr(1, 105, 0, A(1), A(2), 1)] })).take.length, 0, 'no place: a partial history is not taken');
+  // the token's transfers are read for Latest claims only: taken from the copy on whatever the place, and where the copy
+  // does not show the place joins, the claims held are dropped (`chainFrom`)
+  const hole = edgePlan(r, snap({ events: [tr(1, 105, 0, A(1), A(2), 1), tin(2, 49)] }));
+  assert.equal(hole.resume, 'edge', 'a first transfer after the place no longer holds a resume back');
+  assert.equal(hole.chainFrom, true);
+  const first = edgePlan(new StreamReader({ treasury: 50 }), snap({ events: [tin(1, 49), tr(2, 105, 0, A(1), A(2), 1)] }));
+  assert.deepEqual([first.resume, first.chainFrom, first.take.map(e => e[0])], ['edge', false, [1, 2]], 'a first load with no chain place resumes from the copy');
+  assert.equal(edgePlan(new StreamReader({}), snap({ events: [tin(1, 49)] })).resume, null, 'no treasury place: the last treasury payments come in a snapshot');
   // the same epoch: exact by sequence
   const s1 = new StreamReader({ chain: 100 }); s1.frame(snap({ seq: 7, ver: 3 }));
   const by = edgePlan(s1, snap({ seq: 9, ver: 5, events: [tr(7, 101, 0, A(1), A(2), 1), tr(8, 102, 0, A(1), A(2), 1), tr(9, 103, 0, A(1), A(2), 1)] }));
@@ -377,4 +383,30 @@ test('an event dated before 2020 is ignored and counted; the burn is its tokens'
     assert.equal('usd' in f.burn, false, 'no dollar figure: the relay sends none');
     assert.deepEqual(f.burn.list.map(r => r.tx), ['0xd']);
   } finally { console.info = info; s.stop(); }
+});
+
+// A first load resumes from the copy it has just read (snap=edge with the copy's epoch, seq and version): no snapshot is
+// built for it when the copy joins its treasury place. Its Latest claims are the copy's, never older claims with a hole.
+test('a first load resumes from the copy; claims it cannot join are dropped; its chain place never asks for history', async () => {
+  FakeWS.all = [];
+  const tin = (seq, block) => [seq, 'tin', { block, index: 0, ts: '2026-03-31T12:39:00Z', usd: 1, n: 1, tx: '0xt' + seq }];
+  const f = base();
+  f.claims_latest = [{ ts: '2026-03-31T12:00:00Z', tokens: 1, wallet: A(9), tx: null }];
+  f.treasury = { as_of: '2026-03-31T12:35:00Z', day: '2026-03-31', today: 0, inflow_24h: 0, block: 50, latest: [] };
+  f.treasury_daily = { dates: ['2026-03-31'], inflow: [0] };
+  const doc = snap({ epoch: 'e7', seq: 12, ver: 4, heads: { chain: { chain: 'ethereum', n: 300, ts: 1 } }, events: [tin(10, 49), tr(11, 250, 0, DIST, A(5), 10), tr(12, 251, 0, A(1), A(2), 1)] });
+  const s = start({ file: f, recipients: recipients(), relay: { stream: 'ws://r/live/stream', state: 'http://r/live/state.json' },
+    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: true, status: 200, json: async () => doc }), first: 200, quiet: 400, polls: 50, random: () => 0.3 }, redraw: () => {}, status: () => {} });
+  try {
+    await sleep(10);
+    const url = FakeWS.last().url;
+    assert.match(url, /\?epoch=e7&seq=12&snap=edge&ver=4/, 'resumed from the copy, nothing built');
+    assert.match(url, /chain=300&/, 'the chain place moved to the head: no transfer history asked for');
+    assert.deepEqual(f.claims_latest.map(r => r.wallet), [A(5)], 'the base\'s claim (before a hole) dropped, the copy\'s kept');
+  } finally { s.stop(); }
+  // with no claim of its own and no chain event in the copy: the head, so a snapshot built for it carries no transfers
+  FakeWS.all = [];
+  const r2 = relaySource({ stream: 'ws://r/live/stream', state: 'http://r/live/state.json' }, {}, {},
+    { WS: FakeWS, fetchImpl: async () => ({ ok: true, status: 200, json: async () => snap({ seq: 3, heads: { chain: { n: 400 } }, events: [] }) }), first: 200, quiet: 400, polls: 50, random: () => 0.3 });
+  try { await sleep(10); assert.match(FakeWS.last().url, /chain=400/); } finally { r2.stop(); }
 });

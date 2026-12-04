@@ -1852,12 +1852,20 @@ alarms (its constructor ran again before each) and the reader's socket and frame
   direct, the snapshot and the wallet lookup through the director (`/relay/<page port>/<start>/state.json`, with the
   CORS header the relay never sends, since on the site they are the page's own origin). A start with `keep` answers
   with its running relay; `stopAfter` stops it that many seconds after the page has it. `/restart?site=<port>&start=<name>`
-  restarts a running relay on its kept state as a deploy does (the stub plays on). Preview relays run with no daily
-  budget of rows written (`LEDGER_ROWS_DAY: 0`: relay4's 60,000 stopped day one's ledger at 05:11 market time). With
+  restarts a running relay on its kept state as a deploy does (the stub plays on). Preview relays run with the file's
+  daily budget of rows written (4,000,000 since `f8a2414`; day fourteen's history wrote 11,574 rows for 461,762
+  transfers; the 60,000 of `10022fb` stopped day one's ledger at 05:11 market time). With
   `relay4` at `10022fb`, (b) restarted under two open pages (5 Dec 2026): each read `state.json`, resumed with
   `snap=edge` (a `resume`, nothing built for it), read `As of` for 1.5 s and 4.3 s (inside the first back-off), no
-  figure went back, no row of Latest claims or Latest inflows came twice, no console error. A page's first load still
-  takes a snapshot built from its place. The replay's
+  figure went back, no row of Latest claims or Latest inflows came twice, no console error. A first load resumes from the copy
+  it has just read when the copy joins its treasury place (`edgePlan`): the token's transfers are taken from the copy on
+  whatever the page's place (Latest claims is their only reader; claims held before a hole are dropped) and a place
+  the copy leaves behind moves to the relay's chain head, so a snapshot built for a page never carries transfer history.
+  What holds a first load to a built snapshot: the treasury (its hourly file's block is up to two hours old, the copy's
+  last 100 events reach back seconds at launch rates) and, three hours after launch, the bars (the copy holds 180, a
+  page with no base needs the day's). For every first load to resume, `state.json` would carry the treasury events of
+  the last three hours (as it carries three hours of bars) and a day of bars, or the hourly fallback would keep a day of
+  bars. The replay's
   transfers carry their block and log index (`preview/rehearsal.py`). Agreement across the relay:
   `preview/agree_relay.mjs` (two bases 30 market minutes apart, the transfers and ten real minutes of treasury inflows
   through a local relay, every figure at the second base equal to it). The page checks stub the relay

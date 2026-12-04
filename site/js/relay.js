@@ -130,14 +130,18 @@ export function edgePlan(reader, doc) {
   for (const e of evs) { const d = domOf(e[1]); if (d && !firsts[d]) firsts[d] = e[2]; }
   const at = (d, p) => !!p && !!firsts[d] && !gt(firsts[d], p);
   const bars = doc.bars || [], b0 = bars.length ? bars[0].start : null, la = doc.launch && Date.parse(doc.launch.at);
+  // the token's transfers: the page reads them for Latest claims only (its token figures are the relay's ledger), so it
+  // takes them from the copy on, whatever its place; where the copy does not show its place joins (`chainFrom`), the
+  // claims it held are dropped, so the list is the copy's latest and never a list with a hole in it
+  const chainFrom = !!reader.chain && !at('chain', reader.chain);
   const ok = {
-    chain: at('chain', reader.chain), treasury: at('treasury', reader.treasury),
+    chain: true, treasury: at('treasury', reader.treasury),
     // bars: none held, or the copy's first at or before the minute after the reader's last, or the copy's first the
     // first minute counted (a minute before the launch time: the relay holds none before it)
     bar: b0 === null || (Number.isFinite(reader.lastBar) && reader.lastBar >= b0 - 60000) || (Number.isFinite(la) && b0 <= la - 60000),
   };
   const take = evs.filter(e => { const d = e[1] === 'bar' ? 'bar' : domOf(e[1]); return d && ok[d]; });
-  return { state: true, take, bars: ok.bar, resume: ok.chain && ok.treasury && ok.bar ? 'edge' : null };
+  return { state: true, take, bars: ok.bar, chainFrom, resume: ok.treasury && ok.bar ? 'edge' : null };
 }
 const domOf = kind => (CHAIN.has(kind) ? 'chain' : TREASURY.has(kind) ? 'treasury' : null);
 
@@ -163,9 +167,14 @@ export function relaySource(urls, base, on, { WS = typeof WebSocket === 'functio
       const doc = await r.json();
       if (dead || !doc || doc.t !== 'snap') return null;
       const plan = edgePlan(reader, doc);
+      if (plan.chainFrom && on.chainFrom) on.chainFrom();
       if (plan.state) for (const f of STATE) if (f in doc) reader.setState(f, doc[f]);
       if (plan.bars) for (const b of doc.bars || []) reader.apply(['', 'bar', b], []);
       for (const e of plan.take) reader.apply(e, []);
+      // the token's transfers from the copy on: a place the copy leaves where it was moves to the relay's chain head, so a
+      // snapshot built for this reader never carries the transfers it does not read
+      const n = doc.heads && doc.heads.chain && doc.heads.chain.n;
+      if ((plan.chainFrom || !reader.chain) && Number.isFinite(n) && (!reader.chain || reader.chain.block < n)) reader.chain = { block: n, index: Infinity };
       if (plan.resume === 'edge') { reader.epoch = doc.epoch; reader.seq = doc.seq; if (Number.isFinite(doc.ver)) reader.ver = doc.ver; }
       return plan;
     } catch { return null; }

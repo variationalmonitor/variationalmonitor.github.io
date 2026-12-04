@@ -36,10 +36,9 @@ export async function startRelay(o) {
   const vars = {
     // the docs from the stub, never Variational's host
     DOCS_URL: o.replay ? `${s}/docs` : 'http://127.0.0.1:9/none',
-    CHAIN_MS: 1000, TICK_MS: 1000, IDLE_TICK_MS: 2000, TREASURY_MS: 2000, DOCS_MS: 2000, OPS_MS: 2000, FRAME_MS: 250,
-    // no daily budget of rows written: a local relay is billed nothing, and a recording's history at a preview's speed
-    // writes more than a day's budget in minutes (relay4's 60,000 stopped day one's ledger at 05:11 market time)
-    LEDGER_ROWS_DAY: 0, ...(o.cadences || {}),
+    // the daily budget of rows written is the file's (4,000,000 since relay4 at f8a2414: day fourteen's history at preview
+    // speed wrote 11,574 rows for 461,762 transfers)
+    CHAIN_MS: 1000, TICK_MS: 1000, IDLE_TICK_MS: 2000, TREASURY_MS: 2000, DOCS_MS: 2000, OPS_MS: 2000, FRAME_MS: 250, ...(o.cadences || {}),
   };
   if (o.replay) {
     vars.VENUE_URLS = JSON.stringify({ bybit: `ws://127.0.0.1:${o.stubPort}/bybit`, bitget: `ws://127.0.0.1:${o.stubPort}/bitget` });
