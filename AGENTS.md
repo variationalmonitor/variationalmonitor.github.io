@@ -1435,11 +1435,36 @@ CHAINS' keys, a venue with no adapter, a symbol that fails SYMBOL, an address th
 decimals not a whole number, a supply not positive, a time that does not parse, a list that is not a list, a fact the
 relay does not read; each with the nearest name where one is near. An accepted value says nothing.
 
+Round 13 (5 Dec 2026, the token-side rehearsal on Cloudflare with 91af126, USDT on Arbitrum as the stand-in). The
+start stood five polls on a ten-minute backlog: each range of about 2,500 logs took its whole poll (halved only the
+next one), and its distributor's empty list then waited for a second endpoint holding the range's end, the second head
+alternating with publicnode's, which refused such ranges. The reader (relay/chain.js) now: starts at a thousand blocks
+before its first read and sizes each range by the last read's pace; gives a range's logs at most two thirds of what is
+left of the poll, halves a range that outlasts that and reads it again in the same poll; grows back after a fast read;
+ends a range where two endpoints that surely serve it hold (an endpoint that refused is sure again only as deep as it has
+answered since); asks every such endpoint for the mostly empty lists at the same time as the range; asks an endpoint that
+answered HTTP 429 once more at the end of a batch. The endpoint-state table's backlog cells (2,600 to 20,000 blocks,
+0.3 and 0.6 ms a log, the rehearsal's three endpoints): it moves in its first poll and never stands two in a row
+(71a3dd3: up to four at the start). Catching up: the ledger's share went on the lookups of new addresses (measured on a
+stand-in at 300 ms a request, 15% failing, 30% contracts: 1,517 of 1,637 ms a tick, 5 requests, 126 transfers a tick);
+lookups of a range are now split across three endpoints at once (`LEDGER_LOOKUP_PAR` 3: 305 a tick); 300 addresses a
+request gave 312 and a 3 s share while behind 246 (`LEDGER_KINDS_BATCH`, `LEDGER_MS_BEHIND`, left at 100 and 1,500 until a
+public endpoint's batch limit and the tick's other duties are measured); both with three endpoints, 504. `src.ledger.step`
+(the last tick) and `steps` (since the wake) say what the share went on: read and lookup time and requests, addresses,
+apply time, transfers. A distributor that paid out more than its counted total (the stand-in held tokens before the log's
+first block) sends `genesis.tokens`, `genesis.share` and every share of the distribution null, says so in
+`src.ledger.overpaid` and tells the owner once with the two numbers and what to check (`token_block`, then `from_block`).
+`genesis.tokens` counts what the distributor held as the claims window opened and every receipt after it, so a contract
+funded in tranches reads at most 100%. A failing hourly check tells the owner: "The token's ledger fails its hourly check
+at block N: the distributor holds X on the chain and Y in the ledger. Nothing was corrected; its figures carry on."
+`src.alerts.recent`: the last ten lines sent (time, kind, the first 120 characters), for either object.
+
 For the page builder (what readers are sent that changed in `relay5`; field, before, after, what the page must do):
 1. `lg.genesis.tokens`, `lg.genesis.share`, `lg.bands.rows[].share`, `lgs.claimed_share`, `lgs.held_share`,
    `lgl.recipients[].share`. Before: 0 (and the total 0) when the distributor was funded before `from_block`. After: the
    total counts what it held as the window opened; each is null while the total is unknown (no `token_block` covered)
-   and each share null when it is zero. The page hides null, never draws 0% for it.
+   and each share null when it is zero. The page hides null, never draws 0% for it. Round 13: also null when the
+   distributor has paid out more than the total (never above 100%).
 2. Any of `lg.holders`, `lg.burn`, `lg.genesis`, `lg.did`, `lg.bands`, `lgl.recipients`, `lgl.holders` and the `lgs`
    arrays. After: null also when `token_block` or `from_block` names a block before the ledger's first (B01; round 5:
    only then, a later one is read or replayed), until a rebuild. The page: its null rule, nothing new.
@@ -1484,7 +1509,8 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
    the launch facts are all usable): `src.ledger.uncovered`, `first`, `status` "unopened", `audit.{ok,
    complete, checks}`; `src.chain`/`src.treasury` `note` and `reach`; `src.endpoints.by[chain][host].archive`. Round 5:
    `src.ledger.block` is the log's cursor, new `figures_block` (the figures' own block, behind it while a replay
-   runs), `log_first`, `replay` (`{at, to, rows_today}` while one runs, else null); `dropped` is gone.
+   runs), `log_first`, `replay` (`{at, to, rows_today}` while one runs, else null); `dropped` is gone. Round 13:
+   `src.ledger.step`, `steps`, `overpaid`; `src.alerts.recent`.
 13. A venue's symbol in the launch facts must match `SYMBOL` (`relay/venues.js`):
    `/^(?=[^]*[A-Za-z0-9])[A-Za-z0-9@._:\/-]{1,40}$/` (letters, digits and `-` `_` `/` `.` `:` `@`, 1 to 40, at least
    one letter or digit), and its venue must be one of the eleven adapters' names as an own key. The relay leaves any
