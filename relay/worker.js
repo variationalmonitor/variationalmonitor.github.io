@@ -37,7 +37,7 @@
 import { Hub } from "./hub.js";
 import { Market, VenueLink, ADAPTERS, own, SYMBOL } from "./venues.js";
 import { CHAINS, TREASURY, Rpc, LogReader, tokenFilters, tokenEvents, treasuryFilters, treasuryEvents, erc20, ledgerTransfers, agreedRange, stampLogs, RangeRefused, pad } from "./chain.js";
-import { Ledger, Replay, dropGen } from "./ledger.js";
+import { Ledger, Replay, abandonBuild, dropGarbage, factsDigest, genRecord } from "./ledger.js";
 import { kindsOf, kindsMemo, publishedOn, POOL_MANAGER } from "./classify.js";
 import EXCHANGES from "../pipeline/config/exchange_addresses.json" with { type: "json" };
 import { DOCS_URL, SECTIONS, sectionOf, candidates, order, isVar, decide } from "./docs.js";
@@ -443,9 +443,19 @@ export class Relay {
     // allows), so several never add up past the tick
     if (this.sendStuck && Number.isFinite(this.tickEnd)) throw new Error("the watch did not answer this tick");
     // (at least 500 ms however late, or 30% of a short period: round 4, a preview's 1 s cadence)
-    const least = Math.min(500, this.spare(this.period()));
-    try { return !!(await within(this.env.WATCH.send(text), Math.min(this.cfg.SEND_WAIT_MS, Math.max(least, this.left())), "the message to the owner")); }
-    catch (e) { if (Number.isFinite(this.tickEnd)) this.sendStuck = true; throw e; }
+    const least = Math.min(500, this.spare(this.period())), wait = Math.min(this.cfg.SEND_WAIT_MS, Math.max(least, this.left()));
+    // handed over to the watch from here: one that outlasts the wait is not taken back (round 6: the watch delivered
+    // every one the relay stopped waiting for, and counted as not gone it was sent again every tick, the hour's cap never
+    // counting it); a refusal or an error is no message
+    const handed = this.env.WATCH.send(text);
+    let late = false, t;
+    try {
+      return !!(await Promise.race([handed, new Promise((_, no) => { t = setTimeout(() => { late = true; no(new Error(`the message to the owner took longer than ${Math.round(wait)} ms`)); }, Math.max(0, wait)); })]));
+    } catch (e) {
+      if (Number.isFinite(this.tickEnd)) this.sendStuck = true;
+      if (late) { Promise.resolve(handed).catch(() => {}); return "handed"; }
+      throw e;
+    } finally { clearTimeout(t); }
   }
 
   due(name, ms, now) {
@@ -640,7 +650,8 @@ export class Relay {
       uncovered: this.lgUncovered || null,
       // the figures' own block (frozen while a replay runs), the log's first block, and a replay's progress (round 5)
       figures_block: this.ledger.s.cursor, log_first: this.ledger.log.first ?? null,
-      replay: this.replay ? { at: this.replay.L.s.cursor, to: this.ledger.cursor, rows_today: this.replay.L.rowsToday(new Date(now).toISOString().slice(0, 10)) } : null,
+      replay: this.replay ? { at: this.replay.L.s.cursor, to: this.ledger.cursor, rows_today: this.replay.L.rowsToday(new Date(now).toISOString().slice(0, 10)) }
+        : this.replayWait ? { waiting: "the day's row budget", ...this.replayWait } : null,
       first: this.ledger.s.first ?? null,
       rows_written: this.ledger.stats.rows_written, rows_read: this.ledger.stats.rows_read, audit: this.lgAudit || null, error: this.ledgerErr || null };
     // a token followed whose ledger has not opened (B09): said, with the error
@@ -897,7 +908,7 @@ export class Relay {
       cut = /took longer than|did not answer this tick/.test(String(e && e.message));
       console.log(`notify failed: ${short(e)}`);
     }
-    this.notified[key] = { at, ok, tries: (prev ? prev.tries : 0) + (cut ? 0 : 1), text: ok ? undefined : text };
+    this.notified[key] = { at, ok: !!ok, tries: (prev ? prev.tries : 0) + (cut ? 0 : 1), text: ok ? undefined : text };
     console.log(`${ok ? "told the owner" : "could not tell the owner"}: ${text}`);
   }
 
@@ -921,10 +932,11 @@ export class Relay {
     } else w.n++;
     let ok = false;
     try { ok = await this.send(this.keys.tag + text); } catch (e) { console.log(`alert not sent: ${short(e)}`); }
-    console.log(`alert${ok ? "" : " (not sent)"}: ${text}`);
+    console.log(`alert${ok === "handed" ? " (handed to the watch, no answer in time)" : ok ? "" : " (not sent)"}: ${text}`);
     // a message that did not go leaves nothing saying it did (round 4: two of three alerts due in a tick out of time were
     // marked told and never sent): its cooldown, the hour's count and a "back" line's open trouble as they were, so the
-    // next tick tries again. Without the watch binding (a local run) there is nobody to tell: as told.
+    // next tick tries again. One handed to the watch went (round 6). Without the watch binding (a local run) there is
+    // nobody to tell: as told.
     if (!ok && this.env.WATCH) {
       if (back) a.open[key] = was.open; else if (was.sent === undefined) delete a.sent[key]; else a.sent[key] = was.sent;
       a.win.start = was.win.start; a.win.n = was.win.n; a.win.capped = was.win.capped;
@@ -1016,7 +1028,7 @@ export class Relay {
     if ((this.token && this.token.key) !== key) {
       if (this.token) console.log(`chain reader for ${this.token.key} stopped`);
       // (a replay is for the ledger it derives: one for the same token and facts resumes from its own saved state)
-      this.token = null; this.ledger = null; this.lgQueue = []; this.replay = null;
+      this.token = null; this.ledger = null; this.lgQueue = []; this.replay = null; this.replayWait = null;
       if (key) {
         const c = this.cfg.chains[facts.chain], rpc = this.rpcFor(facts.chain);
         const saved = this.cursors.chain && this.cursors.chain.key === key ? this.cursors.chain.next : null;
@@ -1116,8 +1128,9 @@ export class Relay {
     } catch (e) {
       t.ok = false; t.fails = (t.fails || 0) + 1; t.err = short(e);
       console.log(`chain: ${short(e)}`);
-      // the figures stay, but past the alert's threshold they are no longer called live (B08)
-      if (this.ledger) this.toHubLedger(this.ledger);
+      // the replay and the live figures' catch-up read no chain: they carry on (round 6); the figures stay, but past the
+      // alert's threshold they are no longer called live (B08)
+      if (this.ledger) { this.fromLog(Date.now()); if (this.ledger) this.toHubLedger(this.ledger); }
     }
   }
 
@@ -1168,38 +1181,68 @@ export class Relay {
   }
 
   /** A replay (round 5): the facts that classify a transfer changed, so the other generation is derived from the log
-   *  with them (resumed after an eviction when it was for the same facts); the live figures stay as they were, frozen,
-   *  `lg.status` "replaying", until the swap. A newer change of the facts begins it again. */
-  startReplay(facts) {
-    const cfg = this.ledgerCfg(facts, this.token.key, this.token.decimals);
-    // what it derives with: the facts that classify (token_block and whether holders are covered are read at once)
-    const { token_block, holders, ...cls } = this.ledgerLists(facts, cfg.key.split(":")[0]);
-    const want = JSON.stringify(cls) + `|${facts.distributor}|${cfg.key}`;
-    if (this.replay && this.replay.want === want) return;
-    const resume = !this.replay && this.lgc.replay === want;
-    if (this.replay) this.lgc.old = this.replay.P;
-    this.replay = new Replay(this.ctx.storage, cfg, { resume });
-    this.replay.want = want;
-    this.lgc.replay = want;
-    console.log(`ledger: the facts that classify a transfer changed; deriving the figures again from the log${resume ? " (resumed)" : ""}`);
+   *  with them; the live figures stay as they were, frozen, `lg.status` "replaying", until the swap. Round 6: which
+   *  generation is in force, which is being built and for which facts is the ledger's own record (genRecord(), written
+   *  in the transactions that change it), so a stop, an eviction, a deploy or a second change cannot mix them: a build
+   *  for these facts resumes, anything else begins again. A replay that would not fit in what is left of the day's row
+   *  budget does not begin: the old facts' figures stay live and the operator is told the rows it needs and the key to
+   *  raise (round 6, item 8); one begun is never cut by the budget (feedLedger()). */
+  async startReplay(facts, now) {
+    const cfg = this.ledgerCfg(facts, this.token.key, this.token.decimals), want = factsDigest(cfg);
+    if (this.replay && this.replay.facts === want) return;
+    const g = genRecord(this.ctx.storage.sql), resumes = !!(g.build && g.build.facts === want);
+    if (!resumes) {
+      const day = new Date(now).toISOString().slice(0, 10), cap = this.rowsBudget();
+      const need = this.ledger.replayRows(), spent = this.rowsSpent(this.ledger, day) - (this.replay ? this.replay.L.rowsToday(day) : 0);
+      if (cap > 0 && this.lgc.rows_lift !== day && spent + need > cap) {
+        // a replay for other facts running is no longer wanted: given up; the live figures catch up with their own facts
+        if (this.replay || g.build) { abandonBuild(this.ctx.storage); this.replay = null; }
+        this.replayWait = { need, left: Math.max(0, cap - spent), budget: cap };
+        const key = `${day}:${want.length}:${[...want].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0, 0x811c9dc5).toString(16)}`;
+        if (this.lgc.wait_told !== key) {
+          const big = (n) => n.toLocaleString("en-US");
+          const msg = `The launch facts changed, but deriving the token's figures again from its log needs about ${big(need)} rows written and ${big(Math.max(0, cap - spent))} are left of today's budget of ${big(cap)}: the figures stay those of the facts before the change, live. Set the OPS key \`${this.keys.rows}\` to at least ${big(spent + need)} (or a new value of \`${this.keys.ledger}\` lifts the budget for today); otherwise it begins after 00:00 UTC.`;
+          console.log(`ledger: ${msg}`);
+          if (await this.alert("ledger:replay-budget", msg, now)) this.lgc.wait_told = key;
+        }
+        return;
+      }
+    }
+    this.replayWait = null;
+    this.replay = new Replay(this.ctx.storage, cfg);
+    console.log(`ledger: the facts that classify a transfer changed; deriving the figures again from the log${this.replay.resumed ? " (resumed)" : ""}`);
   }
 
   /** What is left of the ledger's share, spent deriving from the log (round 5): the replay's generation until it reaches
-   *  the log's cursor, then swapped in one statement and opened as the live ledger; or, with no replay, the live
-   *  generation brought up to the log after a replay was given up; or one table of the generation a swap left behind
-   *  dropped. Reads no chain. */
+   *  the log's cursor, then swapped (with the record, in one transaction) and opened as the live ledger; or, with no
+   *  replay, the live generation brought up to the log after a replay was given up; or one table of a generation the
+   *  record does not name dropped (round 6: at most two generations exist, the live one and one other). Reads no chain. */
   deriveFromLog(l, deadline) {
     const rp = this.replay;
     if (rp) {
       if (!rp.step(deadline)) return;
       rp.swap(l);
-      this.replay = null; this.lgc.replay = null; this.lgc.old = l.P;
+      this.replay = null;
       this.ledger = this.openLedger(this.lgFacts || {}, this.token.key, this.token.decimals);
       console.log("ledger: the figures derived again from the log are live");
       return;
     }
     if (l.s.cursor !== l.cursor) { if (l.catchUp(deadline)) this.toHubLedger(l, true); return; }
-    if (this.lgc.old && Date.now() < deadline) { if (!dropGen(this.ctx.storage, this.lgc.old)) this.lgc.old = null; }
+    if (Date.now() < deadline) dropGarbage(this.ctx.storage);
+  }
+
+  /** The replay's step and the live figures' catch-up when the chain cannot be read (round 6: neither reads the chain,
+   *  so a failing poll no longer holds them), within the ledger's share. */
+  fromLog(now) {
+    const l = this.ledger, c = this.lgc;
+    if (!l || this.lgSwitch === "off" || c.status === "stopped") return;
+    try { this.deriveFromLog(l, Date.now() + this.waitFor(this.cfg.LEDGER_MS)); } catch (e) { this.ledgerErr = short(e); console.log(`ledger: ${this.ledgerErr}`); return; }
+    if (this.ledger !== l) { if (this.ledger && this.ledger.s.cursor === this.ledger.cursor) { this.lgState("live", now); this.toHubLedger(this.ledger, true); } }
+    else if (this.replay || l.s.cursor !== l.cursor) this.lgState("replaying", now, this.replayNote(l));
+  }
+
+  replayNote(l) {
+    return this.replay ? `deriving the figures again from the log with the launch facts now in force (${this.replay.L.s.cursor ?? "nothing"} of ${l.cursor})` : "bringing the figures up to the log";
   }
 
   /** The operator's rebuild (OPS key `ledger` set to a new value starting "rebuild"), or once for figures saved before
@@ -1218,8 +1261,8 @@ export class Relay {
     // erases counted the day five times and stopped the ledger on a budget it had not spent)
     const carry = this.carryOf(now);
     try { Ledger.erase(this.ctx.storage); } catch (e) { console.log(`ledger not erased for the rebuild: ${short(e)}`); return; }
-    // (a replay running is spent with the tables it derived)
-    this.replay = null; this.lgc.replay = null; this.lgc.old = null;
+    // (a replay running is spent with the tables it derived: the erase empties the record too)
+    this.replay = null; this.replayWait = null;
     this.lgc.rows_carry = carry;
     const why = this.lgc.rebuild === "log" ? "because its figures were saved before it kept a log of its transfers" : "on the operator's word";
     this.lgc = { ...this.lgc, status: "behind", since: now, reason: `rebuilding ${why}`, retry_at: 0, told: false, behind_since: now, stopped_at: null, rebuild: null };
@@ -1259,8 +1302,12 @@ export class Relay {
       const r = this.ledger.setLists({ ...this.ledgerLists(facts, this.token.key.split(":")[0]), distributor: facts.distributor, supply: facts.supply, names: facts.names });
       // the facts that classify a transfer changed (a list, the distributor, from_block, the published addresses): the
       // log replayed with them (round 5); else, if a replay was running for facts since taken back, it stops
-      if (r.replay) this.startReplay(facts);
-      else if (this.replay) { this.lgc.old = this.replay.P; this.replay = null; this.lgc.replay = null; this.toHubLedger(this.ledger, true); }
+      if (r.replay) await this.startReplay(facts, now);
+      else {
+        this.replayWait = null;
+        // a build the record names for facts no longer wanted (given up now, or before an eviction): garbage from here
+        if (this.replay || genRecord(this.ctx.storage.sql).build) { abandonBuild(this.ctx.storage); this.replay = null; this.toHubLedger(this.ledger, true); }
+      }
       // a supply given or changed: every share of it, the lists' included, at once (round 3: the lists kept the old
       // supply's shares until their next ranking, up to LIST_MS)
       if (this.ledger.cfg.supply !== facts.supply) { this.ledger.cfg.supply = facts.supply; this.toHubLedger(this.ledger, true); }
@@ -1348,7 +1395,9 @@ export class Relay {
       const big = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
       if (await this.alert("ledger:budget80", `The token figures have used 80% of today's write budget (${big(spent)} of ${big(cap)}); they stop at 100% until 00:00 UTC unless the budget is raised.`, now)) c.rows_warn = day;
     }
-    if (cap > 0 && c.rows_lift !== day && spent >= cap) {
+    // (a replay begun is never cut by the budget: it was admitted against what was left of the day, startReplay(), and
+    // cut half way its figures would sit frozen until midnight; round 6)
+    if (cap > 0 && c.rows_lift !== day && spent >= cap && !this.replay) {
       c.rows_stop = day;
       if (c.status !== "stopped") {
         await this.stopLedger(now, `its budget of ${cap.toLocaleString("en-US")} rows written today is spent (${spent.toLocaleString("en-US")})`,
@@ -1452,12 +1501,12 @@ export class Relay {
         budget -= Math.max(1, part.transfers.length);
         if (part.to === r.to) q.shift(); else { r.from = part.to + 1; r.transfers = r.transfers.slice(part.transfers.length); }
       }
-      // what is left of its share derives figures from the log (round 5): the replay's generation, or the live one
-      // brought back to the log's cursor after a replay was given up
-      if (this.ledger === l && !stopped) this.deriveFromLog(l, deadline);
     } catch (e) {
       if (e && e.reorg) { await this.stopLedger(now, e.message); stopped = true; } else err = short(e);
     }
+    // what is left of its share derives figures from the log (round 5): the replay's generation, or the live one brought
+    // back to the log's cursor after a replay was given up; also when reading a range failed (round 6)
+    if (this.ledger === l && !stopped) { try { this.deriveFromLog(l, deadline); } catch (e) { err = err || short(e); } }
     if (!stopped && this.ledger !== l) {
       // swapped: the generation the replay derived is live, at the log's cursor
       if (this.ledger && this.ledger.s.cursor === this.ledger.cursor) { this.lgState("live", now); this.toHubLedger(this.ledger, true); }
@@ -1469,7 +1518,7 @@ export class Relay {
       const caught = lag <= 0 || (t.slot > 0 && lag * t.slot <= this.cfg.LEDGER_LAG_S);
       if (c.status === "stopped") await this.ledgerBack(now);
       // replaying: the figures are frozen at their own block (`lg.ts`) while the log keeps up with the chain
-      if (this.replay || l.s.cursor !== l.cursor) this.lgState("replaying", now, this.replay ? `deriving the figures again from the log with the launch facts now in force (${this.replay.L.s.cursor ?? "nothing"} of ${l.cursor})` : "bringing the figures up to the log");
+      if (this.replay || l.s.cursor !== l.cursor) this.lgState("replaying", now, this.replayNote(l));
       else this.lgState(caught || target === null ? "live" : "behind", now, caught ? null : err || "catching up");
     }
     if (err) { this.ledgerErr = err; console.log(`ledger: ${err}`); } else if (c.status !== "stopped") this.ledgerErr = null;

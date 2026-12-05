@@ -240,7 +240,11 @@ export function run(h, seed, steps, stats = {}) {
     if (r() < 0.15) {
       // an eviction: the ledger opened with the facts as they stand, a replay resumed from its own saved state
       L = new Ledger(st, cfg);
-      if (rp) { const { want, frozen } = rp; rp = new M.Replay(st, cfg, { resume: true }); rp.want = want; rp.frozen = frozen; }
+      if (rp) {
+        // (round 6: the generation record decides; a replay for the same facts must resume, not begin again)
+        const { want, frozen } = rp; rp = new M.Replay(st, cfg); rp.want = want; rp.frozen = frozen;
+        if (M.genRecord && !rp.resumed) return { at: L.s.cursor, check: 0, wrong: [["the replay after an eviction", "begun again", "resumed"]], unexplained: [], gaps: [], step: `eviction after range ${k}` };
+      }
       if ((bad = check(`eviction after range ${k}`))) return bad;
     }
   }

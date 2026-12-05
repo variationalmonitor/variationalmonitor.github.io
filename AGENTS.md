@@ -1359,6 +1359,31 @@ were derived with (the old while a replay runs, the new after its swap; the froz
 against the truth with a null only where a told gap covers it; the lists ranked first; the review's harder
 histories. The review's 2,484 orders: 126 wrong on 7655265 by its own check, 802 by this one, none now.
 
+Round 6 (5 Dec 2026, the third review; its six defects reproduced and closed, each with a test that failed on
+8fce7ad). The rule for generations (`genRecord()` in `relay/ledger.js`): one record (`lg_gen` key `gen`) names the
+generation in force and the one being built with the digest of the facts it is for, its cursor in its own state; it is
+written only in the transaction that makes it true (a build begun, with the other prefix's tables dropped; a swap; a
+replay given up). A table set it does not name is garbage: never opened or resumed, dropped a table a tick, and wholly
+when the next build begins. A replay resumes only the build the record names for the same facts whose own state agrees;
+the object's saved state holds nothing about generations (round 5's `lgc.replay` and `lgc.old` let a stop, an eviction,
+a deploy or a second change resume a half-dropped generation: recipients 0 of 12). `tests/relay-generations.test.mjs`
+walks 40 random sequences of those events and checks after every step that the hub's `lg`, `lgl`, `lgs` and the wallet
+lookup are exactly a ledger derived from the same log with facts once in force. The day's row budget: a replay that would
+not fit in what is left of the day (expected rows: the log's rows times the rows a log row the last replay measured, 6.5
+before any, plus a tenth) does not begin; the old facts' figures stay live and the operator is told once a day the rows
+and the key (`src.ledger.replay` `{waiting, need, left, budget}`); one begun is never cut by the budget. A replay costs
+about six billed rows a transfer in the log (the review: 1.08M at EDGE's day one, 3.18M at day fourteen): for a launch
+like EDGE with three replays a day at day fourteen, about 9.5M plus the day's own (1.45M on day one, a few hundred
+thousand later), so `ledger_rows_day` 12,000,000. Storage: two prefixes only, so at most two generations and the log;
+SQLite keeps a dropped generation's pages in its free list and the next build reuses them (Node, EDGE day fourteen:
+366.9 MB before the first replay, 658.6 MB after each of three in a row, 291.7 MB of it free between them; each drop
+25 ms at most). Whether the runtime returns free pages to the platform is not verified. Also: a destination in the
+facts' `burn` list is looked up (taken off the list it had no kind for a replay); a message handed to the watch is told
+even when it outlasts the relay's wait (the watch delivers it; counted as not gone it went every tick); the log keeps
+its first range's time (the burn's days moved a day after a replay); a cut range is dated by its last transfer (the
+live figures catching up were dated as the frozen block); the replay and the catch-up step while the chain poll fails;
+the hourly balance check counts a read cut once its deadline passed.
+
 For the page builder (what readers are sent that changed in `relay5`; field, before, after, what the page must do):
 1. `lg.genesis.tokens`, `lg.genesis.share`, `lg.bands.rows[].share`, `lgs.claimed_share`, `lgs.held_share`,
    `lgl.recipients[].share`. Before: 0 (and the total 0) when the distributor was funded before `from_block`. After: the
@@ -1407,7 +1432,8 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
 12. Operator-facing only (the page reads none): `src.ledger.uncovered`, `first`, `status` "unopened", `audit.{ok,
    complete, checks}`; `src.chain`/`src.treasury` `note` and `reach`; `src.endpoints.by[chain][host].archive`. Round 5:
    `src.ledger.block` is the log's cursor, new `figures_block` (the figures' own block, behind it while a replay
-   runs), `log_first`, `replay` (`{at, to, rows_today}` while one runs, else null); `dropped` is gone.
+   runs), `log_first`, `replay` (`{at, to, rows_today}` while one runs; round 6: `{waiting: "the day's row budget",
+   need, left, budget}` while a change of the facts waits for the budget; else null); `dropped` is gone.
 13. A venue's symbol in the launch facts must match `SYMBOL` (`relay/venues.js`):
    `/^(?=[^]*[A-Za-z0-9])[A-Za-z0-9@._:\/-]{1,40}$/` (letters, digits and `-` `_` `/` `.` `:` `@`, 1 to 40, at least
    one letter or digit), and its venue must be one of the eleven adapters' names as an own key. The relay leaves any
@@ -1437,7 +1463,8 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
    share is 1.5 s of a 5 s tick). Meanwhile `lg`, `lgl`, `lgs` and the wallet lookup stay the old facts'
    figures as of `lg.block` and `lg.ts`, unmoved, and `lg.note` says how far it is; then they jump to the new facts'
    figures, "live". The page: as "behind" (not Live: `As of` `lg.ts`); the page's rule already says Live only while
-   `lg.status` is "live".
+   `lg.status` is "live". Round 6: a change that would not fit in what is left of the day's row budget does not begin;
+   `lg.status` stays "live" with the old facts' figures until the budget allows (the operator is told).
 22. `lg.holders.wallets_top.change_7d` (round 5): no longer null for a week after an exchange or a burn address named
    late (round 4 withheld it); the replay derives every hour's point with the list. Nothing for the page to change.
 23. A wallet row (`/live/wallet/<a>`): an address the chain classified but no transfer reached has no row (404), as an

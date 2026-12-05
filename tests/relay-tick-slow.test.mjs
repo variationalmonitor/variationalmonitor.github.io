@@ -132,6 +132,7 @@ async function run(point, speed, cadence) {
     if (out.alerts === alertsBefore) out.noAlerts = (out.noAlerts || 0) + 1;
   }
   out.told = Object.values(r.alerts.open).filter((x) => x.told).length;
+  out.alertKeys = Object.keys(r.alerts.sent).length + Object.keys(r.alerts.open).length;
   out.r = r; out.g = g;
   return out;
 }
@@ -156,7 +157,11 @@ for (const cadence of ["real", "preview"]) {
       // (i) and (ii), call by call
       if (point === "watch") {
         const inTime = g.seen.sends.filter((s) => s.done !== null && s.done <= 2000).length;
-        if (speed === "outside" && o.told) bad.push(`${label}: ${o.told} alerts marked told, none sent in time`);
+        // (round 6: a message handed to the watch is told even when it outlasts the wait, since the watch delivers it;
+        // round 4 counted it as not gone and it was sent again every tick. Told never exceeds what was handed over, and
+        // no alert is handed over twice within its cooldown)
+        if (o.told > g.seen.sends.length) bad.push(`${label}: ${o.told} alerts marked told, ${g.seen.sends.length} handed to the watch`);
+        if (speed === "outside" && g.seen.sends.length > o.alertKeys) bad.push(`${label}: ${g.seen.sends.length} messages handed over for ${o.alertKeys} alerts`);
         if (speed === "inside" && !o.told && g.seen.sends.length) bad.push(`${label}: sent in time (${inTime}) but nothing marked told`);
       }
       if (point === "erc20" && speed === "outside" && r.seen.length) bad.push(`${label}: ${r.seen.length} addresses recorded as not VAR from checks the bound cut`);

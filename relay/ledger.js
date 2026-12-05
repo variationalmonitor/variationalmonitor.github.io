@@ -124,7 +124,39 @@ DROP INDEX IF EXISTS lg_addr_claimed;
 const GENS = ["lg_", "lgr_"];
 const tables = (P) => ["meta", "addr", "pending", "vmin", "burn", "hist", "series", "xfer"].map((t) => P + t);
 /** The live generation's prefix (lg_ until a replay has swapped). */
-export function liveGen(sql) { sql.exec(INPUTS); const r = sql.exec("SELECT v FROM lg_gen WHERE k = 'live'").toArray()[0]; return r ? r.v : "lg_"; }
+/** The one record of the generations (round 6): `live`, the generation in force (the only one readers are given), and
+ *  `build`, the one a replay is deriving ({P, facts}: its prefix and the digest of the facts it is for; its cursor is
+ *  in its own state), or null. It is written only in the transaction that makes it true (a replay begun, a swap, a
+ *  replay given up). A generation it does not name is garbage: never opened, never resumed, dropped a table a tick. */
+export function genRecord(sql) {
+  sql.exec(INPUTS);
+  const r = sql.exec("SELECT v FROM lg_gen WHERE k = 'gen'").toArray()[0], g = r ? JSON.parse(r.v) : {};
+  const live = GENS.includes(g.live) ? g.live : "lg_";
+  const build = g.build && GENS.includes(g.build.P) && g.build.P !== live && typeof g.build.facts === "string" ? g.build : null;
+  return { live, build };
+}
+function putGen(sql, g) { sql.exec("INSERT INTO lg_gen (k, v) VALUES ('gen', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", JSON.stringify(g)); }
+/** The live generation's prefix (lg_ until a replay has swapped). */
+export function liveGen(sql) { return genRecord(sql).live; }
+const hasTable = (sql, t) => sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", t).toArray().length > 0;
+
+/** The published addresses as the digest keeps them (how many, and a hash of them). */
+function pubOf(set) {
+  let h = 0x811c9dc5;
+  for (const a of [...set].sort()) for (let i = 2; i < a.length; i++) h = Math.imul(h ^ a.charCodeAt(i), 0x01000193) >>> 0;
+  return { n: set.size, h: h.toString(16) };
+}
+/** Everything that classifies a transfer, as one value: the distributor, the block flows count from, the lists and
+ *  whether each was given, the published addresses. A derivation keeps the one it was made with (`s.facts`). */
+function digestOf(L, flows, dist, pub) {
+  const sorted = (x) => [...x].sort();
+  return JSON.stringify({ d: dist, f: Number.isFinite(flows) ? flows : 0, e: sorted(L.exclude), x: sorted(L.exchange), p: sorted(L.pools), b: sorted(L.burn),
+    v: Object.entries(L.vesting).sort(), k: LISTS.concat(["vesting"]).map((n) => !!L.known[n]), pub });
+}
+/** The digest of the facts a ledger configuration `cfg` gives (what a derivation from it carries in `s.facts`). */
+export function factsDigest(cfg) {
+  return digestOf(listsOf(cfg), Number.isFinite(cfg.flows_from) ? cfg.flows_from : null, lc(cfg.distributor), pubOf(new Set((cfg.published || []).map(lc))));
+}
 
 
 export class LedgerGap extends Error {}
@@ -289,9 +321,7 @@ export class Ledger {
    *  derivation keeps a digest of those it filed with; a deploy that changes them makes the facts in force differ from
    *  the derivation's, so the relay replays the log (round 5) and tells the owner once (`pubChanged`). */
   notePublished() {
-    let h = 0x811c9dc5;
-    for (const a of [...this.published].sort()) for (let i = 2; i < a.length; i++) h = Math.imul(h ^ a.charCodeAt(i), 0x01000193) >>> 0;
-    const now = { n: this.published.size, h: h.toString(16) };
+    const now = pubOf(this.published);
     const was = this.s.pub;
     this.pubChanged = this.s.cursor !== null && !!was && (was.n !== now.n || was.h !== now.h) ? { was: was.n, now: now.n } : null;
     this.pubNow = now;
@@ -308,13 +338,7 @@ export class Ledger {
     this.known = L.known;
   }
 
-  /** Everything that classifies a transfer, as one value: the distributor, the block flows count from, the lists and
-   *  whether each was given, the published addresses. A derivation keeps the one it was made with (`s.facts`). */
-  digest(L, flows, dist, pub = this.pubNow) {
-    const sorted = (x) => [...x].sort();
-    return JSON.stringify({ d: dist, f: Number.isFinite(flows) ? flows : 0, e: sorted(L.exclude), x: sorted(L.exchange), p: sorted(L.pools), b: sorted(L.burn),
-      v: Object.entries(L.vesting).sort(), k: LISTS.concat(["vesting"]).map((n) => !!L.known[n]), pub });
-  }
+  digest(L, flows, dist, pub = this.pubNow) { return digestOf(L, flows, dist, pub); }
 
   /** The facts as the launch gives them now (cfg-shaped: the lists, each array or the vesting map, null while absent;
    *  `holders`, whether the balances run from the token's first block; the origins; `names`). Round 5: a change in what
@@ -492,8 +516,12 @@ export class Ledger {
           this.run("INSERT INTO lg_log (block, idx, frm, too, amount, ts, tx) VALUES (?,?,?,?,?,?,?) ON CONFLICT (block, idx) DO NOTHING",
             t.block, t.index, lc(t.from), lc(t.to), String(t.amount), t.ts, t.tx || null);
         }
-        const was = this.log;
-        this.logm = { first: was.first ?? from, cursor: to, ts: ts !== null ? ts : was.ts, hash: typeof hash === "string" && hash ? { block: to, hash } : null };
+        const was = this.log, first = was.first === null || was.first === undefined;
+        // (`first_ts`: the time the first range gave its derivation, kept so a replay starts its days where the live
+        // figures did, round 6; `n`: the log's rows, what a replay's cost is estimated from; `k`: a replay's measured
+        // rows a log row)
+        this.logm = { first: first ? from : was.first, first_ts: first ? (todo.length ? todo[0].ts : ts) : was.first_ts ?? null, cursor: to,
+          ts: ts !== null ? ts : was.ts, hash: typeof hash === "string" && hash ? { block: to, hash } : null, n: (was.n || 0) + todo.length, k: was.k ?? null };
         this.run("INSERT INTO lg_logmeta (k, v) VALUES ('log', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", JSON.stringify(this.logm));
         if (kinds) for (const [a, k] of Object.entries(kinds)) this.storeKind(lc(a), k);
         if (moving) this.derive(from, to, ts, todo);
@@ -510,21 +538,33 @@ export class Ledger {
 
   /** The one code path every figure comes from (round 5): a range of the log, in order, into this generation's derived
    *  tables, its cursor and counters committed with them. Inside the caller's transaction. */
-  derive(from, to, ts, todo) {
+  derive(from, to, ts, todo, exact = false) {
     try {
       this.batch = { rows: new Map(), pend: [], learned: [], vmin: new Set(), burns: [], hist: [], hours: new Set(), xfer: [] };
       // the first range: where the derivation starts and the block its flows count from, kept with its cursor (B01)
-      if (this.s.cursor === null) { this.s.first = from; this.s.flows = this.flowsFrom; this.s.first_ts = todo.length ? todo[0].ts : ts; }
+      if (this.s.cursor === null) {
+        const lf = this.log.first_ts;
+        this.s.first = from; this.s.flows = this.flowsFrom; this.s.first_ts = lf !== undefined && lf !== null ? lf : todo.length ? todo[0].ts : ts;
+      }
       // (the range's kinds are in lg_kind already: prefetch() gives them to its destinations, as in a replay)
       this.prefetch(todo);
       for (const t of todo) { this.expire(t.ts); this.transfer(t); }
       if (ts !== null) this.expire(ts);
       this.s.cursor = to;
-      if (ts !== null) this.s.ts = ts;
+      // (`exact`: the log's own time with its cursor, null included, so the figures' time is the live ledger's)
+      if (ts !== null || exact) this.s.ts = ts;
       this.flush();
     } finally {
       this.batch = null;
     }
+  }
+
+  /** The rows a replay of the whole log is expected to write (round 6): the log's rows times the rows a log row the last
+   *  replay measured (else 6.5, EDGE's measured 5.8 to 6.0 with the index entries the runtime bills, rounded up), and a
+   *  tenth more. */
+  replayRows() {
+    const log = this.log, n = Number.isFinite(log.n) ? log.n : this.s.transfers || 0;
+    return Math.ceil(n * (Number.isFinite(log.k) && log.k > 0 ? log.k : 6.5) * 1.1);
   }
 
   /** The derived figures brought up to the log's cursor from the log itself, at most `max` transfers a range (whole
@@ -548,14 +588,14 @@ export class Ledger {
         const last = rows[rows.length - 1].block;
         take = rows.filter((r) => r.block < last);
         if (!take.length) take = this.rows("SELECT block, idx, frm, too, amount, ts, tx FROM lg_log WHERE block = ? ORDER BY idx", rows[0].block);
-        // (a cut range's end has no time of its own: the figures take the log's time with its last range, as the live
-        // ledger took each range's)
-        to = take[take.length - 1].block; ts = to === log.cursor ? log.ts : null;
+        // (a cut range's end is its last transfer's block, dated by it, round 6: the figures between ranges are dated as
+        // the block they stand at; the log's own time with its last range)
+        to = take[take.length - 1].block; ts = to === log.cursor ? log.ts : take[take.length - 1].ts;
       }
       const todo = take.map((r) => ({ block: r.block, index: r.idx, ts: r.ts, from: r.frm, to: r.too, amount: BigInt(r.amount), tx: r.tx }));
       const saved = toText(this.s);
       try {
-        this.storage.transactionSync(() => this.derive(from, to, ts, todo));
+        this.storage.transactionSync(() => this.derive(from, to, ts, todo, to === log.cursor));
       } catch (e) {
         this.s = fromText(saved); this.load();
         throw e;
@@ -581,9 +621,9 @@ export class Ledger {
     for (const a of list) if (!this.batch.rows.has(a)) this.batch.rows.set(a, this.blank(a));
     // a destination whose kind this derivation does not have yet takes what the chain said of it (round 5: kinds are an
     // input, looked up for destinations only, so a live range and a replay give a row its kind at the same transfer);
-    // never the zero or a burn address, which are not looked up
+    // never the zero address or 0x…dead, which are not looked up
     const dests = new Set(todo.map((t) => lc(t.to)));
-    const fresh = [...dests].filter((a) => this.batch.rows.get(a).kind === null && !this.skip.has(a));
+    const fresh = [...dests].filter((a) => this.batch.rows.get(a).kind === null && a !== ZERO && a !== DEAD);
     for (let i = 0; i < fresh.length; i += 90) {
       const part = fresh.slice(i, i + 90);
       for (const k of this.rows(`SELECT a, kind, owner, until FROM lg_kind WHERE a IN (${part.map(() => "?").join(",")})`, ...part)) this.know(this.batch.rows.get(k.a), { kind: k.kind, owner: k.owner, until: k.until ?? undefined });
@@ -609,10 +649,12 @@ export class Ledger {
     if (k.kind === "vesting" && r.until !== null) { this.s.vesting[r.a] = r.until; if (this.nextEnd !== undefined) this.nextEnd = Math.min(this.nextEnd, r.until); }
   }
 
-  /** The destinations among `transfers` whose kind the ledger does not know yet (zero and the burn addresses aside):
+  /** The destinations among `transfers` whose kind the ledger does not know yet (the zero address and 0x…dead aside):
    *  what the caller looks up on the chain before applying them. */
   needKinds(transfers) {
-    const want = [...new Set(transfers.map((t) => lc(t.to)).filter((a) => !this.skip.has(a)))];
+    // every destination but the zero address and 0x…dead (round 6: one in the facts' `burn` list was not looked up, and
+    // taken off the list later it had no kind for a replay)
+    const want = [...new Set(transfers.map((t) => lc(t.to)).filter((a) => a !== ZERO && a !== DEAD))];
     const known = new Set();
     for (let i = 0; i < want.length; i += 90) {
       const part = want.slice(i, i + 90);
@@ -1243,41 +1285,75 @@ function readLog(L) {
   return r ? JSON.parse(r.v) : { first: null, cursor: null, ts: null, hash: null };
 }
 
-/** A replay (round 5): the other generation of the derived tables, emptied, derived from the log by the same apply() with
- *  the facts now in force, a bounded number of transfers at a time (whole blocks), resumable across an eviction (its
- *  state is its generation's own, saved with each range). When it has reached the log's cursor, swap() makes it the live
- *  generation in one statement. Nothing reads the chain: what the chain said of addresses is the input table lg_kind. */
+/** A replay (round 5): the other generation of the derived tables derived from the log by the same derive() with the
+ *  facts now in force, a bounded number of transfers at a time (whole blocks), resumable across an eviction, then swapped
+ *  in. Round 6: what is resumed is decided by the generation record alone (genRecord()): the build it names, for these
+ *  same facts, whose own state agrees (absent with its tables empty, or this ledger and these facts). Anything else is
+ *  begun again: the other prefix's tables dropped and the record naming the new build, in one transaction. Nothing reads
+ *  the chain: what the chain said of addresses is the input table lg_kind. */
 export class Replay {
-  /** `resume`: carry on with the other generation as it stands (after an eviction), else begin it again empty. */
-  constructor(storage, cfg, { resume = false } = {}) {
+  constructor(storage, cfg) {
     this.storage = storage;
-    const live = liveGen(storage.sql);
-    this.P = live === "lg_" ? "lgr_" : "lg_";
-    if (!resume) for (const t of tables(this.P)) storage.sql.exec(`DROP TABLE IF EXISTS ${t}`);
+    const sql = storage.sql, g = genRecord(sql);
+    this.P = g.live === "lg_" ? "lgr_" : "lg_";
+    this.facts = factsDigest(cfg);
+    this.resumed = !!(g.build && g.build.P === this.P && g.build.facts === this.facts && this.intact(cfg));
+    if (!this.resumed) {
+      storage.transactionSync(() => {
+        for (const t of tables(this.P)) sql.exec(`DROP TABLE IF EXISTS ${t}`);
+        putGen(sql, { live: g.live, build: { P: this.P, facts: this.facts } });
+      });
+    }
     this.L = new Ledger(storage, { ...cfg }, { prefix: this.P, shadow: true });
+  }
+
+  /** Whether the build generation's own tables are what the record says: its state for this ledger and these facts, or
+   *  no state and nothing in its tables (begun, nothing derived yet). */
+  intact(cfg) {
+    const sql = this.storage.sql, P = this.P;
+    const empty = () => tables(P).every((t) => !hasTable(sql, t) || !sql.exec(`SELECT 1 FROM ${t} LIMIT 1`).toArray().length);
+    const m = hasTable(sql, P + "meta") ? sql.exec(`SELECT v FROM ${P}meta WHERE k = 'state'`).toArray()[0] : null;
+    if (!m) return empty();
+    const st = fromText(m.v);
+    return st.v === 1 && st.key === cfg.key && st.facts === this.facts;
   }
 
   /** Derive until `deadline` (ms since the epoch), at most `max` transfers a range: true once at the log's cursor. */
   step(deadline, max = 3000, chunks = Infinity) { return this.L.catchUp(deadline, max, chunks); }
 
-  /** The replayed generation made the live one, in one statement; the day's rows written so far (the live ledger's and
-   *  the replay's) carried into it. `live`: the ledger that was live. */
+  /** The replayed generation made the live one, in one transaction with the record (the old one garbage from then);
+   *  the day's rows written so far (the live ledger's and the replay's) carried into it. `live`: the ledger that was
+   *  live. The replay's rows a log row, measured, kept with the log for the next replay's estimate (round 6). */
   swap(live) {
-    const day = new Date().toISOString().slice(0, 10), L = this.L;
+    const day = new Date().toISOString().slice(0, 10), L = this.L, sql = this.storage.sql;
     this.storage.transactionSync(() => {
       L.foldDay();
       L.s.rows_day = { day, written: L.rowsToday(day) + (live ? live.rowsToday(day) : 0) };
       L.run(`INSERT INTO ${L.P}meta (k, v) VALUES ('state', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v`, toText(L.s));
-      L.run("INSERT INTO lg_gen (k, v) VALUES ('live', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", this.P);
+      const log = readLog(L);
+      if (!this.resumed && log.n > 0 && L.stats.rt_written > 0) {
+        log.k = +(L.stats.rt_written / log.n).toFixed(3);
+        L.run("INSERT INTO lg_logmeta (k, v) VALUES ('log', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", JSON.stringify(log));
+      }
+      putGen(sql, { live: this.P, build: null });
     });
     this.old = live ? live.P : null;
   }
 }
 
-/** One table of a generation no longer live dropped (after a swap, a table a tick): how many are left. */
-export function dropGen(storage, P) {
-  if (liveGen(storage.sql) === P) return 0;
-  const left = tables(P).filter((t) => storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", t).toArray().length);
-  if (left.length) storage.sql.exec(`DROP TABLE IF EXISTS ${left[0]}`);
+/** A replay given up (the facts it was for are no longer wanted): the record names no build, so its tables are garbage. */
+export function abandonBuild(storage) {
+  const g = genRecord(storage.sql);
+  if (!g.build) return false;
+  storage.transactionSync(() => putGen(storage.sql, { live: g.live, build: null }));
+  return true;
+}
+
+/** One table of a generation the record does not name dropped (garbage: after a swap or a replay given up): how many
+ *  are left. Never the live generation or the one being built. */
+export function dropGarbage(storage) {
+  const sql = storage.sql, g = genRecord(sql);
+  const left = GENS.filter((P) => P !== g.live && !(g.build && g.build.P === P)).flatMap(tables).filter((t) => hasTable(sql, t));
+  if (left.length) sql.exec(`DROP TABLE IF EXISTS ${left[0]}`);
   return Math.max(0, left.length - 1);
 }
