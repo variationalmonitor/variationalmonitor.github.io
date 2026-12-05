@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Relay, factsOf } from '../relay/worker.js';
 import { Hub } from '../relay/hub.js';
+import { Opening } from '../relay/opening.js';
 import { ADAPTERS, VenueState } from '../relay/venues.js';
 const MIN = 60000, T = s => Date.parse(`2026-12-05T${s}:00Z`);
 const iso = n => new Date(n).toISOString().replace('.000Z', 'Z');
@@ -407,4 +408,90 @@ test('opening close uses the grouped market reference in both native arrival ord
     const repaired = await o.restart(); t.after(() => repaired.stop());
     assert.equal(repaired.r.hub.first.launch_price, 10, 'recorded market reference outranks an unselected old pin');
   }
+});
+
+test('no-at Binance/Bybit/Hyperliquid activation ordering admits global execution but prices from the selected USD close', async t => {
+  t.mock.method(console, 'log', () => {});
+  for (const order of ['fill-before-candle', 'candle-before-fill', 'no-bybit-fill']) {
+    const a = T('16:18') + 53826, hlAt = T('16:19') + 13234;
+    const o = fixture({ venues: [{ venue: 'binance', symbol: 'VARUSDT' }, venue, { venue: 'hyperliquid', symbol: '@142' }] });
+    t.after(() => o.stop()); await o.start(a);
+    const bin = o.r.links.get('binance'), by = o.r.links.get('bybit'), hl = o.r.links.get('hyperliquid'); let now = a;
+    for (const l of [bin, by, hl]) l.clock = () => now;
+    const emit = (l, value) => { l.message(l.legs[0], JSON.stringify(value)); clearTimeout(o.r.timer); o.r.timer = 0; };
+    const fill = () => emit(by, { topic: 'publicTrade.VARUSDT', data: [{ i: 'eligible-fill', T: a + 1000, p: '56.4', v: '1', S: 'Buy' }] });
+    const candle = () => emit(bin, { stream: 'varusdt@kline_1m', data: { E: T('16:19') + 53,
+      k: { t: T('16:18'), o: '56.43', h: '56.43', l: '56.43', c: '56.43', q: '100', x: true } } });
+    now = T('16:19') + 100;
+    if (order === 'fill-before-candle') fill();
+    candle(); o.r.toHub(now);
+    if (order === 'candle-before-fill') { fill(); o.r.toHub(now); }
+    if (order === 'no-bybit-fill') assert.equal(o.r.hub.first, null, 'the partial Binance archive alone is insufficient');
+    else assert.equal(o.r.hub.first.trade, iso(T('16:18')), 'Bybit execution proves activity regardless of Binance reference');
+    hl.drop(hl.legs[0], now); now = hlAt; await hl.ensure(now);
+    emit(hl, { channel: 'activeAssetCtx', data: { coin: '@142', ctx: { dayNtlVlm: '200000' } } });
+    now = T('16:19') + 59224;
+    emit(hl, { channel: 'trades', data: [{ coin: '@142', tid: 1, time: now, px: '56.418', sz: '1', side: 'B' }] });
+    now = T('16:20') + 5000;
+    emit(hl, { channel: 'trades', data: [{ coin: '@142', tid: 2, time: now, px: '56.493', sz: '1', side: 'B' }] });
+    o.r.toHub(now); await o.r.firstSaved;
+    assert.equal(o.r.hub.first.trade, iso(T(order === 'no-bybit-fill' ? '16:19' : '16:18')));
+    assert.equal(o.r.hub.first.launch_price, 56.418, order);
+    assert.equal(o.r.hub.bars.find(b => b.start === T('16:19')).ref, 'hyperliquid');
+    assert.equal(o.r.opening.s.needs_coverage, false);
+    now = T('16:20') + 59014;
+    emit(hl, { channel: 'trades', data: [{ coin: '@142', tid: 3, time: now, px: '56.493', sz: '1', side: 'B' }] });
+    o.r.toHub(T('16:21') + 5000); await o.r.firstSaved;
+    assert.equal(o.r.hub.first.launch_price, 56.418, 'later fully observed bars do not replace the opening close');
+    const n = await o.restart(); t.after(() => n.stop());
+    assert.deepEqual(n.r.hub.first, o.r.hub.first);
+  }
+});
+
+test('restoring c6 no-at coverage deadlock self-repairs from retained proofs and selected source rows', () => {
+  const a = T('16:18') + 53826, hl = T('16:19') + 13234;
+  const saved = { v: 1, feeds: { 'binance:0': a, 'bybit:0': a, 'hyperliquid:0': hl }, activated_at: a,
+    activation_trades: { bybit: { ts: a + 1000, activation_at: a, venue: 'bybit' }, hyperliquid: { ts: hl + 1000, activation_at: hl, venue: 'hyperliquid' } },
+    at: null, from: T('16:18'), first: null, minutes: [], skipped_through: T('16:18'), needs_coverage: true };
+  const history = [{ ...bar(T('16:18'), 56.43), ref: 'binance', activation_at: a },
+    { ...bar(T('16:19'), 56.418), ref: 'hyperliquid', activation_at: hl, close_kind: 'trades' },
+    { ...bar(T('16:20'), 56.493), ref: 'hyperliquid', activation_at: hl, close_kind: 'trades' }];
+  const o = new Opening(saved); assert.equal(o.update(null, history), true);
+  assert.equal(o.s.needs_coverage, false); assert.equal(o.s.first.trade, T('16:18')); assert.equal(o.s.first.price, 56.418);
+  const bytes = JSON.stringify(o.s).length;
+  for (let i = 0; i < 100; i++) assert.equal(o.update(null, history), false);
+  assert.equal(JSON.stringify(o.s).length, bytes); assert.ok(bytes < 1600); assert.ok(o.s.minutes.length <= 5);
+});
+
+test('official time withdrawal and an earlier corrected return still require actual historical coverage after restore', () => {
+  const o = new Opening(), a = T('12:00'), history = [10, 14].map(i => ({ ...bar(a + i * MIN, i), activation_at: a }));
+  o.activate(a, 'bybit:0'); o.update(iso(T('12:11')), history);
+  assert.equal(o.s.first.trade, T('12:10'));
+  o.update(null, history); assert.equal(o.s.last_official_at, iso(T('12:11')));
+  const n = new Opening(o.s); n.update(iso(T('12:06')), history);
+  assert.equal(n.s.first, null, 'no unproved 12:05–12:10 interval after removing and restoring official facts');
+  assert.equal(n.s.needs_coverage, true);
+  const covered = [5, 6, 7, 8, 9].map(i => ({ ...bar(a + i * MIN, 1, 0), activation_at: a }));
+  n.update(iso(T('12:06')), history, covered);
+  assert.equal(n.s.first.trade, T('12:10')); assert.equal(n.s.needs_coverage, false);
+});
+
+test('no-at activity proof is one-shot, bounded, source-activated and independent of a missing FX quote', async t => {
+  t.mock.method(console, 'log', () => {});
+  const a = T('12:04') + 20000, o = fixture({ venues: [{ venue: 'upbit', symbol: 'KRW-VAR' }] });
+  t.after(() => o.stop()); await o.start(a);
+  const link = o.r.links.get('upbit'); let now = a + 10000; link.clock = () => now;
+  const emit = data => { link.message(link.legs[0], JSON.stringify(data)); clearTimeout(o.r.timer); o.r.timer = 0; };
+  emit({ type: 'candle.1m', code: 'KRW-VAR', candle_date_time_utc: iso(T('12:04')).slice(0, -1),
+    opening_price: 1000, high_price: 1000, low_price: 1000, trade_price: 1000, candle_acc_trade_price: 1000, timestamp: now });
+  o.r.toHub(T('12:05') + 5000); assert.equal(o.r.hub.first, null, 'unconverted archival candle is not execution evidence');
+  const trade = (id, ts, size) => ({ type: 'trade', code: 'KRW-VAR', sequential_id: id, trade_timestamp: ts, trade_price: 1000, trade_volume: size, ask_bid: 'BID' });
+  for (const [id, ts, size] of [[1, a - 1, 1], [2, a + 1, 0], [3, now + 1, 1]]) emit(trade(id, ts, size));
+  assert.equal(o.r.hub.first, null, 'pre-activation, zero-size and future-dated trades do not qualify');
+  emit(trade(4, a + 2, 1)); await o.r.firstSaved;
+  assert.deepEqual(o.r.hub.first, { trade: iso(T('12:04')), launch_price: null, launch_price_at: null });
+  const before = JSON.stringify(o.r.opening.s.activation_trades);
+  for (let i = 0; i < 100; i++) emit(trade(5 + i, a + 3 + i, 1));
+  assert.equal(JSON.stringify(o.r.opening.s.activation_trades), before, 'fills do not grow the durable opening record');
+  assert.equal(o.r.hub.first.launch_price, null, 'a KRW trade supplies no invented USD close');
 });

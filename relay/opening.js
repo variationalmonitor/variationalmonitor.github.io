@@ -87,27 +87,40 @@ export class Opening {
     }
     const all = [...rows.values()].sort((a, b) => a[0] - b[0]);
     const official = finite(Date.parse(at || ''));
+    const previousOfficial = s.last_official_at || s.at;
+    const previousOfficialFrom = Date.parse(previousOfficial || '') - MIN;
+    // A natural activation boundary can improve as other subscribed venues produce real fills. That is not an
+    // official launch-time revision. Keep the last official fact across a temporary withdrawal so restoring or
+    // expanding that fact still requires its missing historical coverage to be proved.
+    const recheckOfficial = official && finite(previousOfficialFrom) && (!s.at || from < previousOfficialFrom);
+    const proofs = Object.values(s.activation_trades).filter(p => p && finite(p.ts) && finite(p.activation_at) &&
+      p.ts >= p.activation_at && minuteOf(p.ts) === minuteOf(p.activation_at));
+    const activityMinutes = new Set(proofs.map(p => minuteOf(p.ts)));
     const allowed = r => {
       if (r[0] < from) return false;
       if (official) return true;
-      const a = r[6], proof = s.activation_trades[r[3]];
-      return finite(a) && (r[0] >= a || (proof && r[0] === minuteOf(proof.ts)));
+      const a = r[6];
+      // Execution on any observed venue proves market activity. The selected USD reference still supplies the
+      // close; its archival minute before its own activation, or source close before activation, is not admitted.
+      return finite(a) && (r[0] >= a || (r[0] === minuteOf(a) && activityMinutes.has(r[0]) && finite(r[5]) && r[5] >= a));
     };
     const eligible = all.filter(allowed);
     const originRow = old && all.find(r => r[0] === old.trade);
     const oldEligible = validFirst(old) && old.trade >= from && (!originRow || originRow[7] !== 'zero') && (official || (originRow && allowed(originRow)));
-    const stable = oldEligible && (!changed || (oldFrom !== null && from >= oldFrom));
+    const stable = oldEligible && !recheckOfficial && (!changed || (oldFrom !== null && from >= oldFrom));
     // A correction needs continuous actual zero-volume coverage from its new eligible boundary to a later origin.
     // A bar somewhere before the boundary does not establish coverage across a disconnection. A previously valid
     // opening that remains eligible is already evidence; an explicitly withheld versioned result never falls back
     // to the compatibility key's older value.
-    if (changed && finite(from)) {
-      if ((old && !oldEligible) || (oldFrom !== null && from < oldFrom) || (this.legacy && !old)) s.needs_coverage = true;
+    if (!official) s.needs_coverage = false; // also repairs c6 no-at records blocked by naturally learned fill proof
+    if (official && (changed || recheckOfficial) && finite(from)) {
+      if (recheckOfficial || (old && !oldEligible) || (oldFrom !== null && from < oldFrom) || (this.legacy && !old)) s.needs_coverage = true;
     }
     // A legacy no-time record has no activation evidence. It is not proof that an archived minute was observed after
     // activation. Known-time legacy records remain valid when their native origin satisfies the official boundary.
     const legacyValid = this.legacy && oldEligible && finite(Date.parse(at || ''));
     let origin = eligible.find(r => r[7] === 'positive')?.[0] ?? null;
+    for (const t of activityMinutes) if (t >= from && (origin === null || t < origin)) origin = t;
     if ((stable || legacyValid) && (origin === null || old.trade < origin)) origin = old.trade;
     if (!finite(from)) origin = null;
     if (s.needs_coverage && !(stable || legacyValid)) {
@@ -131,6 +144,7 @@ export class Opening {
     }
     s.from = finite(from) ? from : null;
     s.at = finite(Date.parse(at || '')) ? at : null;
+    s.last_official_at = official ? at : previousOfficial || null;
     this.legacy = false;
     return before !== JSON.stringify(s);
   }
