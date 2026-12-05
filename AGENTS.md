@@ -308,10 +308,25 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 --persist-to <dir>`, then `/cdn-cgi/handler/scheduled?cron=6,36+*+*+*+*`, and `ci/recorder.py restore --kv-local
 <dir>` reads what it stored. Every named export of `worker.js` must be a function, or workerd will not start it.
 
-## The relay (deployed: `relay5` at `91af126` since 5 Dec 2026 05:20 UTC)
+## The relay (deployed: `relay5` at `2587885` since 5 Dec 2026 08:00 UTC)
 
-What is deployed: `relay5` at `91af126`, since 5 Dec 2026 05:20:41 UTC (version `36d1558c`; before it `relay4` at
-`f8a2414`, version `eff4e810`, the rollback target). It is the answer to an outside audit's findings on the ledger:
+What is deployed: `relay5` at `2587885`, since 5 Dec 2026 08:00:41 UTC (version `0d33e87d`; before it `relay5` at
+`91af126`, version `36d1558c`, the rollback target, from 05:20:41 UTC). Rounds 11 to 15 lie between the two: the
+operator's keys in force from the first tick after an eviction; the wallet lookup 503 unless the figures are live;
+"live" measured against the chain reader's safe block; every unusable part of `launch` said once
+(`src.launch_problems`); and what the token-side rehearsal of 5 Dec 2026 (05:47 to 06:08 UTC, USDT on Arbitrum as the
+stand-in; figures exact against an independent reading of the chain) showed: a backlog read from the first poll (a
+slow range halved, never below what last worked), address lookups split across the endpoints, a share above 1 sent
+null and told, the last ten lines to the owner in `src.alerts.recent`, nothing about the price's reference told
+while venues join. And the fault that rehearsal's saved state gave away: `openSocket`'s bound was an
+`AbortSignal.timeout(10000)` on the upgrade request (round 2, item 4), which on Cloudflare stays tied to the socket
+and tore every venue socket down ten seconds after it was asked for (about 72 connects a venue in 19 minutes, every
+bar's buys and sells set aside, a false "Binance stopped sending" line); the bound now ends with the handshake and
+the venue stand-ins tie a socket's life to its request's signal, so the old code fails them. A fresh reviewer's two
+passes on `91af126..2587885`: no fault a reader can see and none where the owner is not told; two smaller ones
+open (round 16: the catch-up's pace at one latency, a test that cannot fail). `relay/e2e/upgrade.mjs` passed from
+`91af126` and back (14 checks). After the deploy: the epoch kept, the clock moving, the ledger dormant, no alert.
+Earlier the same day: `relay5` at `91af126` (before it `relay4` at `f8a2414`, version `eff4e810`). It is the answer to an outside audit's findings on the ledger:
 ten builder rounds and nine review passes by three independent reviewers (4 and 5 Dec 2026). The ledger is now a
 function of a log of transfers and the launch facts (a fact that changes a classification replays the log; readers
 keep the last complete figures, frozen, until one swap), a tick's steps have deadlines, and `lg.status` says what is
