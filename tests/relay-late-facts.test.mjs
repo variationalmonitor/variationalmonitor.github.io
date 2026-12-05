@@ -18,12 +18,14 @@ import { chain, object } from "./relay-audit-kit.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const show = (c) => c.wrong.slice(0, 4).map(([p, g, w]) => `${p}: sent ${g}, the truth ${w}`).join("; ");
 
-function sweep(seeds, pairs) {
+function sweep(seeds, pairs, every = false) {
   let n = 0;
   const bad = [];
   for (const seed of seeds) {
     const h = K.history(seed), truth = K.truthOf(h, seed), r = K.rangesOf(h, seed, h.F - 8).length;
-    for (const steps of K.orders([0, 1, Math.floor(r / 2), r], pairs)) {
+    // every point of the replay (before each range and after the last), or four of them
+    const points = every ? Array.from({ length: r + 1 }, (_, i) => i) : [0, 1, Math.floor(r / 2), r];
+    for (const steps of K.orders(points, pairs)) {
       n++;
       const { got, gaps } = K.replay(h, seed, steps), c = K.compare(truth, got);
       if (c.wrong.length) bad.push(`seed ${seed} ${JSON.stringify(steps)}: ${c.wrong.length} wrong, ${show(c)}`);
@@ -33,10 +35,12 @@ function sweep(seeds, pairs) {
   return { n, bad };
 }
 
-test("late facts, alone: 9 facts at 4 points of 30 histories (1,080 orders): every figure the truth or null and told", { timeout: 300000 }, () => {
-  const { n, bad } = sweep(Array.from({ length: 30 }, (_, i) => i + 1), false);
-  assert.equal(n, 1080);
-  assert.deepEqual(bad.slice(0, 5), []);
+test("late facts, alone: 9 facts at every point of 12 histories, and at 4 points of 30 more: every figure the truth or null and told", { timeout: 300000 }, () => {
+  const every = sweep(Array.from({ length: 12 }, (_, i) => i + 1), false, true), four = sweep(Array.from({ length: 30 }, (_, i) => i + 13), false);
+  assert.ok(every.n >= 9 * 12 * 2, `${every.n} orders`);
+  assert.equal(four.n, 1080);
+  assert.deepEqual([...every.bad, ...four.bad].slice(0, 5), []);
+  process.stdout.write(`# late facts alone: ${every.n} orders at every point, ${four.n} at four\n`);
 });
 
 test("late facts, in pairs, both orders: 9 x 8 pairs at every two of 4 points of 4 histories (2,916 orders and their singles)", { timeout: 300000 }, () => {
