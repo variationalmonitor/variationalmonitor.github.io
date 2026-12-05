@@ -1429,6 +1429,16 @@ SQLite refuses it) readers are told "unopened" with its error, not the last "liv
 note's reason and each alert that depends on a status once its threshold has passed (behind, the reader's failures,
 the budget's stop, a ledger that does not open), with a wake that cannot open the ledger as one more state.
 
+Round 10 (5 Dec 2026, the review's fifth pass). `refreshLg()` corrects `lg` whenever there is SQL: with no ledger open
+because no token is followed (a wake with no decimals and the chain unreadable, the token dropped from the facts)
+readers are told "unopened", "no token is followed yet"; a request to an object woken before its first tick gets the
+status of what is open then. Every "back" line about the ledger ("is open again", "is applying again", "has caught up
+with the chain") is sent only once the status is "live" on the facts in force ("caught up" went out while replaying 109
+blocks behind). `tests/relay-status-paths.test.mjs` lists, read from the code, the 26 paths that set or leave
+`lg.status` with the status each leaves a reader holding, and the 14 lines the relay sends the owner about the ledger and
+its reader with the state that must hold when each is sent; it asserts every path and checks every line at the moment
+it is sent.
+
 For the page builder (what readers are sent that changed in `relay5`; field, before, after, what the page must do):
 1. `lg.genesis.tokens`, `lg.genesis.share`, `lg.bands.rows[].share`, `lgs.claimed_share`, `lgs.held_share`,
    `lgl.recipients[].share`. Before: 0 (and the total 0) when the distributor was funded before `from_block`. After: the
@@ -1508,7 +1518,9 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
    figures as of `lg.block` and `lg.ts`, unmoved, and `lg.note` says how far it is; then they jump to the new facts'
    figures, "live". The page: as "behind" (not Live: `As of` `lg.ts`); the page's rule already says Live only while
    `lg.status` is "live". Round 7: a replay always runs, also while the ledger is stopped (`lg.status` then stays
-   "stopped", and the figures it swaps in are the new facts'); "live" is never sent on facts not in force.
+   "stopped", and the figures it swaps in are the new facts'); "live" is never sent on facts not in force. Rounds 8 to
+   10: `lg.status` "unopened" (note: the error, or "no token is followed yet") also reaches readers holding earlier
+   figures, after a wake that cannot open the ledger or follows no token; the page treats it like "behind" (`As of`).
 22. `lg.holders.wallets_top.change_7d` (round 5): no longer null for a week after an exchange or a burn address named
    late (round 4 withheld it); the replay derives every hour's point with the list. Nothing for the page to change.
 23. A wallet row (`/live/wallet/<a>`): an address the chain classified but no transfer reached has no row (404), as an
