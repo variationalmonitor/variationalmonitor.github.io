@@ -218,12 +218,27 @@ export function launchProblems(op, raw) {
 }
 
 /** A WebSocket to a venue from inside the Worker: fetch with Upgrade (the runtime's outbound socket). */
-export async function openSocket(url) {
+export async function openSocket(url, waitMs = 10000) {
   // (a socket that does not open in 10 s is a failed attempt, tried again later: never a request left pending, so a
-  // venue's leg cannot stay "connecting" for good; round 2, item 4)
-  const res = await fetch(url.replace(/^ws(s?):\/\//, "http$1://"), { headers: { Upgrade: "websocket", "User-Agent": UA }, signal: AbortSignal.timeout(10000) });
+  // venue's leg cannot stay "connecting" for good; round 2, item 4.) Round 14: the bound ends with the handshake. On
+  // Cloudflare the request's signal stays tied to the upgraded connection: with AbortSignal.timeout(10000) every venue
+  // socket was torn down ten seconds after it was asked for (the rehearsal of 5 Dec: ~72 connects a venue in 19 minutes,
+  // every bar with `sides` 0). So a controller whose timer is cleared once the fetch settles, never aborted after; a
+  // socket that arrives after the bound was given up is closed, not handed on.
+  const c = new AbortController(), host = new URL(url).host;
+  const timer = setTimeout(() => c.abort(new Error(`${host} did not open the WebSocket in ${Math.round(waitMs / 1e3)} s`)), waitMs);
+  let res;
+  try {
+    res = await fetch(url.replace(/^ws(s?):\/\//, "http$1://"), { headers: { Upgrade: "websocket", "User-Agent": UA }, signal: c.signal });
+  } finally {
+    clearTimeout(timer);
+  }
   const ws = res.webSocket;
-  if (!ws) throw new Error(`${new URL(url).host} refused the WebSocket: HTTP ${res.status}`);
+  if (c.signal.aborted) {
+    if (ws) { try { ws.accept(); ws.close(1000, "too late"); } catch { /* gone */ } }
+    throw c.signal.reason;
+  }
+  if (!ws) throw new Error(`${host} refused the WebSocket: HTTP ${res.status}`);
   ws.accept();
   return ws;
 }
