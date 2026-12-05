@@ -1242,7 +1242,10 @@ export class Relay {
    *  poll was cut or failed, or whose operator keys changed, leaves no stale word; round 8). */
   refreshLg() {
     const l = this.ledger, lg = this.hub.lg;
-    if (!l || !lg) return;
+    if (!lg) return;
+    // (no ledger open, a wake where SQLite refuses it: the figures readers hold are as of their own block, "unopened" with
+    // its error, or "off"; round 9: they kept the last "live")
+    if (!l && !(this.token && this.ctx.storage.sql)) return;
     const st = this.lgStatus(l);
     if (lg.status !== st.status || lg.note !== st.note) this.hub.set("lg", { ...lg, status: st.status, note: st.note });
   }
@@ -1526,9 +1529,11 @@ export class Relay {
       const lag = l.cursor !== null && target !== null ? target - l.cursor : Infinity;
       const caught = lag <= 0 || (t.slot > 0 && lag * t.slot <= this.cfg.LEDGER_LAG_S);
       if (c.status === "stopped") await this.ledgerBack(now);
-      // replaying: the figures are frozen at their own block (`lg.ts`) while the log keeps up with the chain
-      if (this.settledState() !== "live") this.lgState("replaying", now, this.replayNote(l));
-      else this.lgState(caught || target === null ? "live" : "behind", now, caught ? null : err || "catching up");
+      // the state settledState() answers (round 9: "behind" was filed as "replaying", so the owner was never told of a
+      // ledger behind the reader and the note lost its reason): replaying while the figures are frozen at their own
+      // block, behind while the log is short of the reader, else live
+      const st = this.settledState();
+      this.lgState(st, now, st === "live" ? null : st === "replaying" ? this.replayNote(l) : err || "catching up");
     }
     if (err) { this.ledgerErr = err; console.log(`ledger: ${err}`); } else if (c.status !== "stopped") this.ledgerErr = null;
     // the ledger's share of the tick (amendment 1: bounded by LEDGER_MS between ranges, and by the caps within one)
@@ -1674,7 +1679,8 @@ export class Relay {
     if (c.status === "stopped") return { status: "stopped", note: c.reason };
     if (!l) return { status: "unopened", note: this.ledgerErr || null };
     const status = this.settledState(l);
-    if (status === "live" && t && (t.fails || 0) >= this.cfg.ALERT_CHAIN_FAILS)
+    // (behind or caught up, a reader past its failures' threshold is the reason readers are given)
+    if ((status === "live" || status === "behind") && t && (t.fails || 0) >= this.cfg.ALERT_CHAIN_FAILS)
       return { status: "behind", note: `the chain reader has not read cleanly ${t.fails} times in a row (${t.err || "no answer"}): these figures are as of their own time` };
     return { status, note: status === "live" ? null : status === "replaying" ? this.replayNote(l) : (c.status === "behind" && c.reason) || "catching up" };
   }

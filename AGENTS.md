@@ -1422,6 +1422,13 @@ behind is "behind". `tests/relay-status-table.test.mjs` holds every status (live
 budget, unopened, rebuilding) against every event of a tick (a good, failed and cut poll, a replay step, a swap, the
 operator's keys) to the status the state warrants.
 
+Round 9 (5 Dec 2026, the review's fourth pass). The relay files the state `settledState()` answers (a ledger behind
+the reader was filed "replaying", so the owner was never told it had been behind ten minutes and the note lost its
+reason); a reader past its failures' threshold is the reason given while behind too; with no ledger open (a wake where
+SQLite refuses it) readers are told "unopened" with its error, not the last "live". The status table now also checks the
+note's reason and each alert that depends on a status once its threshold has passed (behind, the reader's failures,
+the budget's stop, a ledger that does not open), with a wake that cannot open the ledger as one more state.
+
 For the page builder (what readers are sent that changed in `relay5`; field, before, after, what the page must do):
 1. `lg.genesis.tokens`, `lg.genesis.share`, `lg.bands.rows[].share`, `lgs.claimed_share`, `lgs.held_share`,
    `lgl.recipients[].share`. Before: 0 (and the total 0) when the distributor was funded before `from_block`. After: the
