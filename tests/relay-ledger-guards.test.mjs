@@ -60,6 +60,9 @@ test("agreedRange: two endpoints that agree; a third breaks a disagreement; none
   assert.notEqual(logsKey(TRANSFERS), logsKey(TRANSFERS.map((l) => ({ ...l, blockHash: "0x1" }))), "a different block hash is a disagreement");
 });
 
+// (this fixture's slice of EDGE starts after the distributor was funded, so it pays out more than it is counted as
+// holding: the owner is told so once, round 13; the lines asserted here are the others)
+const said = (o) => o.sent.filter((x) => !/paid out as claims/.test(x));
 function object(e, { env = {}, kv = {}, launch = {} } = {}) {
   const store = new Map(), st = sqlStorage(), sent = [];
   const ctx = { storage: { get: async (k) => store.get(k), put: async (k, v) => { store.set(k, JSON.parse(JSON.stringify(v))); }, getAlarm: async () => 1,
@@ -99,11 +102,11 @@ test("a block replaced after it was applied stops the ledger; everything else ca
   assert.equal(r.hub.lg.ts, ts, "its figures keep their own time");
   assert.equal(r.hub.heads.chain.n, d.to + 2, "the chain reader carried on");
   assert.ok(r.hub.ring.some((x) => x.kind === "transfer" && x.block >= d.from + 2), "and its events went out");
-  assert.equal(o.sent.length, 1);
-  assert.match(o.sent[0], /^The token's ledger stopped at block 24777601 \(block 24777601 was replaced/);
+  assert.equal(said(o).length, 1);
+  assert.match(said(o)[0], /^The token's ledger stopped at block 24777601 \(block 24777601 was replaced/);
   await r.pollChain();
   await r.feedLedger(Date.now() + 61000);
-  assert.equal(o.sent.length, 1, "told once");
+  assert.equal(said(o).length, 1, "told once");
   assert.equal(r.hub.lg.status, "stopped", "the hash still differs");
   delete hashes[hex(d.from + 1)];
   o.kv.ledger = "resume 1";
@@ -113,7 +116,7 @@ test("a block replaced after it was applied stops the ledger; everything else ca
   assert.equal(r.hub.lg.status, "live");
   assert.equal(r.ledger.cursor, d.to, "carried on from its cursor, reading what it missed itself");
   assert.equal(r.ledger.exact().transfers, 201);
-  assert.match(o.sent.at(-1), /^The token's ledger is applying again, from block 24777601/);
+  assert.match(said(o).at(-1), /^The token's ledger is applying again, from block 24777601/);
 });
 
 test("applying that fails stops the ledger at its last good block; tried again a minute later, it carries on", async (t) => {
@@ -133,7 +136,7 @@ test("applying that fails stops the ledger at its last good block; tried again a
   await r.feedLedger(Date.now() + 61000);
   assert.equal(r.ledger.cursor, d.to);
   assert.equal(r.hub.lg.status, "live");
-  assert.deepEqual(o.sent.map((s) => s.slice(0, 40)), ["The token's ledger stopped at block 2477", "The token's ledger is applying again, fr"]);
+  assert.deepEqual(said(o).map((s) => s.slice(0, 40)), ["The token's ledger stopped at block 2477", "The token's ledger is applying again, fr"]);
 });
 
 test("the operator's switch: off pauses the ledger (readers see it), on carries on from its cursor", async (t) => {
@@ -195,8 +198,8 @@ test("the hourly check: quiet when all agrees; one plain line with the numbers w
   const e = endpoints({ balance: 0n }), o = object(e), r2 = await o.start();
   await r2.pollChain();
   await r2.auditLedger(Date.now());
-  assert.equal(o.sent.length, 1);
-  assert.match(o.sent[0], /^The token's ledger fails its hourly check at block 24777604: the distributor holds 0 on the chain and -[\d,.]+ in the ledger\. Nothing was corrected/);
+  assert.equal(said(o).length, 1);
+  assert.match(said(o)[0], /^The token's ledger fails its hourly check at block 24777604: the distributor holds 0 on the chain and -[\d,.]+ in the ledger\. Nothing was corrected/);
   const row = o.st.db.prepare("SELECT a, bal FROM lg_addr WHERE bal > '0' ORDER BY bal DESC LIMIT 1").get();
   o.st.db.prepare("UPDATE lg_addr SET bal = ? WHERE a = ?").run("0".repeat(30) + "1" + "0".repeat(9), row.a);
   const a = r2.ledger.audit();
@@ -228,7 +231,7 @@ test("the operator's rebuild: emptied and read again from its first block, the s
   await r.rebuildLedger(f, Date.now());
   assert.equal(r.ledger.cursor, null, "emptied");
   assert.equal(o.st.db.prepare("SELECT count(*) n FROM lg_addr").get().n, 0);
-  assert.match(o.sent.at(-1), /^The token's ledger is being rebuilt from block 24777600 on the operator's word/);
+  assert.match(said(o).at(-1), /^The token's ledger is being rebuilt from block 24777600 on the operator's word/);
   r.cfg.LEDGER_READS = 1;                                                 // one range a tick, to stop half way
   await r.feedLedger(Date.now());
   assert.ok(r.ledger.cursor >= d.from && r.ledger.cursor < d.to, "part of the way");

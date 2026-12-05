@@ -55,6 +55,9 @@ const DEFAULTS = { TICK_MS: 5000, IDLE_TICK_MS: 20000, CHAIN_MS: 5000, TREASURY_
   LEDGER_MS: 1500,
   // and at most LEDGER_KINDS new addresses looked up for one range (five batched requests): a range with more is cut
   LEDGER_KINDS: 500,
+  // (round 13) addresses in one lookup request, the lookups of a range split across this many endpoints at once, and the
+  // ledger's share of a tick while it is behind the reader (0: LEDGER_MS)
+  LEDGER_KINDS_BATCH: 100, LEDGER_LOOKUP_PAR: 3, LEDGER_MS_BEHIND: 0,
   // the ledger's rows written in a UTC day, as the runtime counts them (0: no budget). Set in wrangler.toml at deploy,
   // far below the plan's daily rows: at it the ledger stops itself until the next day (or the operator's word), so the
   // object's own writes (its alarm, its saved state) are never at risk
@@ -720,6 +723,9 @@ export class Relay {
       uncovered: this.lgUncovered || null,
       // the figures' own block (frozen while a replay runs), the log's first block, and a replay's progress (round 5)
       figures_block: this.ledger.s.cursor, log_first: this.ledger.log.first ?? null,
+      // what the ledger's share went on, the last tick and since the object woke (round 13)
+      step: this.lgStep || null, steps: this.lgSteps || null,
+      overpaid: this.overpaidLine() ? { claimed: this.ledger.tokens(this.ledger.overpaid.claimed), total: this.ledger.tokens(this.ledger.overpaid.total), check: "token_block (the distributor held tokens before the ledger's first block), then from_block" } : null,
       replay: this.replay ? { at: this.replay.L.s.cursor, to: this.ledger.cursor, rows_today: this.replay.L.rowsToday(new Date(now).toISOString().slice(0, 10)) }
         : null,
       first: this.ledger.s.first ?? null,
@@ -730,7 +736,7 @@ export class Relay {
       readers: { connected: this.readerCount(), frame_ms: this.frameMs(), refused: this.refused || 0, send_ms: this.sendMs || 0, send_max_ms: this.sendMax || 0 }, keyed: this.cfg.keyed,
       endpoints: { since: this.endpointsSince || null, by: Object.fromEntries([...this.rpcs].map(([k, r]) => [k, r.stats.by])) },
       role: this.keys === ROLES.rehearsal ? "rehearsal" : "live",
-      alerts: { open: Object.keys(this.alerts.open).filter((k) => this.alerts.open[k].told), last_hour: this.alerts.win.n },
+      alerts: { open: Object.keys(this.alerts.open).filter((k) => this.alerts.open[k].told), last_hour: this.alerts.win.n, recent: this.alerts.recent || [] },
       ticks: { n: this.ticks.n, last_ms: this.ticks.last_ms, max_ms: this.ticks.max_ms, mean_ms: this.ticks.n ? Math.round(this.ticks.total_ms / this.ticks.n) : null,
         last_at: this.ticks.last_at ? iso(this.ticks.last_at) : null } };
   }
@@ -994,6 +1000,7 @@ export class Relay {
     let ok = false, cut = false;
     try {
       ok = await this.send(this.keys.tag + text);
+      if (ok) this.noteSent(key, text, Date.parse(at) || Date.now());
     } catch (e) {
       // (a send the tick's own deadline cut is no try: round 4)
       cut = /took longer than|did not answer this tick/.test(String(e && e.message));
@@ -1023,6 +1030,7 @@ export class Relay {
     } else w.n++;
     let ok = false;
     try { ok = await this.send(this.keys.tag + text); } catch (e) { console.log(`alert not sent: ${short(e)}`); }
+    if (ok) this.noteSent(key, text, now);
     console.log(`alert${ok === "handed" ? " (handed to the watch, no answer in time)" : ok ? "" : " (not sent)"}: ${text}`);
     // a message that did not go leaves nothing saying it did (round 4: two of three alerts due in a tick out of time were
     // marked told and never sent): its cooldown, the hour's count and a "back" line's open trouble as they were, so the
@@ -1034,6 +1042,22 @@ export class Relay {
       return false;
     }
     return own;
+  }
+
+  /** The last ten lines that went to the owner, for src.alerts.recent (round 13): when, its kind, its first 120
+   *  characters. (The lines carry no secret: S03.) */
+  noteSent(kind, text, now = Date.now()) {
+    const a = this.alerts;
+    a.recent = (a.recent || []).concat([{ at: iso(now), kind, text: String(text).slice(0, 120) }]).slice(-10);
+  }
+
+  /** The distributor paid out more than its counted total (round 13): told once, with the two numbers and what to check. */
+  overpaidLine() { const l = this.ledger; try { return l && l.s.cursor !== null && (l.distribution(), l.overpaid) ? l.overpaid : null; } catch { return null; } }
+  async tellOverpaid(now) {
+    const o = this.overpaidLine(), l = this.ledger;
+    if (!o || this.lgc.overpaid_told) return;
+    const t = (x) => l.tokens(x).toLocaleString("en-US", { maximumFractionDigits: 2 });
+    if (await this.alert("ledger:overpaid", `The token's ledger counts ${t(o.claimed)} tokens paid out as claims, more than the ${t(o.total)} it counts as the distributor's total (what it held as the claims window opened and every receipt after): a share above 100% is never right, so the genesis total and every share of it are sent null. Check \`token_block\`: the distributor held tokens before the ledger's first block, so it is not the token's first block (then \`from_block\`); a rebuild reads from a corrected one.`, now)) this.lgc.overpaid_told = true;
   }
 
   /** A trouble that lasts: opened once it has lasted `after`, told once (alert's cooldown), and closed with a line. */
@@ -1061,6 +1085,7 @@ export class Relay {
   async checkAlerts(now) {
     const a = this.alerts, c = this.cfg;
     await this.tellStop(now);
+    await this.tellOverpaid(now);
     const sight = this.launchInSight(now);
     if (this.treasury && sight) {
       const t = this.treasury;
@@ -1493,7 +1518,15 @@ export class Relay {
     const target = t.reader.next === null || t.reader.next === undefined ? null : t.reader.next - 1;
     let budget = this.cfg.LEDGER_CAP, reads = this.cfg.LEDGER_READS, err = null, stopped = false;
     // its share: LEDGER_MS at most, never past the tick's end (round 2, item 4)
-    const share = this.waitFor(this.cfg.LEDGER_MS), began = Date.now(), deadline = began + share;
+    // its share: LEDGER_MS, or LEDGER_MS_BEHIND while the ledger is behind the reader (round 13: catching up took the
+    // whole share every tick), never past the tick's end
+    const behindNow = l.cursor !== null && target !== null && target - l.cursor > Math.max(1, (t.slot > 0 ? this.cfg.LEDGER_LAG_S / t.slot : 4));
+    const share = this.waitFor(behindNow ? Math.max(this.cfg.LEDGER_MS, this.cfg.LEDGER_MS_BEHIND || 0) : this.cfg.LEDGER_MS), began = Date.now(), deadline = began + share;
+    // what the share goes on (round 13: src.ledger.step for the next rehearsal): the agreement's reads, the blocks'
+    // times, the lookups of new addresses (how many, in how many requests), applying, and the transfers applied
+    const step = { ms: 0, share, ranges: 0, transfers: 0, read_ms: 0, read_req: 0, stamp_ms: 0, lookup_ms: 0, lookup_req: 0, addresses: 0, apply_ms: 0, behind: behindNow };
+    const reqs = () => t.rpc.stats.requests, timed = async (k, rk, fn) => { const a = Date.now(), q = reqs(); try { return await fn(); } finally { step[k] += Date.now() - a; if (rk) step[rk] += reqs() - q; } };
+    this.lgStep = step;
     // the day's budget of rows written (item 3): counted by the ledger in its own saved state with the UTC day (a restart
     // keeps it; a rebuild or reset carries it over), the budget from the OPS key `ledger_rows_day` else LEDGER_ROWS_DAY.
     // Spent: the ledger stops itself until 00:00 UTC, a higher budget in OPS, or a new value of the OPS key `ledger`
@@ -1529,7 +1562,7 @@ export class Relay {
         let r = q.length && (next === null || q[0].from <= next) ? q[0] : null;
         if (r && !r.agreed) {
           let g;
-          try { g = await agreedRange(t.rpc, filter, r.from, r.to, { prev: this.hashPrev(l), have: { i: r.i, logs: r.raw, toHash: r.toHash }, deadline }); } catch (e) {
+          try { g = await timed("read_ms", "read_req", () => agreedRange(t.rpc, filter, r.from, r.to, { prev: this.hashPrev(l), have: { i: r.i, logs: r.raw, toHash: r.toHash }, deadline })); } catch (e) {
             // a range another endpoint refuses as too wide (item 2): read by the ledger itself, halving, as below
             if (!(e instanceof RangeRefused)) throw e;
             q.shift(); r = null; continue;
@@ -1557,7 +1590,7 @@ export class Relay {
             break;
           }
           this.checkHash(l, g.prevHash);
-          const transfers = ledgerTransfers(await stampLogs(t.rpc, g.logs.map((log) => ({ kind: "transfer", log })), { deadline }));
+          const transfers = ledgerTransfers(await timed("stamp_ms", "read_req", () => stampLogs(t.rpc, g.logs.map((log) => ({ kind: "transfer", log })), { deadline })));
           const lastTs = transfers.length ? transfers[transfers.length - 1].ts : null;
           r = { from, to, ts: Number.isFinite(g.toTs) ? g.toTs : lastTs, transfers, agreed: true, toHash: g.toHash };
           q.unshift(r);
@@ -1582,7 +1615,8 @@ export class Relay {
         let kinds = null;
         if (need.length) {
           try {
-            kinds = await kindsOf(t.rpc, t.key.split(":")[1], need, 100, { deadline, memo });
+            step.addresses += need.length;
+            kinds = await timed("lookup_ms", "lookup_req", () => kindsOf(t.rpc, t.key.split(":")[1], need, this.cfg.LEDGER_KINDS_BATCH, { deadline, memo, par: this.cfg.LEDGER_LOOKUP_PAR }));
           } catch (e) {
             // cut short (the time ran out, or an endpoint failed): the part up to the first address still unknown is
             // applied now (whole blocks), the lookups made are kept for the next feed
@@ -1602,7 +1636,9 @@ export class Relay {
           // the hash of the part's last block goes in with its cursor, in the same transaction (B03): a restart verifies
           // the next range against it, and a part cut short of its range carries its own last transfer's block hash
           // (logged only while a replay derives the other generation: the live figures stay frozen, round 5)
+          const a0 = Date.now();
           l.apply({ ...part, kinds, hash: part.toHash || null, derive: !this.replay });
+          step.apply_ms += Date.now() - a0; step.ranges++; step.transfers += part.transfers.length;
         } catch (e) {
           await this.stopLedger(now, `applying blocks ${part.from} to ${part.to} failed: ${short(e)}`);
           stopped = true;
@@ -1638,8 +1674,12 @@ export class Relay {
     if (err) { this.ledgerErr = err; console.log(`ledger: ${err}`); } else if (c.status !== "stopped") this.ledgerErr = null;
     // the ledger's share of the tick (amendment 1: bounded by LEDGER_MS between ranges, and by the caps within one)
     this.lgMs = Date.now() - began; this.lgMaxMs = Math.max(this.lgMaxMs || 0, this.lgMs);
+    step.ms = this.lgMs;
+    { const T = this.lgSteps || (this.lgSteps = { ticks: 0, ms: 0, transfers: 0, read_ms: 0, read_req: 0, stamp_ms: 0, lookup_ms: 0, lookup_req: 0, addresses: 0, apply_ms: 0 });
+      T.ticks++; for (const k of Object.keys(T)) if (k !== "ticks") T[k] += step[k] || 0; }
     await this.ledgerBehind(now);
     await this.backLines(now);
+    await this.tellOverpaid(now);
     if (this.ledger === l) this.toHubLedger(l);
   }
 

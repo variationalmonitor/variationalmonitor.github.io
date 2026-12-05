@@ -22,15 +22,25 @@ export const isWallet = (code) => !code || code.length <= 2 || (lc(code).startsW
  *  lookups away when its share of the tick ran out, and each feed began the same lookups again). */
 export function kindsMemo() { return { kind: new Map(), code: new Map(), vest: new Map() }; }
 
-export async function kindsOf(rpc, token, addresses, batch = 100, { deadline = null, memo = null } = {}) {
+export async function kindsOf(rpc, token, addresses, batch = 100, { deadline = null, memo = null, par = 1, first = null } = {}) {
   const t = lc(token).slice(2), m = memo || kindsMemo();
   const list = [...new Set(addresses.map(lc))];
+  // (round 13: `par` > 1 splits the addresses across that many endpoints at once, each part asked of its own first)
+  // (only endpoints that answered their heads lately, so a slow or down one is not handed a part to hold up)
+  const live = rpc.order ? rpc.order().filter((i) => !Array.isArray(rpc.alive) || rpc.alive.includes(i) || i === rpc.at) : [];
+  const n = Math.min(par || 1, live.length || 1);
+  if (n > 1 && list.filter((a) => !m.kind.has(a)).length > 1) {
+    const todo = list.filter((a) => !m.kind.has(a)), size = Math.ceil(todo.length / n), ord = live;
+    await Promise.all(Array.from({ length: n }, (_, k) => todo.slice(k * size, (k + 1) * size)).filter((x) => x.length)
+      .map((part, k) => kindsOf(rpc, token, part, batch, { deadline, memo: m, par: 1, first: ord[k % ord.length] ?? null })));
+    return Object.fromEntries(list.map((a) => [a, m.kind.get(a)]));
+  }
   const per = Math.max(1, Math.floor(batch / 5));
   for (let i = 0; i < list.length; i += batch) {
     const chunk = list.slice(i, i + batch).filter((a) => !m.kind.has(a));
     const needCode = chunk.filter((a) => !m.code.has(a));
     if (needCode.length) {
-      const codes = await rpc.batch(needCode.map((a) => ["eth_getCode", [a, "latest"]]), { tolerant: true, deadline });
+      const codes = await rpc.batch(needCode.map((a) => ["eth_getCode", [a, "latest"]]), { tolerant: true, deadline, first });
       for (let j = 0; j < needCode.length; j++) {
         if (typeof codes[j] !== "string") throw new Error(`no code answered for ${needCode[j]}`);
         m.code.set(needCode[j], isWallet(codes[j]));
@@ -41,7 +51,7 @@ export async function kindsOf(rpc, token, addresses, batch = 100, { deadline = n
     for (let k = 0; k < contracts.length; k += per) {
       const part = contracts.slice(k, k + per);
       const calls = part.flatMap((a) => ["token0", "token1", "start", "duration", "end"].map((x) => ["eth_call", [{ to: a, data: SEL[x] }, "latest"]]));
-      const got = await rpc.batch(calls, { tolerant: true, deadline });
+      const got = await rpc.batch(calls, { tolerant: true, deadline, first });
       part.forEach((a, j) => {
         const [t0, t1, s, d, e] = got.slice(j * 5, j * 5 + 5);
         if ([t0, t1].some((v) => word(v) && v.slice(-40).toLowerCase() === t)) m.kind.set(a, { kind: "pool" });
@@ -52,7 +62,7 @@ export async function kindsOf(rpc, token, addresses, batch = 100, { deadline = n
     const vest = chunk.filter((a) => m.vest.has(a) && !m.kind.has(a));
     for (let k = 0; k < vest.length; k += batch) {
       const part = vest.slice(k, k + batch);
-      const got = await rpc.batch(part.map((a) => ["eth_call", [{ to: a, data: SEL.owner }, "latest"]]), { tolerant: true, deadline });
+      const got = await rpc.batch(part.map((a) => ["eth_call", [{ to: a, data: SEL.owner }, "latest"]]), { tolerant: true, deadline, first });
       part.forEach((a, j) => { m.kind.set(a, { kind: "vesting", until: m.vest.get(a), owner: word(got[j]) ? "0x" + got[j].slice(-40).toLowerCase() : null }); m.vest.delete(a); });
     }
   }

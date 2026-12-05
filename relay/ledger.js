@@ -317,8 +317,11 @@ export class Ledger {
    *  unknown total (no share of nothing). */
   distribution() {
     if (!this.parts.holders) return null;
-    const pre = this.s.dist_pre || 0n;
-    return this.s.funded + (pre > 0n ? pre : 0n);
+    const pre = this.s.dist_pre || 0n, D = this.s.funded + (pre > 0n ? pre : 0n);
+    // (round 13: more paid out as claims than it ever held is no total: a distributor holding tokens from before the log's
+    // first block, so `token_block` is not the token's first block; every share of it would read above 100%)
+    this.overpaid = this.s.claimed > D ? { claimed: this.s.claimed, total: D } : null;
+    return this.overpaid ? null : D;
   }
 
   /** The exchanges' published addresses are bundled, so they change only with a deploy (a new archive snapshot). The
