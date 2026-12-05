@@ -146,7 +146,9 @@ test("item 6: a vesting contract's end is not missed after a restart", () => {
   const b = new Ledger(st, cfg); b.apply(r2);                            // evicted between the two ranges
   const f = (l) => [l.exact().did[1].tokens, l.exact().genesis.held, Object.keys(l.s.vesting).length];
   assert.deepEqual(f(b), f(a));
-  assert.deepEqual(f(a), [0, 50, 1]);
+  // (V1's end passed in both; V2's kind is kept as an input but no transfer reached it, so it has no row and no end to
+  // watch: round 5, a row comes from a transfer and nothing else)
+  assert.deepEqual(f(a), [0, 50, 0]);
 });
 
 test("item 7: wallet lookups that miss the edge cache are limited per caller and per second, in the Worker, before the object", async () => {

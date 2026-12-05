@@ -47,6 +47,10 @@ export const own = (table, name) => (table && typeof name === "string" && Object
  *  `@107` or `HYPE/USDC`), never free text. */
 export const SYMBOL = /^(?=[^]*[A-Za-z0-9])[A-Za-z0-9@._:\/-]{1,40}$/;
 
+// sockets opening at once across every venue link (round 4): the tick no longer waits for each to open
+export const OPENING = 2;
+let opening = 0;
+
 export const ADAPTERS = {
   // Bybit v5 public spot: tickers.<SYMBOL> pushed as it trades, kline.1.<SYMBOL> with `confirm` once the minute closed
   bybit: {
@@ -634,15 +638,32 @@ export class VenueLink {
   async ensure(now) {
     if (this.stopped) return;
     if (this.startedAt === null) this.startedAt = now;
-    if (this.adapter.rest) await this.restRead(now);
-    // a venue whose connect token comes from a request (KuCoin) asks again for each new connection
+    // what needs no request first: a quiet socket dropped, a ping, a subscription sent again (round 4: a venue's slow
+    // request kept its own and the others' pings waiting)
+    for (const leg of this.legs || []) {
+      if (leg.state !== "open") continue;
+      if (now - leg.lastMsg > this.staleMs) { this.log(`${this.key}: quiet for ${Math.round((now - leg.lastMsg) / 1e3)} s, reconnecting`); this.drop(leg, now); continue; }
+      if (leg.ping && now - leg.lastPing >= leg.ping.every) { this.send(leg, typeof leg.ping.msg === "function" ? leg.ping.msg() : leg.ping.msg); leg.lastPing = now; }
+      if (!leg.gotData && now - leg.lastSub >= this.resubMs) { this.subscribe(leg, now); }
+    }
+    // then the requests, each one at a time: a REST read still in flight is not started again
+    if (this.adapter.rest && !this.restBusy) {
+      this.restBusy = this.restRead(now);
+      try { await this.restBusy; } finally { this.restBusy = null; }
+    }
+    // a venue whose connect token comes from a request (KuCoin) asks again for each new connection: one plan at a time
+    // (round 4: a token request slower than a tick started a second plan, and two sockets stayed open, one never pinged)
     const replan = this.adapter.prepare && this.legs && this.legs.every((l) => l.state === "closed");
     if (!this.legs || replan) {
+      if (this.planning) return;
       const due = this.legs ? Math.max(...this.legs.map((l) => l.retryAt)) : this.planRetryAt;
       if (now < due) return;
       const attempts = this.legs ? this.legs[0].attempts : this.planAttempts;
+      this.planning = true;
       try {
-        this.legs = await this.plan();
+        const legs = await this.plan();
+        if (this.stopped) return;
+        this.legs = legs;
         this.legs.forEach((l) => { l.attempts = attempts; });
       } catch (e) {
         this.planAttempts = attempts + 1;
@@ -650,15 +671,17 @@ export class VenueLink {
         this.legs = null;
         this.fail(null, e, now);
         return;
+      } finally {
+        this.planning = false;
       }
     }
+    // a socket to open: at most OPENING opening at once across the venues (Cloudflare counts six connections waiting
+    // for headers, the chain's requests among them), the rest on a later upkeep
     for (const leg of this.legs) {
-      if (leg.state === "closed" && now >= leg.retryAt) await this.connect(leg, now);
-      else if (leg.state === "open") {
-        if (now - leg.lastMsg > this.staleMs) { this.log(`${this.key}: quiet for ${Math.round((now - leg.lastMsg) / 1e3)} s, reconnecting`); this.drop(leg, now); continue; }
-        if (leg.ping && now - leg.lastPing >= leg.ping.every) { this.send(leg, typeof leg.ping.msg === "function" ? leg.ping.msg() : leg.ping.msg); leg.lastPing = now; }
-        if (!leg.gotData && now - leg.lastSub >= this.resubMs) { this.subscribe(leg, now); }
-      }
+      if (leg.state !== "closed" || now < leg.retryAt) continue;
+      if (opening >= OPENING) break;
+      opening++;
+      try { await this.connect(leg, now); } finally { opening--; }
     }
   }
 

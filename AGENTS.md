@@ -598,9 +598,8 @@ How it works:
   (`relay/e2e/ledger_fixture.py`, run offline on the rehearsal's cache and reproducible byte for byte; the fixture,
   `relay/fixtures/ledger/edge.json.gz`, 5.4 MB, keeps addresses as their first and last six hex characters). Recipients
   92,328, exited 65,094 (the one wallet the page's agreement test found off was the recipients file's 1e-4 rounding),
-  holders 28,697 and every band's count agree exactly, and the deposit addresses learned are the reader's 389 and every
-  other forwarder into a published address (507 in all since `relay5`'s B18, spec 42's rule as written; no figure
-  moved); every token sum within a
+  holders 28,697, every band's count and the same 389 deposit addresses learned agree exactly (`relay5`'s B18 learned
+  507 for a while; round 3's rule learns the reader's 389 again, matched by an independent replay); every token sum within a
   thousandth of a token (the reader's float sums move in the fifth decimal with the order of Python's sets). The same
   fixture holds 14 Apr 2026 00:00 UTC for the day-fourteen test: run by hand, it agrees too (213,808 recipients, 18,544
   holders, 628 deposit addresses, 12 burns). Measured on day one (Node's SQLite, one range per block, as a live poll sees
@@ -1215,7 +1214,8 @@ object in `tests/relay-audit-kit.mjs`; item 10's cells in `tests/relay-endpoint-
   read there (a catch-up, a rebuild) has one serving endpoint and waits, said in the reader's line.
 - B15: an accepted rebuild (`lgc.rebuild`) is saved with the switch and cleared once the tables are erased.
 - B18: an address that forwards into a published exchange address is a deposit address from then on, pending or not
-  (EDGE: 389 learned to 507 on day one, 628 to 865 on day fourteen; no figure moved).
+  (EDGE: 389 learned to 507 on day one, 628 to 865 on day fourteen; no figure moved). Superseded in round 3 (below):
+  a bare forwarder is learned when a recipient's transfer to it comes; EDGE learns 389 and 628 again.
 - B19: the largest wallets leave out learned deposit addresses (the ranking selected no `dep`).
 - B20 and E08: every UTC day's burns (`lg.burn.days`); the burn's windows from running sums (exact() at 100,000 burns
   5.969 ms to 0.002 ms).
@@ -1282,14 +1282,91 @@ The audit's round, part two (`relay5`, 5 Dec 2026; the same tests file, each fai
   gateway (`optimism.gateway.tenderly.co`; its Arbitrum, Ethereum and Base gateways are in use), BNB Chain's other
   data seeds (`bsc-dataseed1.bnbchain.org`).
 
+The independent review of round one, and the class it opened (round 3, 5 Dec 2026). Eight defects, all reproduced:
+1 (on `main` too) a deposit address rule (b) learned, later named in `exchange`, `pools` or `vesting`, had its earlier
+transfers filed again (EDGE, edgeX's spot contract named after day one: Sent to an exchange 22,119,194.15 became
+27,755,157.28 at day fourteen); 2 B18 made any sender into a published address a deposit address (a pool, the largest
+wallet); 3 a burn address named late missed what it received before the window; 4 a `from_block` given late left the
+holders' launch figures and the series anchored at a payment filed as a claim; 5 one archive refusal kept an endpoint
+out for ten minutes; 6 refused erases carried the day's rows again each time; 7 a late `exclude` could empty
+`lgl.claims`; 8 the reference reader dropped `first`. One test closes the class of a fact that arrives late
+(`tests/relay-late-facts.test.mjs`): every fact and list (token_block, from_block, distributor, exclude, exchange, pools,
+vesting, burn, supply) given late at every point of small seeded histories (1,296 orders) and at four points of 30
+more (1,080), in pairs both orders (2,916 and their singles), with evictions; EDGE's spot contract named late in
+`exchange`, `exclude` and with every list; and each fact late through the relay object, then the operator's rebuild.
+Every figure sent ends equal to the ledger that had every fact from the first block, or null while `covered().gaps`
+names the fact (the operator told, `src.ledger.uncovered`); after the rebuild, equal. It fails on 7505444 and 6ae2d54.
+What changed besides the eight: rule (b) learns a forwarder at once only with recipients' tokens pending at it, marks a
+bare forwarder (`dep` 2) and learns it when a recipient's transfer to it would be filed elsewhere, never the
+distributor (EDGE learns the reader's 389 and 628 again, matched by an independent replay); the series and the
+holders' launch figures need the claims; a late burn address that received tokens before the window leaves the burn
+null and told until a rebuild; a burn address has no wallet row; a late burn address's movements lose the kind the
+chain gave it; the hour in progress is taken again after a re-filing; `lgl` is ranked before `lg` is built (its
+largest wallets' share was the previous ranking's); a supply given or changed re-ranks the lists at once; the erase is
+one transaction. Defect 5: with fewer than two endpoints that serve and could move the reader, their reach is
+forgotten; a refusing endpoint is asked last, not never; the endpoint table adds refusals that come and go (81 cells
+with it or a lasting refusal, 324 runs): none stalls longer than 7505444 in the same cell
+(`tests/relay-endpoint-deployed.json`, measured once on that commit).
+
+The second review of round two (round 4, 5 Dec 2026): seven defects, all reproduced, five of them from the tick's
+deadlines; one class closes them. The rule (`duties()` in `relay/worker.js`): a bounded step that runs out of time
+leaves nothing saying it happened (nothing marked told, recorded, rejected or opened), keeps what it finished and
+resumes there, and cannot starve another duty. The tick serves its duties (each venue's upkeep, the treasury's reader,
+the token's reader with the ledger, the docs, the hourly code check and balance check) each with a share of what is
+left (at least its own minimum), the longest starved first: every due duty has its turn within two ticks, each venue's
+upkeep (pings and stale checks before any request; requests in the background, at most two sockets opening at once,
+one connect-token plan at a time) and the alerts every tick. The operator keys take at most a third of the tick and stay
+due when cut; the spare (1.5 s, or 30% of a short period), the sends' least wait and the block times' grace scale with
+a short period. A docs address is judged only once every chain answered (a cut check resumes with the chains left, each
+endpoint with its share of the time); a cut docs read is no read; an alert whose message did not go is not told (its
+cooldown and the hour's count undone); the hourly code check resumes next tick with what it read; a cut balance read
+keeps the hourly check due and counts no unverified. The rehearsal secret: requests during the Worker's KV read wait for
+it, the Worker carries the secret's digest (`X-Relay-Key`) and the object refuses an old one, and when the object last
+read its secret is saved. `tests/relay-tick-slow.test.mjs`: twelve calls slow in turn, just inside and just outside
+their bounds, ten ticks, at 5 s and at a preview's 1 s: (i), (ii), (iii) and every tick inside its period.
+
+Round 5 (5 Dec 2026, the coordinator's decision after the second review of round three found six more re-filing
+defects and a class test that passed wrong figures): the ledger is a function of two inputs, with one code path. The
+log (`lg_log`) holds every Transfer the ledger accepts, one row each, written with its cursor, the time of its last
+block and that block's hash (`lg_logmeta`), never rewritten; what the chain said each address is lives in `lg_kind`.
+Everything else is derived by `derive()` alone, into one of two generations of the derived tables (`lg_` and `lgr_`;
+`lg_gen` names the live one). A change of a fact that classifies a transfer (the distributor, `from_block`,
+`exclude`, `exchange`, `pools`, `vesting`, `burn`, the bundled published addresses; a list shrinking too) makes
+`setLists()` answer `{replay: true}` and change nothing: the relay derives the other generation from the log
+(`Replay`: whole blocks, no more transfers a range than fit in the ledger's share at 0.3 ms each, resumable across an
+eviction from its own saved state, its rows counted in the day's budget), the live figures frozen at their block
+meanwhile (`lg.status` "replaying") while new ranges keep going into the log; then it swaps in one statement and
+drops the old generation a table a tick. `token_block`, `names` and the supply only say what may be read: taken at
+once (names given late used to wait for an eviction). The derivation keeps the facts it was made with in its state,
+so an eviction during a replay reopens the frozen figures as they were. The re-filing paths are gone (`refile`,
+`refileTo`, `refileBurn`, `refileExcluded`, `relock`, `reclaim`, `learn()`'s moves of past transfers, the dropped
+list, `wallets_from`, the `burn` and `transactions` gaps). What a replay cannot serve: a `token_block` or `from_block`
+before the log's first block (null, told at once, until the operator's rebuild reads the chain from there), and a
+block replaced after it was applied (the log keeps its last block's hash only, so how deep the chain changed is
+unknown: the rebuild reads it again; with a hash kept per hour the same replay could serve it after cutting the log).
+Kinds: a destination's kind is the one looked up when it first appears; the hourly code check's later finding (a smart
+wallet deployed after it received tokens) applies from then on, so until a replay that address's earlier movements
+keep the old label and the hourly largest-wallets points before it the old ranking; a replay gives every address its
+current kind from the first block. Figures saved before the log are read again from the chain once on deploy (the
+rebuild's path, one message to the owner). The ledger's key is the chain and the token; the chain reader still starts
+again for a new distributor (its claim events are the distributor's). Measured on EDGE with Node's SQLite: the log adds
+187,364 rows and 26.9 MB on day one (566,432 rows and 105.6 MB before), 529,200 rows and 75 MB by day fourteen; a
+replay writes what the derivation writes (565,950 rows for day one, 1,682,654 for day fourteen). Tests: the six
+defects (`tests/relay-replay.test.mjs`, each failing on 7655265) and the strict class test
+(`tests/relay-late-facts-kit.mjs`, `tests/relay-late-facts.test.mjs`, `tests/relay-late-facts-hard.test.mjs`): after
+every range and every fact, check 1 exactly against a ledger that read the same log with the facts the live figures
+were derived with (the old while a replay runs, the new after its swap; the frozen block must not move), check 2
+against the truth with a null only where a told gap covers it; the lists ranked first; the review's harder
+histories. The review's 2,484 orders: 126 wrong on 7655265 by its own check, 802 by this one, none now.
+
 For the page builder (what readers are sent that changed in `relay5`; field, before, after, what the page must do):
 1. `lg.genesis.tokens`, `lg.genesis.share`, `lg.bands.rows[].share`, `lgs.claimed_share`, `lgs.held_share`,
    `lgl.recipients[].share`. Before: 0 (and the total 0) when the distributor was funded before `from_block`. After: the
    total counts what it held as the window opened; each is null while the total is unknown (no `token_block` covered)
    and each share null when it is zero. The page hides null, never draws 0% for it.
 2. Any of `lg.holders`, `lg.burn`, `lg.genesis`, `lg.did`, `lg.bands`, `lgl.recipients`, `lgl.holders` and the `lgs`
-   arrays. After: null also when a launch fact names a block the ledger's coverage does not reach (B01), until a
-   rebuild. The page: its null rule, nothing new.
+   arrays. After: null also when `token_block` or `from_block` names a block before the ledger's first (B01; round 5:
+   only then, a later one is read or replayed), until a rebuild. The page: its null rule, nothing new.
 3. `lg.burn`. Before: present with the `burn` list alone; transfers to the zero address not counted. After: null without
    the balances from `token_block` (it is a total since the token's first block); zero-address burns and burns before
    the window count. New `lg.burn.days` `{from: "YYYY-MM-DD", tokens: [...]}`: each UTC day's burned tokens from the
@@ -1317,7 +1394,8 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
    The page takes the first trade and the launch price from it (not from the first candle it sees), and the hourly
    publish copies it into `var_live.json`.
 10. `lgl.claims` (new part): the latest 5 claims, newest first, `[{ts, address, tokens, tx}]`, as the ledger files them
-   (a payment to an `exclude` address is none, one named late leaves; a late distributor is a new ledger), null while
+   (a payment to an `exclude` address is none, one named late leaves once the log is replayed; round 5: so does a late
+   distributor), null while
    claims are unknown; sent with every range, about 900 bytes when it changes (in nearly every 500 ms frame at EDGE's
    busiest hour). The page draws Latest claims from it and drops its own rule over transfer events.
 11. The treasury's freshness (item 10, from the code): during the stall of 4 Dec 2026 no reader saw Live from it: the
@@ -1327,7 +1405,9 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
    `heads.treasury.ts` and show them `As of` that time once `src.treasury.up` is false or that time is more than two
    polls (40 s) old.
 12. Operator-facing only (the page reads none): `src.ledger.uncovered`, `first`, `status` "unopened", `audit.{ok,
-   complete, checks}`; `src.chain`/`src.treasury` `note` and `reach`; `src.endpoints.by[chain][host].archive`.
+   complete, checks}`; `src.chain`/`src.treasury` `note` and `reach`; `src.endpoints.by[chain][host].archive`. Round 5:
+   `src.ledger.block` is the log's cursor, new `figures_block` (the figures' own block, behind it while a replay
+   runs), `log_first`, `replay` (`{at, to, rows_today}` while one runs, else null); `dropped` is gone.
 13. A venue's symbol in the launch facts must match `SYMBOL` (`relay/venues.js`):
    `/^(?=[^]*[A-Za-z0-9])[A-Za-z0-9@._:\/-]{1,40}$/` (letters, digits and `-` `_` `/` `.` `:` `@`, 1 to 40, at least
    one letter or digit), and its venue must be one of the eleven adapters' names as an own key. The relay leaves any
@@ -1342,6 +1422,26 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
    fewer of each). `lgl.recipients`: equal claims ordered by address. Nothing for the page to change.
 16. `src.*.last_error`, `src.chain.trouble`, `src.treasury.trouble`: an endpoint's failure as its host, a category and
    a code, never the provider's text (operator-facing).
+17. `lgs` and `lg.holders.at_launch`, `since_launch`, `change_24h` (round 3). Before: present whenever holders were
+   known. After: null while the claims are unknown or not covered (no `exclude`, no distributor, no `from_block`, or a
+   `from_block` before the ledger's first block), since every hour runs from the first claim's. The page hides null.
+18. (Round 5, replacing round 3's) `lg.burn`, `lg.burn.list[].tx`, `lgl.claims[].tx`: no longer null after a burn
+   address or an `exclude` named late (the log is replayed with it; every transaction is in the log). Nothing for the
+   page to change; `src.ledger.uncovered` has only the facts `token_block` and `from_block`.
+19. The wallet lookup: the zero and the burn addresses have no row (404) unless they claimed.
+20. `relay/reader.js` (the reader the page can lift): `FIELDS` now includes `first`; it is exported, held equal to the
+   hub's `STATE`.
+21. `lg.status` (round 5), new value "replaying": a launch fact that classifies transfers was given or changed (a list,
+   the distributor, `from_block`) and the ledger is deriving its figures again from its log: about three minutes at
+   EDGE's day-one size and seven by day fourteen (estimated: workerd applied 3,000 transfers in 0.73 s, the ledger's
+   share is 1.5 s of a 5 s tick). Meanwhile `lg`, `lgl`, `lgs` and the wallet lookup stay the old facts'
+   figures as of `lg.block` and `lg.ts`, unmoved, and `lg.note` says how far it is; then they jump to the new facts'
+   figures, "live". The page: as "behind" (not Live: `As of` `lg.ts`); the page's rule already says Live only while
+   `lg.status` is "live".
+22. `lg.holders.wallets_top.change_7d` (round 5): no longer null for a week after an exchange or a burn address named
+   late (round 4 withheld it); the replay derives every hour's point with the list. Nothing for the page to change.
+23. A wallet row (`/live/wallet/<a>`): an address the chain classified but no transfer reached has no row (404), as an
+   address the ledger never saw (a test artefact before: kinds looked up made a row).
 
 ## Changes on 24 Nov 2026
 

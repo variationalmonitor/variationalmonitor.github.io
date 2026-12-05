@@ -48,7 +48,7 @@ test("B01: a from_block given before the ledger applied anything counts the clai
   assert.equal(o.r.ledger.s.flows, 25);
 });
 
-test("B01: a from_block given after the ledger applied blocks with no window: claims null, the operator told, a rebuild counts them", async (t) => {
+test("B01: a from_block given after the ledger applied blocks with no window: the log replayed with it (round 5), the payment before the window no claim; one before the log's first block null, told, and counted by a rebuild", async (t) => {
   quiet(t);
   const w = chain([tr(10, 0, ZERO, DIST, 100), tr(12, 0, DIST, R(9), 5), tr(30, 0, DIST, R(1), 25)]);
   const o = object(w, { launch: { token_block: 10 } });
@@ -56,13 +56,25 @@ test("B01: a from_block given after the ledger applied blocks with no window: cl
   await until(o, () => o.r.ledger.cursor === w.head);
   o.setFacts({ from_block: 25 });
   await o.step();
-  assert.equal(o.r.hub.lg.genesis, null, "the payment at block 12 was filed as a claim before the window was known");
-  assert.match(o.sent.find((s) => /does not cover/.test(s)) || "", /claims are to count from block 25, but the ledger read from block 0 and counted flows from its first block/);
-  o.kv.ledger = "rebuild 2026-12-05T10:00Z";
-  await o.step();
-  await until(o, () => o.r.ledger.cursor === w.head && o.r.lgc.status === "live");
+  await until(o, () => o.r.lgc.status === "live" && o.r.hub.lg.genesis);
   assert.equal(o.r.hub.lg.genesis.claimed, 25, "the payment before the window is no claim");
   assert.equal(o.r.hub.lg.genesis.recipients, 1);
+  assert.ok(!o.sent.some((s) => /does not cover/.test(s)), "the log covers it: nothing to tell");
+  // a window before the log's first block: what the log never held cannot be replayed
+  const w2 = chain([tr(10, 0, ZERO, DIST, 100), tr(12, 0, DIST, R(9), 5), tr(30, 0, DIST, R(1), 25)]);
+  const o2 = object(w2, { launch: { from_block: 25 } });
+  await o2.start();
+  await until(o2, () => o2.r.ledger.cursor === w2.head);
+  o2.setFacts({ from_block: 11 });
+  await o2.step();
+  await until(o2, () => o2.r.lgc.status === "live");
+  assert.equal(o2.r.hub.lg.genesis, null, "claims from block 11: the log starts at 25");
+  assert.match(o2.sent.find((s) => /does not cover/.test(s)) || "", /claims are to count from block 11, but the ledger read from block 25/);
+  o2.kv.ledger = "rebuild 2026-12-05T10:00Z";
+  await o2.step();
+  await until(o2, () => o2.r.ledger.cursor === w2.head && o2.r.lgc.status === "live");
+  assert.equal(o2.r.hub.lg.genesis.claimed, 30, "both payments, read from block 11");
+  assert.equal(o2.r.hub.lg.genesis.recipients, 2);
 });
 
 // ---------- B02: the distribution's size ----------
@@ -124,7 +136,7 @@ test("B03: a range cut at LEDGER_CAP keeps the hash of the part's last block; af
   await o.step();
   const at = o.r.ledger.cursor;
   assert.ok(at < w.head, `cut short (at ${at})`);
-  assert.deepEqual(o.r.ledger.s.hash, { block: at, hash: "0x" + at.toString(16).padStart(64, "0") }, "the part's own last block and its hash");
+  assert.deepEqual(o.r.ledger.log.hash, { block: at, hash: "0x" + at.toString(16).padStart(64, "0") }, "the part's own last block and its hash, kept with the log's cursor");
   // a restart (the queue lost), and the part's last block replaced meanwhile
   const o2 = o.again({ env: { LEDGER_CAP: "2" } });
   await o2.start();
@@ -341,8 +353,9 @@ test("B19: the largest wallets leave out a learned deposit address: 1 of 1,000 i
   const L = new Ledger(st, { key: "t", decimals: 18, distributor: DIST, flows_from: 20, supply: 1000, published: [PUB], exclude: [], exchange: [], pools: [], vesting: {}, burn: [] });
   L.setKinds({ [DEP]: { kind: "wallet" }, [W]: { kind: "wallet" }, [Rc]: { kind: "wallet" }, [DIST]: { kind: "contract" }, [PUB]: { kind: "wallet" } });
   const T = (b, f, to, n) => ({ block: b, index: 0, ts: 1774900000 + b * 12, from: f, to, amount: BigInt(n) * ONE, tx: null });
-  L.apply({ from: 10, to: 10, transfers: [T(10, ZERO, DIST, 900), T(10, ZERO, W, 1), T(10, ZERO, Rc, 99)] });
-  L.apply({ from: 11, to: 30, transfers: [T(25, Rc, DEP, 99), T(26, DEP, PUB, 1)] });                   // DEP learned, holding 98
+  L.apply({ from: 10, to: 10, transfers: [T(10, ZERO, DIST, 900), T(10, ZERO, W, 1)] });
+  // a recipient's 99 to DEP, pending there; DEP forwards 1 to an exchange: learned, holding 98
+  L.apply({ from: 11, to: 30, transfers: [T(22, DIST, Rc, 99), T(25, Rc, DEP, 99), T(26, DEP, PUB, 1)] });
   assert.equal(st.db.prepare("SELECT dep FROM lg_addr WHERE a = ?").get(DEP).dep, 1);
   L.listsExact(L.s.ts);
   assert.equal(L.walletsNow.share, 0.001);
@@ -478,7 +491,7 @@ test("B17: lgl.claims lists the latest claims newest first; a payment to an addr
 });
 
 // ======== round 2 ========
-const { Ledger: LedgerR2 } = await import("../relay/ledger.js");
+const { Ledger: LedgerR2, Replay: ReplayR2 } = await import("../relay/ledger.js");
 const { sqlStorage: sqlR2 } = await import("./relay-sql.mjs");
 const ledgerR2 = (more = {}) => { const st = sqlR2(); return { st, L: new LedgerR2(st, { key: "t", decimals: 18, distributor: DIST, flows_from: 20, supply: 1000, published: [], exclude: [], exchange: [], pools: [], vesting: {}, burn: [], ...more }) }; };
 const TT = (b, f, to, n, i = 0) => ({ block: b, index: i, ts: TS0R2 + b * 12, from: f, to, amount: BigInt(n) * ONE, tx: null });
@@ -694,12 +707,15 @@ test("E05: an address named in `exclude` late leaves exactly the pending rows a 
     L.apply({ from: 20, to: 40, ts: TS0R2 + 480, transfers: [TT(21, DIST, X, 50), TT(22, DIST, R(1), 30), TT(23, X, D1, 10), TT(24, X, D2, 5), TT(25, R(1), D1, 7), TT(26, X, D1, 1, 1)] });
     return { L, st };
   };
-  const late = run([]);
-  late.L.setLists({ exclude: [X], exchange: [], pools: [], vesting: {}, burn: [] });
+  const late = run([]), lists = { exclude: [X], exchange: [], pools: [], vesting: {}, burn: [] };
+  // round 5: the log replayed with the new list, swapped
+  assert.deepEqual(late.L.setLists(lists), { replay: true });
+  const rp = new ReplayR2(late.st, { ...late.L.cfg, ...lists }); rp.step(Infinity); rp.swap(late.L);
+  late.L = new LedgerR2(late.st, { ...late.L.cfg, ...lists });
   const early = run([X]);
-  const rows = (st) => st.db.prepare("SELECT dest, sender, amount FROM lg_pending ORDER BY dest, sender, amount").all().map((r) => ({ ...r }));
-  assert.deepEqual(rows(late.st), rows(early.st));
-  assert.deepEqual(rows(late.st).map((r) => r.sender), [R(1)]);
+  const rows = ({ L, st }) => st.db.prepare(`SELECT dest, sender, amount FROM ${L.P}pending ORDER BY dest, sender, amount`).all().map((r) => ({ ...r }));
+  assert.deepEqual(rows(late), rows(early));
+  assert.deepEqual(rows(late).map((r) => r.sender), [R(1)]);
   assert.deepEqual(late.L.exact(), early.L.exact());
 });
 
@@ -721,4 +737,193 @@ test("item 3: a venue or chain named like an inherited property (constructor, to
     assert.equal(o.r.token, null, chainName);
     assert.equal(o.r.links.size, 0);
   }
+});
+
+// ---------- round 3, defect 2: rule (b) learns a forwarder only for a recipient's tokens ----------
+test("round 3, defect 2: a pool, the largest wallet or the distributor paying an exchange's address once is no deposit address; a bare forwarder becomes one when a recipient sends to it", () => {
+  const PUB = A(0xbbb), POOL = A(0x9001), W = A(0x7001), R1 = A(0x7002), F = A(0x7003);
+  const run = (steps) => {
+    const { L, st } = ledgerR2({ published: [PUB], pools: [POOL], flows_from: 5 });
+    L.setKinds({ [POOL]: { kind: "pool" }, [PUB]: { kind: "wallet" }, [W]: { kind: "wallet" }, [R1]: { kind: "wallet" }, [F]: { kind: "wallet" }, [DIST]: { kind: "contract" } });
+    let b = 5;
+    for (const s of steps) { L.apply({ from: b, to: b + 9, ts: TS0R2 + (b + 9) * 12, transfers: s }); b += 10; }
+    L.listsExact(L.s.ts);
+    const did = Object.fromEntries(L.exact().did.map((r) => [r.key, r.tokens]));
+    return { did, share: L.walletsNow.share, dep: (a) => st.db.prepare("SELECT dep FROM lg_addr WHERE a = ?").get(a).dep };
+  };
+  const p = run([[TT(5, ZERO, DIST, 500), TT(5, ZERO, POOL, 200, 1)], [TT(16, DIST, R1, 100), TT(18, POOL, PUB, 5)], [TT(25, R1, POOL, 60)]]);
+  assert.deepEqual([p.did.pool, p.did.exchange], [60, 0], "a pool that paid an exchange's address stays a pool");
+  const w = run([[TT(5, ZERO, DIST, 500), TT(5, ZERO, W, 300, 1)], [TT(16, DIST, R1, 100), TT(18, W, PUB, 1)]]);
+  assert.equal(w.share, 0.299 + 0.1, "the largest wallet still counts among the wallets (299 and the recipient's 100 of 1,000)");
+  const d = run([[TT(5, ZERO, DIST, 500)], [TT(16, DIST, R1, 100), TT(17, DIST, PUB, 50)], [TT(25, R1, DIST, 10)]]);
+  assert.deepEqual([d.did.exchange, d.did.elsewhere, d.dep(DIST)], [0, 10, 0], "the distributor paying an exchange's address is no forwarder");
+  const f = run([[TT(5, ZERO, DIST, 500), TT(5, ZERO, F, 50, 1)], [TT(16, DIST, R1, 100), TT(18, F, PUB, 5)], [TT(25, R1, F, 40)]]);
+  assert.deepEqual([f.did.exchange, f.dep(F)], [40, 1], "a bare forwarder: a recipient's 40 to it is the exchange's, and it is learned then");
+});
+
+// ---------- round 3, defect 8: the reference reader keeps every state field, `first` included ----------
+test("round 3, defect 8: relay/reader.js takes `first` from a snapshot and from a d frame", async () => {
+  const { Hub } = await import("../relay/hub.js");
+  const { StreamReader } = await import("../relay/reader.js");
+  const hub = new Hub(), r = new StreamReader();
+  hub.set("first", { trade: "2026-12-10T12:02:00Z", launch_price: null, launch_price_at: null });
+  for (const f of hub.greet({})) r.frame(f);
+  assert.deepEqual(r.state.first, { trade: "2026-12-10T12:02:00Z", launch_price: null, launch_price_at: null });
+  hub.set("first", { trade: "2026-12-10T12:02:00Z", launch_price: 1.25, launch_price_at: "2026-12-10T12:05:00Z" });
+  for (const f of hub.frames()) r.frame(f);
+  assert.equal(r.state.first.launch_price, 1.25);
+  // the class: the reader takes every field the hub sends
+  const { STATE } = await import("../relay/hub.js"), { FIELDS } = await import("../relay/reader.js");
+  assert.deepEqual(FIELDS, STATE);
+});
+
+// ---------- round 3, defect 6: the day's rows are carried once, after the erase ----------
+test("round 3, defect 6: a rebuild whose erase is refused four times carries the day's rows once, not five times", async (t) => {
+  quiet(t);
+  const { sqlStorage } = await import("./relay-sql.mjs");
+  const transfers = [tr(10, 0, ZERO, DIST, 1000)];
+  for (let k = 0; k < 40; k++) transfers.push(tr(30 + k, 0, DIST, R(k), 5));
+  const st = sqlStorage();
+  let refuse = 0;
+  const sql = { exec: (q, ...a) => { if (refuse > 0 && /^DELETE FROM lg_meta/.test(q)) { refuse--; throw new Error("storage refused the write"); } return st.sql.exec(q, ...a); } };
+  const o = object(chain(transfers), { launch: { token_block: 10, from_block: 25 }, st, sql });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === 100);
+  const day = new Date().toISOString().slice(0, 10), truly = o.r.ledger.rowsToday(day);
+  o.kv.ledger = "rebuild 2026-12-05T12:00Z";
+  refuse = 4;
+  for (let k = 0; k < 4; k++) { await o.step(); assert.ok(o.r.lgc.rebuild, `tick ${k + 1}: still pending`); }
+  assert.equal(o.r.lgc.rows_carry ? o.r.lgc.rows_carry.written : 0, 0, "nothing carried while the erase is refused");
+  await o.step();
+  assert.equal(o.r.lgc.rebuild, null, "started");
+  assert.equal(o.r.lgc.rows_carry.written, truly, "the day's rows, once");
+});
+
+// ======== round 4 ========
+// ---------- 3: an alert whose message did not go is not told ----------
+test("round 4, 3: three alerts due in a tick out of time, the watch slow: none is marked told without its message, each is sent on a later tick", async (t) => {
+  quiet(t);
+  const o = object(chain([]), {});
+  await o.r.ready;
+  let slow = true;
+  const sent = [];
+  o.r.env.WATCH = { send: (x) => (slow ? new Promise((ok) => setTimeout(() => ok(true), 800)) : (sent.push(x), Promise.resolve(true))) };
+  const now = Date.now();
+  for (const k of ["venue:bybit", "venue:okx", "venue:gate"]) o.r.alerts.open[k] = { since: now - 400e3, told: false };
+  o.r.tickEnd = Date.now() - 1;                                        // the tick out of time: each send gets its 500 ms
+  for (const k of ["venue:bybit", "venue:okx", "venue:gate"]) await o.r.trouble(k, true, now, 300e3, () => `${k} down`, () => `${k} back`);
+  o.r.tickEnd = undefined;
+  assert.deepEqual(Object.values(o.r.alerts.open).map((x) => x.told), [false, false, false], "nothing told that was not sent");
+  slow = false;
+  for (const k of ["venue:bybit", "venue:okx", "venue:gate"]) await o.r.trouble(k, true, now + 5e3, 300e3, () => `${k} down`, () => `${k} back`);
+  assert.deepEqual(sent, ["venue:bybit down", "venue:okx down", "venue:gate down"]);
+  assert.deepEqual(Object.values(o.r.alerts.open).map((x) => x.told), [true, true, true]);
+});
+
+// ---------- round 4, 1: a docs check cut short is neither "not VAR" nor forgotten ----------
+async function docsRig(t, { docs, rpc }) {
+  const { Relay } = await import("../relay/worker.js");
+  const { CHAINS } = await import("../relay/chain.js");
+  const real = globalThis.fetch, alive = setInterval(() => {}, 1000);       // (AbortSignal.timeout's timer holds no event loop)
+  t.after(() => { globalThis.fetch = real; clearInterval(alive); });
+  const TOK = A(0x7a4), abi = (s) => "0x" + (32).toString(16).padStart(64, "0") + s.length.toString(16).padStart(64, "0") + Buffer.from(s).toString("hex").padEnd(64, "0");
+  const answer = (chain, body, has) => [].concat(body).map(({ id, method, params }) => {
+    const mine = has && String((params[0] && params[0].to) || params[0]).toLowerCase() === TOK;
+    if (method === "eth_getCode") return { id, result: mine ? "0x6080" : "0x" };
+    if (method === "eth_call") return { id, result: !mine ? "0x" : params[0].data === "0x313ce567" ? "0x" + (18).toString(16).padStart(64, "0") : abi("VAR") };
+    return { id, error: { code: -32601, message: "no" } };
+  });
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes("docs.example")) return new Response(docs(TOK));
+    const m = u.match(/https:\/\/(\w+)\.rpc\.example(\/b)?/);
+    if (m) return rpc(m[1], m[2] ? "b" : "a", init, () => new Response(JSON.stringify(answer(m[1], JSON.parse(init.body), m[1] === docs.chain))));
+    throw new Error(`unexpected ${u}`);
+  };
+  const store = new Map();
+  const ctx = { storage: { get: async (k) => store.get(k), put: async (k, v) => { store.set(k, JSON.parse(JSON.stringify(v))); }, getAlarm: async () => 1, setAlarm: async () => {}, deleteAlarm: async () => {} },
+    blockConcurrencyWhile: (fn) => fn(), acceptWebSocket() {}, getWebSockets: () => [] };
+  const r = new Relay(ctx, { TREASURY: "off", DOCS_URL: "https://docs.example/llms-full.txt", LAUNCH: JSON.stringify({ at: new Date(Date.now() + 3600e3).toISOString() }),
+    CHAIN_RPC: JSON.stringify(Object.fromEntries(Object.keys(CHAINS).map((k) => [k, [`https://${k}.rpc.example`, `https://${k}.rpc.example/b`]]))) });
+  await r.ready;
+  return { r, TOK };
+}
+const hang = (init) => new Promise((_, no) => init.signal && init.signal.addEventListener("abort", () => no(init.signal.reason)));
+const late = (ms, init, make) => new Promise((ok, no) => { const x = setTimeout(() => ok(make()), ms); init.signal && init.signal.addEventListener("abort", () => { clearTimeout(x); no(init.signal.reason); }); });
+
+test("round 4, 1: the token's chain's first endpoint hanging: the second answers within the same bound and the token is found that round", async (t) => {
+  quiet(t);
+  const docs = (tok) => `# $VAR\n\nThe token: [${tok}](https://basescan.org/token/${tok})\n\n# Next\n`; docs.chain = "base";
+  const { r, TOK } = await docsRig(t, { docs, rpc: (chain, ep, init, ok) => (chain === "base" && ep === "a" ? hang(init) : ok()) });
+  await r.tick(Date.now());
+  assert.equal(r.found && r.found.token, TOK);
+});
+
+test("round 4, 1: six chains at 320 ms each with no explorer link: the bound cuts the check; nothing recorded as not VAR; the next round finishes it", async (t) => {
+  quiet(t);
+  const docs = (tok) => `# $VAR\n\nContract address: ${tok}\n\n# Next\n`; docs.chain = "hyperevm";
+  const { r, TOK } = await docsRig(t, { docs, rpc: (chain, ep, init, ok) => late(320, init, ok) });
+  const t0 = Date.now();
+  await r.tick(t0);
+  assert.equal(r.found, null);
+  assert.ok(!r.seen.some((s) => s.address === TOK), "not recorded as not a VAR ERC-20");
+  assert.ok(r.checked[TOK] && r.checked[TOK].done && r.checked[TOK].done.length > 0, "the chains it finished kept");
+  r.next = {}; r.docsMeta.read_at = 0;
+  await r.tick(t0 + 61e3);
+  assert.equal(r.found && r.found.token, TOK, "found a minute later, not an hour");
+});
+
+// ---------- round 4, 6: the hourly code check resumes where its bound cut it ----------
+test("round 4, 6: 400 candidates in batches slower than the check's bound: what was read is kept, the check resumes next tick and finishes", async (t) => {
+  quiet(t);
+  const W = (i) => A(0x50000 + i), N = 450, transfers = [tr(10, 0, ZERO, DIST, 1e6)];
+  for (let k = 1; k <= N; k++) transfers.push(tr(10 + k, 0, DIST, W(k), 1 + (k % 7)));
+  let slow = false, deployed = false, batches = 0;
+  const w = chain(transfers, { head: 10 + N + 5, lie: (i, m, p, res) => (m === "eth_getCode" && deployed && [W(6), W(13), W(20)].includes(String(p[0]).toLowerCase()) ? "0x6080" : undefined) });
+  const fetch0 = w.fetchImpl;
+  const alive = setInterval(() => {}, 1000); t.after(() => clearInterval(alive));
+  w.fetchImpl = async (u, init) => (slow && init.body.includes("eth_getCode") ? (batches++, late(700, init, () => fetch0(u, init))) : fetch0(u, init));
+  const o = object(w, { launch: { token_block: 10, from_block: 10, supply: 1e6 }, env: { CODE_WAIT_MS: "1500" } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === 10 + N + 5, 60);
+  slow = true; deployed = true;
+  const t0 = Date.now();
+  for (let k = 0; k < 4 && o.r.ledger.rows("SELECT kind FROM lg_addr WHERE a = ?", W(20))[0].kind !== "contract"; k++) {
+    o.r.tickEnd = Date.now() + 1500;
+    await o.r.recheckWallets(t0 + k * 5000);
+    o.r.tickEnd = undefined;
+  }
+  assert.deepEqual([W(6), W(13), W(20)].map((a) => o.r.ledger.rows("SELECT kind FROM lg_addr WHERE a = ?", a)[0].kind), ["contract", "contract", "contract"]);
+  assert.ok(batches <= 6, `each candidate read once (${batches} batches for 400)`);
+});
+
+// ---------- round 4, 5: the rehearsal secret in three more orders ----------
+test("round 4, 5: requests during the Worker's KV read wait for it; the old secret through an isolate's copy after a rotation is refused by the object; an object asleep between alarms still sleeps on an unreadable secret", async (t) => {
+  quiet(t);
+  const { default: worker, Relay, forgetSecret } = await import("../relay/worker.js");
+  const S1 = "Zq3v9-wE_7kR2mP8xL4nT6yB", S2 = "Nw4x8-qR_2tY7uI1oP3aS5dF";
+  const kv = { rehearsal: S1, rehearsal_launch: "{}" }, store = new Map(), flags = { broken: false };
+  const ctx = { id: { name: "rehearsal" }, storage: { get: async (k) => store.get(k), put: async (k, v) => { store.set(k, JSON.parse(JSON.stringify(v))); }, getAlarm: async () => 1, setAlarm: async () => {}, deleteAlarm: async () => {} },
+    blockConcurrencyWhile: (fn) => fn(), acceptWebSocket() {}, getWebSockets: () => [] };
+  const objEnv = { TREASURY: "off", OPS: { get: async (k) => { if (flags.broken) throw new Error("KV unavailable"); return k in kv ? kv[k] : null; } } };
+  let obj = new Relay(ctx, objEnv); await obj.ready;
+  const wenv = { OPS: { get: async (k) => { await new Promise((r) => setTimeout(r, 40)); return k in kv ? kv[k] : null; } }, RELAY: { idFromName: (n) => n, get: () => ({ fetch: (req) => obj.fetch(req) }) } };
+  const get = (s) => worker.fetch(new Request(`https://varmonitor.xyz/live/r/${s}/state.json`), wenv, { waitUntil() {} });
+  forgetSecret();
+  assert.deepEqual((await Promise.all([get(S1), get(S1), get(S1)])).map((r) => r.status), [200, 200, 200], "(a) during the read: all answered");
+  // (b) rotated: the object reads its keys (closing the sockets opened with S1); the Worker's copy still says S1 for a
+  // minute, and a new request with S1 reaches the object
+  await obj.readOperator(Date.now());
+  kv.rehearsal = S2;
+  await obj.readOperator(Date.now());
+  assert.equal((await get(S1)).status, 404, "(b) the old secret refused by the object");
+  // (c) asleep between alarms: a new instance each wake, on what was saved
+  forgetSecret();
+  kv.rehearsal = S2;
+  const t0 = Date.now();
+  await obj.readOperator(t0); await obj.save(t0);
+  flags.broken = true;
+  for (let m = 1; m <= 3 && !obj.dormant; m++) { obj = new Relay(ctx, objEnv); await obj.ready; obj.next = {}; await obj.readOperator(t0 + m * 30e3); await obj.save(t0 + m * 30e3); }
+  assert.equal(obj.dormant, true, "(c) a minute and more unread across wakes: asleep");
+  forgetSecret();
 });

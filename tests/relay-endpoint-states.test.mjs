@@ -53,8 +53,11 @@ function world(states, cadence, zero = false, reach = 6) {
   const tsOf = (b) => TS0 + Math.round(((b - 1000) * cadence) / PER_POLL);
   // (item 10) archive: at the head, serving only ranges that start within `reach` blocks of it (publicnode's free tier);
   // holds: a block under the head, holding its own head; under: four under; *429: the same, every third request HTTP 429
+  // (round 3) flaky: at the head, refusing ranges older than `reach` blocks on every other request (refusals that come
+  // and go)
   const headOf = (st) => ({ healthy: w.T, behind: w.T - 3, far: w.T - MARGIN - 20, stuck: 1000, ahead: w.T + 100000, archive: w.T,
-    holds: w.T - 1, under: w.T - 4, holds429: w.T - 1, under429: w.T - 4 })[st];
+    holds: w.T - 1, under: w.T - 4, holds429: w.T - 1, under429: w.T - 4, flaky: w.T })[st];
+  w.flip = 0;
   const logsIn = (f, from, to) => {
     const out = [];
     for (let b = Math.max(from, START); b <= to; b++) {
@@ -74,7 +77,8 @@ function world(states, cadence, zero = false, reach = 6) {
     }
     if (method === "eth_getLogs") {
       const f = params[0];
-      if (st === "archive" && parseInt(f.fromBlock, 16) < head - reach) return { id, error: { code: -32602, message: "Archive requests require a personal token. Get one at: https://www.allnodes.com/publicnode" } };
+      const old = parseInt(f.fromBlock, 16) < head - reach;
+      if ((st === "archive" && old) || (st === "flaky" && old && w.flip++ % 2 === 0)) return { id, error: { code: -32602, message: "Archive requests require a personal token. Get one at: https://www.allnodes.com/publicnode" } };
       return { id, result: logsIn(f, parseInt(f.fromBlock, 16), Math.min(parseInt(f.toBlock, 16), held)) };
     }
     if (method === "eth_getCode") return { id, result: "0x" };
@@ -122,7 +126,7 @@ async function runReader(kind, states, polls, variant = "a", reach = 6) {
       err = r.trouble;
     } catch (e) { err = String(e.message || e); }
     // how far behind the chain's real head its place is, and whether it read all it could (level with its second head)
-    out.push({ k, at: k * cadence, moved: r.next > before, err, ms: performance.now() - t, lag: w.T - (r.next - 1), level: Number.isFinite(r.safe) && r.next - 1 >= r.safe });
+    out.push({ k, at: k * cadence, moved: r.next > before, err, ms: performance.now() - t, lag: w.T - (r.next - 1), level: Number.isFinite(r.safe) && r.next - 1 >= r.safe, next: r.next });
     w.T += PER_POLL;
   }
   return { out, seen, next: r.next, cadence };
@@ -303,4 +307,49 @@ test("item 10: the ledger's feed with an endpoint that refuses older ranges (one
     assert.equal(r.ledger.s.transfers, r.ledger.cursor - START + 1, `${label}: every transfer once`);
     assert.ok((r.token.fails || 0) < 12, `${label}: reported`);
   }
+});
+
+// Round 3, defect 5: refusals that come and go (an endpoint that refuses ranges older than `reach` blocks on every other
+// request) with every other state. No cell may leave a reader stalled longer than the deployed code (7505444) does: its
+// longest run of polls without moving, counting a poll only while it is behind the deployed reader's place or level with
+// it while that one does not move either (a reader that read as far one poll sooner waits for the chain, it is not
+// stalled), may not exceed the deployed reader's longest run in that cell. The deployed places were measured once with this very table on that commit
+// (tests/relay-endpoint-deployed.json, written with STALLS_OUT=<file> on a copy of 7505444 holding this test).
+const v0 = (kind, variant) => VARIANTS[variant].from;
+const ROUND3 = ["healthy", "behind", "far", "stuck", "slow", "down", "ahead", "archive", "flaky"];
+const r3cells = [];
+for (let a = 0; a < ROUND3.length; a++) for (let b = a; b < ROUND3.length; b++) for (let c = b; c < ROUND3.length; c++) {
+  const st = [ROUND3[c], ROUND3[b], ROUND3[a]];
+  if (st.some((x) => x === "archive" || x === "flaky")) r3cells.push(st);
+}
+test(`refusals that come and go, with every other state (${r3cells.length} cells, both readers, both ways): never stalled longer than the deployed code`, { timeout: 600000 }, async () => {
+  const { readFileSync, writeFileSync, existsSync } = await import("node:fs");
+  const file = new URL("./relay-endpoint-deployed.json", import.meta.url), out = {};
+  const deployed = !process.env.STALLS_OUT && existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
+  const longer = [];
+  let stalled = 0, stalledDeployed = 0, behindAtEnd = 0;
+  for (const kind of ["treasury", "token"]) for (const variant of ["a", "b"]) {
+    const polls = kind === "treasury" ? 18 : 34, runs = [];
+    for (let i = 0; i < r3cells.length; i += 27) runs.push(...(await Promise.all(r3cells.slice(i, i + 27).map((st) => runReader(kind, st, polls, variant, 6)))));
+    r3cells.forEach((st, i) => {
+      const key = `${kind} ${variant} ${st.join(",")}`, { out: o, seen, next } = runs[i];
+      for (let b = START; b < next; b++) assert.equal(seen.get(b), 1, `${key}: block ${b} delivered ${seen.get(b) || 0} times`);
+      out[key] = o.map((p) => p.next);
+      if (process.env.STALLS_SHOW && key.includes(process.env.STALLS_SHOW)) process.stdout.write(`# ${key}: ${o.map((p) => (p.moved ? "." : "x")).join("")} ${o.map((p) => p.next).join(",")}\n`);
+      if (!deployed) return;
+      const d = deployed[key];
+      let run = 0, worst = 0, drun = 0, dworst = 0;
+      o.forEach((p, j) => {
+        // (stalled: not moving while behind the deployed reader, or level with it while it does not move either)
+        run = !p.moved && (p.next < d[j] || (p.next === d[j] && (j ? d[j - 1] === d[j] : true))) ? run + 1 : 0; worst = Math.max(worst, run);
+        drun = j && d[j] === d[j - 1] ? drun + 1 : j ? 0 : (d[0] === v0(kind, variant) ? 1 : 0); dworst = Math.max(dworst, drun);
+      });
+      stalled += worst; stalledDeployed += dworst; if (o.at(-1).next < d.at(-1)) behindAtEnd++;
+      if (worst > dworst) longer.push(`${key}: ${worst} polls without moving, the deployed code ${dworst}`);
+    });
+  }
+  if (process.env.STALLS_OUT) { writeFileSync(process.env.STALLS_OUT, JSON.stringify(out)); return; }
+  assert.ok(deployed, "the deployed code's places (tests/relay-endpoint-deployed.json)");
+  assert.deepEqual(longer, []);
+  process.stdout.write(`# refusals that come and go: ${r3cells.length * 4} runs; the longest stalls summed ${stalled} (the deployed code ${stalledDeployed}); ${behindAtEnd} runs end a few blocks short of the deployed reader (ranges end at the second head among endpoints that serve)\n`);
 });

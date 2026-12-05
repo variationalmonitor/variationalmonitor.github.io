@@ -118,12 +118,16 @@ export class Rpc {
   /** calls: [[method, params], ...] -> results in order. One HTTP request (a batch) per endpoint tried. A range refused
    *  by the endpoint throws RangeRefused at once (the caller narrows the range); anything else moves to the next.
    *  `tolerant`: a call the endpoint answers with an error (a revert) gives null in its place instead. */
-  async batch(calls, { tolerant = false, deadline = null, only = null } = {}) {
-    let last = null;
-    // `only`: the endpoints worth asking (a reader's logs: not one known to refuse ranges this far back, item 10)
-    for (const i of this.order().filter((k) => !only || only(k))) {
-      // a caller with a deadline (the ledger's share of a tick) waits no longer than it, however many endpoints are slow
-      const wait = this.wait(deadline);
+  async batch(calls, { tolerant = false, deadline = null, only = null, share = false } = {}) {
+    let last = null, k = 0;
+    // `only`: the endpoints to ask first (a reader's logs: those not known to refuse ranges this far back, item 10); the
+    // others after them, last (round 3, defect 5: refusals come and go, and an endpoint never asked is never seen back)
+    const ord = this.order();
+    for (const i of only ? [...ord.filter((k) => only(k)), ...ord.filter((k) => !only(k))] : ord) {
+      // a caller with a deadline (the ledger's share of a tick) waits no longer than it, however many endpoints are slow;
+      // with `share`, each endpoint at most its share of what is left, so a hung first one leaves the others time (round 4)
+      const left = this.urls.length - k++;
+      const wait = share && deadline !== null ? Math.min(this.timeoutMs, Math.max(Math.min(300, deadline - Date.now()), (deadline - Date.now()) / left)) : this.wait(deadline);
       if (wait <= 0) throw mark(new Error(`no endpoint answered within the time left${last ? `: ${safeText(last)}` : ""}`));
       const url = this.urls[i];
       this.stats.requests++; this.count(i, "request");
@@ -237,7 +241,9 @@ export class Rpc {
     const to = params[0].toBlock, n = parseInt(to, 16), from = parseInt(params[0].fromBlock, 16);
     // only endpoints whose head, read this poll, is at or past the range's end (a slow or down one is not waited for),
     // and that serve a range starting this far back (item 10: one that refuses it as an archive request is no vote)
-    const others = this.order().filter((i) => i !== this.at && (!this.headOf || (this.headOf.has(i) && this.headOf.get(i) >= n)) && this.serves(i, from));
+    // (one known to refuse a range this far back is asked last, not never: round 3, defect 5)
+    const held = this.order().filter((i) => i !== this.at && (!this.headOf || (this.headOf.has(i) && this.headOf.get(i) >= n)));
+    const others = [...held.filter((i) => this.serves(i, from)), ...held.filter((i) => !this.serves(i, from))];
     for (const i of others) {
       this.stats.rechecks = (this.stats.rechecks || 0) + 1;
       let got;
@@ -338,6 +344,11 @@ export class LogReader {
       heads = heads.slice(1);
     }
     const all = heads;
+    // fewer than two left that serve: what was learned of their reach is forgotten and every endpoint asked again (round
+    // 3, defect 5: refusals that come and go kept an endpoint out for ten minutes while another was down, and nothing
+    // moved; a refusal that holds is learned again within the poll, and the poll re-aims)
+    // (counted among those whose head could move the reader: a stuck or lagging one that serves is no second)
+    if (!one && from0 !== null && all.filter((h) => serves(h.i, h.n) && h.n - this.confirm >= from0).length < 2) for (const h of all) if (this.rpc.reach[h.i]) this.rpc.reach[h.i].no = Infinity;
     heads = one ? heads : heads.filter((h) => serves(h.i, h.n));
     if (!one && heads.length < 2) {
       const out = all.filter((h) => !heads.includes(h)).map((h) => `${host(h)} refuses ranges starting more than ${this.rpc.refusedAt(h.i)} blocks back`);
@@ -433,7 +444,7 @@ export class LogReader {
     this.lastAt = at;                          // the endpoint that gave these logs (the ledger's agreement asks another)
     const batch = [];
     got.forEach((list, j) => list.forEach((log) => { if (!log.removed) batch.push({ kind: this.filters[j].kind, log }); }));
-    await stampLogs(this.rpc, batch, { deadline: Math.max(deadline, Date.now() + 500) });
+    await stampLogs(this.rpc, batch, { deadline: Math.max(deadline, Date.now() + (Number.isFinite(this.stampMs) ? this.stampMs : 500)) });
     if (batch.some((x) => !Number.isFinite(x.ts))) throw new Error(`a block time in blocks ${from} to ${to} was not answered`);
     batch.sort((a, b) => parseInt(a.log.blockNumber, 16) - parseInt(b.log.blockNumber, 16) || parseInt(a.log.logIndex, 16) - parseInt(b.log.logIndex, 16));
     return { from, to, toHash, at, logs: batch };
@@ -488,7 +499,9 @@ export async function agreedRange(rpc, filter, from, to, { prev = null, have = n
   let ask = Array.from({ length: n }, (_, k) => (start + k + (have ? 1 : 0)) % n);
   if (rpc.headOf instanceof Map && Array.isArray(rpc.alive)) {
     // (and one known to refuse a range starting this far back is not asked: item 10)
-    const holds = rpc.alive.filter((i) => rpc.headOf.get(i) >= to && (typeof rpc.serves !== "function" || rpc.serves(i, from)));
+    // (one known to refuse a range starting this far back is asked last: round 3, defect 5)
+    const near = rpc.alive.filter((i) => rpc.headOf.get(i) >= to), ok = (i) => typeof rpc.serves !== "function" || rpc.serves(i, from);
+    const holds = [...near.filter(ok), ...near.filter((i) => !ok(i))];
     ask = [...holds, ...ask.filter((i) => !rpc.headOf.has(i))];
     if (!have && !ask.length) ask = [start];
   }
@@ -598,14 +611,14 @@ export function abiString(h) {
 }
 
 /** {code, symbol, decimals, name} of an address on one chain, in one batch. */
-export async function erc20(rpc, address, { deadline = null } = {}) {
+export async function erc20(rpc, address, { deadline = null, share = false } = {}) {
   const a = lc(address);
   const [code, symbol, decimals, name] = await rpc.batch([
     ["eth_getCode", [a, "latest"]],
     ["eth_call", [{ to: a, data: SEL.symbol }, "latest"]],
     ["eth_call", [{ to: a, data: SEL.decimals }, "latest"]],
     ["eth_call", [{ to: a, data: SEL.name }, "latest"]],
-  ], { tolerant: true, deadline });
+  ], { tolerant: true, deadline, share });
   const d = typeof decimals === "string" && decimals.length > 2 ? parseInt(decimals, 16) : NaN;
   return { code: typeof code === "string" && code.length > 2, symbol: abiString(symbol), decimals: Number.isInteger(d) && d >= 0 && d <= 36 ? d : null, name: abiString(name) };
 }

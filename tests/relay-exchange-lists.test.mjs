@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import EXCHANGES from "../pipeline/config/exchange_addresses.json" with { type: "json" };
 import { publishedOn, publishersOn } from "../relay/classify.js";
 import { CHAINS } from "../relay/chain.js";
-import { Ledger } from "../relay/ledger.js";
+import { Ledger, Replay } from "../relay/ledger.js";
 import { sqlStorage } from "./relay-sql.mjs";
 
 const A = (n) => "0x" + String(n).padStart(40, "0");
@@ -48,7 +48,7 @@ test("the config's bulk lists: Binance and OKX from their archives, on the relay
   assert.deepEqual(publishersOn(EXCHANGES, "base").map((p) => [p.exchange, p.snapshot]), [["OKX", "2026-11-01"], ["Binance", "2026-11-12"]]);
 });
 
-test("a deploy that changes the published list under a running ledger is noticed once; a first open or the same list is not", () => {
+test("a deploy that changes the published list under a running ledger is noticed and the log replayed with it; a first open or the same list is not", () => {
   const D = A(9), W = A(10), cfg = (published) => ({ key: "k", decimals: 0, distributor: D, flows_from: 1, exclude: [], exchange: [], pools: [], vesting: {}, burn: [], holders: true, supply: 1000, published });
   const st = sqlStorage();
   const a = new Ledger(st, cfg([A(1)]));
@@ -57,8 +57,14 @@ test("a deploy that changes the published list under a running ledger is noticed
   assert.equal(new Ledger(st, cfg([A(1)])).pubChanged, null, "the same list");
   const b = new Ledger(st, cfg([A(1), A(2)]));
   assert.deepEqual(b.pubChanged, { was: 1, now: 2 });
-  b.apply({ from: 2, to: 2, ts: 120, transfers: [] });
-  assert.equal(new Ledger(st, cfg([A(1), A(2)])).pubChanged, null, "saved with the next range: said once");
+  // round 5: the published addresses classify transfers, so the derivation's are replaced only by a replay of the log
+  assert.deepEqual(b.setLists(cfg([A(1), A(2)])), { replay: true });
+  b.apply({ from: 2, to: 2, ts: 120, transfers: [], derive: false });
+  assert.deepEqual(new Ledger(st, cfg([A(1), A(2)])).pubChanged, { was: 1, now: 2 }, "until the replay has swapped");
+  const rp = new Replay(st, cfg([A(1), A(2)])); assert.equal(rp.step(Infinity), true); rp.swap(b);
+  const c = new Ledger(st, cfg([A(1), A(2)]));
+  assert.equal(c.pubChanged, null, "the live figures were derived with the new list");
+  assert.equal(c.s.cursor, 2);
 });
 
 test("the relay tells the owner once that the published list changed under its ledger", async (t) => {
@@ -70,7 +76,7 @@ test("the relay tells the owner once that the published list changed under its l
   const r = new Relay(ctx, { TREASURY: "off", WATCH: { send: async (x) => { sent.push(x); return true; } } });
   await r.ready;
   r.token = { key: "ethereum:0xt" };
-  r.ledger = { pubChanged: { was: 196, now: 17690 }, setLists: () => ({ added: 0, dropped: [] }), cfg: {} };
+  r.ledger = { pubChanged: { was: 196, now: 17690 }, setLists: () => ({ added: 0, dropped: [] }), cfg: { supply: 1 } };
   await r.ledgerFacts({ lists: {}, supply: 1 }, Date.now());
   await r.ledgerFacts({ lists: {}, supply: 1 }, Date.now() + 60e3);
   assert.equal(sent.filter((x) => x.includes("published addresses changed with this deploy (196 on the token's chain before, 17690 now)")).length, 1);
