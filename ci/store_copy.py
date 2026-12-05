@@ -23,6 +23,9 @@ manifest.json
 
 `restore` writes into DIR, keeps a file that already matches, never deletes, and exits 1 if any file could not be
 fetched or did not match. The manifest's paths are checked: nothing is written outside DIR.
+
+A clear file of the team's or a key file (ci/confidential.py, by name and by content) is never copied: it is left out
+of the copy and of the public manifest, and named with its reason in an error line (audit S04, 5 Dec 2026).
 """
 import argparse
 import concurrent.futures
@@ -38,6 +41,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import confidential  # noqa: E402  (what never leaves: the team's clear files, a key)
 
 MAX_FILES = 20000
 MAX_BYTES = 25 * 1024 * 1024
@@ -108,6 +114,14 @@ def pack(store, site, max_files=MAX_FILES, max_bytes=MAX_BYTES, now=None):
     paths = walk(store)
     if MANIFEST in paths:
         raise RuntimeError("the store has its own %s at its root; it would clash with the copy's manifest" % MANIFEST)
+    # hashed once here, before anything is copied: the team's clear files and key files never reach the public copy, and
+    # are named nowhere public (not in the manifest's skipped list)
+    digests = {rel: sha256_of(os.path.join(store, rel)) for rel in paths}
+    refused = confidential.screen(store, paths, digests=digests)
+    for rel in sorted(refused):
+        print("::error title=Store copy::%s is never copied to the site: %s. Remove it from the data branch's folder; "
+              "the team's files are committed sealed on main only (AGENTS.md rule 4)" % (rel, refused[rel]), flush=True)
+    paths = [rel for rel in paths if rel not in refused]
     skipped, keep = [], []
     for rel in paths:
         size = os.path.getsize(os.path.join(store, rel))
@@ -128,7 +142,7 @@ def pack(store, site, max_files=MAX_FILES, max_bytes=MAX_BYTES, now=None):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copyfile(src, dst)
         size = os.path.getsize(dst)
-        files.append({"path": rel, "size": size, "sha256": sha256_of(dst)})
+        files.append({"path": rel, "size": size, "sha256": digests[rel]})
         total += size
     now = now or dt.datetime.utcnow()
     manifest = {"format": 1, "created_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "data_commit": data_commit(store),

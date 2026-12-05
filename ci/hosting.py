@@ -8,16 +8,20 @@
                                         address's path, query and #/ route go on unchanged, and the new address turns
                                         a #/ route into its path (site/js/route.js)
 
-VM_HOST     unset or empty   GitHub Pages only, SITE_URL https://variationalmonitor.github.io: today's behaviour
+VM_HOST     unset or empty   GitHub Pages only, SITE_URL https://variationalmonitor.github.io
             both             GitHub Pages and Cloudflare; SITE_URL unchanged
             cloudflare       Cloudflare only; SITE_URL https://<VM_DOMAIN>
 VM_DOMAIN   the site's own domain on Cloudflare, a bare host name such as example.com; read only with both or cloudflare
 
-Any other VM_HOST, or a missing or malformed VM_DOMAIN when it is read, exits 1: nothing is guessed. With cloudflare
-the new address must not answer "no build here" (ci/live.py's state none): the gate would then skip its comparison
-as on a first deploy, so `route` exits 1 and the run stops before the build. Deploy with both first. An address that
-cannot be read at all (state error) is left to the gate, which fails on it exactly as it does today. `forward` needs
-a build there (state ok), so the old address never forwards to an empty site.
+SITE_URL is the one address whose deployed files the gate compares history with: the run's own deploy target (Pages
+for unset and both, the domain for cloudflare), never another address, since an older copy elsewhere is not the
+previous deployment (second review of 5 Dec 2026). Any other VM_HOST, or a missing or malformed VM_DOMAIN when it is
+read, exits 1: nothing is guessed. With cloudflare the domain must serve a v2 build (ci/live.py's state ok): an address
+that cannot be read (state error) is left to the gate, which holds the deploy; no build there (none or invalid) is a
+first deployment, which a person starts: Publish run by hand with `first_deploy` checked (EVENT workflow_dispatch and
+FIRST_DEPLOY true reach this step through its env), else `route` exits 1 and the run stops before the build. With unset
+or both the gate meets the same case and says the same. `forward` needs a build at the domain (state ok), so the old
+address never forwards to an empty site.
 """
 import argparse
 import os
@@ -53,12 +57,23 @@ def domain_of(raw):
 
 
 def live_state(site_url, read=None):
-    """ci/live.py's state for site_url: ok (a v2 build), none (no build there) or error (could not be read)."""
+    """ci/live.py's state for site_url: ok (a v2 build), none (no build there), invalid (an answer that is not a v2
+    build's meta.json) or error (could not be read)."""
     if read is None:
         def read(url):
             live.BASE = url
             return live.live_meta()[0]
     return read(site_url)
+
+
+FIRST_DEPLOY = ("if it is a first deployment there, run Publish by hand with first_deploy checked (gh workflow run "
+                "publish.yml -f first_deploy=true): every check runs but the comparison with the previous deployment, and "
+                "the next run compares with this one; on the owner's Mac, ci/standby.py rehearse --deploy --first-deploy")
+
+
+def first_deploy(env):
+    """True only on a run a person started with first_deploy checked (the dispatch's boolean, through the step's env)."""
+    return env.get("EVENT") == "workflow_dispatch" and env.get("FIRST_DEPLOY") == "true"
 
 
 def route(env, read=None):
@@ -72,9 +87,10 @@ def route(env, read=None):
     if mode == "both":
         return {"pages": "1", "cloudflare": "1", "domain": domain, "site_url": PAGES_URL}
     site_url = "https://" + domain
-    if live_state(site_url, read) == "none":
-        raise HostingError("VM_HOST is cloudflare but %s serves no build yet: set VM_HOST to both until a deploy "
-                           "has reached it" % site_url)
+    state = live_state(site_url, read)
+    if state in ("none", "invalid") and not first_deploy(env):
+        raise HostingError("VM_HOST is cloudflare but %s serves no Variational Monitor build (%s); %s"
+                           % (site_url, state, FIRST_DEPLOY))
     return {"pages": "0", "cloudflare": "1", "domain": domain, "site_url": site_url}
 
 
@@ -92,15 +108,15 @@ def forward(env, out, read=None, template=TEMPLATE):
     if mode != "cloudflare":
         raise HostingError("VM_HOST is %r: forward the old address only after it is cloudflare, or the next hourly "
                            "publish deploys the site over the forwarder" % env.get("VM_HOST"))
-    site_url = route(env, read)["site_url"]
-    if live_state(site_url, read) != "ok":
-        raise HostingError("%s does not serve a build that can be read; not forwarding to it" % site_url)
-    html = forwarder(site_url, template)
+    target = "https://" + route(env, read)["domain"]
+    if live_state(target, read) != "ok":
+        raise HostingError("%s does not serve a build that can be read; not forwarding to it" % target)
+    html = forwarder(target, template)
     os.makedirs(out, exist_ok=True)
     for name in ("index.html", "404.html"):
         with open(os.path.join(out, name), "w") as fh:
             fh.write(html)
-    return site_url
+    return target
 
 
 def write_outputs(values):

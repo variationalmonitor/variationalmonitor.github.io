@@ -4,7 +4,9 @@
     /usr/bin/python3 qa/gate.py                         check site/data against the store (local layout)
     /usr/bin/python3 qa/gate.py --render                also run qa/render.mjs (Playwright) and merge its findings
     /usr/bin/python3 qa/gate.py --previous DIR          compare history with the previously deployed files
-                                                        (DIR is what `ci/live.py fetch --out DIR` wrote)
+                                                        (DIR is what `ci/live.py fetch --out DIR` wrote; a site
+                                                        that serves no build there fails, see check_history)
+    /usr/bin/python3 qa/gate.py --previous DIR --first-deploy   by hand only, for a first deployment to a new address
     /usr/bin/python3 qa/gate.py --now 2026-11-22T10:00:00Z   freshness against a fixed time (testing)
 
 Exit status is 1 when any blocking check fails, otherwise 0. Warnings never change the exit status.
@@ -1103,7 +1105,8 @@ def check_ties(rep, docs):
     # side by that rank, the last daily date of a removed market, the other instrument of a swap_pairs.json pair
     bad = []
     cents = lambda v: int(round((v or 0) * 100))
-    ranked = sorted(latest_rows, key=lambda t: (-cents(latest_rows[t].get("vol24h")), t))
+    # a tie at the cent keeps the table's order: the API's own volume, then ticker (check_latest_against_raw holds it)
+    ranked = sorted(latest_rows, key=lambda t: -cents(latest_rows[t].get("vol24h")))
     at, total = {t: i for i, t in enumerate(ranked)}, sum(cents(r.get("vol24h")) for r in latest_rows.values())
     twin = {}
     for p in (docs.get("swap_pairs") or {}).get("pairs") or []:
@@ -1280,6 +1283,27 @@ def check_latest_against_raw(rep, docs):
             # 133.47 as a float), so the two rounded figures may differ by one cent: the tolerance of close()
             if have != value and not (num(have) and num(value) and abs(have - value) < 0.011):
                 bad.append("%s %s: file %r, snapshot %r" % (r["ticker"], key, have, value))
+        # ratios divided at the API's own precision and rounded once (audit B43), to the four decimals they are written
+        # with: a ratio of the cents above is off for a market with little open interest (UB-PERP 211.8889 for 202.0)
+        x = lambda v: float(v) if v is not None else None
+        lg, sh, vol = x(o.get("long_open_interest")), x(o.get("short_open_interest")), x(l.get("volume_24h"))
+        one = (lg or 0) + (sh or 0)
+        ratios = {"turnover": round((vol or 0) / one, 4) if one > 0 else None,
+                  "long_share": round((lg or 0) / one, 4) if one > 0 else None,
+                  "ls_ratio": round(lg / sh, 4) if lg is not None and sh else None}
+        for key, value in ratios.items():
+            have = r.get(key)
+            if (have is None) != (value is None) or (value is not None and not (num(have) and abs(have - value) <= 6e-5)):
+                bad.append("%s %s: file %r, the snapshot's own figures give %r" % (r["ticker"], key, have, value))
+    # the rows in the order of the snapshot's 24-hour volume at its precision, ties by ticker: the page's ranks (facts)
+    # follow this order, so two markets that print the same cent keep their true order
+    want_order = [t for t, _ in sorted(((t, decimal.Decimal(str(l.get("volume_24h") or 0))) for t, l in listings.items()),
+                                       key=lambda z: (-z[1], z[0]))]
+    have_order = [r["ticker"] for r in rows]
+    if sorted(have_order) == sorted(want_order) and have_order != want_order:
+        k = next(i for i, (a, b) in enumerate(zip(have_order, want_order)) if a != b)
+        bad.append("rows are not ranked by the snapshot's 24-hour volume: place %d holds %s, the snapshot's figures put %s there"
+                   % (k + 1, have_order[k], want_order[k]))
     # nothing newer on disk may be a different reading (a newer file with the same counters is a repeated response)
     newer = []
     for folder in SNAPSHOT_DIRS:
@@ -1585,20 +1609,9 @@ def check_v2(rep, docs):
                 bad.append("cohort %s: size must be a count and active shares must lie in 0..1" % r.get("month"))
         results.append(("%s: months ascending, shares in 0..1" % name, bad, "%d cohorts" % len(rows)))
 
-    rows = (docs.get("markets_latest") or {}).get("rows", [])
-    if rows and ("turnover" in rows[0] or "long_share" in rows[0]):
-        bad = []
-        for r in rows:
-            one = (r.get("oi_long") or 0) + (r.get("oi_short") or 0)
-            if "turnover" in r:
-                want = (r["vol24h"] or 0) / one if one else None
-                if (r["turnover"] is None) != (want is None) or (want is not None and abs(r["turnover"] - want) > max(0.006, 1e-4 * want)):
-                    bad.append("%s: turnover %r, volume over open interest %r" % (r["ticker"], r["turnover"], want))
-            if "long_share" in r:
-                want = r["oi_long"] / one if one and r.get("oi_long") is not None else None
-                if (r["long_share"] is None) != (want is None) or (want is not None and abs(r["long_share"] - want) > 0.00011):
-                    bad.append("%s: long_share %r, long over long + short %r" % (r["ticker"], r["long_share"], want))
-        results.append(("markets_latest: turnover and long_share recomputed", bad, "%d rows" % len(rows)))
+    # markets_latest's turnover, long_share and ls_ratio are tied to the raw snapshot's own figures at four decimals in
+    # check_latest_against_raw (audit B43): recomputed here from the written cents they would be off for a market with
+    # little open interest
 
     for name, problems, note in results:
         rep.check("ties", name, problems, note)
@@ -3613,22 +3626,43 @@ def compare_day(name, prev, new, prev_docs, docs, accept, now):
     return blocking, restated, okd
 
 
-def check_history(rep, docs, previous, accept, now):
+# The files check_history compares, each by a rule: one of them that the previous deployment did not serve (ci/live.py
+# lists it under `missing`) leaves history unchecked, so it fails rather than being skipped.
+COMPARED = sorted(set(HISTORY) | {"financials", "token", "execution_venue"})
+
+
+def check_history(rep, docs, previous, accept, now, first_deploy=False):
+    """The deployed files (ci/live.py fetch) against this build's. A previous deployment that cannot be read, or whose
+    meta.json is not a v2 build's, fails: the site has been up since 23 Nov 2026. Only a first deployment at the deploy
+    target, said by a person (--first-deploy: Publish's first_deploy input, or the standby's rehearsal), passes without
+    a comparison; the flag never skips a site that has a build, nor one that cannot be read."""
     if not previous:
         rep.add("history", "history against the previous deployment", "skip", ["no --previous folder given"])
         return
-    status = {}
     try:
         status = strict_load(os.path.join(previous, "_status.json"))
     except (OSError, ValueError):
-        status = {"state": "ok"} if glob.glob(os.path.join(previous, "*.json")) else {"state": "error", "errors": ["no _status.json in %s" % previous]}
-    if status.get("state") == "none":
-        rep.add("history", "history against the previous deployment", "pass",
-                ["no Variational Monitor v2 build is deployed yet: nothing to compare (first deploy)"])
+        status = {"state": "error", "errors": ["no readable _status.json in %s: the folder is not what ci/live.py fetch "
+                                               "writes; run ci/live.py fetch --out %s first" % (previous, previous)]}
+    state = status.get("state") if isinstance(status, dict) else None
+    if state in ("none", "invalid"):
+        if first_deploy:
+            rep.add("history", "history against the previous deployment", "pass",
+                    ["first deployment, said by hand (--first-deploy): %s serves no build to compare (%s)"
+                     % (status.get("base", "the site"), status.get("why", state))])
+        else:
+            rep.add("history", "history against the previous deployment", "fail",
+                    ["%s, this run's deploy target, serves no Variational Monitor build to compare with (%s). If the site "
+                     "should be there, this is an error: check the deployed site and VM_HOST. If it is a first deployment "
+                     "there, a person says so: run Publish by hand with first_deploy checked (gh workflow run publish.yml -f "
+                     "first_deploy=true), or on the owner's Mac ci/standby.py rehearse --deploy --first-deploy; every other "
+                     "check still runs, and the next run compares with that deployment"
+                     % (status.get("base", "the site"), status.get("why", state))])
         return
-    if status.get("state") != "ok":
+    if state != "ok":
         rep.add("history", "history against the previous deployment", "fail",
-                ["the deployed site could not be read: %s" % "; ".join(status.get("errors", ["unknown"]))[:300]])
+                ["the deployed site could not be read: %s" % "; ".join(status.get("errors") or ["unknown"])[:300]
+                 if isinstance(status, dict) else "unknown"])
         return
     blocking, restated, okd, compared = [], [], [], 0
     prev_docs = {}
@@ -3717,6 +3751,12 @@ def check_history(rep, docs, previous, accept, now):
                                                                                 "recent_abs": float("inf")}, accept, now)
                         blocking += [x.replace(" v ", " %s %s %s " % (key, size, col)) for x in b]
                         compared += 1
+    blocking += ["%s.json was not served by the previous deployment (HTTP 404), so its history was not compared; if the "
+                 "file is new in this revision, give it a rule in HISTORY in a later push, once a deployment serves it" % name
+                 for name in COMPARED if name in (status.get("missing") or []) and name not in prev_docs]
+    if not compared:
+        blocking.append("no series was compared with the previous deployment (%d files read from %s): a check that "
+                        "compares nothing cannot pass; see ci/live.py fetch's line in the log" % (len(prev_docs), previous))
     notes = "%d series compared across %d files deployed %s" % (compared, len(prev_docs), status.get("built_at", ""))
     rep.check("history", "deployed history unchanged beyond tolerance", blocking, notes)
     if restated:
@@ -4025,6 +4065,9 @@ def main():
     global MAX_SNAPSHOT_AGE_MIN, MAX_ONCHAIN_AGE_H
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--previous", help="folder with the previously deployed data files (ci/live.py fetch)")
+    ap.add_argument("--first-deploy", action="store_true",
+                    help="said by a person only (Publish's first_deploy input, the standby's rehearsal): the deploy target "
+                         "serves no build yet, so history is not compared")
     ap.add_argument("--render", action="store_true", help="also run qa/render.mjs")
     ap.add_argument("--render-args", default="", help="extra arguments for render.mjs, e.g. \"--widths 390\"")
     ap.add_argument("--out", default=os.path.join(HERE, "out"))
@@ -4080,7 +4123,7 @@ def main():
         ("ties", lambda: check_execution_compare(rep, docs)),
         ("ties", lambda: check_market_cost(rep, docs)),
         ("freshness", lambda: check_freshness(rep, docs, now)),
-        ("history", lambda: check_history(rep, docs, args.previous, accept, now)),
+        ("history", lambda: check_history(rep, docs, args.previous, accept, now, first_deploy=args.first_deploy)),
         ("page", lambda: check_pages(rep, docs)),
         ("copy", lambda: check_copy(rep, docs)),
     ]

@@ -30,8 +30,9 @@ description of the site; this file is for whoever changes the code.
 ## Rules that must not be broken
 
 1. A push to `main` that touches `site/`, `pipeline/`, `qa/`, `ci/` or `publish.yml` builds, gates and deploys in
-   about five minutes (a push also runs the layout-shift check; an hourly publish takes about three). Run both test
-   suites first. Never weaken a gate check to get a pass.
+   about five minutes (a push also runs the layout-shift check; an hourly publish takes about three, and runs the push's
+   full check too when its code has no recorded pass of it, `ci/full_check.py`). Run both test suites first. Never
+   weaken a gate check to get a pass.
 2. Never commit to `data` by hand; only the jobs write it, the standby included when GitHub runs no jobs. Never
    rewrite history on `main`.
 3. Only the collector calls the Omni stats API (`ci/capture.py`), on GitHub or, when GitHub does not run it, in the
@@ -47,7 +48,9 @@ description of the site; this file is for whoever changes the code.
    a note in clear that holds no value from them; the clear copy is git-ignored. The key is the repository secret
    `VM_SUPPLIED_KEY` (the publish job's build and gate steps only) and, on the owner's Mac, the file
    `~/.config/variational-monitor/supplied.key` (mode 600; `VM_SUPPLIED_KEY_FILE` names another). Never print, log or
-   commit it. Without the key the build stops; it never falls back to another source.
+   commit it. Without the key the build stops; it never falls back to another source. `ci/confidential.py` keeps a clear
+   team file and any key file out of the store's commit (`ci/datastore.py commit-push`) and out of the site's `/store/`
+   copy (`ci/store_copy.py pack`), by name and by content, from the fingerprints in the clear notes (never the files).
 5. No job that stays alive for hours or restarts itself, and no new `schedule:` trigger. A tick run waits about
    three minutes for its reading and exits. GitHub's own schedule fires about 2% of this repository's slots, so it
    is not a timer anyway.
@@ -104,10 +107,13 @@ description of the site; this file is for whoever changes the code.
   printed figure carries (`card.js` sets `data-value` and `data-unit` on `.hl-v`; a waterfall's bar ends keep theirs in
   its model): the same text with values agreeing to the cent (a share or a ratio to the four decimals its files carry)
   blocks, and so does a figure with no value; the same text from different values only warns, "printed alike by
-  chance" (`qa/residency.mjs`). Two cards that measure nearly the same thing will collide sooner or later, so do not
-  add the second one. There is one waiver, granted by the owner and listed in `qa/accept.json`: the on-chain and the
-  reported Protocol Treasury holdings tiles. A waiver is needed only for a blocking pair. Only the owner grants a
-  waiver; never add one.
+  chance" (`qa/residency.mjs`). Pairs are judged one by one (5 Dec 2026): when three cards print the same text, each
+  pair blocks or warns on its own values. A figure printed with under three digits blocks when the two values agree and
+  the value has three digits at that precision ($42 from 42.00 twice); counts and zeros under three digits warn. Two
+  cards that measure nearly the same thing will collide sooner or later, so do not add the second one. There is one
+  waiver, granted by the owner and listed in `qa/accept.json`: the on-chain and the reported Protocol Treasury holdings
+  tiles. It covers that pair only: a third card equal to either blocks. A waiver is needed only for a blocking pair.
+  Only the owner grants a waiver; never add one.
 - Comparisons with other venues stay symmetric: no block of cards about a single rival, and no card whose only point
   is to check one source against another.
 - The owner decides what is on the site. Nothing existing is removed, merged or replaced without his word, and a
@@ -196,7 +202,8 @@ When it acts:
   TAKEOVER, a notification, a catch-up. When `gh` cannot be used on the Mac, nothing is judged. At :27 and :57 it exits.
 - TAKEOVER. At :27 and :57, a minute before the boundary, it asks whether GitHub's tick run for it has started; if so
   it does nothing. Otherwise it runs `ci/tick_mode.sh` and `ci/capture.py once --no-push`, commits the reading in
-  `store/` and pushes it, and after an on-the-hour reading builds, gates (page render, `--no-shift`) and deploys to
+  `store/` and pushes it, and after an on-the-hour reading builds, gates (page render; `--no-shift` only for code with a
+  recorded pass of the full page check in `store/`, else the full check, `ci/full_check.py`) and deploys to
   Cloudflare with the store copy on a pass. At :08 and :38 it catches up when the site lacks the last on-the-hour
   reading or the boundary just passed has no snapshot: `ci/recorder.py restore` first once the recorder is on `main`
   with its KV namespace id, a late reading only within 10 minutes of the boundary, then build, gate, deploy. Back to
@@ -307,7 +314,12 @@ What is deployed: `relay4` at `f8a2414`, since 4 Dec 2026 17:09:31 UTC (before i
 UTC). The ledger (spec 48), spec 49 (workerd's SQLite, the reader limit, the edge path for reconnects) and the fixes of
 five review rounds are all in it; an independent reviewer's last word on that commit was "nothing new". The ledger is
 dormant until the launch facts name a token (`src.chain` and `src.ledger` are null). The object woke on relay3's saved
-state with the same epoch. The watch is unchanged since `b50897b` and was not deployed again. Operator keys in `OPS`
+state with the same epoch. The watch was not part of that deploy. It was deployed again on 4 Dec 2026 at 23:04:43 UTC
+(version `3526ab43`, from `f76837f`) with the outside audit's B35 and B36: every read and the Telegram send have a
+deadline, the build's check and the relay's check run side by side so neither can silence the other, a message counts
+as sent only once Telegram took it (a refused one is tried again at the next check, dated from the first), and "back"
+needs a tick that is recent (`tests/watch.test.mjs`). Its 23:15 UTC run was read in its live log: `Ok`, "checked: The
+data on varmonitor.xyz is 15 min old". Operator keys in `OPS`
 as of the deploy: `ledger_rows_day` = 4000000 (the account is on the Workers Paid plan since 4 Dec 2026) and
 `rehearsal_reset`. `relay/` and `watch/` in this repository are byte for byte what is deployed; keep it so: a change to
 either is reviewed and deployed, or it does not go to `main`.
@@ -451,7 +463,8 @@ How it works:
   saying the rest are held until the hour is out. A venue that drops and returns every few minutes for six hours sends
   about a dozen lines, not fifty. `src.alerts` lists the troubles told and the count this hour; `src.ticks.last_at` is
   the time of the last tick, kept with `src` across a wake.
-- The watch (`watch/worker.js`, `relay3`) is the outside check that the relay is alive at all, and the earlier word on
+- The watch (`watch/worker.js`, `relay3`; the change of 5 Dec 2026 below is on branch `gate2` until it is reviewed and
+  deployed) is the outside check that the relay is alive at all, and the earlier word on
   a held build. It runs at :15 and :45 (`15,45 * * * *`): the hourly publish starts at about :01 and its deploy lands at
   about :06 to :10 (the treasury read for the `$VAR` page takes up to 150 s), so with 12 minutes allowed (`LAND_MS`) a run follows
   it. (1) It reads `/live/state.json` (three tries, 5 s apart): unreachable, or `src.ticks.last_at` more than five
@@ -463,7 +476,11 @@ How it works:
   ... 09:00 UTC, so the gate has probably held it", whether the site itself still answers, and the link to the open
   `qa-gate` issues (`GATE_ISSUES_URL`), where the gate writes its first failing lines; the watch has no token and reads
   nothing there. Two builds missed and more are the stale message as before (data older than `stale_after_minutes`),
-  now with the same two lines; an unreadable `meta.json` is told once an hour, on the :15 run.
+  now with the same two lines; an unreadable `meta.json` is told once an hour, on the :15 run. Since 5 Dec 2026 (audit
+  B35, B36): every read has a deadline (10 s for an answer and its body, `LIMITS`), the build's check and the relay's
+  run side by side so one that never answers cannot silence the other, the memo says told only once Telegram took the
+  message (a refused one goes again on the next run, dated from the first), and "back" needs a tick under five minutes
+  old, not just an answer.
 - The dress rehearsal on Cloudflare (`relay3`): a second object of the same class, named `rehearsal`, with its own
   memory and its own OPS keys: `rehearsal_launch` (its launch facts, the same shape as `launch`), `rehearsal_reset`
   (its reset) and `rehearsal`, the secret. It is reached only at `/live/r/<secret>/stream` and
@@ -1504,7 +1521,8 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
 - The site can be served from Cloudflare under the owner's own domain, so a flag on the GitHub organisation cannot
   take the address down. Nothing changes until the repository variables are set: `VM_HOST` unset is GitHub Pages
   only, `both` deploys to Pages and Cloudflare, `cloudflare` deploys to Cloudflare only and the gate reads
-  `https://<VM_DOMAIN>` (`ci/hosting.py`, `ci/cf_deploy.py`, `hosting/`).
+  `https://<VM_DOMAIN>` (`ci/hosting.py`, `ci/cf_deploy.py`, `hosting/`). The gate reads only the run's own deploy
+  target; a first deployment there is said by a person (see "Changes on 5 Dec 2026").
 - The Cloudflare deploy also carries the store's files under `/store/` (`ci/store_copy.py`), and
   `ci/store_copy.py restore` rebuilds a store folder from the site. A store copy problem is a warning and never
   holds the site.
@@ -1528,8 +1546,9 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
   data arrives, or hold it the same way.
 - `qa/render.mjs` blocks on layout shift: every route, cold, in installed Chrome with scrollbars, at 390 and 1440 px,
   as served and with files held back; budgets in `SHIFT_BUDGET`. It runs on a push and on a run by hand. Hourly
-  data publishes pass `--no-shift`, so a push whose run fails this check must be fixed or reverted before the next
-  hourly publish, which would deploy the same code without it.
+  data publishes passed `--no-shift`, so the hourly publish after a push whose run failed this check deployed the same
+  code without it. Since 5 Dec 2026 an hourly publish passes `--no-shift` only for code that has passed the full check
+  (`ci/full_check.py`, recorded in the store); otherwise it runs the push's check and is held as the push was.
 - A card whose draw throws is logged and counts as drawn, and after eight seconds anything still held back is
   shown: a reader is never left with an empty window.
 - New data files: `markets_scope/<scope>.json`, each scope of `markets_scope.json` on its own (the Markets page loads
@@ -1793,7 +1812,8 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
 ### A market's own page, one level deeper (preview, branch `next-market`; not on `main`)
 
 - Every `market/<TICKER>.json` carries `facts` (`pipeline/market/facts.py`, market builder): `rank` and `of` by the
-  latest table's 24-hour volume (ties by ticker, as the Markets table sorts), `share` of that table's volume (six
+  latest table's 24-hour volume (since 5 Dec 2026 a tie at the cent keeps the table's own order, the API's volume at its
+  precision then ticker; the page's Markets table still breaks such a tie by ticker), `share` of that table's volume (six
   decimals), `prev` and `next` (the tickers either side by that rank), `removed` (a market not in the table: the last
   daily date, flow.json's rule) and `twin` (the other instrument of a `config/pairs.json` pair, when it has a page). The
   market builder's check and the gate (`check_ties`) recompute them from markets_latest and swap_pairs.
@@ -2022,7 +2042,7 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
   cards return to the nine pairs at the next build; nothing in the store changes). `tests/test_execution_compare.py`
   holds the setting.
 
-### Execution's comparison after the outside audit (spec 50, branch `cmp2`; not on `main`)
+### Execution's comparison after the outside audit (spec 50; on `main` since 4 Dec 2026 22:21 UTC)
 
 An outside audit (4 Dec 2026) found the verdict taken on rounded figures and with the median rounding, a valid fee change
 able to stop the build, a reading's second line dropped, ranges that a stalled feed kept full, and two quote rules. Each
@@ -2068,6 +2088,39 @@ claim was reproduced with a failing test first (`tests/test_execution_verdict.py
   (E11).
 - For the owner, unchanged: the builder's 5,000% funding stop (B12), and the 50 largest markets taken before the floor
   (B33).
+
+## Changes on 5 Dec 2026 (an outside audit's findings, branch `gate2`)
+
+- History against the previous deployment (B10). `ci/live.py` tells `none` (meta.json answers 404) from `invalid` (it
+  answers with something that is not a v2 meta.json) and `error`; `fetch` errs on a missing or unreadable
+  `market/index.json` or `day/index.json` and on any market or day file those indexes list that is not served. The gate
+  fails on `none` and `invalid` (before, both passed as a first deploy), on a compared file the deployment did not
+  serve, on a folder without `_status.json`, and when it compared no series. `qa/gate.py --first-deploy` is set
+  only by a person. The standby still counts an `invalid` answer as internet. The history check reads one address, the
+  run's own deploy target (`SITE_URL`: Pages with `VM_HOST` unset or `both`, `https://<VM_DOMAIN>` with `cloudflare`),
+  never another: an older copy elsewhere is not the previous deployment (an independent review, 5 Dec 2026, found a
+  +20% restatement passing against an old Pages copy when the address fell through). An address that cannot be read
+  holds the deploy. One that serves no build is a first deployment there, which a person starts: Publish run by hand
+  with the boolean input `first_deploy` checked (`gh workflow run publish.yml -f first_deploy=true`; through the steps'
+  `env`, honoured on `workflow_dispatch` only, never set by the collector's dispatch, the schedule or a push), or on the
+  owner's Mac `ci/standby.py rehearse --deploy --first-deploy`. Such a run leaves out only the comparison with the
+  previous deployment; every other check runs, and the next run compares with what it deployed. With `cloudflare` and
+  no build at the domain, `ci/hosting.py route` stops the run before the build unless it is such a run.
+- A file `ci/confidential.py` refuses stays in its checkout: named once per run in an error line, never committed, never
+  counted by the collector's settling as an unpushed reading (`datastore.refused_paths`), so it neither delays the
+  hourly dispatch nor reddens a run whose reading is on `data`. The publish job's commit step still exits 1 on it.
+- The layout-shift check on hourly runs (B13): see rule 1 and `ci/full_check.py`. The record is
+  `checks/full_check.json` on `data`; the standby reads and writes its own `store/` copy of it.
+- The $VAR page's optional files (B31): `build_reports.write_optional` writes `var_live.json`, `var_launch.json` and
+  `var_treasury.json` only as strict JSON that passes their own check, else their empty state with a `::warning`; a
+  relay figure that is NaN is never saved. The gate's checks are unchanged.
+- Ratios and ranks at source precision (B43): turnover, long share and the long/short ratio are divided from the API's
+  decimal strings (`market/common.exact`) in `markets_latest`, the daily market files (long share and ratio) and the
+  intraday window, and the latest table is ranked by the API's volume. The builder and the gate tie them to the source.
+  Daily turnover at source precision is on branch `gate2-turnover`: it restates 308 deployed values on 74 market files
+  beyond the history tolerance and waits for the owner's word in `qa/accept.json`.
+- `publish.yml` permissions (S05): read-only by default, each job names its writes, the job token only in the three
+  steps that call GitHub, checkouts without stored credentials, the store push authenticated in its own step.
 
 ## The $VAR page after launch (preview, branch `tge2` from `panel2`, 3 Dec 2026; not on `main`)
 
@@ -2463,7 +2516,9 @@ claim was reproduced with a failing test first (`tests/test_execution_verdict.py
 
 To rehearse a build against real data without touching anything live: clone the `data` branch to a scratch folder,
 `. ci/env.sh <clone>`, set `VM_SITE_DATA` to a scratch folder, run `pipeline/build.py --offline`, then
-`ci/live.py fetch --out <prev>` and `qa/gate.py --previous <prev> --render`.
+`ci/live.py fetch --out <prev>` and `qa/gate.py --previous <prev> --render`. A previous deployment that cannot be read,
+or whose `meta.json` is not a v2 build's, fails the history check; only a first deployment at the deploy target passes,
+said by a person: `--first-deploy` (Publish's `first_deploy` input, or `ci/standby.py rehearse --deploy --first-deploy`).
 
 Push between minutes 06 and 22 or 36 and 52 of the hour, so the publish does not meet a reading being saved. Then
 watch the run to the end and read `https://varmonitor.xyz/data/meta.json`: a pass in rehearsal is not a pass on the

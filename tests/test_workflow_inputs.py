@@ -85,22 +85,27 @@ class NoCallerTextInAScript(unittest.TestCase):
 
 
 class TheReasonIsData(unittest.TestCase):
-    def shift(self, event, reason):
+    def shift(self, event, reason, recorded=True):
+        """The Gate step's decision; ci/full_check.py is a stand-in that says whether this code passed the full check
+        (tests/test_full_check.py holds the real one), removed again before the folder is listed."""
         body = script_of("Gate")
-        a, b = next(i for i, l in enumerate(body) if l.startswith("case ")), next(i for i, l in enumerate(body) if l == "esac")
-        return bash("\n".join(body[a:b + 1]) + "\nprintf '%s' \"$SHIFT\"", EVENT=event, REASON=reason)
+        a, b = next(i for i, l in enumerate(body) if l.startswith('case "$EVENT:$REASON"')), next(i for i, l in enumerate(body) if l == "esac")
+        stub = "mkdir -p ci; printf 'import sys\\nsys.exit(%d)\\n' > ci/full_check.py\n" % (0 if recorded else 1)
+        return bash(stub + "\n".join(body[a:b + 1]) + "\nrm -rf ci\nprintf '%s' \"$SHIFT\"", EVENT=event, REASON=reason)
 
     def why(self, event, reason):
         body = script_of("Save the store to the data branch")
         line = next(l for l in body if l.startswith("case "))
         return bash(line + "\nprintf '%s' \"$WHY\"", EVENT=event, REASON=reason)
 
-    def test_the_layout_shift_check_runs_on_a_push_and_by_hand_and_not_on_data_runs(self):
+    def test_the_layout_shift_check_runs_on_a_push_and_by_hand_and_on_data_runs_of_code_that_never_passed_it(self):
         for event, reason, want in [("push", "", ""), ("workflow_dispatch", "manual", ""), ("workflow_dispatch", "", ""),
                                     ("workflow_dispatch", "hourly", " --no-shift"), ("workflow_dispatch", "report", " --no-shift"),
                                     ("schedule", "", " --no-shift")]:
             out, ran, _ = self.shift(event, reason)
             self.assertEqual((out, ran), (want, False), "%s:%s" % (event, reason))
+            out, ran, _ = self.shift(event, reason, recorded=False)
+            self.assertEqual((out, ran), ("", False), "%s:%s, no recorded pass" % (event, reason))
 
     def test_the_commit_names_a_known_reason_or_the_event(self):
         for event, reason, want in [("push", "", "push"), ("schedule", "", "schedule"), ("workflow_dispatch", "manual", "manual"),
@@ -108,6 +113,20 @@ class TheReasonIsData(unittest.TestCase):
                                     ("workflow_dispatch", "", "workflow_dispatch")]:
             out, ran, _ = self.why(event, reason)
             self.assertEqual((out, ran), (want, False), "%s:%s" % (event, reason))
+
+    def first(self, event, value):
+        body = script_of("Gate")
+        line = next(l for l in body if l.startswith('case "$EVENT:$FIRST_DEPLOY"'))
+        return bash(line + "\nprintf '%s' \"$FIRST\"", EVENT=event, FIRST_DEPLOY=value)
+
+    def test_first_deploy_is_honoured_on_a_run_by_hand_only_and_hostile_text_runs_nothing(self):
+        # the boolean dispatch input `first_deploy` (second review of 5 Dec 2026) reaches the script as a variable
+        for event, value, want in [("workflow_dispatch", "true", " --first-deploy"), ("workflow_dispatch", "false", ""),
+                                   ("workflow_dispatch", "", ""), ("schedule", "true", ""), ("push", "true", "")]:
+            out, ran, _ = self.first(event, value)
+            self.assertEqual((out, ran), (want, False), "%s:%s" % (event, value))
+        for value in HOSTILE:
+            self.assertEqual(self.first("workflow_dispatch", value), ("", False, []), repr(value))
 
     def test_a_hostile_reason_runs_nothing(self):
         for reason in HOSTILE:

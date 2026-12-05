@@ -63,3 +63,40 @@ test('the page carries each headline figure\'s value, the check reads it, and th
   assert.ok(!pairs.includes('ov.t_revenue and ov.vault'));
   assert.ok(pairs.includes('tr.t_onchain and tr.t_reported'));
 });
+
+// ---- audit B32 (5 Dec 2026): values are judged pair by pair, and the owner's waiver covers its own pair only
+test('two cards printing $42 from the same value are one figure printed twice: it blocks, short as the text is', () => {
+  const r = residency(page({ '$42': { 'a.x': { value: 42, unit: 'usd' }, 'b.y': { value: 42.001, unit: 'usd' } } }), [], kind);
+  assert.deepEqual(r.repeated, ['overview: $42 on tile a.x and tile b.y (at 90d)']);
+  assert.deepEqual(r.short, []);
+  // a short figure whose value has under three digits at the precision it agrees to stays a warning: two counts of 12,
+  // two zeros, a ratio of 0.0042 printed 0.004x (42 at four decimals), or a short figure with no value
+  for (const [text, a, b] of [['12', { value: 12, unit: 'count' }, { value: 12, unit: 'count' }], ['$0', { value: 0, unit: 'usd' }, { value: 0, unit: 'usd' }],
+    ['4x', { value: 0.0042, unit: 'ratio' }, { value: 0.0042, unit: 'ratio' }], ['$42', { value: null, unit: null }, { value: 42, unit: 'usd' }]]) {
+    const s = residency(page({ [text]: { 'a.x': a, 'b.y': b } }), [], kind);
+    assert.deepEqual([s.repeated, s.short.length], [[], 1], text);
+  }
+});
+
+test('a third card that only prints alike does not join a waived pair: the pair is waived, the third is chance', () => {
+  const waived = ['tr.t_onchain and tr.t_reported'];
+  const r = residency(page({ '$14.9M': { 'tr.t_onchain': { value: 14861041, unit: 'usd' }, 'tr.t_reported': { value: 14861041, unit: 'usd' },
+    'tr.other': { value: 14900000, unit: 'usd' } } }, 'treasury|90d@1440'), waived, kind);
+  assert.deepEqual(r.repeated, []);
+  assert.deepEqual(r.waived, ['treasury: $14.9M on tile tr.t_onchain and tile tr.t_reported (at 90d)']);
+  assert.deepEqual(r.chance, ['treasury: $14.9M on tile tr.other and tile tr.t_onchain (tr.other 14900000, tr.t_onchain 14861041) (at 90d)',
+    'treasury: $14.9M on tile tr.other and tile tr.t_reported (tr.other 14900000, tr.t_reported 14861041) (at 90d)']);
+});
+
+test('a third card equal to one of a waived pair blocks, and the line names that pair', () => {
+  const waived = ['tr.t_onchain and tr.t_reported'];
+  const r = residency(page({ '$14.9M': { 'tr.t_onchain': { value: 14861041, unit: 'usd' }, 'tr.t_reported': { value: 14861041, unit: 'usd' },
+    'tr.other': { value: 14861041.002, unit: 'usd' } } }, 'treasury|90d@1440'), waived, kind);
+  assert.deepEqual(r.repeated, ['treasury: $14.9M on tile tr.other and tile tr.t_onchain (at 90d)',
+    'treasury: $14.9M on tile tr.other and tile tr.t_reported (at 90d)']);
+  assert.deepEqual(r.waived, ['treasury: $14.9M on tile tr.t_onchain and tile tr.t_reported (at 90d)']);
+  // and a third card without a value blocks against each of the pair
+  const bare = residency(page({ '$14.9M': { 'tr.t_onchain': { value: 14861041, unit: 'usd' }, 'tr.t_reported': { value: 14861041, unit: 'usd' },
+    'tr.other': { value: null, unit: null } } }, 'treasury|90d@1440'), waived, kind);
+  assert.equal(bare.repeated.length, 2);
+});

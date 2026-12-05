@@ -36,9 +36,12 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(r, {"pages": "0", "cloudflare": "1", "domain": "example.com", "site_url": "https://example.com"})
         self.assertEqual(seen, ["https://example.com"])
 
-    def test_cloudflare_without_a_build_there_stops_so_the_gate_never_skips_its_comparison(self):
+    def test_cloudflare_without_a_build_there_stops_unless_a_person_runs_a_first_deployment(self):
         with self.assertRaises(hosting.HostingError):
             hosting.route({"VM_HOST": "cloudflare", "VM_DOMAIN": "example.com"}, read=EMPTY)
+        r = hosting.route({"VM_HOST": "cloudflare", "VM_DOMAIN": "example.com", "EVENT": "workflow_dispatch",
+                           "FIRST_DEPLOY": "true"}, read=EMPTY)
+        self.assertEqual(r["site_url"], "https://example.com")
 
     def test_cloudflare_with_the_address_unreadable_is_left_to_the_gate_as_today(self):
         r = hosting.route({"VM_HOST": "cloudflare", "VM_DOMAIN": "example.com"}, read=lambda u: "error")
@@ -117,3 +120,29 @@ class ForwardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+# ---- second review of 5 Dec 2026: one address, the deploy target (tests/test_first_deploy.py has the reviewer's cases)
+class FirstDeployment(unittest.TestCase):
+    def test_main_refuses_with_the_advice_and_passes_a_first_deployment_a_person_started(self):
+        base = {"VM_HOST": "cloudflare", "VM_DOMAIN": "new.example"}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "out")
+            for extra, rc in (({}, 1), ({"EVENT": "schedule", "FIRST_DEPLOY": "true"}, 1),
+                              ({"EVENT": "workflow_dispatch", "FIRST_DEPLOY": "false"}, 1),
+                              ({"EVENT": "workflow_dispatch", "FIRST_DEPLOY": "true"}, 0)):
+                buf = io.StringIO()
+                with mock.patch.dict(os.environ, dict(base, GITHUB_OUTPUT=out, **extra), clear=True), \
+                        mock.patch.object(hosting.live, "live_meta", return_value=("none", None)), \
+                        mock.patch("sys.argv", ["hosting.py", "route"]), contextlib.redirect_stdout(buf):
+                    self.assertEqual(hosting.main(), rc, extra)
+                if rc:
+                    self.assertIn("first_deploy", buf.getvalue())
+                    self.assertNotIn("set VM_HOST to both", buf.getvalue())
+
+    def test_the_forwarder_needs_a_build_at_the_domain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for state in ("none", "invalid", "error"):
+                with self.assertRaises(hosting.HostingError):
+                    hosting.forward({"VM_HOST": "cloudflare", "VM_DOMAIN": "new.example"}, tmp, read=lambda url, s=state: s)

@@ -214,3 +214,80 @@ test("any request to the Worker gets 404", async () => {
   const res = await worker.fetch(new Request("https://example.invalid/anything"), SECRETS);
   assert.equal(res.status, 404);
 });
+
+// ---- audit B35, B36 (5 Dec 2026): a message counts as sent only once Telegram took it; "back" needs a recent tick;
+// every read has a deadline, and the build's check and the relay's check never wait on each other
+import * as watchModule from "../watch/worker.js";
+const LIMITS = watchModule.LIMITS || {};
+
+test("a stopped-relay message Telegram refused is not remembered as told: the next check sends it again", async (t) => {
+  const calls = stub(t, [meta("2026-11-30T10:00:00Z")], { relay: 522 });
+  const OPS = kv(), env = { ...SECRETS, OPS };
+  const original = globalThis.fetch;
+  let refuse = true;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (String(url).startsWith("https://api.telegram.org/") && refuse) return new Response("busy", { status: 503 });
+    return original(url, init);
+  });
+  calls.at(T("2026-11-30T10:15:00Z"));
+  await assert.rejects(worker.scheduled({ scheduledTime: T("2026-11-30T10:15:00Z") }, env), /HTTP 503/);
+  assert.notEqual(JSON.parse(OPS.m.get("watch") || "{}").told, true, "not told: Telegram refused it");
+  refuse = false;
+  await run(calls, "2026-11-30T10:45:00Z", env);
+  const lines = calls.telegram.map((x) => x.body.text).filter((x) => x.includes("live relay has stopped"));
+  assert.equal(lines.length, 1, "sent on the next check");
+  assert.equal(JSON.parse(OPS.m.get("watch")).told, true);
+  assert.equal(JSON.parse(OPS.m.get("watch")).down_since, T("2026-11-30T10:15:00Z"), "dated from the first check that saw it");
+});
+
+test("after a known outage, an answer without a tick time is not \"back\"; a recent tick is", () => {
+  const now = T("2026-11-30T12:45:00Z"), memo = { down_since: T("2026-11-30T10:45:00Z"), told: true };
+  const none = relayVerdict(SITE, { ok: true, tickAt: null }, now, memo);
+  assert.equal(none.send, false);
+  assert.deepEqual(none.memo, memo, "still remembered as stopped");
+  assert.equal(relayVerdict(SITE, { ok: true, tickAt: now - 10 * 60e3 }, now, memo).send, false, "an old tick is still stopped");
+  const back = relayVerdict(SITE, { ok: true, tickAt: now - 10e3 }, now, memo);
+  assert.equal(back.send, true);
+  assert.match(back.text, /^The live relay is back/);
+});
+
+test("a read that never answers ends at its deadline, and the relay check still runs and is told", { timeout: 5000 }, async (t) => {
+  const saved = { ...LIMITS };
+  t.after(() => Object.assign(LIMITS, saved));
+  Object.assign(LIMITS, { readMs: 30, sendMs: 200 });
+  const calls = stub(t, [meta("2026-11-30T10:00:00Z")], { relay: 522 });
+  const original = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (url, init = {}) =>
+    String(url).includes("/data/meta.json") ? new Promise(() => {}) : original(url, init));
+  const OPS = kv();
+  await run(calls, "2026-11-30T10:45:00Z", { ...SECRETS, OPS });
+  assert.equal(calls.telegram.length, 1);
+  assert.match(calls.telegram[0].body.text, /^The live relay has stopped/);
+});
+
+test("a relay that never answers does not hold the build's message", { timeout: 5000 }, async (t) => {
+  const saved = { ...LIMITS };
+  t.after(() => Object.assign(LIMITS, saved));
+  Object.assign(LIMITS, { readMs: 30, sendMs: 200 });
+  const calls = stub(t, [meta()]);
+  const original = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (url, init = {}) =>
+    String(url).includes("/live/state.json") ? new Promise(() => {}) : original(url, init));
+  await run(calls, "2026-11-30T10:15:00Z", { ...SECRETS, OPS: kv() });
+  const texts = calls.telegram.map((x) => x.body.text);
+  assert.ok(texts.some((x) => x.startsWith("The 10:00 UTC build has not reached example.com")), texts.join(" | "));
+  assert.ok(texts.some((x) => x.startsWith("The live relay has stopped: example.com/live/state.json does not answer (no answer within")), texts.join(" | "));
+});
+
+test("a body that never ends counts as no answer within the deadline", { timeout: 5000 }, async (t) => {
+  const saved = { ...LIMITS };
+  t.after(() => Object.assign(LIMITS, saved));
+  Object.assign(LIMITS, { readMs: 30, sendMs: 200 });
+  const calls = stub(t, [meta("2026-11-30T10:00:00Z")]);
+  const original = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (url, init = {}) =>
+    String(url).includes("/data/meta.json") ? { ok: true, status: 200, json: () => new Promise(() => {}) } : original(url, init));
+  await run(calls, "2026-11-30T11:15:00Z");
+  assert.equal(calls.telegram.length, 1);
+  assert.match(calls.telegram[0].body.text, /meta\.json could not be read at 2026-11-30 11:15 UTC \(no answer within/);
+});

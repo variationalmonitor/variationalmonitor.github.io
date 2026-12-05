@@ -11,9 +11,15 @@
                                         page's file never names a missing image. Never fails (exit 0).
 
 The base URL is $SITE_URL (default https://varmonitor.xyz). `fetch` writes _status.json:
-  {"state": "ok"}       files downloaded
-  {"state": "none"}     no Variational Monitor v2 build is deployed there (first deploy): the gate skips the comparison
-  {"state": "error"}    the site could not be read: the gate treats that as a failure, it never skips silently
+  {"state": "ok"}       files downloaded: every file of FILES the site serves (a 404 is listed in `missing`), its
+                        market/index.json and day/index.json, and the market and day files those two indexes list
+  {"state": "none"}     meta.json answers 404: no build there
+  {"state": "invalid"}  meta.json answers, but is not a Variational Monitor v2 meta.json (`why` says how)
+  {"state": "error"}    the site could not be read, or an index, or a file an index lists, could not be fetched
+                        (`errors`)
+The gate fails on every state but ok: the site has been up since 23 Nov 2026, so a previous deployment that cannot be
+read is an error, never a first deployment. A first deployment to a new address is said by hand (qa/gate.py
+--first-deploy), never inferred. `age`, the standby and ci/hosting.py read the same states through live_meta().
 """
 import argparse
 import datetime as dt
@@ -71,19 +77,43 @@ def get(path, tries=3):
     return 0, (last or "error").encode()
 
 
-def live_meta():
+def meta_problem(meta):
+    """Why a parsed meta.json is not a Variational Monitor v2 one, or None when it is."""
+    if not isinstance(meta, dict):
+        return "it is not an object"
+    try:
+        dt.datetime.strptime(str(meta.get("built_at")), "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return "built_at %r is not a UTC time" % (meta.get("built_at"),)
+    try:
+        dt.date.fromisoformat(str(meta.get("continuous_start")))
+    except ValueError:
+        return "continuous_start %r is not a date" % (meta.get("continuous_start"),)
+    return None
+
+
+def read_meta():
+    """(state, meta, why): ok with the parsed meta.json; none (HTTP 404, no build there); invalid (it answers with
+    something that is not a v2 meta.json: an older site, a page, a broken file); error (it could not be read)."""
     status, body = get("meta")
     if status == 404:
-        return "none", None
+        return "none", None, "meta.json answers HTTP 404"
     if status != 200:
-        return "error", None
+        return "error", None, "meta.json: %s" % body.decode("utf-8", "replace")[:200]
     try:
         meta = json.loads(body.decode("utf-8"))
     except ValueError:
-        return "none", None          # the old site answers with something else
-    if not isinstance(meta, dict) or "continuous_start" not in meta or "built_at" not in meta:
-        return "none", None
-    return "ok", meta
+        return "invalid", None, "meta.json is not JSON"
+    why = meta_problem(meta)
+    if why:
+        return "invalid", None, "meta.json is not a Variational Monitor v2 build's: %s" % why
+    return "ok", meta, ""
+
+
+def live_meta():
+    """(ok | none | invalid | error, meta or None): read_meta without the reason."""
+    state, meta, _ = read_meta()
+    return state, meta
 
 
 def age(args):
@@ -101,46 +131,67 @@ def age(args):
     return 0
 
 
+def read_index(name, errors):
+    """The deployed index file `name` as a dict, or None with the reason added to errors: the site has served
+    market/index.json and day/index.json since before 23 Nov 2026, so a 404 or an unreadable one is an error."""
+    status, body = get(name)
+    if status != 200:
+        errors.append("%s: %s" % (name, "HTTP 404" if status == 404 else body.decode("utf-8", "replace")[:200]))
+        return None
+    try:
+        doc = json.loads(body.decode("utf-8"))
+    except ValueError:
+        doc = None
+    if not isinstance(doc, dict):
+        errors.append("%s: not a JSON object" % name)
+        return None
+    return doc
+
+
 def fetch(args):
     os.makedirs(os.path.join(args.out, "market"), exist_ok=True)
     os.makedirs(os.path.join(args.out, "day"), exist_ok=True)
-    state, meta = live_meta()
+    state, meta, why = read_meta()
     doc = {"state": state, "base": BASE, "fetched": [], "missing": [], "errors": []}
+    if why:
+        doc["why"] = why
+    if state == "error":
+        doc["errors"].append(why)
     if state == "ok":
         names = list(FILES)
-        status, body = get("market/index")
-        tickers = []
-        if status == 200:
-            try:
-                tickers = json.loads(body.decode("utf-8")).get("tickers", [])
-            except ValueError:
-                tickers = []
-        # a fixed set plus a sample that rotates with the day, so every listing is compared over time
+        # the market and day files the deployment's own indexes list: one that is not served is an error, never a
+        # file left out of the comparison
+        listed = set()
         day = dt.datetime.utcnow().strftime("%Y-%m-%d")
-        ranked = sorted(tickers, key=lambda t: hashlib.sha256((day + t).encode()).hexdigest())
-        for t in [t for t in ALWAYS if t in tickers] + ranked[:SAMPLE]:
+        index = read_index("market/index", doc["errors"])
+        tickers = (index or {}).get("tickers")
+        if index is not None and not (isinstance(tickers, list) and all(isinstance(t, str) for t in tickers)):
+            doc["errors"].append("market/index: no list of tickers")
+            tickers = []
+        # a fixed set plus a sample that rotates with the day, so every listing is compared over time
+        ranked = sorted(tickers or [], key=lambda t: hashlib.sha256((day + t).encode()).hexdigest())
+        for t in [t for t in ALWAYS if t in (tickers or [])] + ranked[:SAMPLE]:
+            listed.add("market/" + t)
             if "market/" + t not in names:
                 names.append("market/" + t)
-        status, body = get("day/index")
-        if status == 200:
-            try:
-                names += ["day/index"] + day_names(json.loads(body.decode("utf-8")), day)
-            except ValueError:
-                names.append("day/index")         # unreadable: fetched again below, and the gate says so
-        elif status == 404:
-            doc["missing"].append("day/index")    # deployed before the day files existed: nothing to compare
-        else:
-            doc["errors"].append("day/index: %s" % body.decode("utf-8", "replace"))
+        index = read_index("day/index", doc["errors"])
+        if index is not None:
+            days = day_names(index, day)
+            if not days:
+                doc["errors"].append("day/index: no first and last date")
+            names += ["day/index"] + days
+            listed.update(days)
         for name in names:
             status, body = get(name)
             if status == 200:
                 with open(os.path.join(args.out, name + ".json"), "wb") as fh:
                     fh.write(body)
                 doc["fetched"].append(name)
-            elif status == 404:
+            elif status == 404 and name not in listed:
                 doc["missing"].append(name)
             else:
-                doc["errors"].append("%s: %s" % (name, body.decode("utf-8", "replace")))
+                doc["errors"].append("%s: %s%s" % (name, "HTTP 404" if status == 404 else body.decode("utf-8", "replace")[:200],
+                                                   ", listed by the deployment's own index" if name in listed else ""))
         if doc["errors"]:
             doc["state"] = "error"
         doc["built_at"] = meta.get("built_at")

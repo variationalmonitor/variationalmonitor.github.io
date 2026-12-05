@@ -472,11 +472,13 @@ class History(unittest.TestCase):
             rep = gate.Report()
             gate.check_history(rep, {}, prev, [], self.NOW)
             row = [r for r in rep.rows if r[1] == "deployed history unchanged beyond tolerance"][0]
-            self.assertEqual((row[2], row[3]), ("fail", ["day/%s.json was deployed and is no longer built" % D2]))
+            self.assertEqual((row[2], row[3][0]), ("fail", "day/%s.json was deployed and is no longer built" % D2))
+        # day files this build adds are not compared (something else is, or the check fails: tests/test_previous_deploy.py)
+        vol = {"dates": [D1], "total": [1.0]}
         with tempfile.TemporaryDirectory() as prev:
-            write_site(prev, {"_status": {"state": "ok"}})
+            write_site(prev, {"_status": {"state": "ok"}, "volume_daily": vol})
             rep = gate.Report()
-            gate.check_history(rep, {"day/" + D2: self.ds[D2], "day/index": {}}, prev, [], self.NOW)
+            gate.check_history(rep, {"day/" + D2: self.ds[D2], "day/index": {}, "volume_daily": vol}, prev, [], self.NOW)
             self.assertEqual([r[2] for r in rep.rows], ["pass"])
 
 
@@ -492,16 +494,17 @@ class LiveSample(unittest.TestCase):
         def get(path, tries=3):
             return answers.get(path, (200, b'{"tickers": []}' if path == "market/index" else b"{}"))
         with tempfile.TemporaryDirectory() as out, \
-                mock.patch.object(live, "live_meta", return_value=("ok", {"built_at": "2026-04-06T00:00:00Z"})), \
+                mock.patch.object(live, "read_meta", return_value=("ok", {"built_at": "2026-04-06T00:00:00Z"}, "")), \
                 mock.patch.object(live, "get", side_effect=get):
             live.fetch(argparse.Namespace(out=out))
             with open(os.path.join(out, "_status.json")) as fh:
                 return json.load(fh), sorted(os.listdir(os.path.join(out, "day")))
 
-    def test_a_site_deployed_before_the_day_files_has_none_to_compare(self):
+    def test_a_site_without_its_day_index_is_an_error(self):
+        # every deployment has had day files since before 23 Nov 2026: a 404 is no longer "deployed before them"
         status, files = self.fetch({"day/index": (404, b"")})
-        self.assertEqual((status["state"], files), ("ok", []))
-        self.assertIn("day/index", status["missing"])
+        self.assertEqual((status["state"], files), ("error", []))
+        self.assertIn("day/index: HTTP 404", status["errors"])
 
     def test_a_site_with_day_files_gives_its_index_and_a_sample(self):
         index = json.dumps({"first": D1, "last": D5}).encode()

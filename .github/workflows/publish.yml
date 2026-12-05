@@ -30,6 +30,14 @@ on:
         description: "hourly or report when dispatched by the capture loop; manual otherwise"
         required: false
         default: manual
+      # a person's word that the deploy target serves no build yet: the gate leaves out only the comparison with the
+      # previous deployment (qa/gate.py --first-deploy) and ci/hosting.py lets cloudflare deploy to an empty domain.
+      # Honoured on a run by hand only; the collector's dispatch, the schedule and a push never set it.
+      first_deploy:
+        description: "first deployment at the deploy target (it serves no build yet): leave out the history comparison"
+        type: boolean
+        required: false
+        default: false
   schedule:
     - cron: "35 * * * *"
   push:
@@ -41,11 +49,12 @@ on:
       - "ci/**"
       - ".github/workflows/publish.yml"
 
+# Read only by default; each job names what it writes (audit S05, 5 Dec 2026). Within the build job the token reaches only
+# the three steps that call GitHub, and no checkout keeps it in a clone's git config for the steps after it (npm ci, the
+# builders and Chrome run third-party code). VM_SUPPLIED_KEY reaches the build and gate steps, the Cloudflare secrets the
+# deploy step, nothing else.
 permissions:
-  contents: write   # commit the store to the data branch
-  pages: write
-  id-token: write
-  issues: write     # the qa-gate and report-alert issues
+  contents: read
 
 concurrency:
   group: publish
@@ -73,20 +82,26 @@ jobs:
         env:
           VM_HOST: ${{ vars.VM_HOST }}
           VM_DOMAIN: ${{ vars.VM_DOMAIN }}
+          EVENT: ${{ github.event_name }}
+          FIRST_DEPLOY: ${{ inputs.first_deploy }}
         run: python3 ci/hosting.py route
 
   build:
     needs: hosting
     runs-on: ubuntu-latest
     timeout-minutes: 75
+    permissions:
+      contents: write   # the store's commit to the data branch (the save step only)
+      issues: write     # the qa-gate and report-alert issues
     outputs:
       deploy: ${{ steps.verdict.outputs.deploy }}
     env:
-      GH_TOKEN: ${{ github.token }}
       SITE_URL: ${{ needs.hosting.outputs.site_url }}
     steps:
       - name: Check out the code
         uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          persist-credentials: false
       - name: Skip a scheduled run while the deployed build is fresh
         id: due
         run: |
@@ -102,6 +117,7 @@ jobs:
           ref: data
           path: .store
           fetch-depth: 1
+          persist-credentials: false
       # The data branch keeps 14 days of raw snapshots; the market builder reads the last seven through VM_SNAPSHOTS
       # for its intraday series, and the gate fails a window that comes out short.
       - name: Set the paths
@@ -156,15 +172,22 @@ jobs:
           # free text from whoever may start this workflow, and this step holds the key of the supplied file
           EVENT: ${{ github.event_name }}
           REASON: ${{ inputs.reason }}
+          FIRST_DEPLOY: ${{ inputs.first_deploy }}
         run: |
           python3 ci/live.py fetch --out qa/out/previous
-          # the layout-shift check runs when the code changes: on a push and on a run by hand, not on hourly data runs
+          # a first deployment at the deploy target, said by a person running this by hand: only the history comparison
+          # is left out (qa/gate.py --first-deploy); the next run compares with what this one deploys
+          case "$EVENT:$FIRST_DEPLOY" in workflow_dispatch:true) FIRST=" --first-deploy" ;; *) FIRST="" ;; esac
+          # the full page check (layout shift; controls blocking) runs on a push and on a run by hand; any other run leaves
+          # the layout-shift check out only when this code passed it before (ci/full_check.py, recorded in the store), so a
+          # revision whose push check failed never ships on an hourly run without it
           case "$EVENT:$REASON" in
             push:*|workflow_dispatch:manual|workflow_dispatch:) SHIFT="" ;;
-            *) SHIFT=" --no-shift" ;;
+            *) if python3 ci/full_check.py passed --store .store; then SHIFT=" --no-shift"; else SHIFT=""; fi ;;
           esac
-          python3 qa/gate.py --previous qa/out/previous --render --render-args "--shots qa/out/shots$SHIFT" --out qa/out \
+          python3 qa/gate.py --previous qa/out/previous$FIRST --render --render-args "--shots qa/out/shots$SHIFT" --out qa/out \
             --build-outcome "${{ steps.build.outcome }}" --build-log qa/out/build.log
+          if [ -z "$SHIFT" ]; then python3 ci/full_check.py record --store .store || echo "::warning title=Full check::the pass could not be recorded; the next hourly run runs the full check"; fi
       - name: Read the verdict
         id: verdict
         if: always() && steps.due.outputs.fresh != '1'
@@ -185,11 +208,15 @@ jobs:
       - name: Open, update or close the gate issue
         if: always() && steps.due.outputs.fresh != '1' && (steps.gate.outcome == 'success' || steps.gate.outcome == 'failure')
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash ci/gate_issue.sh "$([ "${{ steps.gate.outcome }}" = "success" ] && echo pass || echo fail)" qa/out/report.md
       # Whatever the build and the gate did: the store's reports.json decides (ci/report_alert.py), the deploy never waits.
       - name: Open, update or close the report alert issue
         if: always() && steps.due.outputs.fresh != '1'
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python3 ci/report_alert.py issue --store .store
 
       # Persist only what passed the numbers gate: a bad build never reaches the store. This runs whether or not
@@ -199,7 +226,13 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           REASON: ${{ inputs.reason }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # the job token reaches git in this step only, as an http header in git's environment (masked in the log); the
+          # checkouts kept no credentials, so no earlier or later step could push
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
           python3 ci/datastore.py prune --dir .store
           # the commit names one of the three reasons the capture loop or a person gives, else the event; never free text
           case "$REASON" in hourly|report|manual) WHY="$REASON" ;; *) WHY="$EVENT" ;; esac

@@ -685,3 +685,78 @@ class SettleAgainstGit(GitCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RefusedFiles(unittest.TestCase):
+    """Review of 5 Dec 2026: a file the confidential screen refuses (ci/confidential.py) stays in the checkout, as it must
+    never be committed. It is told once, loudly, and never counts as an unpushed reading: the run neither waits 25
+    minutes for it nor ends red once its reading is on the branch. A real git store and remote; no tick runs, so nothing
+    calls the Omni API."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        t = self.tmp.name
+        self.remote, self.store = os.path.join(t, "remote.git"), os.path.join(t, "store")
+        sh = lambda *a, cwd=None: subprocess.run(a, cwd=cwd, check=True, capture_output=True)
+        sh("git", "init", "-q", "--bare", self.remote)
+        sh("git", "init", "-q", "-b", "data", self.store)
+        Path(self.store, "README.md").write_text("store\n")
+        sh("git", "add", "-A", cwd=self.store)
+        sh("git", *ds.BOT, "commit", "-qm", "init", cwd=self.store)
+        sh("git", "remote", "add", "origin", self.remote, cwd=self.store)
+        sh("git", "push", "-q", "origin", "data", cwd=self.store)
+        getattr(ds, "_told", set()).clear()      # told once per process: each test starts fresh
+
+    def on_branch(self):
+        return subprocess.run(["git", "--git-dir", self.remote, "ls-tree", "-r", "--name-only", "data"],
+                              capture_output=True, text=True, check=True).stdout.split()
+
+    def test_the_reading_goes_out_settle_returns_at_once_and_the_file_is_told_once(self):
+        os.makedirs(os.path.join(self.store, "snapshots"))
+        Path(self.store, "snapshots", "20261205T0000Z.json.gz").write_bytes(b"reading")
+        Path(self.store, "stray.key").write_text("a stand-in, not a key\n")      # refused by name
+        out, clock = io.StringIO(), FakeClock(T0)
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(ds.commit_push(self.store, "capture 20261205T0000Z"), "pushed")
+            self.assertTrue(capture.settle(make_args(self.store), T0, T0 + capture.ONCE_SETTLE_S, clock, clock.sleep))
+            self.assertTrue(capture.settle(make_args(self.store), T0, T0 + capture.ONCE_SETTLE_S, clock, clock.sleep))
+        self.assertIn("snapshots/20261205T0000Z.json.gz", self.on_branch())
+        self.assertNotIn("stray.key", self.on_branch())
+        self.assertEqual(clock.now, T0, "no wait for a file that is never to be pushed")
+        self.assertEqual(out.getvalue().count("stray.key"), 1, out.getvalue())
+        self.assertIn("::error title=Store commit::stray.key", out.getvalue())
+        self.assertNotIn("settle attempt", out.getvalue())
+
+    def test_a_reading_left_unpushed_still_settles_and_the_refused_file_is_not_in_the_count(self):
+        os.makedirs(os.path.join(self.store, "snapshots"))
+        Path(self.store, "stray.key").write_text("a stand-in\n")
+        Path(self.store, "snapshots", "20261205T0000Z.json.gz").write_bytes(b"reading")   # its push failed earlier
+        out, clock = io.StringIO(), FakeClock(T0)
+        with contextlib.redirect_stdout(out):
+            self.assertTrue(capture.settle(make_args(self.store), T0, T0 + capture.ONCE_SETTLE_S, clock, clock.sleep))
+        self.assertIn("settle attempt 1 (1 paths not on the branch): pushed", out.getvalue())
+        self.assertEqual(out.getvalue().count("::error title=Store commit::stray.key"), 1)
+        self.assertIn("snapshots/20261205T0000Z.json.gz", self.on_branch())
+
+    def test_once_ends_green_and_dispatches_without_waiting(self):
+        Path(self.store, "stray.key").write_text("a stand-in\n")
+        clock = FakeClock(T0 - 60)
+
+        def safe_tick(args):            # the tick's own commit, as tick() makes it, without any API call
+            os.makedirs(os.path.join(self.store, "snapshots"), exist_ok=True)
+            Path(self.store, "snapshots", "20261205T1000Z.json.gz").write_bytes(b"reading")
+            ds.commit_push(self.store, "capture 20261205T1000Z")
+            return True
+        events, out = [], io.StringIO()
+        env = dict(os.environ, VM_PUBLISH="on")
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(capture, "safe_tick", safe_tick), \
+                mock.patch.object(capture, "sync", lambda store: None), \
+                mock.patch.object(capture, "dispatch", lambda wf, f, d: events.append((clock.now, wf)) or True), \
+                mock.patch.object(capture, "in_report_window", lambda store, now=None: False), \
+                contextlib.redirect_stdout(out):
+            rc = capture.once(make_args(self.store), clock=clock, sleep=clock.sleep)
+        self.assertEqual(rc, 0, out.getvalue())
+        self.assertEqual(events, [(T0 + 1.5, "publish.yml")], "the hourly dispatch right after the tick")
+        self.assertNotIn("is lost", out.getvalue())
+        self.assertEqual(out.getvalue().count("stray.key"), 1)

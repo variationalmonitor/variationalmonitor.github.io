@@ -7,6 +7,10 @@ correct when awake and silent otherwise.
     ci/standby.py status                mode, state, store commits not yet on origin/data, last decisions
     ci/standby.py arm | disarm          live, or SHADOW (the mode after install); either puts the state back to NORMAL
     ci/standby.py rehearse [--deploy]   refresh code and store, build, gate, stop before the deploy (or deploy)
+    ci/standby.py rehearse --deploy --first-deploy
+                                        the same, the gate passing an address with no build yet (qa/gate.py
+                                        --first-deploy): by hand only, the Mac's way to a first deployment (on
+                                        GitHub: Publish run by hand with first_deploy checked)
     ci/standby.py prepare               the folders and the two clones (ci/standby/install.sh runs it)
     ci/standby.py plist                 the launchd agent for this Mac, from ci/standby/agent.plist (install.sh)
 
@@ -32,8 +36,8 @@ TAKEOVER.
   - :27 and :57: one minute before the boundary it asks GitHub whether a tick.yml run for that boundary has started
     (in progress or completed); if so it does nothing. Otherwise it runs tick.yml's two steps with the workflow's
     entry points (ci/tick_mode.sh, then ci/capture.py once), and after an on-the-hour reading publish.yml's hourly
-    build: build, gate against the live site with the page render and --no-shift, deploy to Cloudflare with the store
-    copy only on a pass. After a :30 reading it builds only when the site is behind.
+    build: build, gate against the live site with the page render (--no-shift only for code with a recorded pass of the
+    full page check in store/, ci/full_check.py), deploy to Cloudflare with the store copy only on a pass. After a :30 reading it builds only when the site is behind.
   - :08 and :38: back to NORMAL, with a second notification, when GitHub's own tick runs succeeded for the last two
     boundaries. Otherwise a catch-up when the site is behind (its build is older than the last hour, 12 minutes after
     the hour) or the boundary just passed has no snapshot and passed less than 10 minutes ago.
@@ -130,7 +134,7 @@ GITHUB_URL = re.compile(r"github\.com[:/]([^/]+/[^/]+?)(\.git)?/?$")
 WORKFLOW_ENV = {
     ("tick.yml", "tick"): ["GH_TOKEN", "VM_PUBLISH"],
     ("publish.yml", "hosting"): [],
-    ("publish.yml", "build"): ["GH_TOKEN", "SITE_URL"],
+    ("publish.yml", "build"): ["SITE_URL"],
     ("publish.yml", "deploy"): [],
     ("publish.yml", "cloudflare"): [],
 }
@@ -151,9 +155,11 @@ WORKFLOW_STEPS = {
     ],
     ("publish.yml", "hosting"): [
         {"name": "Check out the code", "if": None, "run": None, "env": [], "standby": "skipped: code/"},
-        {"name": "Read where to deploy", "if": None, "run": "python3 ci/hosting.py route", "env": ["VM_DOMAIN", "VM_HOST"],
+        {"name": "Read where to deploy", "if": None, "run": "python3 ci/hosting.py route",
+         "env": ["VM_DOMAIN", "VM_HOST", "EVENT", "FIRST_DEPLOY"],
          "standby": "not run: the standby deploys to Cloudflare only and gates https://<VM_DOMAIN> (the variable read "
-                    "with gh and kept, checked by hosting.domain_of)"},
+                    "with gh and kept, checked by hosting.domain_of); a first deployment there only by rehearse "
+                    "--deploy --first-deploy"},
     ],
     ("publish.yml", "deploy"): [
         {"name": "Deploy to GitHub Pages", "if": None, "run": None, "env": [],
@@ -186,12 +192,18 @@ WORKFLOW_STEPS = {
          "standby": "refresh_code() runs npm ci in qa/ when its lock changes; build() runs the probe with the installed "
                     "Chrome and downloads no browser"},
         {"name": "Gate", "if": "steps.due.outputs.fresh != '1'",
-         "run": 'python3 ci/live.py fetch --out qa/out/previous case "$EVENT:$REASON" in '
-                'push:*|workflow_dispatch:manual|workflow_dispatch:) SHIFT="" ;; *) SHIFT=" --no-shift" ;; esac python3 '
-                'qa/gate.py --previous qa/out/previous --render --render-args "--shots qa/out/shots$SHIFT" --out qa/out '
-                '\\ --build-outcome "${{ steps.build.outcome }}" --build-log qa/out/build.log',
-         "env": ["VM_SUPPLIED_KEY", "EVENT", "REASON"],
-         "standby": "build(): the same two commands, as an hourly run (--no-shift); the key from the Mac's key file"},
+         "run": 'python3 ci/live.py fetch --out qa/out/previous case "$EVENT:$FIRST_DEPLOY" in workflow_dispatch:true) '
+                'FIRST=" --first-deploy" ;; *) FIRST="" ;; esac case "$EVENT:$REASON" in '
+                'push:*|workflow_dispatch:manual|workflow_dispatch:) SHIFT="" ;; *) if python3 ci/full_check.py passed '
+                '--store .store; then SHIFT=" --no-shift"; else SHIFT=""; fi ;; esac python3 '
+                'qa/gate.py --previous qa/out/previous$FIRST --render --render-args "--shots qa/out/shots$SHIFT" --out qa/out '
+                '\\ --build-outcome "${{ steps.build.outcome }}" --build-log qa/out/build.log if [ -z "$SHIFT" ]; then '
+                'python3 ci/full_check.py record --store .store || echo "::warning title=Full check::the pass could not be '
+                'recorded; the next hourly run runs the full check"; fi',
+         "env": ["VM_SUPPLIED_KEY", "EVENT", "REASON", "FIRST_DEPLOY"],
+         "standby": "build(): the same commands as an hourly run: ci/full_check.py passed on store/ decides --no-shift, "
+                    "a full pass is recorded in store/ (gate_render_args, record_full_pass); --first-deploy only from "
+                    "rehearse --deploy --first-deploy (gate_command); the key from the Mac's key file"},
         {"name": "Read the verdict", "if": "always() && steps.due.outputs.fresh != '1'",
          "run": "numbers=$(python3 -c \"import json; print(int(json.load(open('qa/out/report.json'))['numbers_ok']))\" "
                 "2>/dev/null || echo 0) deploy=0; [ \"${{ steps.gate.outcome }}\" = \"success\" ] && deploy=1 echo "
@@ -206,19 +218,23 @@ WORKFLOW_STEPS = {
                "'failure')",
          "run": 'bash ci/gate_issue.sh "$([ "${{ steps.gate.outcome }}" = "success" ] && echo pass || echo fail)" '
                 'qa/out/report.md',
-         "env": [], "standby": "skipped: a failed gate is logged here, no issue is opened"},
+         "env": ["GH_TOKEN"], "standby": "skipped: a failed gate is logged here, no issue is opened"},
         {"name": "Open, update or close the report alert issue", "if": "always() && steps.due.outputs.fresh != '1'",
-         "run": "python3 ci/report_alert.py issue --store .store", "env": [],
+         "run": "python3 ci/report_alert.py issue --store .store", "env": ["GH_TOKEN"],
          "standby": "skipped: issues stay with GitHub's runs"},
         {"name": "Save the store to the data branch", "if": "always() && steps.verdict.outputs.numbers == '1'",
-         "run": 'python3 ci/datastore.py prune --dir .store case "$REASON" in hourly|report|manual) WHY="$REASON" ;; *) '
+         "run": 'auth=$(printf \'x-access-token:%s\' "$GH_TOKEN" | base64 | tr -d \'\\n\') echo "::add-mask::$auth" '
+                'export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader '
+                'GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" '
+                'python3 ci/datastore.py prune --dir .store case "$REASON" in hourly|report|manual) WHY="$REASON" ;; *) '
                 'WHY="$EVENT" ;; esac python3 ci/datastore.py commit-push --dir .store -m "publish '
                 '$(date -u +%Y-%m-%dT%H:%MZ) ($WHY)" --daily-if-new days/ '
                 '--squash-if-due size_kb=$(gh api "repos/$GITHUB_REPOSITORY" --jq .size 2>/dev/null || echo 0) echo '
                 '"repository size: $((size_kb / 1024)) MB" if [ "$size_kb" -gt 1500000 ]; then echo "::warning::the '
                 'repository is over 1.5 GB; see the growth budget in ci/datastore.py"; fi',
-         "env": ["EVENT", "REASON"],
-         "standby": "build(): the same prune and commit-push with --no-push, then push_pending(); no size line"},
+         "env": ["EVENT", "REASON", "GH_TOKEN"],
+         "standby": "build(): the same prune and commit-push with --no-push, then push_pending() with the Mac's own git "
+                    "login (no token, no header); no size line"},
         {"name": "Save the on-chain state",
          "if": "always() && steps.verdict.outputs.numbers == '1' && steps.onchain.outputs.updated == '1'", "run": None,
          "env": [], "standby": "build(): the run's state is copied back to onchain/state on the same condition"},
@@ -731,7 +747,7 @@ class Standby(object):
             return DEFAULT_DOMAIN
 
     def site(self):
-        """ci/live.py's reading of the live site: (ok | none | error, meta)."""
+        """ci/live.py's reading of the live site: (ok | none | invalid | error, meta)."""
         live.BASE = "https://" + self.domain
         try:
             return live.live_meta()
@@ -996,7 +1012,7 @@ class Standby(object):
             raise RuntimeError("ci/env.sh gave no paths: %s" % last_line(out))
         return base
 
-    def build(self, reason, commit=True):
+    def build(self, reason, commit=True, first_deploy=False):
         """publish.yml's build job as an hourly run. Returns {"gate": exit code, "numbers": bool, "line": the gate's
         RESULT line, "last": its last line, "seconds": n}. commit=False (rehearse): nothing is committed and every
         change in store/ is discarded afterwards."""
@@ -1039,10 +1055,11 @@ class Standby(object):
         code, out = self.sh(self.py("ci/live.py", "fetch", "--out", "qa/out/previous"), 600, cwd=self.code, env=env,
                             name="previous")
         self.log(last_line(out))
-        gate, out = self.sh(self.py("qa/gate.py", "--previous", "qa/out/previous", "--render", "--render-args",
-                                    "--shots qa/out/shots --no-shift", "--out", "qa/out", "--build-outcome", outcome,
-                                    "--build-log", "qa/out/build.log"), min(20 * 60, self.left()), cwd=self.code,
-                            env=env, name="gate")
+        render_args, full = self.gate_render_args(env)
+        gate, out = self.sh(self.gate_command(outcome, render_args, first_deploy), min(20 * 60, self.left()),
+                            cwd=self.code, env=env, name="gate")
+        if gate == 0 and full and commit:
+            self.record_full_pass(env)
         result = {"gate": gate, "numbers": False, "line": last_line(out, "RESULT:"), "last": last_line(out),
                   "blocking": []}
         try:
@@ -1072,6 +1089,27 @@ class Standby(object):
         shutil.rmtree(work, ignore_errors=True)
         result["seconds"] = round(self.clock() - started_at)
         return result
+
+    def gate_command(self, outcome, render_args, first_deploy=False):
+        """publish.yml's gate command; --first-deploy only when a rehearsal by hand asks for it."""
+        return self.py("qa/gate.py", "--previous", "qa/out/previous", "--render", "--render-args", render_args,
+                       "--out", "qa/out", "--build-outcome", outcome, "--build-log", "qa/out/build.log") + \
+            (["--first-deploy"] if first_deploy else [])
+
+    def gate_render_args(self, env):
+        """(render.mjs's arguments, full): as an hourly run on GitHub, the layout-shift check is left out (--no-shift) only
+        when this code has a recorded pass of the full page check in store/ (ci/full_check.py passed); otherwise the full
+        check runs, controls blocking, about three minutes more on this Mac (audit B13)."""
+        code, out = self.sh(self.py("ci/full_check.py", "passed", "--store", self.store), 120, cwd=self.code, env=env,
+                            name="full-check")
+        self.log(last_line(out) or "full page check: no answer from ci/full_check.py (exit %s): the full check runs" % code)
+        return ("--shots qa/out/shots --no-shift", False) if code == 0 else ("--shots qa/out/shots", True)
+
+    def record_full_pass(self, env):
+        """A full page check passed on this code: recorded in store/ (ci/full_check.py record), committed with the build."""
+        code, out = self.sh(self.py("ci/full_check.py", "record", "--store", self.store), 120, cwd=self.code, env=env,
+                            name="full-check")
+        self.log(last_line(out) or "full page check: the pass could not be recorded (exit %s)" % code)
 
     def preview_images(self, env):
         """publish.yml's two image steps after a passing gate: the pages' preview images (30 s), then the deployed copy of
@@ -1175,7 +1213,7 @@ class Standby(object):
 
     def assess(self, boundary):
         state, _ = self.site()
-        if state not in ("ok", "none"):
+        if state not in ("ok", "none", "invalid"):       # an answer of any kind: this Mac has internet
             return judge(boundary, False, None, None, None)
         self.read_vars()
         ticks, publishes = self.gh_runs("tick.yml"), self.gh_runs("publish.yml")
@@ -1303,9 +1341,10 @@ class Standby(object):
             print("  " + line)
         return 0
 
-    def rehearse(self, deploy=False):
+    def rehearse(self, deploy=False, first_deploy=False):
         """Regardless of GitHub: refresh code and store, build, gate; stop before the deploy (or deploy). Never
-        commits or pushes; store/ is left as it was found."""
+        commits or pushes; store/ is left as it was found. first_deploy: the gate passes an address that serves no build
+        yet (qa/gate.py --first-deploy), the Mac's way to a first deployment at https://<VM_DOMAIN>."""
         with self.locked() as got:
             if not got:
                 print("a standby run is active; try again in a few minutes")
@@ -1313,11 +1352,12 @@ class Standby(object):
             self.echo = True
             self.until = self.clock() + 45 * 60
             t0 = self.clock()
-            self.log("rehearsal%s: start" % (" with a deploy" if deploy else ""))
+            self.log("rehearsal%s%s: start" % (" with a deploy" if deploy else "",
+                                                ", as a first deployment (--first-deploy)" if first_deploy else ""))
             self.refresh_code()
             self.refresh_store(push=False, tidy=True)   # never pushes; a reading a cut-short run left is committed
             self.read_vars()
-            result = self.build("rehearsal", commit=False)
+            result = self.build("rehearsal", commit=False, first_deploy=first_deploy)
             print("gate: exit %s, %d s" % (result["gate"], result["seconds"]))
             print("gate line: %s" % result["line"])
             print("gate last line: %s" % result["last"])
@@ -1374,6 +1414,8 @@ def main():
         sub.add_parser(name)
     p = sub.add_parser("rehearse")
     p.add_argument("--deploy", action="store_true", help="also deploy the build to Cloudflare (once, in a safe window)")
+    p.add_argument("--first-deploy", action="store_true",
+                   help="by hand only: no address serves a build yet, so the gate does not compare history (qa/gate.py)")
     p = sub.add_parser("plist")
     p.add_argument("--python", required=True)
     p.add_argument("--path", required=True)
@@ -1391,7 +1433,7 @@ def main():
     if args.cmd in ("arm", "disarm"):
         return standby.set_mode(LIVE if args.cmd == "arm" else SHADOW)
     if args.cmd == "rehearse":
-        return standby.rehearse(deploy=args.deploy)
+        return standby.rehearse(deploy=args.deploy, first_deploy=args.first_deploy)
     if args.cmd == "plist":
         return standby.plist(args.python, args.path)
     return standby.prepare()

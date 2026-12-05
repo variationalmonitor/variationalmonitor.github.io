@@ -526,6 +526,37 @@ class States(unittest.TestCase):
         self.assertEqual(" ".join(cmds[0]), steps["Draw the link-preview images"]["run"])
         self.assertTrue(" ".join(cmds[1]).endswith(steps["Keep the deployed image where none was drawn"]["run"][len("python3 "):]))
 
+    def test_the_gate_leaves_the_layout_shift_check_out_only_for_code_with_a_recorded_full_pass(self):
+        # audit B13: as publish.yml's Gate step, ci/full_check.py passed on store/ decides; a full pass is recorded there
+        for answer, want in ((0, ("--shots qa/out/shots --no-shift", False)), (1, ("--shots qa/out/shots", True))):
+            s = self.fake(HALF + 8 * MIN, mode=sb.LIVE)
+            s.sh = lambda cmd, timeout, cwd=None, env=None, name=None, raw=False, s=s, answer=answer: (
+                s.calls.append(("sh", list(cmd), dict(env or {}))) or (answer, "full page check: ..."))
+            self.assertEqual(s.gate_render_args({}), want)
+            self.assertEqual(s.subprocesses()[-1][-4:], ["ci/full_check.py", "passed", "--store", s.store])
+            s.record_full_pass({})
+            self.assertEqual(s.subprocesses()[-1][-4:], ["ci/full_check.py", "record", "--store", s.store])
+        import inspect
+        src = inspect.getsource(sb.Standby.build)
+        self.assertIn("render_args, full = self.gate_render_args(env)", src)
+        self.assertIn("if gate == 0 and full and commit:", src)
+        self.assertNotIn("--shots qa/out/shots --no-shift", src, "no fixed --no-shift left in build()")
+
+    def test_a_first_deployment_is_gated_with_the_flag_only_from_a_rehearsal_by_hand(self):
+        # review of 5 Dec 2026: the way through when no address serves a build (ci/hosting.py, qa/gate.py --first-deploy)
+        s = self.fake(HALF + 8 * MIN, mode=sb.LIVE)
+        plain = s.gate_command("success", "--shots qa/out/shots")
+        self.assertNotIn("--first-deploy", plain)
+        self.assertEqual(s.gate_command("success", "--shots qa/out/shots", first_deploy=True), plain + ["--first-deploy"])
+        import inspect
+        self.assertIn("first_deploy=first_deploy", inspect.getsource(sb.Standby.rehearse))
+        for method in (sb.Standby.takeover_tick, sb.Standby.catch_up, sb.Standby.normal):
+            self.assertNotIn("first_deploy", inspect.getsource(method), "only a rehearsal by hand passes the flag")
+        with mock.patch("sys.argv", ["standby.py", "rehearse", "--deploy", "--first-deploy"]), \
+                mock.patch.object(sb.Standby, "rehearse", return_value=0) as reh, mock.patch.object(sb.Standby, "__init__", return_value=None):
+            sb.main()
+        reh.assert_called_once_with(deploy=True, first_deploy=True)
+
     def test_the_lock_lets_one_run_at_a_time(self):
         s = self.fake(HALF + 8 * MIN, mode=sb.LIVE)
         with s.locked() as got:

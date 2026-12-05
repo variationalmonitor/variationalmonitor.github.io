@@ -13,9 +13,16 @@
 // check after the data went stale, then one every 6 hours while it lasts. Unreadable: one message per hour, on the :15
 // check. A file is read up to three times, 5 seconds apart, before it counts as unreadable.
 //
+// Every read has a deadline (LIMITS.readMs, the answer and its body; the KV memo and the home page too) and the build's
+// check and the relay's check run side by side, each with its own reads and its own message, so a site or a relay
+// that never answers cannot silence the other alarm (audit B36, 5 Dec 2026). The relay's memo is written only after
+// Telegram took its message: a refused send is tried again on the next check, dated from the first check that saw the
+// relay stopped; and "back" needs an answer whose clock is recent, not just an answer (audit B35).
+//
 // Config (wrangler.toml): SITE_URL, GATE_ISSUES_URL. Secrets, set by the owner with `wrangler secret put`:
-// TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID. Without them the message is only logged. A failed send throws, so it shows in
-// the Worker's logs. Every request gets 404: the Worker has no public address.
+// TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID. Without them the message is only logged. A failed send throws (after the
+// other check has had its turn), so it shows in the Worker's logs. Every request gets 404: the Worker has no public
+// address.
 //
 // The relay (relay/worker.js) tells the owner through the same path: watch/entry.js, the deployed entry, adds a Notify
 // entrypoint that only a service binding reaches (no route, no workers.dev, no HTTP path), and it calls relayNotice.
@@ -28,6 +35,27 @@ const RELAY_STOPPED_MS = 5 * 60e3;
 const ATTEMPTS = 3;
 const PAUSE_MS = 5000;
 const MEMO_KEY = "watch";
+// deadlines: one read of a file (its answer and its body), one Telegram send; the cron run's own limit is 15 minutes,
+// and the slowest path here (three reads, two pauses, a send) stays under a minute. Tests shorten them.
+export const LIMITS = { readMs: 10000, sendMs: 15000 };
+
+class Late extends Error {}
+
+/** fn(signal) within ms, else a Late error; the signal aborts the fetch behind it, and the race ends the wait even when
+ *  the answer or its body never comes. AbortSignal.timeout keeps its own clock (Workers and node alike). */
+async function within(ms, what, fn) {
+  const signal = AbortSignal.timeout(ms);
+  let onAbort;
+  const late = new Promise((_, reject) => {
+    onAbort = () => reject(new Late(`no answer within ${ms / 1000} s`));
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([fn(signal), late]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
 
 const pad = (n) => String(n).padStart(2, "0");
 
@@ -48,14 +76,19 @@ export function age(ms) {
 const hostOf = (site) => site.replace(/^https?:\/\//, "").replace(/\/+$/, "");
 const sleepFor = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** A JSON file of the site, read up to three times: {ok: true, doc} or {ok: false, why}. */
+/** A JSON file of the site, read up to three times, each read (answer and body) within LIMITS.readMs:
+ *  {ok: true, doc} or {ok: false, why}. */
 async function readJson(url, sleep) {
   let why = "";
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     try {
-      const res = await fetch(`${url}?t=${Date.now()}`, { headers: { "Cache-Control": "no-cache", "User-Agent": "variational-monitor-watch" } });
-      if (res.ok) return { ok: true, doc: await res.json() };
-      why = `HTTP ${res.status}`;
+      const doc = await within(LIMITS.readMs, url, async (signal) => {
+        const res = await fetch(`${url}?t=${Date.now()}`, { signal, headers: { "Cache-Control": "no-cache", "User-Agent": "variational-monitor-watch" } });
+        if (!res.ok) return { status: res.status };
+        return { doc: await res.json() };
+      });
+      if (!("status" in doc)) return { ok: true, doc: doc.doc };
+      why = `HTTP ${doc.status}`;
     } catch (err) {
       why = err instanceof SyntaxError ? "it is not JSON" : String(err && err.message || err);
       if (err instanceof SyntaxError) return { ok: false, why };
@@ -107,44 +140,55 @@ export function heldVerdict(site, read, now) {
   return { send: missed === 1 && now - (due + LAND_MS) < SLOT_MS, text, missed };
 }
 
-/** The live relay: {send, text, memo}. `memo` (KV, or null without the binding): {down_since, told}. */
+/** The live relay: {send, text, memo}. `memo` (KV, or null without the binding): {down_since, told}; the caller
+ *  writes `memo` only once the message was sent (when `send`), and else `pending` (the outage's start, not yet told). */
 export function relayVerdict(site, read, now, memo) {
   const host = hostOf(site);
   const stopped = !read.ok || (read.tickAt !== null && now - read.tickAt > RELAY_STOPPED_MS);
+  // "back" needs a clock that moves: an answer without a tick time after a known outage proves nothing
+  const recent = read.ok && read.tickAt !== null && now - read.tickAt <= RELAY_STOPPED_MS;
   const why = !read.ok ? `${host}/live/state.json does not answer (${read.why})` : `its clock stopped at ${utc(read.tickAt)}`;
   const text = `The live relay has stopped: ${why}. The $VAR page's live figures, the volume and the treasury's inflow stand still until it is back.`;
   if (memo === null) return { send: stopped && new Date(now).getUTCMinutes() < 30, text, memo: null };
   const m = memo || {};
   if (stopped) {
     if (m.told) return { send: false, text, memo: m };
-    const since = read.ok && read.tickAt !== null ? read.tickAt : now;
-    return { send: true, text, memo: { down_since: since, told: true } };
+    // a stop seen before whose message did not go keeps its first time
+    const since = Number.isFinite(m.down_since) ? m.down_since : read.ok && read.tickAt !== null ? read.tickAt : now;
+    return { send: true, text, memo: { down_since: since, told: true }, pending: { down_since: since } };
   }
-  if (m.told) return { send: true, text: `The live relay is back: it answers and its clock moves (it had stopped about ${age(now - m.down_since)} ago).`, memo: {} };
-  return { send: false, text: "", memo: m };
+  if (m.told && recent) return { send: true, text: `The live relay is back: it answers and its clock moves (it had stopped about ${age(now - m.down_since)} ago).`, memo: {} };
+  if (m.told) return { send: false, text: "", memo: m };
+  return { send: false, text: "", memo: Number.isFinite(m.down_since) ? {} : m };
 }
 
 async function siteAnswers(site) {
   try {
-    const res = await fetch(`${site.replace(/\/+$/, "")}/?t=${Date.now()}`, { headers: { "Cache-Control": "no-cache", "User-Agent": "variational-monitor-watch" } });
-    return res.ok ? "The site itself still answers with the last good build." : `The site itself does not answer (HTTP ${res.status}).`;
+    const status = await within(LIMITS.readMs, site, async (signal) =>
+      (await fetch(`${site.replace(/\/+$/, "")}/?t=${Date.now()}`, { signal, headers: { "Cache-Control": "no-cache", "User-Agent": "variational-monitor-watch" } })).status);
+    return status >= 200 && status < 300 ? "The site itself still answers with the last good build." : `The site itself does not answer (HTTP ${status}).`;
   } catch (e) {
     return `The site itself does not answer (${String(e && e.message || e).slice(0, 80)}).`;
   }
 }
 
+/** True once Telegram took the message; false without the secrets (only logged); throws when Telegram refused it or did
+ *  not answer within LIMITS.sendMs (a send that timed out may still arrive: the next check then tells it again). */
 async function notify(env, text) {
   if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) {
     console.log(`no Telegram secrets set; not sent: ${text}`);
     return false;
   }
-  const res = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text, disable_web_page_preview: true }),
+  return within(LIMITS.sendMs, "Telegram", async (signal) => {
+    const res = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+      method: "POST",
+      signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text, disable_web_page_preview: true }),
+    });
+    if (!res.ok) throw new Error(`Telegram sendMessage failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+    return true;
   });
-  if (!res.ok) throw new Error(`Telegram sendMessage failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
-  return true;
 }
 
 const NOTICE_MAX = 600;
@@ -156,26 +200,57 @@ export async function relayNotice(env, text) {
   return notify(env, line.startsWith("varmonitor relay:") ? line : `varmonitor relay: ${line}`);
 }
 
+/** The build: one missed (earlier, with where to look), or stale and unreadable as before. */
+async function checkBuild(env, now) {
+  const read = await readMeta(env.SITE_URL);
+  const held = heldVerdict(env.SITE_URL, read, now), stale = verdict(env.SITE_URL, read, now);
+  const build = held.send ? held : stale;
+  if (!build.send) {
+    console.log(`${read.ok ? "checked" : "unreadable, reported on the hour"}: ${stale.text}`);
+    return;
+  }
+  const issues = env.GATE_ISSUES_URL ? ` The gate's first failing lines are in its open issues: ${env.GATE_ISSUES_URL}` : "";
+  const text = `${build.text} ${await siteAnswers(env.SITE_URL)}${read.ok ? issues : ""}`;
+  if (await notify(env, text)) console.log(`sent: ${text}`);
+}
+
+/** The relay: stopped or back, remembered in OPS when the binding is there, and only once Telegram took the message. */
+async function checkRelay(env, now) {
+  const relay = await readRelay(env.SITE_URL);
+  let memo = null;
+  if (env.OPS) {
+    try {
+      const raw = await within(LIMITS.readMs, "OPS", async () => env.OPS.get(MEMO_KEY));
+      try { memo = JSON.parse(raw || "{}"); } catch { memo = {}; }
+    } catch (err) {
+      // the memo cannot be read: behave as without the binding (hourly while stopped), and write nothing
+      console.log(`the watch's memo could not be read (${String(err && err.message || err)}); this check acts without it`);
+      memo = null;
+    }
+  }
+  const rv = relayVerdict(env.SITE_URL, relay, now, memo);
+  const save = async (value) => {
+    if (memo !== null && JSON.stringify(value) !== JSON.stringify(memo)) await env.OPS.put(MEMO_KEY, JSON.stringify(value));
+  };
+  if (!rv.send) return save(rv.memo);
+  let sent = false;
+  try {
+    sent = await notify(env, rv.text);
+  } finally {
+    // told only once Telegram took it; a refused message keeps the outage's start for the next check's try
+    await save(sent ? rv.memo : rv.pending || memo);
+  }
+  if (sent) console.log(`sent: ${rv.text}`);
+}
+
 export default {
   async scheduled(controller, env) {
     if (!env.SITE_URL) throw new Error("SITE_URL is not set in wrangler.toml");
-    const now = controller.scheduledTime, out = [];
-    // the build: one missed (earlier, with where to look), or stale and unreadable as before
-    const read = await readMeta(env.SITE_URL);
-    const held = heldVerdict(env.SITE_URL, read, now), stale = verdict(env.SITE_URL, read, now);
-    const build = held.send ? held : stale;
-    if (build.send) {
-      const issues = env.GATE_ISSUES_URL ? ` The gate's first failing lines are in its open issues: ${env.GATE_ISSUES_URL}` : "";
-      out.push(`${build.text} ${await siteAnswers(env.SITE_URL)}${read.ok ? issues : ""}`);
-    } else console.log(`${read.ok ? "checked" : "unreadable, reported on the hour"}: ${stale.text}`);
-    // the relay: stopped or back, remembered in OPS when the binding is there
-    const relay = await readRelay(env.SITE_URL);
-    let memo = null;
-    if (env.OPS) { try { memo = JSON.parse((await env.OPS.get(MEMO_KEY)) || "{}"); } catch { memo = {}; } }
-    const rv = relayVerdict(env.SITE_URL, relay, now, memo);
-    if (env.OPS && JSON.stringify(rv.memo) !== JSON.stringify(memo)) await env.OPS.put(MEMO_KEY, JSON.stringify(rv.memo));
-    if (rv.send) out.push(rv.text);
-    for (const text of out) if (await notify(env, text)) console.log(`sent: ${text}`);
+    const now = controller.scheduledTime;
+    // side by side: a read that hangs or a send that fails in one never holds or silences the other
+    const results = await Promise.allSettled([checkBuild(env, now), checkRelay(env, now)]);
+    const failed = results.filter((r) => r.status === "rejected").map((r) => r.reason);
+    if (failed.length) throw failed.length === 1 ? failed[0] : new Error(failed.map((e) => String(e && e.message || e)).join("; "));
   },
   async fetch() {
     return new Response("Not found", { status: 404 });
