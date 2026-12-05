@@ -1302,6 +1302,23 @@ forgotten; a refusing endpoint is asked last, not never; the endpoint table adds
 with it or a lasting refusal, 324 runs): none stalls longer than 7505444 in the same cell
 (`tests/relay-endpoint-deployed.json`, measured once on that commit).
 
+The second review of round two (round 4, 5 Dec 2026): seven defects, all reproduced, five of them from the tick's
+deadlines; one class closes them. The rule (`duties()` in `relay/worker.js`): a bounded step that runs out of time
+leaves nothing saying it happened (nothing marked told, recorded, rejected or opened), keeps what it finished and
+resumes there, and cannot starve another duty. The tick serves its duties (each venue's upkeep, the treasury's reader,
+the token's reader with the ledger, the docs, the hourly code check and balance check) each with a share of what is
+left (at least its own minimum), the longest starved first: every due duty has its turn within two ticks, each venue's
+upkeep (pings and stale checks before any request; requests in the background, at most two sockets opening at once,
+one connect-token plan at a time) and the alerts every tick. The operator keys take at most a third of the tick and stay
+due when cut; the spare (1.5 s, or 30% of a short period), the sends' least wait and the block times' grace scale with
+a short period. A docs address is judged only once every chain answered (a cut check resumes with the chains left, each
+endpoint with its share of the time); a cut docs read is no read; an alert whose message did not go is not told (its
+cooldown and the hour's count undone); the hourly code check resumes next tick with what it read; a cut balance read
+keeps the hourly check due and counts no unverified. The rehearsal secret: requests during the Worker's KV read wait for
+it, the Worker carries the secret's digest (`X-Relay-Key`) and the object refuses an old one, and when the object last
+read its secret is saved. `tests/relay-tick-slow.test.mjs`: twelve calls slow in turn, just inside and just outside
+their bounds, ten ticks, at 5 s and at a preview's 1 s: (i), (ii), (iii) and every tick inside its period.
+
 For the page builder (what readers are sent that changed in `relay5`; field, before, after, what the page must do):
 1. `lg.genesis.tokens`, `lg.genesis.share`, `lg.bands.rows[].share`, `lgs.claimed_share`, `lgs.held_share`,
    `lgl.recipients[].share`. Before: 0 (and the total 0) when the distributor was funded before `from_block`. After: the
