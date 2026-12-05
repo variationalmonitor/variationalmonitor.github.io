@@ -895,7 +895,8 @@ export class Relay {
     // (the day's rows carried only once the erase went through: round 3, defect 6)
     if (this.ctx.storage.sql) { const carry = this.carryOf(now); try { Ledger.erase(this.ctx.storage); this.lgc.rows_carry = carry; } catch (e) { console.log(`ledger not erased: ${short(e)}`); } }
     this.ledger = null; this.lgQueue = [];
-    this.lgc = { ...this.lgc, status: "live", since: now, reason: null, retry_at: 0, told: false, behind_since: 0 };
+    this.lgc = { ...this.lgc, status: "live", since: now, reason: null, retry_at: 0, told: false, behind_since: 0, overpaid_told: false };
+    delete this.alerts.sent["ledger:overpaid"];
     // the first trade and launch price start again (a rehearsal over): the next first trade is the new epoch's
     this.first = null;
     try { await this.ctx.storage.delete("first"); } catch (e) { console.log(`first trade not cleared: ${short(e)}`); }
@@ -1070,7 +1071,9 @@ export class Relay {
   overpaidLine() { const l = this.ledger; try { return l && l.s.cursor !== null && (l.distribution(), l.overpaid) ? l.overpaid : null; } catch { return null; } }
   async tellOverpaid(now) {
     const o = this.overpaidLine(), l = this.ledger;
-    if (!o || this.lgc.overpaid_told) return;
+    // (round 15: the flag clears with the overpay, and at a reset or a rebuild, so it is told again when it comes back)
+    if (!o) { this.lgc.overpaid_told = false; return; }
+    if (this.lgc.overpaid_told) return;
     const t = (x) => l.tokens(x).toLocaleString("en-US", { maximumFractionDigits: 2 });
     if (await this.alert("ledger:overpaid", `The token's ledger counts ${t(o.claimed)} tokens paid out as claims, more than the ${t(o.total)} it counts as the distributor's total (what it held as the claims window opened and every receipt after): a share above 100% is never right, so the genesis total and every share of it are sent null. Check \`token_block\`: the distributor held tokens before the ledger's first block, so it is not the token's first block (then \`from_block\`); a rebuild reads from a corrected one.`, now)) this.lgc.overpaid_told = true;
   }
@@ -1425,7 +1428,9 @@ export class Relay {
     this.replay = null;
     this.lgc.rows_carry = carry;
     const why = this.lgc.rebuild === "log" ? "because its figures were saved before it kept a log of its transfers" : "on the operator's word";
-    this.lgc = { ...this.lgc, status: "behind", since: now, reason: `rebuilding ${why}`, retry_at: 0, told: false, behind_since: now, stopped_at: null, rebuild: null };
+    this.lgc = { ...this.lgc, status: "behind", since: now, reason: `rebuilding ${why}`, retry_at: 0, told: false, behind_since: now, stopped_at: null, rebuild: null, overpaid_told: false };
+    // (an overpay still there after the rebuild is told again at once, round 15)
+    delete this.alerts.sent["ledger:overpaid"];
     // started: the tables are empty, so the intent is spent; saved at once (an eviction before this save erases again,
     // which is harmless: nothing was read since)
     try { await this.save(now); } catch (e) { console.log(`state not saved: ${short(e)}`); }
