@@ -1,13 +1,13 @@
 // The lists the ledger's figures depend on (the coordinator's rule of 4 Dec 2026): while one is absent, the parts that
-// need it are null, never 0; when one arrives or grows late (the operator edits the launch facts), the ledger re-files what
-// already went to its new addresses and every figure, list, hourly point, wallet row, movement and minute equals a run
-// that had it from the first block: a DEX pool named an hour and more after tokens reached it, an exchange's contract, a
+// need it are null, never 0; when one arrives, grows or shrinks late (the operator edits the launch facts), the log is
+// replayed with it (round 5: the figures frozen meanwhile, a few transfers a tick between ranges, then swapped) and every
+// figure, list, hourly point, wallet row, movement and minute equals a run that had it from the first block: a DEX pool named an hour and more after tokens reached it, an exchange's contract, a
 // vesting contract, a distributor payment that was no claim, a burn address. Through the ledger and through the relay
 // object, whose launch facts are edited in OPS. No live endpoint is called.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { Ledger, ZERO, DEAD } from "../relay/ledger.js";
+import { Ledger, Replay, ZERO, DEAD } from "../relay/ledger.js";
 import { Rpc } from "../relay/chain.js";
 import { Relay, factsOf } from "../relay/worker.js";
 import { sqlStorage } from "./relay-sql.mjs";
@@ -41,14 +41,19 @@ function timeline() {
   return out;
 }
 
+/** The timeline applied as the relay applies it; `late` given at `lateAt`: the log replayed with it two transfers a
+ *  range between the next ones (logged with the figures frozen), then swapped. */
 function run(lists, { late = null, lateAt = null } = {}) {
-  const st = sqlStorage(), L = new Ledger(st, cfg(lists));
+  const st = sqlStorage();
+  let L = new Ledger(st, cfg(lists)), rp = null, given = false;
   L.setKinds(KINDS);
+  const swap = () => { rp.swap(L); L = new Ledger(st, cfg(late)); rp = null; };
   for (const t of timeline()) {
-    if (late && lateAt !== null && t.ts >= lateAt && !run.done) { L.setLists(late); run.done = true; }
-    L.apply({ from: L.cursor === null ? t.block : L.cursor + 1, to: t.block, ts: t.ts, transfers: [t] });
+    if (late && lateAt !== null && t.ts >= lateAt && !given) { given = true; if (L.setLists(late).replay) rp = new Replay(st, cfg(late)); }
+    L.apply({ from: L.cursor === null ? t.block : L.cursor + 1, to: t.block, ts: t.ts, transfers: [t], derive: !rp });
+    if (rp && rp.step(Infinity, 2, 1)) swap();
   }
-  run.done = false;
+  if (rp) { rp.step(Infinity); swap(); }
   return { L, st };
 }
 
@@ -58,9 +63,9 @@ function same(a, b, now) {
     hours: L.hours(now).map(({ wallets, ...x }) => x),
     wallets: [...Array.from({ length: 13 }, (_, i) => R(i)), W(1), W(2), W(3), W(4), X, D, B, P, V, E].map((x) => L.walletRow(x)),
     vmin: [...L.vmin.entries()].sort((x, y) => x[0] - y[0]),
-    pending: st.db.prepare("SELECT dest, sender, amount FROM lg_pending ORDER BY dest, sender, amount").all().map((r) => ({ ...r })),
-    xfer: st.db.prepare("SELECT a, block, idx, other, amount, kind, c, rc, ts FROM lg_xfer ORDER BY a, block, idx").all().map((r) => ({ ...r })),
-    hist: st.db.prepare("SELECT a, h, bal, claimed, kept FROM lg_hist ORDER BY a, h").all().map((r) => ({ ...r })),
+    pending: st.db.prepare(`SELECT dest, sender, amount FROM ${L.P}pending ORDER BY dest, sender, amount`).all().map((r) => ({ ...r })),
+    xfer: st.db.prepare(`SELECT a, block, idx, other, amount, kind, c, rc, ts FROM ${L.P}xfer ORDER BY a, block, idx`).all().map((r) => ({ ...r })),
+    hist: st.db.prepare(`SELECT a, h, bal, claimed, kept FROM ${L.P}hist ORDER BY a, h`).all().map((r) => ({ ...r })),
     burns: L.burnList.map(({ usd, ...x }) => x),
   });
   const x = pick(a.L, a.st), y = pick(b.L, b.st);
@@ -101,20 +106,24 @@ test("while a list is absent the parts that need it are null, never 0; given emp
 });
 
 for (const [name, key] of [["a DEX pool", "pools"], ["an exchange's contract", "exchange"], ["a vesting contract", "vesting"], ["a payment that was no claim (exclude)", "exclude"], ["a burn address", "burn"]]) {
-  test(`${name} named late, after tokens reached it: re-filed, every figure equal to a run that had it from the first block`, () => {
+  test(`${name} named late, after tokens reached it: the log replayed, every figure equal to a run that had it from the first block`, () => {
     const full = run(FULL), lists = { ...FULL, [key]: EMPTY[key] };
     const late = run(lists, { late: FULL, lateAt: (H0 + 5) * 3600 });
     same(full, late, END);
   });
 }
 
-test("all five named late together, an hour in, and named again (nothing more to do)", () => {
+test("all five named late together, an hour in, and named again (nothing more to do); one taken off a list is replayed too", () => {
   const full = run(FULL), late = run(EMPTY, { late: FULL, lateAt: (H0 + 1) * 3600 + 30 * 60 });
   same(full, late, END);
-  assert.equal(late.L.setLists(FULL).added, 0);
-  const off = late.L.setLists({ ...FULL, pools: [] });
-  assert.deepEqual(off.dropped, [`pools ${P}`], "taken off a list: still in force, said, until a rebuild");
+  assert.deepEqual(late.L.setLists(FULL), { replay: false });
   same(full, late, END);
+  // taken off a list (round 4: kept in force until a rebuild): the facts changed, the log replayed with them
+  const fewer = { ...FULL, pools: [] };
+  assert.deepEqual(late.L.setLists(fewer), { replay: true });
+  same(full, late, END);                                     // frozen until the swap
+  const rp = new Replay(late.st, cfg(fewer)); rp.step(Infinity); rp.swap(late.L);
+  same(run(fewer), { L: new Ledger(late.st, cfg(fewer)), st: late.st }, END);
 });
 
 test("the relay object: a pool the chain cannot tell named in the launch facts after its range was applied, equal to facts that had it", async (t) => {
@@ -160,21 +169,23 @@ test("the relay object: a pool the chain cannot tell named in the launch facts a
   assert.equal(b.r.ledger.walletRow(addr(sale.topics[1])).row[5].find((m) => m[3] === pool.slice(2))[2], 2, "its movement now reads `pool`");
 });
 
-test("an exchange named late: the largest wallets' 7-day change waits until its starting hour is after the re-filing", () => {
+test("an exchange named late: the largest wallets' 7-day change, replayed, is the one a run with it from the first block gives (round 4 withheld it a week)", () => {
   const big = A("b19"), mk = (lists) => {
-    const st = sqlStorage(), L = new Ledger(st, cfg(lists));
-    L.setKinds({ ...KINDS, [big]: { kind: "wallet" } });
+    const st = sqlStorage();
+    const box = { L: new Ledger(st, cfg(lists)), st };
+    box.L.setKinds({ ...KINDS, [big]: { kind: "wallet" } });
     let block = 10;
-    const at = (h, to, tokens, from = ZERO) => { const t = { block: block++, index: 0, ts: (H0 + h) * 3600 + 60, from, to, amount: BigInt(tokens) * ONE, tx: null };
-      L.apply({ from: L.cursor === null ? t.block : L.cursor + 1, to: t.block, ts: t.ts, transfers: [t] }); };
-    at(0, DIST, 1000); at(0, R(1), 10, DIST);
-    for (let h = 1; h <= 200; h++) at(h, h === 3 ? big : W(h % 7), h === 3 ? 500000 : 1);
-    return { L, at };
+    box.at = (h, to, tokens, from = ZERO) => { const t = { block: block++, index: 0, ts: (H0 + h) * 3600 + 60, from, to, amount: BigInt(tokens) * ONE, tx: null };
+      box.L.apply({ from: box.L.cursor === null ? t.block : box.L.cursor + 1, to: t.block, ts: t.ts, transfers: [t] }); };
+    box.at(0, DIST, 1000); box.at(0, R(1), 10, DIST);
+    for (let h = 1; h <= 200; h++) box.at(h, h === 3 ? big : W(h % 7), h === 3 ? 500000 : 1);
+    return box;
   };
-  const late = mk(EMPTY), now = (H0 + 201) * 3600;
+  const named = { ...EMPTY, exchange: [big] }, early = mk(named), late = mk(EMPTY), now = (H0 + 201) * 3600;
   assert.ok(late.L.walletsShare(now).change_7d > 0, "the big wallet arrived nine days back: counted then and now");
-  late.L.setLists({ ...EMPTY, exchange: [big] });
-  assert.equal(late.L.walletsShare(now).change_7d, null, "named an exchange's: no change given that would show a drop that never happened");
-  for (let h = 202; h <= 202 + 7 * 24; h++) late.at(h, W(1), 1);
-  assert.ok(late.L.walletsShare((H0 + 203 + 7 * 24) * 3600).change_7d !== null, "a week on, counted the new way at both ends");
+  assert.deepEqual(late.L.setLists(named), { replay: true });
+  const rp = new Replay(late.st, cfg(named)); rp.step(Infinity); rp.swap(late.L);
+  late.L = new Ledger(late.st, cfg(named));
+  assert.deepEqual(late.L.walletsShare(now), early.L.walletsShare(now));
+  assert.ok(late.L.walletsShare(now).change_7d !== null, "a figure at once, counted the new way at both ends");
 });

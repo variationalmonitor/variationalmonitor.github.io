@@ -48,7 +48,7 @@ test("B01: a from_block given before the ledger applied anything counts the clai
   assert.equal(o.r.ledger.s.flows, 25);
 });
 
-test("B01: a from_block given after the ledger applied blocks with no window: claims null, the operator told, a rebuild counts them", async (t) => {
+test("B01: a from_block given after the ledger applied blocks with no window: the log replayed with it (round 5), the payment before the window no claim; one before the log's first block null, told, and counted by a rebuild", async (t) => {
   quiet(t);
   const w = chain([tr(10, 0, ZERO, DIST, 100), tr(12, 0, DIST, R(9), 5), tr(30, 0, DIST, R(1), 25)]);
   const o = object(w, { launch: { token_block: 10 } });
@@ -56,13 +56,25 @@ test("B01: a from_block given after the ledger applied blocks with no window: cl
   await until(o, () => o.r.ledger.cursor === w.head);
   o.setFacts({ from_block: 25 });
   await o.step();
-  assert.equal(o.r.hub.lg.genesis, null, "the payment at block 12 was filed as a claim before the window was known");
-  assert.match(o.sent.find((s) => /does not cover/.test(s)) || "", /claims are to count from block 25, but the ledger read from block 0 and counted flows from its first block/);
-  o.kv.ledger = "rebuild 2026-12-05T10:00Z";
-  await o.step();
-  await until(o, () => o.r.ledger.cursor === w.head && o.r.lgc.status === "live");
+  await until(o, () => o.r.lgc.status === "live" && o.r.hub.lg.genesis);
   assert.equal(o.r.hub.lg.genesis.claimed, 25, "the payment before the window is no claim");
   assert.equal(o.r.hub.lg.genesis.recipients, 1);
+  assert.ok(!o.sent.some((s) => /does not cover/.test(s)), "the log covers it: nothing to tell");
+  // a window before the log's first block: what the log never held cannot be replayed
+  const w2 = chain([tr(10, 0, ZERO, DIST, 100), tr(12, 0, DIST, R(9), 5), tr(30, 0, DIST, R(1), 25)]);
+  const o2 = object(w2, { launch: { from_block: 25 } });
+  await o2.start();
+  await until(o2, () => o2.r.ledger.cursor === w2.head);
+  o2.setFacts({ from_block: 11 });
+  await o2.step();
+  await until(o2, () => o2.r.lgc.status === "live");
+  assert.equal(o2.r.hub.lg.genesis, null, "claims from block 11: the log starts at 25");
+  assert.match(o2.sent.find((s) => /does not cover/.test(s)) || "", /claims are to count from block 11, but the ledger read from block 25/);
+  o2.kv.ledger = "rebuild 2026-12-05T10:00Z";
+  await o2.step();
+  await until(o2, () => o2.r.ledger.cursor === w2.head && o2.r.lgc.status === "live");
+  assert.equal(o2.r.hub.lg.genesis.claimed, 30, "both payments, read from block 11");
+  assert.equal(o2.r.hub.lg.genesis.recipients, 2);
 });
 
 // ---------- B02: the distribution's size ----------
@@ -124,7 +136,7 @@ test("B03: a range cut at LEDGER_CAP keeps the hash of the part's last block; af
   await o.step();
   const at = o.r.ledger.cursor;
   assert.ok(at < w.head, `cut short (at ${at})`);
-  assert.deepEqual(o.r.ledger.s.hash, { block: at, hash: "0x" + at.toString(16).padStart(64, "0") }, "the part's own last block and its hash");
+  assert.deepEqual(o.r.ledger.log.hash, { block: at, hash: "0x" + at.toString(16).padStart(64, "0") }, "the part's own last block and its hash, kept with the log's cursor");
   // a restart (the queue lost), and the part's last block replaced meanwhile
   const o2 = o.again({ env: { LEDGER_CAP: "2" } });
   await o2.start();
@@ -479,7 +491,7 @@ test("B17: lgl.claims lists the latest claims newest first; a payment to an addr
 });
 
 // ======== round 2 ========
-const { Ledger: LedgerR2 } = await import("../relay/ledger.js");
+const { Ledger: LedgerR2, Replay: ReplayR2 } = await import("../relay/ledger.js");
 const { sqlStorage: sqlR2 } = await import("./relay-sql.mjs");
 const ledgerR2 = (more = {}) => { const st = sqlR2(); return { st, L: new LedgerR2(st, { key: "t", decimals: 18, distributor: DIST, flows_from: 20, supply: 1000, published: [], exclude: [], exchange: [], pools: [], vesting: {}, burn: [], ...more }) }; };
 const TT = (b, f, to, n, i = 0) => ({ block: b, index: i, ts: TS0R2 + b * 12, from: f, to, amount: BigInt(n) * ONE, tx: null });
@@ -695,12 +707,15 @@ test("E05: an address named in `exclude` late leaves exactly the pending rows a 
     L.apply({ from: 20, to: 40, ts: TS0R2 + 480, transfers: [TT(21, DIST, X, 50), TT(22, DIST, R(1), 30), TT(23, X, D1, 10), TT(24, X, D2, 5), TT(25, R(1), D1, 7), TT(26, X, D1, 1, 1)] });
     return { L, st };
   };
-  const late = run([]);
-  late.L.setLists({ exclude: [X], exchange: [], pools: [], vesting: {}, burn: [] });
+  const late = run([]), lists = { exclude: [X], exchange: [], pools: [], vesting: {}, burn: [] };
+  // round 5: the log replayed with the new list, swapped
+  assert.deepEqual(late.L.setLists(lists), { replay: true });
+  const rp = new ReplayR2(late.st, { ...late.L.cfg, ...lists }); rp.step(Infinity); rp.swap(late.L);
+  late.L = new LedgerR2(late.st, { ...late.L.cfg, ...lists });
   const early = run([X]);
-  const rows = (st) => st.db.prepare("SELECT dest, sender, amount FROM lg_pending ORDER BY dest, sender, amount").all().map((r) => ({ ...r }));
-  assert.deepEqual(rows(late.st), rows(early.st));
-  assert.deepEqual(rows(late.st).map((r) => r.sender), [R(1)]);
+  const rows = ({ L, st }) => st.db.prepare(`SELECT dest, sender, amount FROM ${L.P}pending ORDER BY dest, sender, amount`).all().map((r) => ({ ...r }));
+  assert.deepEqual(rows(late), rows(early));
+  assert.deepEqual(rows(late).map((r) => r.sender), [R(1)]);
   assert.deepEqual(late.L.exact(), early.L.exact());
 });
 
