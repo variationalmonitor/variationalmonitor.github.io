@@ -46,7 +46,8 @@ test("the kit can fail: a late list taken only for what comes next, frozen figur
   // (2) a replay whose live figures keep moving with the new facts' ranges (not frozen): caught by check 1
   const apply = Ledger.prototype.apply;
   try {
-    Ledger.prototype.apply = function (g) { return apply.call(this, { ...g, derive: true }); };
+    // (round 7: the ledger's own guard, a stale ledger only logs, removed with it)
+    Ledger.prototype.apply = function (g) { this.stale = false; return apply.call(this, { ...g, derive: true }); };
     assert.ok(K.run(h, 3, [["exclude", 1]]), "figures not frozen during a replay: caught");
   } finally { Ledger.prototype.apply = apply; }
   // (3) a figure nulled with nothing told, and a list cut short
