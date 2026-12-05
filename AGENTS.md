@@ -308,10 +308,17 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 --persist-to <dir>`, then `/cdn-cgi/handler/scheduled?cron=6,36+*+*+*+*`, and `ci/recorder.py restore --kv-local
 <dir>` reads what it stored. Every named export of `worker.js` must be a function, or workerd will not start it.
 
-## The relay (deployed: `relay5` at `2587885` since 5 Dec 2026 08:00 UTC)
+## The relay (deployed at `c6be905` since 5 Dec 2026 16:16 UTC)
 
-What is deployed: `relay5` at `2587885`, since 5 Dec 2026 08:00:41 UTC (version `0d33e87d`; before it `relay5` at
-`91af126`, version `36d1558c`, the rollback target, from 05:20:41 UTC). Rounds 11 to 15 lie between the two: the
+Cloudflare serves version `55de561e` from `c6be905`. Its rollback target is `0d33e87d` from `2587885`.
+The opening price uses the selected venue's final supported close in the first five-minute bucket. Missing evidence
+leaves the price unavailable. The chain readers recover from a temporary endpoint refusal without dropping their place.
+The rehearsal login and socket expiry procedure is below. Both independent reviews cleared these bytes. The upgrade
+and rollback passed 14 checks and 187,045 recorded transfers matched the independent ledger. The deployed public relay
+kept its epoch, continued ticking and advanced the treasury reader with no open alerts. The token ledger was dormant.
+
+Previous deployment on 5 Dec 2026 at 08:00:41 UTC: `relay5` at `2587885` (version `0d33e87d`; before it `relay5` at
+`91af126`, version `36d1558c`, from 05:20:41 UTC). Rounds 11 to 15 lie between the two: the
 operator's keys in force from the first tick after an eviction; the wallet lookup 503 unless the figures are live;
 "live" measured against the chain reader's safe block; every unusable part of `launch` said once
 (`src.launch_problems`); and what the token-side rehearsal of 5 Dec 2026 (05:47 to 06:08 UTC, USDT on Arbitrum as the
