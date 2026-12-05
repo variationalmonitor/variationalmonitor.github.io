@@ -72,7 +72,11 @@ export class Opening {
     const before = JSON.stringify(this.s), s = this.s, from = this.from(at), oldFrom = s.from, old = s.first;
     const changed = oldFrom !== (finite(from) ? from : null);
     const rows = new Map();
-    for (const b of s.minutes.map(expand).concat(history)) { const r = compact(b); if (r && preferred(rows.get(r[0]), r)) rows.set(r[0], r); }
+    // Hub's published grouped candle records the actual selected reference. An older candidate may have pinned an
+    // unranked per-venue rollover before that choice; it cannot overrule the recorded market reference on restore.
+    const selected = new Map(history.filter(b => b && typeof b.ref === 'string').map(b => [b.start, b.ref]));
+    const pinned = s.minutes.filter(r => !selected.has(r[0]) || selected.get(r[0]) === r[3]);
+    for (const b of pinned.map(expand).concat(history)) { const r = compact(b); if (r && preferred(rows.get(r[0]), r)) rows.set(r[0], r); }
     for (const b of incoming) {
       const r = compact(b);
       if (!r) continue;

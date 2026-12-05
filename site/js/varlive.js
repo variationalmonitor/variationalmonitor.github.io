@@ -41,6 +41,7 @@ export class Ledger {
     this.f = file;
     this.forming = new Map();
     this.at = null;
+    this.priceAt = null;
     // a base taken over (a newer treasury after a gap) shows the relay ledger's figures at once
     if (this.lgLast) this.applyLg(this.lgLast);
     if (this.lglLast) this.applyLgl(this.lglLast);
@@ -49,8 +50,9 @@ export class Ledger {
 
   ticker(t) {
     const f = this.f, m = f.market || (f.market = {});
-    if (!Number.isFinite(t.price)) return [];
+    if (!Number.isFinite(t.price) || !this.priceEligible(t.ts)) return [];
     m.price = t.price;
+    this.priceAt = Number.isFinite(t.ts) ? t.ts : null;
     if (Number.isFinite(t.turnover)) m.volume_24h = r2(t.turnover);
     // the volume by exchange table from the ticker's own figures: the reference exchange's row is the tile's price
     if (t.venues && typeof t.venues === 'object') {
@@ -173,9 +175,15 @@ export class Ledger {
     return ['var.venues'];
   }
 
+  priceEligible(ts) {
+    const first = Date.parse(this.f.market?.first_trade || '');
+    return !this.relayFirst || (Number.isFinite(first) && Number.isFinite(ts) && ts >= first);
+  }
+
   change(ms) {
     const m = this.f.market, first = Date.parse(m.first_trade);
-    if (Number.isFinite(m.launch_price) && m.launch_price > 0) m.since_launch = m.price / m.launch_price - 1;
+    if (this.priceEligible(this.priceAt) && Number.isFinite(m.price) && Number.isFinite(m.launch_price) && m.launch_price > 0) m.since_launch = m.price / m.launch_price - 1;
+    else delete m.since_launch;
     if (Number.isFinite(first) && ms - first >= 24 * 60 * MIN) {
       const ref = this.closeAt(ms - 24 * 60 * MIN);
       if (ref) m.change_24h = m.price / ref - 1;
@@ -194,9 +202,10 @@ export class Ledger {
   /** A minute of the venue's trading (again as it forms): the forming bars, high and low. */
   kline(k) {
     const f = this.f, m = f.market || (f.market = {});
-    if (!Number.isFinite(k.c) || !Number.isFinite(k.start)) return [];
+    if (!Number.isFinite(k.c) || !Number.isFinite(k.start) || !this.priceEligible(k.start)) return [];
     if (Date.parse(f.as_of) > k.start) return [];                 // the file already holds this minute
     m.price = k.c;
+    this.priceAt = k.start;
     const moved = this.refRow();
     const first = Date.parse(m.first_trade);
     this.change(k.start + MIN);
@@ -736,6 +745,7 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
       return;
     }
     const start = Math.floor(t / MIN) * MIN;
+    if (!Number.isFinite(state.priceTs) || state.priceTs < start) { state.priceTs = null; state.priceFresh = false; }
     if (state.stage === 'before') {
       if (doc.unarmed || !L) return;              // taken again when the launch facts come (sink.launch)
       trade(doc, { start }, L);
@@ -769,6 +779,7 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
     }
     if (lp != null) m.launch_price = lp;
     else delete m.launch_price;
+    if (!ledger.priceEligible(ledger.priceAt)) delete m.price;
     delete m.since_launch;
     if (Number.isFinite(m.price)) ledger.change(Date.parse(ledger.at || '') || Date.now());
     mark(['var.t_price', 'var.price', 'var.net', 'var.t_net']);
@@ -823,6 +834,7 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
     launchAt: () => (L ? Date.parse(L.at) : NaN),
     // before the first trade a ticker is kept, not shown: the one pushed in the first trade's own minute is applied with it
     ticker: t => {
+      if (state.stage !== 'before' && !ledger.priceEligible(t.ts)) return;
       if (Number.isFinite(t.price) && Number.isFinite(t.ts)) { state.priceTs = t.ts; state.priceFresh = true; }
       if (state.stage !== 'before') mark(ledger.ticker(t)); else lastTicker = t;
     },
@@ -986,8 +998,10 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
         go('trading');
       }
     }
-    if (tkOk && Number.isFinite(fb.tk.ts)) { state.priceTs = fb.tk.ts; state.priceFresh = false; }
-    if (tkOk) ledger.ticker({ price: fb.tk.price, turnover: fb.tk.turnover, ts: fb.tk.ts, venues: fb.tk.venues, ref: fb.tk.ref || null, net_24h: fb.tk.net_24h, net_from: fb.tk.net_from, sides: fb.tk.sides });
+    if (tkOk && ledger.priceEligible(fb.tk.ts)) {
+      if (Number.isFinite(fb.tk.ts)) { state.priceTs = fb.tk.ts; state.priceFresh = false; }
+      ledger.ticker({ price: fb.tk.price, turnover: fb.tk.turnover, ts: fb.tk.ts, venues: fb.tk.venues, ref: fb.tk.ref || null, net_24h: fb.tk.net_24h, net_from: fb.tk.net_from, sides: fb.tk.sides });
+    }
     if (mkOk) ledger.venues(fb.market);
     if (fb.lg && !keep && !retracted.has('lg')) { ledger.applyLg(fb.lg); state.ledger = { status: 'fallback', ts: fb.lg.ts || file.as_of, note: null }; }
     else if (keep) state.ledger = { status: 'fallback', ts: held.ts || null, note: null };

@@ -337,3 +337,74 @@ test('legacy rounded bars do not become positive/zero evidence and unchanged rec
   for (let i = 0; i < 1000; i++) o.r.reconcileFirst([], T('13:00'));
   assert.equal(update.mock.callCount(), 0, 'no scan, sort, or opening storage write on unchanged ticks');
 });
+
+test('Upbit native rollover before its FX reference stays absent while the USD venue publishes; late FX recovers supported bars', async t => {
+  t.mock.method(console, 'log', () => {});
+  const o = fixture({ at: iso(T('12:00')), venues: [{ venue: 'upbit', symbol: 'KRW-VAR' }, venue] });
+  t.after(() => o.stop()); await o.start(T('11:59'));
+  const up = o.r.links.get('upbit'); let now = T('12:00') + 58000; up.clock = () => now;
+  const emit = (minute, price) => {
+    now = T(minute) + 58000;
+    up.message(up.legs[0], JSON.stringify({ type: 'candle.1m', code: 'KRW-VAR', candle_date_time_utc: iso(T(minute)).slice(0, -1),
+      opening_price: price, high_price: price, low_price: price, trade_price: price, candle_acc_trade_price: 200000, timestamp: now }));
+    clearTimeout(o.r.timer); o.r.timer = 0;
+  };
+  emit('12:00', 1000); assert.doesNotThrow(() => o.r.toHub(now));
+  emit('12:01', 1100);
+  assert.equal(o.r.market.venues.get('upbit').usd(), undefined);
+  assert.equal(o.r.market.minutes.size, 0, 'unsupported rollover creates no empty minute or null entry');
+  assert.doesNotThrow(() => o.r.toHub(now));
+  assert.equal(o.r.hub.first, null);
+  await o.bars([bar(T('12:00'), 2), bar(T('12:04'), 3)], T('12:05') + 5000);
+  assert.deepEqual(o.r.hub.first, { trade: iso(T('12:00')), launch_price: 3, launch_price_at: iso(T('12:05')) });
+  assert.deepEqual(o.r.hub.bars.map(b => [b.ref, b.c, b.v]), [['bybit', 2, 100], ['bybit', 3, 100]], 'unconverted KRW contributes no false USD amount');
+  now = T('12:05') + 10000;
+  up.message(up.legs[0], JSON.stringify({ type: 'ticker', code: 'KRW-USDT', trade_price: 1000, timestamp: now }));
+  clearTimeout(o.r.timer); o.r.timer = 0;
+  emit('12:05', 3000); emit('12:06', 4000);
+  assert.doesNotThrow(() => o.r.toHub(now)); await o.r.firstSaved;
+  const converted = o.r.hub.bars.find(b => b.start === T('12:05'));
+  assert.equal(converted.ref, 'upbit'); assert.equal(converted.c, 3); assert.equal(converted.v, 200);
+  assert.equal(converted.close_kind, 'rollover');
+  assert.equal(o.r.hub.first.launch_price, 3, 'independent established opening stays intact');
+});
+
+test('opening close uses the grouped market reference in both native arrival orders, then accepts only that source correction', async t => {
+  t.mock.method(console, 'log', () => {});
+  for (const order of ['rollover-first', 'confirmed-first']) {
+    const o = fixture({ at: iso(T('12:00')), venues: [venue, { venue: 'bitget', symbol: 'VARUSDT' }] });
+    t.after(() => o.stop()); await o.start(T('11:57'));
+    const by = o.r.links.get('bybit'), bit = o.r.links.get('bitget'); let now = T('12:00') + 5000;
+    for (const l of [by, bit]) l.clock = () => now;
+    const emit = (l, value) => { l.message(l.legs[0], JSON.stringify(value)); clearTimeout(o.r.timer); o.r.timer = 0; };
+    const byBar = (start, price, confirmed) => emit(by, { topic: 'kline.1.VARUSDT', ts: now,
+      data: [{ start, turnover: '90', timestamp: now, open: price, high: price, low: price, close: price, confirm: confirmed }] });
+    const bitBar = (start, price) => emit(bit, { arg: { channel: 'candle1m', instId: 'VARUSDT' }, action: 'update', ts: now,
+      data: [[start, price, price, price, price, 10, 10 * price]] });
+    emit(by, { topic: 'tickers.VARUSDT', ts: now, data: { lastPrice: '10', turnover24h: '100000' } });
+    emit(bit, { arg: { channel: 'ticker' }, data: [{ lastPr: '1', quoteVolume: '1000', ts: now }] });
+    now = T('12:01') + 1000; byBar(T('12:00'), 10, true); o.r.toHub(now);
+    now = T('12:04') + 50000; byBar(T('12:04'), 10, false); bitBar(T('12:04'), 1); o.r.toHub(now);
+    now = T('12:05') + 1000;
+    if (order === 'rollover-first') bitBar(T('12:05'), 2); else byBar(T('12:04'), 10, true);
+    o.r.toHub(now);
+    assert.notEqual(o.r.hub.first.launch_price, 1, 'unselected rollover never becomes the opening close');
+    now = T('12:05') + 3000;
+    if (order === 'rollover-first') byBar(T('12:04'), 10, true); else bitBar(T('12:05'), 2);
+    o.r.toHub(now); await o.r.firstSaved;
+    assert.equal(o.r.hub.bars.find(b => b.start === T('12:04')).ref, 'bybit');
+    assert.equal(o.r.hub.first.launch_price, 10, order);
+    now = T('12:05') + 5000; byBar(T('12:04'), 11, true); o.r.toHub(now); await o.r.firstSaved;
+    assert.equal(o.r.hub.first.launch_price, 11, 'genuine later same-reference confirmation upgrades the proof');
+    now = T('12:06'); emit(bit, { arg: { channel: 'ticker' }, data: [{ lastPr: '20', quoteVolume: '10000000', ts: now }] });
+    bitBar(T('12:06'), 20); o.r.toHub(now);
+    assert.equal(o.r.hub.first.launch_price, 11, 'later venue ranking does not change an already selected historical source');
+    await o.r.save(now); const n = await o.restart(); t.after(() => n.stop());
+    assert.equal(n.r.hub.first.launch_price, 11, 'stronger same-source price survives ordinary stored $10 candle');
+    // Upgrade a previously persisted faulty candidate without rewriting the actual grouped historical bar.
+    const saved = o.store.get('opening'); saved.minutes.find(r => r[0] === T('12:04'))[3] = 'bitget';
+    saved.minutes.find(r => r[0] === T('12:04'))[1] = 1; saved.first.price = 1;
+    const repaired = await o.restart(); t.after(() => repaired.stop());
+    assert.equal(repaired.r.hub.first.launch_price, 10, 'recorded market reference outranks an unselected old pin');
+  }
+});

@@ -154,3 +154,55 @@ test('explicit same-epoch native field retractions cannot be refilled from a com
     assert.equal(s.file.exchanges?.length ?? 0, 0);
   } finally { s.stop(); }
 });
+
+test('a corrected first trade invalidates older quote returns on warm, cold and repeated native frames', async () => {
+  const warm = await open(), cold = await open();
+  const old = { price: 2, ts: T('12:01'), turnover: 100 }, opening = { ...F('12:05', 10), launch_price_at: '2026-12-05T12:10:00Z' };
+  try {
+    warm.ws.push(snap({ first: F('12:00', 1), tk: old }));
+    assert.equal(warm.s.file.market.since_launch, 1);
+    warm.ws.push({ t: 'd', seq: 2, ev: [], tk: null, first: opening });
+    cold.ws.push(snap({ first: opening, tk: null }));
+    for (const x of [warm, cold]) {
+      assert.equal(x.s.file.market.launch_price, 10);
+      assert.equal(x.s.file.market.price, undefined);
+      assert.equal(x.s.file.market.since_launch, undefined);
+      assert.equal(x.s.priceTs, null);
+      x.ws.push({ t: 'd', seq: 3, ev: [], tk: old });
+      assert.equal(x.s.file.market.price, undefined, 'repeating the old timestamp cannot make it eligible');
+      assert.equal(x.s.file.market.since_launch, undefined);
+      x.ws.push({ t: 'd', seq: 4, ev: [], tk: { price: 12, ts: T('12:11'), turnover: 200 } });
+      assert.equal(x.s.file.market.price, 12);
+      assert.ok(Math.abs(x.s.file.market.since_launch - .2) < 1e-12);
+      x.ws.push({ t: 'd', seq: 5, ev: [], tk: old });
+      assert.equal(x.s.file.market.price, 12, 'old quote also cannot replace a new eligible one');
+      assert.equal(x.s.priceTs, T('12:11'));
+    }
+  } finally { warm.s.stop(); cold.s.stop(); }
+});
+
+test('cold hourly fallback cannot pair a pre-origin quote with its later corrected launch price', async () => {
+  const at = '2026-12-05T12:10:00Z';
+  const { s, ws } = await open({ as_of: at, token: null, fallback: { at, launch: L, first: F('12:05', 10),
+    tk: { price: 2, ts: T('12:01'), turnover: 100 }, lg: null, lgl: null, lgs: null, market: null } });
+  try {
+    WS.refused = true; ws.close();
+    for (let i = 0; i < 100 && !s.fallbackAt; i++) await pause(10);
+    assert.ok(s.fallbackAt);
+    assert.equal(s.file.market.launch_price, 10);
+    assert.equal(s.file.market.price, undefined);
+    assert.equal(s.file.market.since_launch, undefined);
+    assert.equal(s.priceTs, null);
+  } finally { s.stop(); }
+});
+
+test('direct ledger methods use quote/candle source time, not a later presentation or Treasury timestamp', async () => {
+  const { Ledger } = await import('../site/js/varlive.js');
+  const doc = { market: { first_trade: '2026-12-05T12:05:00Z', launch_price: 10 }, candles: {} };
+  const l = new Ledger(doc); l.relayFirst = true;
+  assert.deepEqual(l.ticker({ price: 2, ts: T('12:01') }), []);
+  assert.deepEqual(l.kline({ ...B('12:04', 2), ts: T('12:11') }), []);
+  l.change(T('13:00')); assert.equal(doc.market.since_launch, undefined);
+  l.ticker({ price: 12, ts: T('12:11') });
+  assert.ok(Math.abs(doc.market.since_launch - .2) < 1e-12);
+});

@@ -510,8 +510,12 @@ export class Market {
     const v = this.venues.get(key);
     if (!v || !v.apply(u, now)) return false;
     if (v.rollover && v.rollover.start > this.closedUpTo) {
-      if (!this.minutes.has(v.rollover.start)) this.minutes.set(v.rollover.start, new Map());
-      this.minutes.get(v.rollover.start).set(key, v.barUsd(v.rollover));
+      const closed = v.barUsd(v.rollover);
+      // A native KRW candle may roll before its own KRW/USDT reference arrives. It is not a USD observation yet.
+      if (closed) {
+        if (!this.minutes.has(v.rollover.start)) this.minutes.set(v.rollover.start, new Map());
+        this.minutes.get(v.rollover.start).set(key, closed);
+      }
     }
     if (v.reportsSides && this.down.has(key)) this.setUp(key, true, now);
     const b = v.barUsd();

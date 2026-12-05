@@ -1610,11 +1610,10 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
    one letter or digit), and its venue must be one of the eleven adapters' names as an own key. The relay leaves any
    other venue out of `launch.venues`; the page applies the same pattern before reading `var_launch.json` or the relay's
    `launch`, and looks a venue's name up as an own key.
-14. Close codes a reader's socket can get: 1012 the operator's reset (reconnect, a new epoch), 4000 `stale` (read
-   `state.json`, then reconnect), 1001 "rehearsal over" (the rehearsal's secret removed), and new: 4001 "rehearsal key
-   changed" (the rehearsal's secret rotated: re-read the secret and reconnect; with the old secret the path is the same
-   404 as any unknown path and the page says "Rehearsal not running"), 1003 "readers send nothing" (the page sent a
-   message: it must send none).
+14. Close code 1012 signals an operator reset and a new epoch. On 4000 the reader fetches `state.json` and reconnects.
+   Removing the rehearsal key closes private sockets with 1001. Rotation or session expiry closes them with 4001.
+   The tab checks its fixed private path with its current cookie. A 404 requires a new sign-in while a rehearsal is
+   active. Code 1003 closes a reader that sent a message.
 15. `lgs.joined`, `lgs.left`: a holder sending all it holds to itself is no longer a leave and a join (EDGE day one: 10
    fewer of each). `lgl.recipients`: equal claims ordered by address. Nothing for the page to change.
 16. `src.*.last_error`, `src.chain.trouble`, `src.treasury.trouble`: an endpoint's failure as its host, a category and

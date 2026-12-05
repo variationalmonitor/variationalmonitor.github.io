@@ -1286,6 +1286,15 @@ export class Relay {
     this.watchClock(now);
     let changed = false;
     const late = [], v = this.market.venues.get(key);
+    const upgrade = b => {
+      if (!b) return;
+      // Native evidence cannot pick its own reference ahead of the grouped USD bar. Pending minutes still go
+      // through Market.barOf; a published minute permits only upgrades from its already-selected reference.
+      if (b.start > this.market.closedUpTo) return;
+      const selected = this.hub.bars.find(x => x.start === b.start)?.ref ??
+        this.opening.s.minutes.find(x => x[0] === b.start)?.[3];
+      if (selected ? selected === key : this.market.venues.size === 1) late.push({ ...b, closed: true, ref: key, late: true });
+    };
     const feed = session && Number.isInteger(session.feed) ? `${key}:${session.feed}` : null;
     if (v && Number.isFinite(session && session.session_at) && ups.some(u => u.k === 'kline' || u.k === 'trade') &&
       this.opening.activate(session.session_at, feed)) {
@@ -1304,17 +1313,20 @@ export class Relay {
         changed = true;
       }
       if (fx && u.k === "kline" && u.closed && (u.start <= this.market.closedUpTo || (v.bar && u.start < v.bar.start))) {
-        late.push({ start: u.start, c: u.c * fx, v: u.vq * fx, closed: true, ref: key, late: true,
-          close_kind: 'exchange', source_ts: Number.isFinite(u.ts) ? u.ts : now });
-        late.at(-1).activation_at = u.activation_at;
-        late.at(-1).volume_evidence = Number.isFinite(u.vq) && u.vq > 0 ? 'positive' :
-          u.vq === 0 && this.market.venues.size === 1 ? 'zero' : 'unknown';
+        const b = { start: u.start, o: u.o * fx, h: u.h * fx, l: u.l * fx, c: u.c * fx, v: Number.isFinite(u.vq) ? u.vq * fx : 0,
+          closed: true, close_kind: 'exchange', source_ts: Number.isFinite(u.ts) ? u.ts : now, activation_at: u.activation_at,
+          volume_evidence: Number.isFinite(u.vq) && u.vq > 0 ? 'positive' : u.vq === 0 ? 'zero' : 'unknown' };
+        if ([b.start, b.o, b.h, b.l, b.c, b.v].every(Number.isFinite) && b.c > 0 && b.v >= 0) {
+          if (b.start > this.market.closedUpTo) {
+            if (!this.market.minutes.has(b.start)) this.market.minutes.set(b.start, new Map());
+            this.market.minutes.get(b.start).set(key, b); changed = true;
+          } else upgrade({ ...b, volume_evidence: b.volume_evidence === 'zero' && this.market.venues.size > 1 ? 'unknown' : b.volume_evidence });
+        }
       }
       changed = this.market.apply(key, u, now) || changed;
       if (v && v.rollover) {
         const b = v.barUsd(v.rollover);
-        if (b) late.push({ ...b, closed: true, ref: key, late: true,
-          volume_evidence: b.volume_evidence === 'zero' && this.market.venues.size > 1 ? 'unknown' : b.volume_evidence });
+        if (b) upgrade({ ...b, volume_evidence: b.volume_evidence === 'zero' && this.market.venues.size > 1 ? 'unknown' : b.volume_evidence });
       }
     }
     if (late.length) changed = this.reconcileFirst(late, now) || changed;
