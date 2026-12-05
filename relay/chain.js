@@ -120,8 +120,10 @@ export class Rpc {
    *  `tolerant`: a call the endpoint answers with an error (a revert) gives null in its place instead. */
   async batch(calls, { tolerant = false, deadline = null, only = null } = {}) {
     let last = null;
-    // `only`: the endpoints worth asking (a reader's logs: not one known to refuse ranges this far back, item 10)
-    for (const i of this.order().filter((k) => !only || only(k))) {
+    // `only`: the endpoints to ask first (a reader's logs: those not known to refuse ranges this far back, item 10); the
+    // others after them, last (round 3, defect 5: refusals come and go, and an endpoint never asked is never seen back)
+    const ord = this.order();
+    for (const i of only ? [...ord.filter((k) => only(k)), ...ord.filter((k) => !only(k))] : ord) {
       // a caller with a deadline (the ledger's share of a tick) waits no longer than it, however many endpoints are slow
       const wait = this.wait(deadline);
       if (wait <= 0) throw mark(new Error(`no endpoint answered within the time left${last ? `: ${safeText(last)}` : ""}`));
@@ -237,7 +239,9 @@ export class Rpc {
     const to = params[0].toBlock, n = parseInt(to, 16), from = parseInt(params[0].fromBlock, 16);
     // only endpoints whose head, read this poll, is at or past the range's end (a slow or down one is not waited for),
     // and that serve a range starting this far back (item 10: one that refuses it as an archive request is no vote)
-    const others = this.order().filter((i) => i !== this.at && (!this.headOf || (this.headOf.has(i) && this.headOf.get(i) >= n)) && this.serves(i, from));
+    // (one known to refuse a range this far back is asked last, not never: round 3, defect 5)
+    const held = this.order().filter((i) => i !== this.at && (!this.headOf || (this.headOf.has(i) && this.headOf.get(i) >= n)));
+    const others = [...held.filter((i) => this.serves(i, from)), ...held.filter((i) => !this.serves(i, from))];
     for (const i of others) {
       this.stats.rechecks = (this.stats.rechecks || 0) + 1;
       let got;
@@ -338,6 +342,11 @@ export class LogReader {
       heads = heads.slice(1);
     }
     const all = heads;
+    // fewer than two left that serve: what was learned of their reach is forgotten and every endpoint asked again (round
+    // 3, defect 5: refusals that come and go kept an endpoint out for ten minutes while another was down, and nothing
+    // moved; a refusal that holds is learned again within the poll, and the poll re-aims)
+    // (counted among those whose head could move the reader: a stuck or lagging one that serves is no second)
+    if (!one && from0 !== null && all.filter((h) => serves(h.i, h.n) && h.n - this.confirm >= from0).length < 2) for (const h of all) if (this.rpc.reach[h.i]) this.rpc.reach[h.i].no = Infinity;
     heads = one ? heads : heads.filter((h) => serves(h.i, h.n));
     if (!one && heads.length < 2) {
       const out = all.filter((h) => !heads.includes(h)).map((h) => `${host(h)} refuses ranges starting more than ${this.rpc.refusedAt(h.i)} blocks back`);
@@ -488,7 +497,9 @@ export async function agreedRange(rpc, filter, from, to, { prev = null, have = n
   let ask = Array.from({ length: n }, (_, k) => (start + k + (have ? 1 : 0)) % n);
   if (rpc.headOf instanceof Map && Array.isArray(rpc.alive)) {
     // (and one known to refuse a range starting this far back is not asked: item 10)
-    const holds = rpc.alive.filter((i) => rpc.headOf.get(i) >= to && (typeof rpc.serves !== "function" || rpc.serves(i, from)));
+    // (one known to refuse a range starting this far back is asked last: round 3, defect 5)
+    const near = rpc.alive.filter((i) => rpc.headOf.get(i) >= to), ok = (i) => typeof rpc.serves !== "function" || rpc.serves(i, from);
+    const holds = [...near.filter(ok), ...near.filter((i) => !ok(i))];
     ask = [...holds, ...ask.filter((i) => !rpc.headOf.has(i))];
     if (!have && !ask.length) ask = [start];
   }
