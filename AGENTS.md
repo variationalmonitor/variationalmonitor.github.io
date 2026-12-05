@@ -1489,6 +1489,28 @@ one connect), and tests/relay-tick-slow.test.mjs's venues use it, failing if any
 at the deployed cadence: on e721e92 every socket closed at 10 s). The round-13 item-6 stand-in keeps its ~15 s sockets as
 a test of the reference rule under reconnects.
 
+Round 15 (5 Dec 2026, a fresh review of `91af126..8cb351a`). A: round 13's reader cut every range at two thirds of
+what was left of its poll and took the time for a cost per block, so an endpoint whose answers take 70 to 90% of the
+poll, however few blocks, had every range cut, halved to one block and that cut too: it never moved and its span fell to
+1 (91af126 read the same backlog in one poll). Now (relay/chain.js `poll`) a range is read with the whole of what is left
+when it is one block, when it is the poll's first and no wider than the widest range read whole since (`lastGood`, or
+before anything has worked), or when no halved retry would fit after it; it is cut only to try wider than what last
+worked, and then the poll's first keeps room to read what last worked, and falls back to it when the wider try fails
+for any reason. `fit` and the span never fall below `lastGood`; a range no wider than it failing with the whole poll
+drops that floor (else a range grown heavier would hold the reader for good) and halves the span as 91af126 did. The
+endpoint-state table's new family (all three readers; answers carrying logs taking 10, 50, 70, 90, 110% of READ; one
+block a poll and a 400-block backlog): every poll moves below 100%, the span never under the last range read, and never
+a longer stand than 91af126 nor an end behind it (its places, measured with the same table on a copy of 91af126, in
+tests/relay-endpoint-latency-91af126.json; 8cb351a: no move at 70 and 90%). The reviewer's two repros now read 1000 to
+1100 in their first poll. The table now runs on a clock the test controls (Date, setTimeout and AbortSignal.timeout
+mocked, moved a millisecond at a time with all pending work settled first): a poll's time is its own, so the bounds are
+exact (READ plus the clock's step; the longest poll measured 200 ms of 200), the machine's load cannot fail them, and the
+table takes about 10 s instead of minutes; 7505444's places measured on that clock are the same 324 as in
+tests/relay-endpoint-deployed.json. B: the overpaid line's flag now clears with the overpay and at the operator's reset
+and rebuild, which also clear its cooldown, so it is told again when it comes back. `last_close.lived_s` counts from the
+socket's own opening; a failed reconnect after a socket was replaced is the same gap, not another (`drop` clears
+`gotData`).
+
 For the page builder (what readers are sent that changed in `relay5`; field, before, after, what the page must do):
 1. `lg.genesis.tokens`, `lg.genesis.share`, `lg.bands.rows[].share`, `lgs.claimed_share`, `lgs.held_share`,
    `lgl.recipients[].share`. Before: 0 (and the total 0) when the distributor was funded before `from_block`. After: the
