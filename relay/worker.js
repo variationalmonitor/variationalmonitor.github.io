@@ -278,6 +278,8 @@ export class Relay {
     }
     // any request brings a stopped clock back (item 3a: before the venues open there is no venue timer)
     await this.ensureClock(Date.now());
+    // (and what a reader is about to be sent says what is so: a wake before its first tick held the saved "live"; round 10)
+    this.refreshLg();
     if (url.pathname === "/live/stream" && request.headers.get("Upgrade") === "websocket") {
       if (this.readerCount() >= this.cfg.MAX_READERS) {
         this.refused = (this.refused || 0) + 1;
@@ -983,7 +985,7 @@ export class Relay {
         () => "The token's chain reader is reading again.");
     }
     // a ledger that does not open (B09): told once it has failed for LEDGER_BEHIND_MS, and when it opens
-    if (this.token && this.ctx.storage.sql) {
+    if (this.token && this.ctx.storage.sql && (!this.ledger || this.lgStatus(this.ledger).status === "live" || !a.open["ledger:open"])) {
       await this.trouble("ledger:open", !this.ledger, now, c.LEDGER_BEHIND_MS,
         (ms) => `The token's ledger could not be opened for ${Math.max(1, Math.round(ms / 60e3))} minutes (${this.ledgerErr || "no error kept"}); none of its figures are sent until it opens. It is tried again every tick.`,
         () => "The token's ledger is open again.");
@@ -1243,9 +1245,10 @@ export class Relay {
   refreshLg() {
     const l = this.ledger, lg = this.hub.lg;
     if (!lg) return;
-    // (no ledger open, a wake where SQLite refuses it: the figures readers hold are as of their own block, "unopened" with
-    // its error, or "off"; round 9: they kept the last "live")
-    if (!l && !(this.token && this.ctx.storage.sql)) return;
+    // (no ledger open: a wake where SQLite refuses it, or where no token is followed yet, the facts without decimals and
+    // the chain unreadable, or the token dropped from the facts: the figures readers hold are "unopened" with the reason,
+    // or "off"; rounds 9 and 10: they kept the last "live". Without SQL there is never a ledger, nor an `lg` to correct)
+    if (!l && !this.ctx.storage.sql) return;
     const st = this.lgStatus(l);
     if (lg.status !== st.status || lg.note !== st.note) this.hub.set("lg", { ...lg, status: st.status, note: st.note });
   }
@@ -1522,6 +1525,7 @@ export class Relay {
     if (!stopped && this.ledger !== l) {
       // swapped: the generation the replay derived is in force, at the log's cursor (live, or behind the reader)
       if (this.ledger && this.ledger.s.cursor === this.ledger.cursor) { const st = this.settledState(); this.lgState(st, now, st === "behind" ? "catching up" : null); this.toHubLedger(this.ledger, true); }
+      await this.ledgerBehind(now); await this.backLines(now);
       this.lgMs = Date.now() - began; this.lgMaxMs = Math.max(this.lgMaxMs || 0, this.lgMs);
       return;
     }
@@ -1539,6 +1543,7 @@ export class Relay {
     // the ledger's share of the tick (amendment 1: bounded by LEDGER_MS between ranges, and by the caps within one)
     this.lgMs = Date.now() - began; this.lgMaxMs = Math.max(this.lgMaxMs || 0, this.lgMs);
     await this.ledgerBehind(now);
+    await this.backLines(now);
     if (this.ledger === l) this.toHubLedger(l);
   }
 
@@ -1589,16 +1594,32 @@ export class Relay {
     return { day, written: this.rowsSpent(this.ledger, day) };
   }
 
+  /** The stop lifted: told the owner once the figures are "live" on the facts in force (round 10: a "back" line only
+   *  then), `back_due` meanwhile. */
   async ledgerBack(now) {
     const c = this.lgc;
-    if (c.told) await this.alert("ledger:back", `The token's ledger is applying again, from block ${c.stopped_at}.`, now);
+    if (c.told) c.back_due = c.stopped_at ?? true;
     c.told = false; c.stopped_at = null;
+    await this.backLines(now);
+  }
+
+  /** The owner's "back" lines about the ledger, each sent only when its status is "live" on the facts in force (round
+   *  10: "caught up with the chain" went out while replaying 109 blocks behind). */
+  async backLines(now) {
+    const c = this.lgc;
+    if (!this.ledger || this.lgStatus(this.ledger).status !== "live") return;
+    if (c.back_due !== undefined && c.back_due !== null) {
+      const from = c.back_due === true ? "" : `, from block ${c.back_due}`;
+      if (await this.alert("ledger:back", `The token's ledger is applying again${from}.`, now)) c.back_due = null;
+    }
   }
 
   /** Told once when the ledger has been behind the chain reader for LEDGER_BEHIND_MS (and once when it caught up). */
   async ledgerBehind(now) {
-    const c = this.lgc, l = this.ledger;
-    await this.trouble("ledger:behind", c.status === "behind" && c.behind_since > 0, now, this.cfg.LEDGER_BEHIND_MS,
+    const c = this.lgc, l = this.ledger, bad = c.status === "behind" && c.behind_since > 0;
+    // (neither behind nor "live": replaying, stopped; the trouble stays open and its "caught up" waits, round 10)
+    if (!bad && !(l && this.lgStatus(l).status === "live")) return;
+    await this.trouble("ledger:behind", bad, now, this.cfg.LEDGER_BEHIND_MS,
       (ms) => `The token's ledger has been behind the chain for ${Math.round(ms / 60e3)} minutes (${c.reason || "catching up"}); its figures are as of block ${l ? l.cursor : "?"} and the page says so.`,
       () => "The token's ledger has caught up with the chain.");
   }
@@ -1677,7 +1698,7 @@ export class Relay {
     // figures themselves; never "live" unless they are the facts in force read to the reader's last good block
     if (this.lgSwitch === "off") return { status: "off", note: "turned off by the operator" };
     if (c.status === "stopped") return { status: "stopped", note: c.reason };
-    if (!l) return { status: "unopened", note: this.ledgerErr || null };
+    if (!l) return { status: "unopened", note: this.ledgerErr || (this.token ? null : "no token is followed yet") };
     const status = this.settledState(l);
     // (behind or caught up, a reader past its failures' threshold is the reason readers are given)
     if ((status === "live" || status === "behind") && t && (t.fails || 0) >= this.cfg.ALERT_CHAIN_FAILS)
