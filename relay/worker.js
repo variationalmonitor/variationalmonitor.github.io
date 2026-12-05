@@ -1109,9 +1109,10 @@ export class Relay {
     }
     if (!this.links.size) {
       for (const k of Object.keys(a.open)) if (k.startsWith("venue:") || k === "docs") delete a.open[k];
-      a.ref = null;
+      a.ref = null; this.venuesAt = null;
       return;
     }
+    if (this.venuesAt == null) this.venuesAt = now;
     const min = (ms) => Math.max(1, Math.round(ms / 60e3));
     const age = (ms) => (ms < 3600e3 ? `${min(ms)} minutes` : `${Math.floor(ms / 3600e3)} h ${Math.round((ms % 3600e3) / 60e3)} min`);
     for (const [k, l] of this.links) {
@@ -1120,13 +1121,24 @@ export class Relay {
         (ms) => `${nameOf(k)}'s feed has been down for ${min(ms)} minutes${err}; the 24h volume leaves it out from 10 minutes, and buys and sells skip it.`,
         (ms) => `${nameOf(k)}'s feed is back after ${min(ms)} minutes.`);
     }
-    // the price's exchange changed because the one it followed stopped (not because another grew larger)
-    const ref = this.market.summary(now).ref;
-    if (a.ref && ref && ref !== a.ref) {
-      const was = this.links.get(a.ref), fell = !was || !was.status(now).up || !this.market.venues.has(a.ref);
-      if (fell) await this.alert(`ref:${a.ref}`, `${nameOf(a.ref)} stopped sending, so the price now follows ${nameOf(ref)}, the next largest exchange.`, now);
+    // the price's exchange changed because the one it followed stopped (not because another grew larger). Round 13: the
+    // rehearsal's "Binance stopped sending" 44 s after the venues opened: Hyperliquid, the largest, joined last and took
+    // the reference by its volume while Binance's socket was being replaced (a link is not `up` between a close and the
+    // next open). Now: nothing about the reference while the venues are joining (until each has been heard since they
+    // opened, or ALERT_VENUE_MS); told only when the venue that held it has sent nothing past the market's bound
+    // (`freshMs`, the summary leaving it out) and its last volume was still the largest; "the next largest" only when no
+    // other venue's last volume is larger than the one it now follows.
+    const s = this.market.summary(now), ref = s.ref;
+    const joined = now - this.venuesAt >= c.ALERT_VENUE_MS || [...this.links.keys()].every((k) => { const v = this.market.venues.get(k); return v && v.seen >= this.venuesAt; });
+    if (!joined) a.ref = null;
+    else {
+      const was = a.ref && ref && ref !== a.ref ? s.venues[a.ref] : null, vol = (v) => (v && Number.isFinite(v.volume_24h_usd) ? v.volume_24h_usd : -1);
+      if (was && !was.fresh && vol(was) >= vol(s.venues[ref])) {
+        const next = Object.entries(s.venues).every(([k, v]) => k === a.ref || k === ref || vol(v) <= vol(s.venues[ref]));
+        await this.alert(`ref:${a.ref}`, `${nameOf(a.ref)} stopped sending, so the price now follows ${nameOf(ref)}, ${next ? "the next largest exchange" : "the largest exchange still sending"}.`, now);
+      }
+      if (ref) a.ref = ref;
     }
-    if (ref) a.ref = ref;
     const okAt = this.docsMeta.ok_at || 0;
     await this.trouble("docs", okAt > 0 && now - okAt >= c.ALERT_DOCS_MS, now, 0,
       (ms) => `Variational's docs have not been read for ${age(now - okAt)} (last try: ${this.docs.status || "none"}); a token address published there would not be picked up.`,

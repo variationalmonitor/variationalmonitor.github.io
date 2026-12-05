@@ -618,7 +618,15 @@ export class VenueLink {
     this.staleMs = staleMs; this.resubMs = resubMs;
     this.legs = null; this.stopped = false; this.planAttempts = 0; this.planRetryAt = 0;
     this.volAt = 0; this.startedAt = null; this.restNext = 0;
-    this.stats = { connects: 0, messages: 0, updates: 0, errors: 0, last_error: null, gaps: 0, rest: null };
+    // (round 13) `gaps`: sockets dropped after their trades had begun (one per socket replaced); `closes`: what closed
+    // each socket (the venue's close, a socket error, or the relay's own drop of one quiet past staleMs); `last_close`
+    this.stats = { connects: 0, messages: 0, updates: 0, errors: 0, last_error: null, gaps: 0, rest: null, closes: { venue: 0, error: 0, quiet: 0 }, last_close: null };
+  }
+
+  noteClose(leg, by, e, now) {
+    this.stats.closes[by]++;
+    this.stats.last_close = { at: new Date(now).toISOString().slice(0, 19) + "Z", by, code: e && Number.isFinite(e.code) ? e.code : null,
+      reason: String((e && e.reason) || "").slice(0, 80), lived_s: Math.round((now - (leg.openedAt || now)) / 1e3) };
   }
 
   status(now) {
@@ -642,7 +650,7 @@ export class VenueLink {
     // request kept its own and the others' pings waiting)
     for (const leg of this.legs || []) {
       if (leg.state !== "open") continue;
-      if (now - leg.lastMsg > this.staleMs) { this.log(`${this.key}: quiet for ${Math.round((now - leg.lastMsg) / 1e3)} s, reconnecting`); this.drop(leg, now); continue; }
+      if (now - leg.lastMsg > this.staleMs) { this.log(`${this.key}: quiet for ${Math.round((now - leg.lastMsg) / 1e3)} s, reconnecting`); this.noteClose(leg, "quiet", null, now); this.drop(leg, now); continue; }
       if (leg.ping && now - leg.lastPing >= leg.ping.every) { this.send(leg, typeof leg.ping.msg === "function" ? leg.ping.msg() : leg.ping.msg); leg.lastPing = now; }
       if (!leg.gotData && now - leg.lastSub >= this.resubMs) { this.subscribe(leg, now); }
     }
@@ -691,10 +699,10 @@ export class VenueLink {
     try {
       const ws = await this.open(leg.url);
       if (this.stopped) { try { ws.close(1000, "stopped"); } catch { /* gone */ } return; }
-      leg.ws = ws; leg.state = "open"; leg.lastMsg = now; leg.lastPing = now; leg.gotData = false;
+      leg.ws = ws; leg.state = "open"; leg.lastMsg = now; leg.lastPing = now; leg.gotData = false; leg.openedAt = now;
       ws.addEventListener("message", (e) => this.message(leg, e.data));
-      ws.addEventListener("close", () => { if (leg.ws === ws) this.drop(leg, this.clock(), true); });
-      ws.addEventListener("error", () => { if (leg.ws === ws) this.drop(leg, this.clock(), true); });
+      ws.addEventListener("close", (e) => { if (leg.ws === ws) { const t = this.clock(); this.noteClose(leg, "venue", e, t); this.drop(leg, t, true); } });
+      ws.addEventListener("error", (e) => { if (leg.ws === ws) { const t = this.clock(); this.noteClose(leg, "error", e, t); this.drop(leg, t, true); } });
       this.subscribe(leg, now);
     } catch (e) {
       this.fail(leg, e, now);
