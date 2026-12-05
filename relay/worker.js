@@ -162,6 +162,58 @@ export function factsOf(operator, found, extra = {}) {
   return out;
 }
 
+/** Every part of the operator's launch facts (`launch`, `rehearsal_launch`) the relay drops or cannot use, with the part
+ *  and the reason (round 12: the operator types them under time pressure, and a part dropped said nothing): not JSON, not
+ *  an object, a chain that is not one of CHAINS' keys, a venue with no adapter, a symbol that fails SYMBOL, an address that
+ *  is not 0x and 40 hex, a block or decimals that is not a whole number, a list that is not a list, a fact the relay does
+ *  not read; each with the nearest name where one is near. An accepted value says nothing. [{part, value, reason}]. */
+export function launchProblems(op, raw) {
+  const out = [], show = (v) => JSON.stringify(v === undefined ? null : v).slice(0, 60);
+  const add = (part, value, reason) => out.push({ part, value: value === undefined ? null : value, reason });
+  if (op === null || op === undefined) {
+    if (typeof raw === "string" && raw.trim()) { let why = "not JSON"; try { JSON.parse(raw); } catch (e) { why = `not JSON (${String(e.message).slice(0, 80)})`; } add("launch", raw.slice(0, 60), why); }
+    return out;
+  }
+  if (typeof op !== "object" || Array.isArray(op)) { add("launch", show(op), "not an object of facts"); return out; }
+  const near = (x, keys) => {
+    const d = (a, b) => { const m = Array.from({ length: a.length + 1 }, (_, i) => [i]); for (let j = 1; j <= b.length; j++) m[0][j] = j;
+      for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return m[a.length][b.length]; };
+    const lx = String(x).toLowerCase(); let best = null, bd = Infinity;
+    for (const k of keys) { const v = d(lx, k.toLowerCase()); if (v < bd) { bd = v; best = k; } }
+    return best !== null && bd <= Math.max(2, Math.floor(lx.length / 3)) ? `; nearest: "${best}"` : "";
+  };
+  const isAddr = (a) => typeof a === "string" && /^0x[0-9a-fA-F]{40}$/.test(a);
+  const addr = (part, v) => { if (!isAddr(v)) add(part, v, `${show(v)} is not an address (0x and 40 hex)`); };
+  const whole = (part, v) => { if (!(Number.isInteger(v) && v >= 0)) add(part, v, `${show(v)} is not a whole number`); };
+  const list = (part, v) => { if (!Array.isArray(v)) { add(part, show(v), "not a list"); return false; } return true; };
+  const KNOWN = ["at", "venues", "chain", "token", "distributor", "burn", "decimals", "from_block", "claim_topics", "token_block", "supply", "names", "exclude", "exchange", "pools", "vesting"];
+  for (const [k, v] of Object.entries(op)) {
+    if (!KNOWN.includes(k)) { add(k, show(v), `not a fact the relay reads${near(k, KNOWN)}`); continue; }
+    if (v === null || v === undefined) continue;
+    if (k === "at") { if (!(typeof v === "string" && Number.isFinite(Date.parse(v)))) add(k, v, `${show(v)} is not a time (ISO 8601, e.g. 2026-12-10T13:00:00Z)`); }
+    else if (k === "chain") { if (!own(CHAINS, v)) add(k, v, `${show(v)} is not one of the relay's chains (${Object.keys(CHAINS).join(", ")})${near(v, Object.keys(CHAINS))}`); }
+    else if (k === "token" || k === "distributor") addr(k, v);
+    else if (k === "decimals" || k === "from_block" || k === "token_block") whole(k, v);
+    else if (k === "supply") { if (!(Number.isFinite(v) && v > 0)) add(k, v, `${show(v)} is not a positive number`); }
+    else if (k === "venues") {
+      if (!list(k, v)) continue;
+      v.forEach((x, i) => {
+        if (!x || typeof x !== "object") { add(`venues[${i}]`, show(x), "not a venue ({venue, symbol})"); return; }
+        if (!own(ADAPTERS, x.venue)) add(`venues[${i}].venue`, x.venue, `${show(x.venue)} has no adapter (${Object.keys(ADAPTERS).join(", ")})${near(x.venue, Object.keys(ADAPTERS))}`);
+        if (!(typeof x.symbol === "string" && SYMBOL.test(x.symbol))) add(`venues[${i}].symbol`, x.symbol, `${show(x.symbol)} does not fit the symbol pattern (letters, digits and - _ / . : @, 1 to 40)`);
+      });
+    }
+    else if (k === "exclude" || k === "exchange" || k === "pools") { if (list(k, v)) v.forEach((a, i) => addr(`${k}[${i}]`, a)); }
+    else if (k === "burn") { if (typeof v === "string") addr(k, v); else if (list(k, v)) v.forEach((a, i) => addr(`burn[${i}]`, a)); }
+    else if (k === "claim_topics") { if (list(k, v)) v.forEach((x, i) => { if (!(typeof x === "string" && /^0x[0-9a-fA-F]{64}$/.test(x))) add(`claim_topics[${i}]`, x, `${show(x)} is not a topic (0x and 64 hex)`); }); }
+    else if (k === "vesting" || k === "names") {
+      if (typeof v !== "object" || Array.isArray(v)) { add(k, show(v), k === "vesting" ? "not an object ({contract: beneficiary})" : "not an object ({address: name})"); continue; }
+      for (const [a, b] of Object.entries(v)) { addr(`${k} key ${a.slice(0, 12)}`, a); if (k === "vesting") addr(`vesting[${a.slice(0, 12)}]`, b); }
+    }
+  }
+  return out;
+}
+
 /** A WebSocket to a venue from inside the Worker: fetch with Upgrade (the runtime's outbound socket). */
 export async function openSocket(url) {
   // (a socket that does not open in 10 s is a failed attempt, tried again later: never a request left pending, so a
@@ -321,6 +373,9 @@ export class Relay {
       if (!l || this.lgc.status === "off" || l.cursor === null) return gone();
       let row;
       try { row = l.walletRow(w[1]); } catch (e) { console.log(`wallet lookup failed: ${short(e)}`); return gone(); }
+      // (no record while the figures are not "live", a replay, a stop, a rebuild part way, is no answer: unavailable, never
+      // "not a recipient or a holder", which the edge would keep a minute; round 12)
+      if (!row && this.lgStatus(l).status !== "live") return gone();
       return row ? new Response(JSON.stringify(row), { headers: { "Content-Type": "application/json; charset=utf-8" } }) : new Response("Not found", { status: 404 });
     }
     if (url.pathname === "/state") {
@@ -671,7 +726,7 @@ export class Relay {
       rows_written: this.ledger.stats.rows_written, rows_read: this.ledger.stats.rows_read, audit: this.lgAudit || null, error: this.ledgerErr || null };
     // a token followed whose ledger has not opened (B09): said, with the error
     const unopened = !lg && this.token && this.ctx.storage.sql ? { status: this.lgSwitch === "off" ? "off" : "unopened", error: this.ledgerErr || null } : null;
-    return { venues, chain: rs(this.token), treasury: rs(this.treasury), ledger: lg || unopened, docs: this.docs, reset: this.resetAt ? { at: this.resetAt } : null,
+    return { venues, chain: rs(this.token), treasury: rs(this.treasury), ledger: lg || unopened, launch_problems: this.launchProblems || [], docs: this.docs, reset: this.resetAt ? { at: this.resetAt } : null,
       readers: { connected: this.readerCount(), frame_ms: this.frameMs(), refused: this.refused || 0, send_ms: this.sendMs || 0, send_max_ms: this.sendMax || 0 }, keyed: this.cfg.keyed,
       endpoints: { since: this.endpointsSince || null, by: Object.fromEntries([...this.rpcs].map(([k, r]) => [k, r.stats.by])) },
       role: this.keys === ROLES.rehearsal ? "rehearsal" : "live",
@@ -768,6 +823,8 @@ export class Relay {
     try {
       const v = await ops.get(k.launch);
       const op = parse(v);
+      // every part the relay drops or cannot use, said once and listed in src.launch_problems (round 12)
+      await this.noteLaunch(v === null ? null : op, v, now);
       if (v !== null && !op) { console.log("operator facts: the KV value `launch` is not JSON; ignored"); return; }
       const changed = JSON.stringify(op) !== JSON.stringify(this.operator);
       if (changed) console.log(`operator facts changed: ${v === null ? "none" : v.slice(0, 300)}`);
@@ -777,6 +834,17 @@ export class Relay {
     } catch (e) {
       console.log(`operator facts could not be read: ${short(e)}`);
     }
+  }
+
+  /** The launch facts' problems (launchProblems()), kept for src.launch_problems and told to the owner once for each set
+   *  of problems (a corrected set says nothing). */
+  async noteLaunch(op, raw, now) {
+    const list = launchProblems(op, raw);
+    this.launchProblems = list;
+    if (!list.length) return;
+    const text = `The ${this.keys.launch === "launch" ? "" : "rehearsal's "}launch facts have parts the relay drops or cannot use: ${list.map((p) => `${p.part}: ${p.reason}`).join("; ")}. Everything else in them is in force.`;
+    let h = 0x811c9dc5; for (const ch of text) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193) >>> 0;
+    await this.notify(`launch:${h.toString(16)}`, text, iso(now));
   }
 
   /** A rehearsal object whose secret was removed: venues closed, readers' sockets closed, no further alarm. It wakes
@@ -992,6 +1060,7 @@ export class Relay {
 
   async checkAlerts(now) {
     const a = this.alerts, c = this.cfg;
+    await this.tellStop(now);
     const sight = this.launchInSight(now);
     if (this.treasury && sight) {
       const t = this.treasury;
@@ -1257,7 +1326,10 @@ export class Relay {
    *  good block (the reader's lag rule, LEDGER_LAG_S, as feedLedger() judges it); else "live". */
   settledState(l = this.ledger) {
     if (!l || this.replay || l.stale || l.s.cursor !== l.cursor) return "replaying";
-    const t = this.token, target = !t || t.reader.next === null || t.reader.next === undefined ? null : t.reader.next - 1;
+    // (the reader's last good block is the highest it could read at its last poll, `safe`, not only the place it has
+    // reached: a reader still walking up to the head, its first read from `from_block` or after a reset, is behind too;
+    // round 12)
+    const t = this.token, target = !t || t.reader.next === null || t.reader.next === undefined ? null : Math.max(t.reader.next - 1, Number.isFinite(t.reader.safe) ? t.reader.safe : -Infinity);
     if (target === null) return "live";
     const lag = l.cursor === null ? Infinity : target - l.cursor;
     return lag <= 0 || (t.slot > 0 && lag * t.slot <= this.cfg.LEDGER_LAG_S) ? "live" : "behind";
@@ -1415,8 +1487,8 @@ export class Relay {
     if (!l) return;
     if (this.lgSwitch === "off") { this.lgState("off", now, "turned off by the operator"); this.toHubLedger(l); return; }
     if (c.status === "off") this.lgState("live", now);
-    // stopped: live applying waits; a replay still runs (round 7)
-    if (c.status === "stopped" && now < c.retry_at) { this.fromLog(now); this.toHubLedger(this.ledger || l); return; }
+    // stopped: live applying waits; a replay still runs (round 7); the stop's line tried again if it did not go (round 12)
+    if (c.status === "stopped" && now < c.retry_at) { this.fromLog(now); await this.tellStop(now); this.toHubLedger(this.ledger || l); return; }
     const t = this.token, filter = tokenFilters({ token: t.key.split(":")[1] })[0], q = this.lgQueue;
     const target = t.reader.next === null || t.reader.next === undefined ? null : t.reader.next - 1;
     let budget = this.cfg.LEDGER_CAP, reads = this.cfg.LEDGER_READS, err = null, stopped = false;
@@ -1437,7 +1509,8 @@ export class Relay {
     // stops once it has swapped; meanwhile the live generation only logs)
     if (cap > 0 && c.rows_lift !== day && spent >= cap && !this.replay) {
       c.rows_stop = day;
-      if (c.status !== "stopped") {
+      if (c.status === "stopped") await this.tellStop(now);
+      else {
         await this.stopLedger(now, `its budget of ${cap.toLocaleString("en-US")} rows written today is spent (${spent.toLocaleString("en-US")})`,
           `It carries on at 00:00 UTC, when the OPS key \`${this.keys.rows}\` is set above ${spent.toLocaleString("en-US")}, or at once for the rest of the day on a new value of the OPS key \`${this.keys.ledger}\`.`);
       }
@@ -1595,10 +1668,17 @@ export class Relay {
     c.stopped_at = l ? l.cursor : null; c.retry_at = now + this.cfg.LEDGER_RETRY_MS;
     this.ledgerErr = reason;
     console.log(`ledger stopped: ${reason}`);
-    if (!c.told) {
-      const at = l && l.s.ts ? iso(l.s.ts * 1000).slice(11, 16) + " UTC" : "its last block";
-      c.told = await this.alert("ledger:stop", `The token's ledger stopped at block ${c.stopped_at} (${reason}). Its figures stay as of ${at} and the page says so; the price, volume, treasury and everything else carry on. ${how || `It tries again every minute; a new value in the OPS key \`${this.keys.ledger}\` tries at once.`}`, now);
-    }
+    c.stop_how = how || null;
+    await this.tellStop(now);
+  }
+
+  /** The stop's one line to the owner, tried again on later ticks while it has not gone (round 12: refused once by the
+   *  watch, it was never said). */
+  async tellStop(now) {
+    const c = this.lgc, l = this.ledger;
+    if (c.told || c.status !== "stopped") return;
+    const at = l && l.s.ts ? iso(l.s.ts * 1000).slice(11, 16) + " UTC" : "its last block";
+    c.told = await this.alert("ledger:stop", `The token's ledger stopped at block ${c.stopped_at} (${c.reason}). Its figures stay as of ${at} and the page says so; the price, volume, treasury and everything else carry on. ${c.stop_how || `It tries again every minute; a new value in the OPS key \`${this.keys.ledger}\` tries at once.`}`, now);
   }
 
   /** The day's budget of the ledger's rows written: the OPS key's, else LEDGER_ROWS_DAY (0: none). */
@@ -1726,7 +1806,9 @@ export class Relay {
     // (behind or caught up, a reader past its failures' threshold is the reason readers are given)
     if ((status === "live" || status === "behind") && t && (t.fails || 0) >= this.cfg.ALERT_CHAIN_FAILS)
       return { status: "behind", note: `the chain reader has not read cleanly ${t.fails} times in a row (${t.err || "no answer"}): these figures are as of their own time` };
-    return { status, note: status === "live" ? null : status === "replaying" ? this.replayNote(l) : (c.status === "behind" && c.reason) || "catching up" };
+    const rd = t && Number.isFinite(t.reader.safe) && t.reader.next !== null ? t.reader.safe - (t.reader.next - 1) : 0;
+    const behindNote = rd > 0 && t.slot > 0 && rd * t.slot > this.cfg.LEDGER_LAG_S ? `the chain reader is reading up to the chain's head (block ${t.reader.next - 1} of ${t.reader.safe})` : (c.status === "behind" && c.reason) || "catching up";
+    return { status, note: status === "live" ? null : status === "replaying" ? this.replayNote(l) : behindNote };
   }
 
   /** The ledger's figures and hourly series into the hub on every range; its two lists at most every LIST_MS (each is a
