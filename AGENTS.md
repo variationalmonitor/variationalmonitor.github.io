@@ -1473,6 +1473,22 @@ in that minute's buys and sells: in the final state every minute reads `sides` 0
 error, quiet}: the venue's close, a socket error, the relay's drop of a socket quiet past 90 s) and `last_close` ({at, by,
 code, reason, lived_s}) say why, which the saved state cannot.
 
+Round 14 (5 Dec 2026): why the rehearsal's sockets were replaced every ~16 s. `openSocket` (relay/worker.js) passed
+`AbortSignal.timeout(10000)` to the upgrade fetch (round 2, item 4); on Cloudflare the request's signal stays tied to
+the upgraded connection, so every venue socket was torn down ten seconds after it was asked for (then 2 s of back-off
+and up to a tick to the next `ensure`). The bound now ends with the handshake: an AbortController whose timer is cleared
+as soon as the fetch settles and is never aborted after; a socket that arrives after its bound was given up is closed,
+not handed on. Every `fetch` in relay/ that carries a signal, and what outlives its await: `openSocket`, the upgraded
+socket for its whole life (the fault, fixed); `Rpc.batch` and `Rpc.batchAt` (relay/chain.js), the JSON body, read inside
+the same bound by design; KuCoin's bullet-public token and the REST volume read (relay/venues.js), the JSON body, inside
+the bound (the token's socket is its own `openSocket`); the docs (`watchDocs`), the text body, inside the bound by design
+(round 2: "the body included"). The Durable Object stub fetches carry no signal. None other of the kind.
+tests/relay-cf-socket.mjs is the upgraded fetch as Cloudflare gives it (the socket closes whenever the request's signal
+aborts); tests/relay-round14.test.mjs opens a venue socket through `openSocket` against it (open and receiving 60 s on,
+one connect), and tests/relay-tick-slow.test.mjs's venues use it, failing if any venue socket closes in its runs (33 s
+at the deployed cadence: on e721e92 every socket closed at 10 s). The round-13 item-6 stand-in keeps its ~15 s sockets as
+a test of the reference rule under reconnects.
+
 For the page builder (what readers are sent that changed in `relay5`; field, before, after, what the page must do):
 1. `lg.genesis.tokens`, `lg.genesis.share`, `lg.bands.rows[].share`, `lgs.claimed_share`, `lgs.held_share`,
    `lgl.recipients[].share`. Before: 0 (and the total 0) when the distributor was funded before `from_block`. After: the
