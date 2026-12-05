@@ -121,10 +121,15 @@ test("the reference exchange changing because the larger one stopped is told; on
   r.market.apply("bybit", { k: "tick", price: 1, vq: 1000, ts: now + 1e3 }, now + 1e3);   // Bybit grows past Binance
   await r.checkAlerts(now + 2e3);
   assert.deepEqual(f.sent, []);
-  // now Bybit stops and leaves the market (no longer fresh): the price follows Binance
-  y.up = false; r.market.remove("bybit");
+  // now Bybit stops: its socket down (a reconnect alone is not a stop: round 13, the rehearsal's false line) and nothing
+  // from it past the market's bound while Binance carries on: the price follows Binance
+  y.up = false;
   await r.checkAlerts(now + 3e3);
-  assert.deepEqual(f.sent, ["Bybit stopped sending, so the price now follows Binance, the next largest exchange."]);
+  assert.deepEqual(f.sent, []);
+  const quiet = now + 1e3 + r.market.freshMs + 1e3;
+  r.market.apply("binance", { k: "tick", price: 1, vq: 900, ts: quiet }, quiet);
+  await r.checkAlerts(quiet);
+  assert.deepEqual(f.sent.filter((x) => /follows/.test(x)), ["Bybit stopped sending, so the price now follows Binance, the next largest exchange."]);
 });
 
 test("at most ten alerts an hour: the eleventh says the rest are held, then silence until the hour is out", async () => {

@@ -1453,11 +1453,85 @@ blocks behind). `tests/relay-status-paths.test.mjs` lists, read from the code, t
 its reader with the state that must hold when each is sent; it asserts every path and checks every line at the moment
 it is sent.
 
+Round 11 (5 Dec 2026, the review's sixth pass). Every operator key the object acts on is in force from the first tick
+after an eviction, from what was saved: the ledger's switch and the day's budget are restored at load (the switch "off"
+applied and read "live" until the keys were read again, up to a minute), and a change of the budget, the facts or the
+rehearsal's sleep is saved at once, as the switch and a reset already were (`tests/relay-keys-wake.test.mjs`, seven keys
+and values). The owner is told the ledger is not open also when the facts name a token that is not followed yet. The
+paths list holds 27 (a wake with the switch off added), and P16, P17, P21, L2 and L6 now fail when the code under them is
+broken.
+
+Round 12 (5 Dec 2026, the review's seventh pass, read end to end). The wallet lookup answers 503 for an address it has
+no record of while the figures are not "live" (a replay, a stop, a rebuild part way): never the 404 the edge keeps a
+minute. "Live" is measured against the chain reader's `safe` (the highest block it could read at its last poll), so a
+reader still walking up to the head (its first read from `from_block`, after a reset, after an outage) is "behind",
+with the reader's line; paths P28 to P30. The budget stop's line is tried again on later ticks while it has not gone.
+Every part of the launch facts (`launch`, `rehearsal_launch`) the relay drops or cannot use is said once with the part
+and the reason and listed in `src.launch_problems` (`launchProblems()`): not JSON, not an object, a chain not among
+CHAINS' keys, a venue with no adapter, a symbol that fails SYMBOL, an address that is not 0x and 40 hex, a block or
+decimals not a whole number, a supply not positive, a time that does not parse, a list that is not a list, a fact the
+relay does not read; each with the nearest name where one is near. An accepted value says nothing.
+
+Round 13 (5 Dec 2026, the token-side rehearsal on Cloudflare with 91af126, USDT on Arbitrum as the stand-in). The
+start stood five polls on a ten-minute backlog: each range of about 2,500 logs took its whole poll (halved only the
+next one), and its distributor's empty list then waited for a second endpoint holding the range's end, the second head
+alternating with publicnode's, which refused such ranges. The reader (relay/chain.js) now: starts at a thousand blocks
+before its first read and sizes each range by the last read's pace; gives a range's logs at most two thirds of what is
+left of the poll, halves a range that outlasts that and reads it again in the same poll; grows back after a fast read;
+ends a range where two endpoints that surely serve it hold (an endpoint that refused is sure again only as deep as it has
+answered since); asks every such endpoint for the mostly empty lists at the same time as the range; asks an endpoint that
+answered HTTP 429 once more at the end of a batch. The endpoint-state table's backlog cells (2,600 to 20,000 blocks,
+0.3 and 0.6 ms a log, the rehearsal's three endpoints): it moves in its first poll and never stands two in a row
+(71a3dd3: up to four at the start). Catching up: the ledger's share went on the lookups of new addresses (measured on a
+stand-in at 300 ms a request, 15% failing, 30% contracts: 1,517 of 1,637 ms a tick, 5 requests, 126 transfers a tick);
+lookups of a range are now split across three endpoints at once (`LEDGER_LOOKUP_PAR` 3: 305 a tick); 300 addresses a
+request gave 312 and a 3 s share while behind 246 (`LEDGER_KINDS_BATCH`, `LEDGER_MS_BEHIND`, left at 100 and 1,500 until a
+public endpoint's batch limit and the tick's other duties are measured); both with three endpoints, 504. `src.ledger.step`
+(the last tick) and `steps` (since the wake) say what the share went on: read and lookup time and requests, addresses,
+apply time, transfers. A distributor that paid out more than its counted total (the stand-in held tokens before the log's
+first block) sends `genesis.tokens`, `genesis.share` and every share of the distribution null, says so in
+`src.ledger.overpaid` and tells the owner once with the two numbers and what to check (`token_block`, then `from_block`).
+`genesis.tokens` counts what the distributor held as the claims window opened and every receipt after it, so a contract
+funded in tranches reads at most 100%. A failing hourly check tells the owner: "The token's ledger fails its hourly check
+at block N: the distributor holds X on the chain and Y in the ledger. Nothing was corrected; its figures carry on."
+`src.alerts.recent`: the last ten lines sent (time, kind, the first 120 characters), for either object.
+Round 13, item 6: the rehearsal object told "Binance stopped sending, so the price now follows Hyperliquid, the next
+largest exchange" 44 s after the venues opened. Hyperliquid, the largest, is the last of the eleven venues to connect
+(at most two sockets opening at once, in the configured order) and took the reference by its volume at a tick when
+Binance's socket was between a close and the next open, and the old rule took a link not `up` as a stop. The rehearsal's
+sockets were each replaced about every 15 s (`gaps` 70 to 73, `connects` 72 a venue in 18.5 minutes; on 4 Dec 1 and 0),
+and on the stand-in (tests/relay-round13.test.mjs: the eleven venues, ~15 s sockets, ticks of 2.75 and 5 s) the line
+went in 9 of 12 runs, 16 to 30 s in, and in none with sockets that stay open. Now nothing about the reference is told while the venues join (until each has been heard since they
+opened, or ALERT_VENUE_MS), and a change is told only when the venue that held it has sent nothing past the market's
+10-minute bound with its last volume still the largest; "the next largest exchange" only when no other venue's last
+volume is larger, else "the largest exchange still sending". A venue taken off the configuration is not "stopped".
+`src.venues.<venue>.gaps` counts sockets dropped after their trades had begun, one per socket replaced (each opens a gap
+in that minute's buys and sells: in the final state every minute reads `sides` 0, `gaps` 10). New `closes` ({venue,
+error, quiet}: the venue's close, a socket error, the relay's drop of a socket quiet past 90 s) and `last_close` ({at, by,
+code, reason, lived_s}) say why, which the saved state cannot.
+
+Round 14 (5 Dec 2026): why the rehearsal's sockets were replaced every ~16 s. `openSocket` (relay/worker.js) passed
+`AbortSignal.timeout(10000)` to the upgrade fetch (round 2, item 4); on Cloudflare the request's signal stays tied to
+the upgraded connection, so every venue socket was torn down ten seconds after it was asked for (then 2 s of back-off
+and up to a tick to the next `ensure`). The bound now ends with the handshake: an AbortController whose timer is cleared
+as soon as the fetch settles and is never aborted after; a socket that arrives after its bound was given up is closed,
+not handed on. Every `fetch` in relay/ that carries a signal, and what outlives its await: `openSocket`, the upgraded
+socket for its whole life (the fault, fixed); `Rpc.batch` and `Rpc.batchAt` (relay/chain.js), the JSON body, read inside
+the same bound by design; KuCoin's bullet-public token and the REST volume read (relay/venues.js), the JSON body, inside
+the bound (the token's socket is its own `openSocket`); the docs (`watchDocs`), the text body, inside the bound by design
+(round 2: "the body included"). The Durable Object stub fetches carry no signal. None other of the kind.
+tests/relay-cf-socket.mjs is the upgraded fetch as Cloudflare gives it (the socket closes whenever the request's signal
+aborts); tests/relay-round14.test.mjs opens a venue socket through `openSocket` against it (open and receiving 60 s on,
+one connect), and tests/relay-tick-slow.test.mjs's venues use it, failing if any venue socket closes in its runs (33 s
+at the deployed cadence: on e721e92 every socket closed at 10 s). The round-13 item-6 stand-in keeps its ~15 s sockets as
+a test of the reference rule under reconnects.
+
 For the page builder (what readers are sent that changed in `relay5`; field, before, after, what the page must do):
 1. `lg.genesis.tokens`, `lg.genesis.share`, `lg.bands.rows[].share`, `lgs.claimed_share`, `lgs.held_share`,
    `lgl.recipients[].share`. Before: 0 (and the total 0) when the distributor was funded before `from_block`. After: the
    total counts what it held as the window opened; each is null while the total is unknown (no `token_block` covered)
-   and each share null when it is zero. The page hides null, never draws 0% for it.
+   and each share null when it is zero. The page hides null, never draws 0% for it. Round 13: also null when the
+   distributor has paid out more than the total (never above 100%).
 2. Any of `lg.holders`, `lg.burn`, `lg.genesis`, `lg.did`, `lg.bands`, `lgl.recipients`, `lgl.holders` and the `lgs`
    arrays. After: null also when `token_block` or `from_block` names a block before the ledger's first (B01; round 5:
    only then, a later one is read or replayed), until a rebuild. The page: its null rule, nothing new.
@@ -1498,10 +1572,12 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
    the socket and its time the last event of any kind: the page should date the treasury's cards by
    `heads.treasury.ts` and show them `As of` that time once `src.treasury.up` is false or that time is more than two
    polls (40 s) old.
-12. Operator-facing only (the page reads none): `src.ledger.uncovered`, `first`, `status` "unopened", `audit.{ok,
+12. Operator-facing only (the page reads none; round 12: `src.launch_problems`, `[{part, value, reason}]`, empty when
+   the launch facts are all usable): `src.ledger.uncovered`, `first`, `status` "unopened", `audit.{ok,
    complete, checks}`; `src.chain`/`src.treasury` `note` and `reach`; `src.endpoints.by[chain][host].archive`. Round 5:
    `src.ledger.block` is the log's cursor, new `figures_block` (the figures' own block, behind it while a replay
-   runs), `log_first`, `replay` (`{at, to, rows_today}` while one runs, else null); `dropped` is gone.
+   runs), `log_first`, `replay` (`{at, to, rows_today}` while one runs, else null); `dropped` is gone. Round 13:
+   `src.ledger.step`, `steps`, `overpaid`; `src.alerts.recent`; `src.venues.<venue>.closes`, `last_close`.
 13. A venue's symbol in the launch facts must match `SYMBOL` (`relay/venues.js`):
    `/^(?=[^]*[A-Za-z0-9])[A-Za-z0-9@._:\/-]{1,40}$/` (letters, digits and `-` `_` `/` `.` `:` `@`, 1 to 40, at least
    one letter or digit), and its venue must be one of the eleven adapters' names as an own key. The relay leaves any
@@ -1522,7 +1598,8 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
 18. (Round 5, replacing round 3's) `lg.burn`, `lg.burn.list[].tx`, `lgl.claims[].tx`: no longer null after a burn
    address or an `exclude` named late (the log is replayed with it; every transaction is in the log). Nothing for the
    page to change; `src.ledger.uncovered` has only the facts `token_block` and `from_block`.
-19. The wallet lookup: the zero and the burn addresses have no row (404) unless they claimed.
+19. The wallet lookup: the zero and the burn addresses have no row (404) unless they claimed. Round 12: while `lg.status`
+   is not "live", an address without a record answers 503 (unavailable), not 404; the page shows "unavailable".
 20. `relay/reader.js` (the reader the page can lift): `FIELDS` now includes `first`; it is exported, held equal to the
    hub's `STATE`.
 21. `lg.status` (round 5), new value "replaying": a launch fact that classifies transfers was given or changed (a list,

@@ -55,6 +55,9 @@ const DEFAULTS = { TICK_MS: 5000, IDLE_TICK_MS: 20000, CHAIN_MS: 5000, TREASURY_
   LEDGER_MS: 1500,
   // and at most LEDGER_KINDS new addresses looked up for one range (five batched requests): a range with more is cut
   LEDGER_KINDS: 500,
+  // (round 13) addresses in one lookup request, the lookups of a range split across this many endpoints at once, and the
+  // ledger's share of a tick while it is behind the reader (0: LEDGER_MS)
+  LEDGER_KINDS_BATCH: 100, LEDGER_LOOKUP_PAR: 3, LEDGER_MS_BEHIND: 0,
   // the ledger's rows written in a UTC day, as the runtime counts them (0: no budget). Set in wrangler.toml at deploy,
   // far below the plan's daily rows: at it the ledger stops itself until the next day (or the operator's word), so the
   // object's own writes (its alarm, its saved state) are never at risk
@@ -162,13 +165,80 @@ export function factsOf(operator, found, extra = {}) {
   return out;
 }
 
+/** Every part of the operator's launch facts (`launch`, `rehearsal_launch`) the relay drops or cannot use, with the part
+ *  and the reason (round 12: the operator types them under time pressure, and a part dropped said nothing): not JSON, not
+ *  an object, a chain that is not one of CHAINS' keys, a venue with no adapter, a symbol that fails SYMBOL, an address that
+ *  is not 0x and 40 hex, a block or decimals that is not a whole number, a list that is not a list, a fact the relay does
+ *  not read; each with the nearest name where one is near. An accepted value says nothing. [{part, value, reason}]. */
+export function launchProblems(op, raw) {
+  const out = [], show = (v) => JSON.stringify(v === undefined ? null : v).slice(0, 60);
+  const add = (part, value, reason) => out.push({ part, value: value === undefined ? null : value, reason });
+  if (op === null || op === undefined) {
+    if (typeof raw === "string" && raw.trim()) { let why = "not JSON"; try { JSON.parse(raw); } catch (e) { why = `not JSON (${String(e.message).slice(0, 80)})`; } add("launch", raw.slice(0, 60), why); }
+    return out;
+  }
+  if (typeof op !== "object" || Array.isArray(op)) { add("launch", show(op), "not an object of facts"); return out; }
+  const near = (x, keys) => {
+    const d = (a, b) => { const m = Array.from({ length: a.length + 1 }, (_, i) => [i]); for (let j = 1; j <= b.length; j++) m[0][j] = j;
+      for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return m[a.length][b.length]; };
+    const lx = String(x).toLowerCase(); let best = null, bd = Infinity;
+    for (const k of keys) { const v = d(lx, k.toLowerCase()); if (v < bd) { bd = v; best = k; } }
+    return best !== null && bd <= Math.max(2, Math.floor(lx.length / 3)) ? `; nearest: "${best}"` : "";
+  };
+  const isAddr = (a) => typeof a === "string" && /^0x[0-9a-fA-F]{40}$/.test(a);
+  const addr = (part, v) => { if (!isAddr(v)) add(part, v, `${show(v)} is not an address (0x and 40 hex)`); };
+  const whole = (part, v) => { if (!(Number.isInteger(v) && v >= 0)) add(part, v, `${show(v)} is not a whole number`); };
+  const list = (part, v) => { if (!Array.isArray(v)) { add(part, show(v), "not a list"); return false; } return true; };
+  const KNOWN = ["at", "venues", "chain", "token", "distributor", "burn", "decimals", "from_block", "claim_topics", "token_block", "supply", "names", "exclude", "exchange", "pools", "vesting"];
+  for (const [k, v] of Object.entries(op)) {
+    if (!KNOWN.includes(k)) { add(k, show(v), `not a fact the relay reads${near(k, KNOWN)}`); continue; }
+    if (v === null || v === undefined) continue;
+    if (k === "at") { if (!(typeof v === "string" && Number.isFinite(Date.parse(v)))) add(k, v, `${show(v)} is not a time (ISO 8601, e.g. 2026-12-10T13:00:00Z)`); }
+    else if (k === "chain") { if (!own(CHAINS, v)) add(k, v, `${show(v)} is not one of the relay's chains (${Object.keys(CHAINS).join(", ")})${near(v, Object.keys(CHAINS))}`); }
+    else if (k === "token" || k === "distributor") addr(k, v);
+    else if (k === "decimals" || k === "from_block" || k === "token_block") whole(k, v);
+    else if (k === "supply") { if (!(Number.isFinite(v) && v > 0)) add(k, v, `${show(v)} is not a positive number`); }
+    else if (k === "venues") {
+      if (!list(k, v)) continue;
+      v.forEach((x, i) => {
+        if (!x || typeof x !== "object") { add(`venues[${i}]`, show(x), "not a venue ({venue, symbol})"); return; }
+        if (!own(ADAPTERS, x.venue)) add(`venues[${i}].venue`, x.venue, `${show(x.venue)} has no adapter (${Object.keys(ADAPTERS).join(", ")})${near(x.venue, Object.keys(ADAPTERS))}`);
+        if (!(typeof x.symbol === "string" && SYMBOL.test(x.symbol))) add(`venues[${i}].symbol`, x.symbol, `${show(x.symbol)} does not fit the symbol pattern (letters, digits and - _ / . : @, 1 to 40)`);
+      });
+    }
+    else if (k === "exclude" || k === "exchange" || k === "pools") { if (list(k, v)) v.forEach((a, i) => addr(`${k}[${i}]`, a)); }
+    else if (k === "burn") { if (typeof v === "string") addr(k, v); else if (list(k, v)) v.forEach((a, i) => addr(`burn[${i}]`, a)); }
+    else if (k === "claim_topics") { if (list(k, v)) v.forEach((x, i) => { if (!(typeof x === "string" && /^0x[0-9a-fA-F]{64}$/.test(x))) add(`claim_topics[${i}]`, x, `${show(x)} is not a topic (0x and 64 hex)`); }); }
+    else if (k === "vesting" || k === "names") {
+      if (typeof v !== "object" || Array.isArray(v)) { add(k, show(v), k === "vesting" ? "not an object ({contract: beneficiary})" : "not an object ({address: name})"); continue; }
+      for (const [a, b] of Object.entries(v)) { addr(`${k} key ${a.slice(0, 12)}`, a); if (k === "vesting") addr(`vesting[${a.slice(0, 12)}]`, b); }
+    }
+  }
+  return out;
+}
+
 /** A WebSocket to a venue from inside the Worker: fetch with Upgrade (the runtime's outbound socket). */
-export async function openSocket(url) {
+export async function openSocket(url, waitMs = 10000) {
   // (a socket that does not open in 10 s is a failed attempt, tried again later: never a request left pending, so a
-  // venue's leg cannot stay "connecting" for good; round 2, item 4)
-  const res = await fetch(url.replace(/^ws(s?):\/\//, "http$1://"), { headers: { Upgrade: "websocket", "User-Agent": UA }, signal: AbortSignal.timeout(10000) });
+  // venue's leg cannot stay "connecting" for good; round 2, item 4.) Round 14: the bound ends with the handshake. On
+  // Cloudflare the request's signal stays tied to the upgraded connection: with AbortSignal.timeout(10000) every venue
+  // socket was torn down ten seconds after it was asked for (the rehearsal of 5 Dec: ~72 connects a venue in 19 minutes,
+  // every bar with `sides` 0). So a controller whose timer is cleared once the fetch settles, never aborted after; a
+  // socket that arrives after the bound was given up is closed, not handed on.
+  const c = new AbortController(), host = new URL(url).host;
+  const timer = setTimeout(() => c.abort(new Error(`${host} did not open the WebSocket in ${Math.round(waitMs / 1e3)} s`)), waitMs);
+  let res;
+  try {
+    res = await fetch(url.replace(/^ws(s?):\/\//, "http$1://"), { headers: { Upgrade: "websocket", "User-Agent": UA }, signal: c.signal });
+  } finally {
+    clearTimeout(timer);
+  }
   const ws = res.webSocket;
-  if (!ws) throw new Error(`${new URL(url).host} refused the WebSocket: HTTP ${res.status}`);
+  if (c.signal.aborted) {
+    if (ws) { try { ws.accept(); ws.close(1000, "too late"); } catch { /* gone */ } }
+    throw c.signal.reason;
+  }
+  if (!ws) throw new Error(`${host} refused the WebSocket: HTTP ${res.status}`);
   ws.accept();
   return ws;
 }
@@ -224,6 +294,11 @@ export class Relay {
       if (!this.role && own(ROLES, saved.role)) this.role = saved.role;
       if (saved.alerts) this.alerts = saved.alerts;
       if (saved.ledger) this.lgc = { ...this.lgc, ...saved.ledger };
+      // the operator's keys in force from the first tick, from what was saved, not from the next read of the keys (round
+      // 11: the switch "off" applied nothing only after the keys were read again, up to a minute): the ledger's switch and
+      // the day's budget (the facts, the reset done and the rehearsal's sleep are restored above and below)
+      if (this.lgc.seen) this.lgSwitch = this.lgc.switch ?? null;
+      if (this.lgc.rows_ops !== undefined) this.rowsDayOps = this.lgc.rows_ops;
       // the endpoints' counters, kept across wakes (they used to start again at every alarm)
       if (saved.endpoints) { this.endpointsSince = saved.endpoints.since; this.savedBy = saved.endpoints.by || {}; }
       this.dormant = !!saved.dormant;
@@ -238,7 +313,15 @@ export class Relay {
   /** The OPS keys and the tag of this object (`live` when nothing says otherwise: the object deployed first). */
   get keys() { return own(ROLES, this.role) || ROLES.live; }
 
+  /** A save at once for an operator's key that changed (round 11: in force after an eviction), and the tick's own save
+   *  still made at its end (the tick may change more after the keys are read). */
+  async saveKeys(now) {
+    try { await this.save(now); } catch (e) { console.log(`state not saved: ${short(e)}`); }
+    this.saveDue = true;
+  }
+
   async save(now) {
+    this.saveDue = false;
     // clean: saved after every tick (nothing followed but the treasury, no venues), so a restore loses nothing
     const clean = this.links.size === 0 && !this.token;
     if (!this.endpointsSince) this.endpointsSince = iso(now);
@@ -308,6 +391,9 @@ export class Relay {
       if (!l || this.lgc.status === "off" || l.cursor === null) return gone();
       let row;
       try { row = l.walletRow(w[1]); } catch (e) { console.log(`wallet lookup failed: ${short(e)}`); return gone(); }
+      // (no record while the figures are not "live", a replay, a stop, a rebuild part way, is no answer: unavailable, never
+      // "not a recipient or a holder", which the edge would keep a minute; round 12)
+      if (!row && this.lgStatus(l).status !== "live") return gone();
       return row ? new Response(JSON.stringify(row), { headers: { "Content-Type": "application/json; charset=utf-8" } }) : new Response("Not found", { status: 404 });
     }
     if (url.pathname === "/state") {
@@ -545,7 +631,7 @@ export class Relay {
     const clean = this.links.size === 0;
     // each tick while nothing is followed (a 20 s tick); with a token, every SAVE_MS: at a 5 s tick, a save each tick was
     // 17,280 rows written a day before the venues open (item 3's daily rows)
-    if ((clean && !this.token) || now - this.lastSave >= this.cfg.SAVE_MS) await this.save(now);
+    if ((clean && !this.token) || this.saveDue || now - this.lastSave >= this.cfg.SAVE_MS) await this.save(now);
     this.flush();
   }
 
@@ -652,17 +738,20 @@ export class Relay {
       uncovered: this.lgUncovered || null,
       // the figures' own block (frozen while a replay runs), the log's first block, and a replay's progress (round 5)
       figures_block: this.ledger.s.cursor, log_first: this.ledger.log.first ?? null,
+      // what the ledger's share went on, the last tick and since the object woke (round 13)
+      step: this.lgStep || null, steps: this.lgSteps || null,
+      overpaid: this.overpaidLine() ? { claimed: this.ledger.tokens(this.ledger.overpaid.claimed), total: this.ledger.tokens(this.ledger.overpaid.total), check: "token_block (the distributor held tokens before the ledger's first block), then from_block" } : null,
       replay: this.replay ? { at: this.replay.L.s.cursor, to: this.ledger.cursor, rows_today: this.replay.L.rowsToday(new Date(now).toISOString().slice(0, 10)) }
         : null,
       first: this.ledger.s.first ?? null,
       rows_written: this.ledger.stats.rows_written, rows_read: this.ledger.stats.rows_read, audit: this.lgAudit || null, error: this.ledgerErr || null };
     // a token followed whose ledger has not opened (B09): said, with the error
     const unopened = !lg && this.token && this.ctx.storage.sql ? { status: this.lgSwitch === "off" ? "off" : "unopened", error: this.ledgerErr || null } : null;
-    return { venues, chain: rs(this.token), treasury: rs(this.treasury), ledger: lg || unopened, docs: this.docs, reset: this.resetAt ? { at: this.resetAt } : null,
+    return { venues, chain: rs(this.token), treasury: rs(this.treasury), ledger: lg || unopened, launch_problems: this.launchProblems || [], docs: this.docs, reset: this.resetAt ? { at: this.resetAt } : null,
       readers: { connected: this.readerCount(), frame_ms: this.frameMs(), refused: this.refused || 0, send_ms: this.sendMs || 0, send_max_ms: this.sendMax || 0 }, keyed: this.cfg.keyed,
       endpoints: { since: this.endpointsSince || null, by: Object.fromEntries([...this.rpcs].map(([k, r]) => [k, r.stats.by])) },
       role: this.keys === ROLES.rehearsal ? "rehearsal" : "live",
-      alerts: { open: Object.keys(this.alerts.open).filter((k) => this.alerts.open[k].told), last_hour: this.alerts.win.n },
+      alerts: { open: Object.keys(this.alerts.open).filter((k) => this.alerts.open[k].told), last_hour: this.alerts.win.n, recent: this.alerts.recent || [] },
       ticks: { n: this.ticks.n, last_ms: this.ticks.last_ms, max_ms: this.ticks.max_ms, mean_ms: this.ticks.n ? Math.round(this.ticks.total_ms / this.ticks.n) : null,
         last_at: this.ticks.last_at ? iso(this.ticks.last_at) : null } };
   }
@@ -688,7 +777,10 @@ export class Relay {
       try {
         const v = await ops.get(k.secret);
         this.secretOkAt = now;
+        const was = this.dormant;
         this.dormant = v === null;
+        // asleep or awake kept at once, so it holds after an eviction (round 11)
+        if (was !== this.dormant) await this.saveKeys(now);
         if (v !== null) {
           const gen = (await sha256(`rehearsal:${v}`)).slice(0, 16);           // (a digest: the secret itself is never kept)
           if (this.secretGen && this.secretGen !== gen) {
@@ -726,7 +818,7 @@ export class Relay {
         if (this.lgc.seen && typeof v === "string" && v.startsWith("rebuild")) this.lgc.rebuild = v;
         this.lgc.switch = v;
         // kept at once: an eviction right after a "rebuild" must not start it over, nor lose it
-        if (this.lgc.seen) { try { await this.save(now); } catch (e) { console.log(`state not saved: ${short(e)}`); } }
+        if (this.lgc.seen) await this.saveKeys(now);
       }
       this.lgc.seen = true;
       this.lgSwitch = v;
@@ -740,8 +832,10 @@ export class Relay {
       const n = v !== null && /^\s*\d+\s*$/.test(v) ? parseInt(v, 10) : null;
       if (n !== this.rowsDayOps) {
         if (v !== null && n === null) console.log(`the OPS key \`${k.rows}\` is not a whole number; LEDGER_ROWS_DAY stands`);
-        this.rowsDayOps = n;
+        this.rowsDayOps = n; this.lgc.rows_ops = n;
         if (this.lgc.status === "stopped" && this.lgc.rows_stop) this.lgc.retry_at = 0;
+        // kept at once, so it is in force after an eviction (round 11)
+        await this.saveKeys(now);
       }
     } catch (e) {
       console.log(`the ledger's day budget could not be read: ${short(e)}`);
@@ -750,12 +844,28 @@ export class Relay {
     try {
       const v = await ops.get(k.launch);
       const op = parse(v);
+      // every part the relay drops or cannot use, said once and listed in src.launch_problems (round 12)
+      await this.noteLaunch(v === null ? null : op, v, now);
       if (v !== null && !op) { console.log("operator facts: the KV value `launch` is not JSON; ignored"); return; }
-      if (JSON.stringify(op) !== JSON.stringify(this.operator)) console.log(`operator facts changed: ${v === null ? "none" : v.slice(0, 300)}`);
+      const changed = JSON.stringify(op) !== JSON.stringify(this.operator);
+      if (changed) console.log(`operator facts changed: ${v === null ? "none" : v.slice(0, 300)}`);
       this.operator = op;
+      // kept at once, so they are in force after an eviction (round 11)
+      if (changed) await this.saveKeys(now);
     } catch (e) {
       console.log(`operator facts could not be read: ${short(e)}`);
     }
+  }
+
+  /** The launch facts' problems (launchProblems()), kept for src.launch_problems and told to the owner once for each set
+   *  of problems (a corrected set says nothing). */
+  async noteLaunch(op, raw, now) {
+    const list = launchProblems(op, raw);
+    this.launchProblems = list;
+    if (!list.length) return;
+    const text = `The ${this.keys.launch === "launch" ? "" : "rehearsal's "}launch facts have parts the relay drops or cannot use: ${list.map((p) => `${p.part}: ${p.reason}`).join("; ")}. Everything else in them is in force.`;
+    let h = 0x811c9dc5; for (const ch of text) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193) >>> 0;
+    await this.notify(`launch:${h.toString(16)}`, text, iso(now));
   }
 
   /** A rehearsal object whose secret was removed: venues closed, readers' sockets closed, no further alarm. It wakes
@@ -905,6 +1015,7 @@ export class Relay {
     let ok = false, cut = false;
     try {
       ok = await this.send(this.keys.tag + text);
+      if (ok) this.noteSent(key, text, Date.parse(at) || Date.now());
     } catch (e) {
       // (a send the tick's own deadline cut is no try: round 4)
       cut = /took longer than|did not answer this tick/.test(String(e && e.message));
@@ -934,6 +1045,7 @@ export class Relay {
     } else w.n++;
     let ok = false;
     try { ok = await this.send(this.keys.tag + text); } catch (e) { console.log(`alert not sent: ${short(e)}`); }
+    if (ok) this.noteSent(key, text, now);
     console.log(`alert${ok === "handed" ? " (handed to the watch, no answer in time)" : ok ? "" : " (not sent)"}: ${text}`);
     // a message that did not go leaves nothing saying it did (round 4: two of three alerts due in a tick out of time were
     // marked told and never sent): its cooldown, the hour's count and a "back" line's open trouble as they were, so the
@@ -945,6 +1057,22 @@ export class Relay {
       return false;
     }
     return own;
+  }
+
+  /** The last ten lines that went to the owner, for src.alerts.recent (round 13): when, its kind, its first 120
+   *  characters. (The lines carry no secret: S03.) */
+  noteSent(kind, text, now = Date.now()) {
+    const a = this.alerts;
+    a.recent = (a.recent || []).concat([{ at: iso(now), kind, text: String(text).slice(0, 120) }]).slice(-10);
+  }
+
+  /** The distributor paid out more than its counted total (round 13): told once, with the two numbers and what to check. */
+  overpaidLine() { const l = this.ledger; try { return l && l.s.cursor !== null && (l.distribution(), l.overpaid) ? l.overpaid : null; } catch { return null; } }
+  async tellOverpaid(now) {
+    const o = this.overpaidLine(), l = this.ledger;
+    if (!o || this.lgc.overpaid_told) return;
+    const t = (x) => l.tokens(x).toLocaleString("en-US", { maximumFractionDigits: 2 });
+    if (await this.alert("ledger:overpaid", `The token's ledger counts ${t(o.claimed)} tokens paid out as claims, more than the ${t(o.total)} it counts as the distributor's total (what it held as the claims window opened and every receipt after): a share above 100% is never right, so the genesis total and every share of it are sent null. Check \`token_block\`: the distributor held tokens before the ledger's first block, so it is not the token's first block (then \`from_block\`); a rebuild reads from a corrected one.`, now)) this.lgc.overpaid_told = true;
   }
 
   /** A trouble that lasts: opened once it has lasted `after`, told once (alert's cooldown), and closed with a line. */
@@ -971,6 +1099,8 @@ export class Relay {
 
   async checkAlerts(now) {
     const a = this.alerts, c = this.cfg;
+    await this.tellStop(now);
+    await this.tellOverpaid(now);
     const sight = this.launchInSight(now);
     if (this.treasury && sight) {
       const t = this.treasury;
@@ -985,16 +1115,19 @@ export class Relay {
         () => "The token's chain reader is reading again.");
     }
     // a ledger that does not open (B09): told once it has failed for LEDGER_BEHIND_MS, and when it opens
-    if (this.token && this.ctx.storage.sql && (!this.ledger || this.lgStatus(this.ledger).status === "live" || !a.open["ledger:open"])) {
+    // (also when the facts name a token that is not followed yet, its decimals unknown and the chain unreadable: round 11)
+    const fl = factsOf(this.operator, this.found), named = !!(fl.token && fl.chain && own(this.cfg.chains, fl.chain));
+    if ((this.token || named) && this.ctx.storage.sql && (!this.ledger || this.lgStatus(this.ledger).status === "live" || !a.open["ledger:open"])) {
       await this.trouble("ledger:open", !this.ledger, now, c.LEDGER_BEHIND_MS,
-        (ms) => `The token's ledger could not be opened for ${Math.max(1, Math.round(ms / 60e3))} minutes (${this.ledgerErr || "no error kept"}); none of its figures are sent until it opens. It is tried again every tick.`,
+        (ms) => `The token's ledger could not be opened for ${Math.max(1, Math.round(ms / 60e3))} minutes (${this.ledgerErr || (this.token ? "no error kept" : "no token is followed yet: its decimals are not known")}); none of its figures are sent until it opens. It is tried again every tick.`,
         () => "The token's ledger is open again.");
     }
     if (!this.links.size) {
       for (const k of Object.keys(a.open)) if (k.startsWith("venue:") || k === "docs") delete a.open[k];
-      a.ref = null;
+      a.ref = null; this.venuesAt = null;
       return;
     }
+    if (this.venuesAt == null) this.venuesAt = now;
     const min = (ms) => Math.max(1, Math.round(ms / 60e3));
     const age = (ms) => (ms < 3600e3 ? `${min(ms)} minutes` : `${Math.floor(ms / 3600e3)} h ${Math.round((ms % 3600e3) / 60e3)} min`);
     for (const [k, l] of this.links) {
@@ -1003,13 +1136,24 @@ export class Relay {
         (ms) => `${nameOf(k)}'s feed has been down for ${min(ms)} minutes${err}; the 24h volume leaves it out from 10 minutes, and buys and sells skip it.`,
         (ms) => `${nameOf(k)}'s feed is back after ${min(ms)} minutes.`);
     }
-    // the price's exchange changed because the one it followed stopped (not because another grew larger)
-    const ref = this.market.summary(now).ref;
-    if (a.ref && ref && ref !== a.ref) {
-      const was = this.links.get(a.ref), fell = !was || !was.status(now).up || !this.market.venues.has(a.ref);
-      if (fell) await this.alert(`ref:${a.ref}`, `${nameOf(a.ref)} stopped sending, so the price now follows ${nameOf(ref)}, the next largest exchange.`, now);
+    // the price's exchange changed because the one it followed stopped (not because another grew larger). Round 13: the
+    // rehearsal's "Binance stopped sending" 44 s after the venues opened: Hyperliquid, the largest, joined last and took
+    // the reference by its volume while Binance's socket was being replaced (a link is not `up` between a close and the
+    // next open). Now: nothing about the reference while the venues are joining (until each has been heard since they
+    // opened, or ALERT_VENUE_MS); told only when the venue that held it has sent nothing past the market's bound
+    // (`freshMs`, the summary leaving it out) and its last volume was still the largest; "the next largest" only when no
+    // other venue's last volume is larger than the one it now follows.
+    const s = this.market.summary(now), ref = s.ref;
+    const joined = now - this.venuesAt >= c.ALERT_VENUE_MS || [...this.links.keys()].every((k) => { const v = this.market.venues.get(k); return v && v.seen >= this.venuesAt; });
+    if (!joined) a.ref = null;
+    else {
+      const was = a.ref && ref && ref !== a.ref ? s.venues[a.ref] : null, vol = (v) => (v && Number.isFinite(v.volume_24h_usd) ? v.volume_24h_usd : -1);
+      if (was && !was.fresh && vol(was) >= vol(s.venues[ref])) {
+        const next = Object.entries(s.venues).every(([k, v]) => k === a.ref || k === ref || vol(v) <= vol(s.venues[ref]));
+        await this.alert(`ref:${a.ref}`, `${nameOf(a.ref)} stopped sending, so the price now follows ${nameOf(ref)}, ${next ? "the next largest exchange" : "the largest exchange still sending"}.`, now);
+      }
+      if (ref) a.ref = ref;
     }
-    if (ref) a.ref = ref;
     const okAt = this.docsMeta.ok_at || 0;
     await this.trouble("docs", okAt > 0 && now - okAt >= c.ALERT_DOCS_MS, now, 0,
       (ms) => `Variational's docs have not been read for ${age(now - okAt)} (last try: ${this.docs.status || "none"}); a token address published there would not be picked up.`,
@@ -1234,7 +1378,10 @@ export class Relay {
    *  good block (the reader's lag rule, LEDGER_LAG_S, as feedLedger() judges it); else "live". */
   settledState(l = this.ledger) {
     if (!l || this.replay || l.stale || l.s.cursor !== l.cursor) return "replaying";
-    const t = this.token, target = !t || t.reader.next === null || t.reader.next === undefined ? null : t.reader.next - 1;
+    // (the reader's last good block is the highest it could read at its last poll, `safe`, not only the place it has
+    // reached: a reader still walking up to the head, its first read from `from_block` or after a reset, is behind too;
+    // round 12)
+    const t = this.token, target = !t || t.reader.next === null || t.reader.next === undefined ? null : Math.max(t.reader.next - 1, Number.isFinite(t.reader.safe) ? t.reader.safe : -Infinity);
     if (target === null) return "live";
     const lag = l.cursor === null ? Infinity : target - l.cursor;
     return lag <= 0 || (t.slot > 0 && lag * t.slot <= this.cfg.LEDGER_LAG_S) ? "live" : "behind";
@@ -1392,13 +1539,21 @@ export class Relay {
     if (!l) return;
     if (this.lgSwitch === "off") { this.lgState("off", now, "turned off by the operator"); this.toHubLedger(l); return; }
     if (c.status === "off") this.lgState("live", now);
-    // stopped: live applying waits; a replay still runs (round 7)
-    if (c.status === "stopped" && now < c.retry_at) { this.fromLog(now); this.toHubLedger(this.ledger || l); return; }
+    // stopped: live applying waits; a replay still runs (round 7); the stop's line tried again if it did not go (round 12)
+    if (c.status === "stopped" && now < c.retry_at) { this.fromLog(now); await this.tellStop(now); this.toHubLedger(this.ledger || l); return; }
     const t = this.token, filter = tokenFilters({ token: t.key.split(":")[1] })[0], q = this.lgQueue;
     const target = t.reader.next === null || t.reader.next === undefined ? null : t.reader.next - 1;
     let budget = this.cfg.LEDGER_CAP, reads = this.cfg.LEDGER_READS, err = null, stopped = false;
     // its share: LEDGER_MS at most, never past the tick's end (round 2, item 4)
-    const share = this.waitFor(this.cfg.LEDGER_MS), began = Date.now(), deadline = began + share;
+    // its share: LEDGER_MS, or LEDGER_MS_BEHIND while the ledger is behind the reader (round 13: catching up took the
+    // whole share every tick), never past the tick's end
+    const behindNow = l.cursor !== null && target !== null && target - l.cursor > Math.max(1, (t.slot > 0 ? this.cfg.LEDGER_LAG_S / t.slot : 4));
+    const share = this.waitFor(behindNow ? Math.max(this.cfg.LEDGER_MS, this.cfg.LEDGER_MS_BEHIND || 0) : this.cfg.LEDGER_MS), began = Date.now(), deadline = began + share;
+    // what the share goes on (round 13: src.ledger.step for the next rehearsal): the agreement's reads, the blocks'
+    // times, the lookups of new addresses (how many, in how many requests), applying, and the transfers applied
+    const step = { ms: 0, share, ranges: 0, transfers: 0, read_ms: 0, read_req: 0, stamp_ms: 0, lookup_ms: 0, lookup_req: 0, addresses: 0, apply_ms: 0, behind: behindNow };
+    const reqs = () => t.rpc.stats.requests, timed = async (k, rk, fn) => { const a = Date.now(), q = reqs(); try { return await fn(); } finally { step[k] += Date.now() - a; if (rk) step[rk] += reqs() - q; } };
+    this.lgStep = step;
     // the day's budget of rows written (item 3): counted by the ledger in its own saved state with the UTC day (a restart
     // keeps it; a rebuild or reset carries it over), the budget from the OPS key `ledger_rows_day` else LEDGER_ROWS_DAY.
     // Spent: the ledger stops itself until 00:00 UTC, a higher budget in OPS, or a new value of the OPS key `ledger`
@@ -1414,7 +1569,8 @@ export class Relay {
     // stops once it has swapped; meanwhile the live generation only logs)
     if (cap > 0 && c.rows_lift !== day && spent >= cap && !this.replay) {
       c.rows_stop = day;
-      if (c.status !== "stopped") {
+      if (c.status === "stopped") await this.tellStop(now);
+      else {
         await this.stopLedger(now, `its budget of ${cap.toLocaleString("en-US")} rows written today is spent (${spent.toLocaleString("en-US")})`,
           `It carries on at 00:00 UTC, when the OPS key \`${this.keys.rows}\` is set above ${spent.toLocaleString("en-US")}, or at once for the rest of the day on a new value of the OPS key \`${this.keys.ledger}\`.`);
       }
@@ -1433,7 +1589,7 @@ export class Relay {
         let r = q.length && (next === null || q[0].from <= next) ? q[0] : null;
         if (r && !r.agreed) {
           let g;
-          try { g = await agreedRange(t.rpc, filter, r.from, r.to, { prev: this.hashPrev(l), have: { i: r.i, logs: r.raw, toHash: r.toHash }, deadline }); } catch (e) {
+          try { g = await timed("read_ms", "read_req", () => agreedRange(t.rpc, filter, r.from, r.to, { prev: this.hashPrev(l), have: { i: r.i, logs: r.raw, toHash: r.toHash }, deadline })); } catch (e) {
             // a range another endpoint refuses as too wide (item 2): read by the ledger itself, halving, as below
             if (!(e instanceof RangeRefused)) throw e;
             q.shift(); r = null; continue;
@@ -1461,7 +1617,7 @@ export class Relay {
             break;
           }
           this.checkHash(l, g.prevHash);
-          const transfers = ledgerTransfers(await stampLogs(t.rpc, g.logs.map((log) => ({ kind: "transfer", log })), { deadline }));
+          const transfers = ledgerTransfers(await timed("stamp_ms", "read_req", () => stampLogs(t.rpc, g.logs.map((log) => ({ kind: "transfer", log })), { deadline })));
           const lastTs = transfers.length ? transfers[transfers.length - 1].ts : null;
           r = { from, to, ts: Number.isFinite(g.toTs) ? g.toTs : lastTs, transfers, agreed: true, toHash: g.toHash };
           q.unshift(r);
@@ -1486,7 +1642,8 @@ export class Relay {
         let kinds = null;
         if (need.length) {
           try {
-            kinds = await kindsOf(t.rpc, t.key.split(":")[1], need, 100, { deadline, memo });
+            step.addresses += need.length;
+            kinds = await timed("lookup_ms", "lookup_req", () => kindsOf(t.rpc, t.key.split(":")[1], need, this.cfg.LEDGER_KINDS_BATCH, { deadline, memo, par: this.cfg.LEDGER_LOOKUP_PAR }));
           } catch (e) {
             // cut short (the time ran out, or an endpoint failed): the part up to the first address still unknown is
             // applied now (whole blocks), the lookups made are kept for the next feed
@@ -1506,7 +1663,9 @@ export class Relay {
           // the hash of the part's last block goes in with its cursor, in the same transaction (B03): a restart verifies
           // the next range against it, and a part cut short of its range carries its own last transfer's block hash
           // (logged only while a replay derives the other generation: the live figures stay frozen, round 5)
+          const a0 = Date.now();
           l.apply({ ...part, kinds, hash: part.toHash || null, derive: !this.replay });
+          step.apply_ms += Date.now() - a0; step.ranges++; step.transfers += part.transfers.length;
         } catch (e) {
           await this.stopLedger(now, `applying blocks ${part.from} to ${part.to} failed: ${short(e)}`);
           stopped = true;
@@ -1542,8 +1701,12 @@ export class Relay {
     if (err) { this.ledgerErr = err; console.log(`ledger: ${err}`); } else if (c.status !== "stopped") this.ledgerErr = null;
     // the ledger's share of the tick (amendment 1: bounded by LEDGER_MS between ranges, and by the caps within one)
     this.lgMs = Date.now() - began; this.lgMaxMs = Math.max(this.lgMaxMs || 0, this.lgMs);
+    step.ms = this.lgMs;
+    { const T = this.lgSteps || (this.lgSteps = { ticks: 0, ms: 0, transfers: 0, read_ms: 0, read_req: 0, stamp_ms: 0, lookup_ms: 0, lookup_req: 0, addresses: 0, apply_ms: 0 });
+      T.ticks++; for (const k of Object.keys(T)) if (k !== "ticks") T[k] += step[k] || 0; }
     await this.ledgerBehind(now);
     await this.backLines(now);
+    await this.tellOverpaid(now);
     if (this.ledger === l) this.toHubLedger(l);
   }
 
@@ -1572,10 +1735,17 @@ export class Relay {
     c.stopped_at = l ? l.cursor : null; c.retry_at = now + this.cfg.LEDGER_RETRY_MS;
     this.ledgerErr = reason;
     console.log(`ledger stopped: ${reason}`);
-    if (!c.told) {
-      const at = l && l.s.ts ? iso(l.s.ts * 1000).slice(11, 16) + " UTC" : "its last block";
-      c.told = await this.alert("ledger:stop", `The token's ledger stopped at block ${c.stopped_at} (${reason}). Its figures stay as of ${at} and the page says so; the price, volume, treasury and everything else carry on. ${how || `It tries again every minute; a new value in the OPS key \`${this.keys.ledger}\` tries at once.`}`, now);
-    }
+    c.stop_how = how || null;
+    await this.tellStop(now);
+  }
+
+  /** The stop's one line to the owner, tried again on later ticks while it has not gone (round 12: refused once by the
+   *  watch, it was never said). */
+  async tellStop(now) {
+    const c = this.lgc, l = this.ledger;
+    if (c.told || c.status !== "stopped") return;
+    const at = l && l.s.ts ? iso(l.s.ts * 1000).slice(11, 16) + " UTC" : "its last block";
+    c.told = await this.alert("ledger:stop", `The token's ledger stopped at block ${c.stopped_at} (${c.reason}). Its figures stay as of ${at} and the page says so; the price, volume, treasury and everything else carry on. ${c.stop_how || `It tries again every minute; a new value in the OPS key \`${this.keys.ledger}\` tries at once.`}`, now);
   }
 
   /** The day's budget of the ledger's rows written: the OPS key's, else LEDGER_ROWS_DAY (0: none). */
@@ -1703,7 +1873,9 @@ export class Relay {
     // (behind or caught up, a reader past its failures' threshold is the reason readers are given)
     if ((status === "live" || status === "behind") && t && (t.fails || 0) >= this.cfg.ALERT_CHAIN_FAILS)
       return { status: "behind", note: `the chain reader has not read cleanly ${t.fails} times in a row (${t.err || "no answer"}): these figures are as of their own time` };
-    return { status, note: status === "live" ? null : status === "replaying" ? this.replayNote(l) : (c.status === "behind" && c.reason) || "catching up" };
+    const rd = t && Number.isFinite(t.reader.safe) && t.reader.next !== null ? t.reader.safe - (t.reader.next - 1) : 0;
+    const behindNote = rd > 0 && t.slot > 0 && rd * t.slot > this.cfg.LEDGER_LAG_S ? `the chain reader is reading up to the chain's head (block ${t.reader.next - 1} of ${t.reader.safe})` : (c.status === "behind" && c.reason) || "catching up";
+    return { status, note: status === "live" ? null : status === "replaying" ? this.replayNote(l) : behindNote };
   }
 
   /** The ledger's figures and hourly series into the hub on every range; its two lists at most every LIST_MS (each is a

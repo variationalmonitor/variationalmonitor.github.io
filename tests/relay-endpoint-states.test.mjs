@@ -353,3 +353,73 @@ test(`refusals that come and go, with every other state (${r3cells.length} cells
   assert.deepEqual(longer, []);
   process.stdout.write(`# refusals that come and go: ${r3cells.length * 4} runs; the longest stalls summed ${stalled} (the deployed code ${stalledDeployed}); ${behindAtEnd} runs end a few blocks short of the deployed reader (ranges end at the second head among endpoints that serve)\n`);
 });
+
+// Round 13: the rehearsal of 5 Dec 2026 (05:47 UTC) stood still five polls on a ten-minute backlog with two endpoints
+// serving: each range of about 2,500 logs took its whole poll, and its distributor's empty list then waited for a second
+// endpoint holding the range's end (the second head alternating with publicnode's, which refused such ranges). Here: a
+// backlog of thousands of blocks, a log in each, three endpoints as on that morning (e0 tenderly: serves, ~12% HTTP
+// 429; e1 arb1: a block under on alternate polls, serves, ~12% 429; e2 publicnode: at the head, refusing ranges starting
+// more than 2,970 blocks back on one poll and more than 111 on the next), each request taking 300 ms and its logs' cost,
+// times scaled by 0.1. The reader must move in its first poll, and never stand two polls in a row, while two serve
+// (71a3dd3's reader: up to four polls in a row at the start).
+function backlogWorld(perLog, seed = 7) {
+  const w = { T: 1_000_000, flip: 0, seed };
+  const rnd = () => ((w.seed = (w.seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const headOf = (i) => [w.T, w.T - (w.flip % 2), w.T - ((w.flip + 1) % 2)][i];
+  const sleep = (ms, signal) => new Promise((ok, no) => { const t = setTimeout(ok, ms); if (signal) signal.addEventListener("abort", () => { clearTimeout(t); no(signal.reason); }); });
+  const answer = (i, { id, method, params }) => {
+    const head = headOf(i);
+    if (method === "eth_getBlockByNumber") {
+      if (params[0] === "latest") return [{ id, result: { number: h(head), timestamp: h(1800000000 + head), hash: "0x" + head.toString(16).padStart(64, "0") } }, 0];
+      const n = parseInt(params[0], 16); return [{ id, result: n <= head ? { number: params[0], timestamp: h(1800000000 + n), hash: "0x" + n.toString(16).padStart(64, "0") } : null }, 0];
+    }
+    if (method === "eth_getLogs") {
+      const f = params[0], from = parseInt(f.fromBlock, 16), to = Math.min(parseInt(f.toBlock, 16), head);
+      if (i === 2 && head - from > (w.flip % 2 ? 2970 : 111)) return [{ id, error: { code: -32602, message: "Archive requests require a personal token. Get one at: https://www.allnodes.com/publicnode" } }, 0];
+      const out = [];
+      if (String(f.address).toLowerCase() === TOKEN) for (let b = from; b <= to; b++) out.push({ address: TOKEN, blockNumber: h(b), logIndex: "0x0", blockHash: "0x" + b.toString(16).padStart(64, "0"), blockTimestamp: h(1800000000 + b), removed: false,
+        transactionHash: "0x" + (b * 7).toString(16).padStart(64, "0"), topics: [TRANSFER, pad(A(0x5000 + (b % 999))), pad(A(0x6000 + (b % 777)))], data: h(10) });
+      return [{ id, result: out }, out.length];
+    }
+    return [{ id, error: { code: 3, message: "execution reverted" } }, 0];
+  };
+  w.fetchImpl = async (u, init) => {
+    const i = +new URL(u).host.match(/e(\d)/)[1];
+    if (i < 2 && rnd() < 0.12) { await sleep(30, init.signal); return new Response("Too Many Requests", { status: 429 }); }
+    const body = JSON.parse(init.body), list = [].concat(body).map((x) => answer(i, x));
+    await sleep(30 + list.reduce((a, x) => a + x[1], 0) * perLog * 0.1, init.signal);
+    const out = list.map((x) => x[0]);
+    return new Response(JSON.stringify(Array.isArray(body) ? out : out[0]), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  return w;
+}
+async function backlogRun(perLog, back, polls = 12) {
+  const w = backlogWorld(perLog), rpc = new Rpc(urls, { fetchImpl: w.fetchImpl, timeoutMs: 800 });
+  const r = new LogReader({ rpc, filters: tokenFilters({ token: TOKEN, distributor: DIST }), from: w.T - back, confirm: 0, span: 7200, maxRanges: 4, readMs: 250, headMs: 120, margin: 20, stuckMs: 60000 });
+  const out = [];
+  for (let k = 0; k < polls; k++) {
+    const before = r.next;
+    let err = null;
+    try { await r.poll(); err = r.trouble; } catch (e) { err = String(e.message); }
+    out.push({ moved: r.next - before, behind: r.safe - (r.next - 1), err });
+    w.T += 20; w.flip++;
+    if (r.next - 1 >= r.safe && k > 0) break;
+  }
+  return out;
+}
+test("round 13: a backlog of thousands of blocks and logs, two endpoints serving and a third refusing on and off (the rehearsal's start): the reader moves in its first poll and never stands two in a row", { timeout: 300000 }, async () => {
+  const cells = [];
+  for (const perLog of [0.3, 0.6]) for (const back of [2600, 6000, 20000]) cells.push([perLog, back]);
+  const runs = await Promise.all(cells.map(([p, b]) => backlogRun(p, b)));
+  runs.forEach((out, i) => {
+    const [perLog, back] = cells[i], marks = out.map((p) => (p.moved > 0 ? "." : "x")).join(""), label = `${back} blocks behind, ${perLog} ms a log`;
+    process.stdout.write(`# backlog ${label}: ${out.map((p) => (p.moved > 0 ? p.moved : "x")).join(" ")}\n`);
+    assert.ok(out[0].moved > 0, `${label}: the first poll did not move (${out[0].err})`);
+    let run = 0, worst = 0;
+    for (const p of out) { run = p.moved > 0 || p.behind <= 0 ? 0 : run + 1; worst = Math.max(worst, run); }
+    assert.ok(worst <= 1, `${label}: two polls in a row without moving (${marks}): ${(out.find((p) => !(p.moved > 0)) || {}).err}`);
+  });
+  // reads slower than half a poll for a thousand blocks (0.9 ms a log): moving within its first two polls
+  const heavy = await backlogRun(0.9, 2600);
+  assert.ok(heavy[0].moved > 0 || heavy[1].moved > 0, `0.9 ms a log: ${heavy.map((p) => (p.moved > 0 ? "." : "x")).join("")}`);
+});

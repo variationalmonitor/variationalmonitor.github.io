@@ -30,7 +30,14 @@
 //   P24 the rehearsal asleep (its secret gone): every reader's socket closed 1001              nothing
 //   P25 a request to an object woken before its first tick (the saved snapshot)               lgStatus() now ("unopened")
 //   P26 the operator's reset: a new epoch, a new hub                                           nothing until sent again
-// 26 paths.
+//   P27 load(): a wake with the switch off, the keys not read yet (round 11: it applied and    "off"
+//       read "live" until they were; the switch and the day's budget come from what was saved)
+//   The reader, not the ledger, behind (round 12: "live" up to 26 hours behind the head; settledState() measures
+//   against the reader's `safe`, the highest block it could read at its last poll):
+//   P28 its first read from a `from_block` far back                                            "behind", the reader's line
+//   P29 the operator's reset: the reader started again from the facts' block                   "behind" until at the head
+//   P30 a long outage: the chain unreadable while the head moved on, then readable             "behind" until at the head
+// 30 paths. (Every operator key in force after a wake: tests/relay-keys-wake.test.mjs.)
 //
 // (b) Every line to the owner about the ledger (and its chain reader), and what must hold when it is sent:
 //   L1  ledger:open       "could not be opened for N minutes"     no ledger open
@@ -132,7 +139,7 @@ test("round 10, defect 2: behind the reader, the owner told; a fact changes: no 
   assert.deepEqual(d.badLines, []);
 });
 
-test("round 10 (a): every path that sets or leaves lg.status, the status a reader is left holding (26 paths)", { timeout: 300000 }, async (t) => {
+test("round 10 (a): every path that sets or leaves lg.status, the status a reader is left holding (30 paths)", { timeout: 300000 }, async (t) => {
   const got = {};
   const want = (id, cond, what) => { got[id] = got[id] || []; got[id].push(cond ? null : what); };
   // P1, P26: nothing sent yet; a reset
@@ -166,11 +173,23 @@ test("round 10 (a): every path that sets or leaves lg.status, the status a reade
     paced(t, 3); d.o.setFacts({ exchange: [X] }); await d.tick(); want("P7", told(d.o) === "replaying" && /deriving/.test(note(d.o) || ""), `replaying: ${told(d.o)}`);
     for (let i = 0; i < 60 && d.o.r.replay; i++) await d.tick();
     want("P21", ["live", "behind"].includes(told(d.o)) && inForce(d.o), `the swap: ${told(d.o)}`); await d.tick(); want("P22", told(d.o) === d.o.r.lgStatus().status, "the end of feedLedger"); }
+  // P21 again: a swap while behind the reader: told and filed "behind" (round 11: a swap filed "live" whatever the reader)
+  { const d = await rig(t, { cap: 1 }); await atHead(d); paced(t, 2); d.o.setFacts({ exchange: [X] }); await d.tick();
+    for (let b = 71; b <= 160; b++) d.w.transfers.push(tr(b, 0, R[b % 10], R[(b + 1) % 10], 1)); d.w.head = 160;
+    for (let i = 0; i < 80 && d.o.r.replay; i++) await d.tick();
+    want("P21", !d.o.r.replay && d.o.r.settledState() === "behind" && told(d.o) === "behind" && d.o.r.lgc.status === "behind", `a swap while behind: told ${told(d.o)}, filed ${d.o.r.lgc.status}, settled ${d.o.r.settledState()}`); }
   // P8, P17, P16: the reader failing; a cut poll
   { const d = await rig(t); await atHead(d); d.w.down = new Set([0, 1, 2]); await d.tick(); want("P17", told(d.o) === d.o.r.lgStatus().status, `a failed poll: ${told(d.o)}`);
     await d.tick(2); want("P8", told(d.o) === "behind" && /has not read cleanly/.test(note(d.o) || ""), `the reader failing: ${told(d.o)} ${note(d.o)}`);
-    d.w.down = new Set(); await d.tick(); d.o.r.tickEnd = Date.now() + 50; d.o.kv.ledger = "off"; await d.tick(); d.o.r.tickEnd = undefined;
+    // (round 11: each path on its own, so a missing refresh there fails: the state changed since the facts were read
+    // this tick, then the poll cut or failed)
+    d.w.down = new Set(); await d.tick(); d.o.r.lgSwitch = "off"; d.o.r.tickEnd = Date.now() + 50; await d.o.r.pollChain(); d.o.r.tickEnd = undefined;
     want("P16", told(d.o) === "off", `a cut poll after the switch went off: ${told(d.o)}`); }
+  { const d = await rig(t); await atHead(d); d.o.r.ledger = null; d.o.r.ledgerErr = "SQLITE_BUSY: locked"; d.w.down = new Set([0, 1, 2]); await d.o.r.pollChain();
+    want("P17", told(d.o) === "unopened", `a failed poll with no ledger open: ${told(d.o)}`); }
+  { const d = await rig(t, { cap: 1 }); await atHead(d); for (let b = 71; b <= 100; b++) d.w.transfers.push(tr(b, 0, R[b % 10], R[(b + 1) % 10], 1)); d.w.head = 100; await d.tick(3);
+    d.w.down = new Set([0, 1, 2]); await d.tick();
+    want("P17", told(d.o) === "behind" && d.o.r.lgc.status === "behind", `a failed poll while behind: told ${told(d.o)}, filed ${d.o.r.lgc.status}`); }
   // P9: behind the reader
   { const d = await rig(t, { cap: 1 }); await atHead(d); for (let b = 71; b <= 100; b++) d.w.transfers.push(tr(b, 0, R[b % 10], R[(b + 1) % 10], 1)); d.w.head = 100; await d.tick(3);
     want("P9", told(d.o) === "behind" && /catching up/.test(note(d.o) || ""), `behind: ${told(d.o)} ${note(d.o)}`); }
@@ -190,7 +209,28 @@ test("round 10 (a): every path that sets or leaves lg.status, the status a reade
   { const d = await rig(t); await atHead(d); await d.o.r.save(d.now); d.o = d.o.again(); await d.o.r.ready;
     const res = await d.o.r.fetch(new Request("https://relay.example/state")), lg = JSON.parse(await res.text()).lg;
     want("P25", lg && lg.status === d.o.r.lgStatus().status && lg.status !== "live", `woken, before a tick: ${lg && lg.status}`); }
-  const ids = Array.from({ length: 26 }, (_, i) => `P${i + 1}`);
+  // P27: a wake with the switch off, the keys unreadable
+  { const d = await rig(t); await atHead(d); d.o.kv.ledger = "off"; await d.tick(); d.o = d.o.again(); await d.o.r.ready; d.o.r.env.OPS = { get: async () => { throw new Error("KV unavailable"); } }; await d.o.start(); await d.tick();
+    want("P27", told(d.o) === "off", `a wake with the switch off: ${told(d.o)}`); }
+  // P28, P29, P30: the reader behind the head (a quiet token, the head 400,000 blocks on)
+  { const list = [tr(10, 0, ZERO, DIST, 100000)]; for (let i = 0; i < 6; i++) list.push(tr(30 + i, 0, DIST, R[i], 100 + i)); for (let b = 20000; b <= 400000; b += 20000) list.push(tr(b, 0, R[(b / 20000) % 5], R[(b / 20000) % 5 + 1], 1));
+    const w = chain(list, { head: 400000 }); t.mock.method(console, "log", () => {});
+    const o = object(w, { launch: { token_block: 10, from_block: 25, supply: 200000 }, env: ENV }); await o.start();
+    const d = { o, w, now: Date.now() }; d.tick = async () => { d.now += 5000; await d.o.step(d.now); };
+    const behindTicks = () => { const r = d.o.r, lg = r.hub.lg, safe = r.token && r.token.reader.safe; return lg && Number.isFinite(safe) && lg.block < safe - 4; };
+    let bad = 0, seen = 0;
+    for (let i = 0; i < 40 && !(d.o.r.hub.lg && d.o.r.hub.lg.block >= 400000); i++) { await d.tick(); if (behindTicks()) { seen++; if (told(d.o) !== "behind" || !/reading up to the chain's head/.test(note(d.o) || "")) bad++; } }
+    want("P28", seen > 0 && bad === 0, `first read from far back: ${bad} of ${seen} behind ticks not told "behind" with the reader's line`);
+    // P30: an outage while the head moves 300,000 blocks on
+    w.down = new Set([0, 1, 2]); for (let b = 420000; b <= 700000; b += 20000) list.push(tr(b, 0, R[1], R[2], 1)); w.head = 700000; await d.tick(); await d.tick(); w.down = new Set();
+    bad = 0; seen = 0;
+    for (let i = 0; i < 40 && !(d.o.r.hub.lg.block >= 700000); i++) { await d.tick(); if (behindTicks()) { seen++; if (told(d.o) !== "behind") bad++; } }
+    want("P30", seen > 0 && bad === 0, `after an outage: ${bad} of ${seen} behind ticks not "behind"`);
+    // P29: the operator's reset
+    d.o.kv.reset = "r12"; bad = 0; seen = 0;
+    for (let i = 0; i < 60 && (i === 0 || !(d.o.r.hub.lg && d.o.r.hub.lg.block >= 700000)); i++) { await d.tick(); if (behindTicks()) { seen++; if (told(d.o) !== "behind") bad++; } }
+    want("P29", seen > 0 && bad === 0, `after a reset: ${bad} of ${seen} behind ticks not "behind"`); }
+  const ids = Array.from({ length: 30 }, (_, i) => `P${i + 1}`);
   assert.deepEqual(ids.filter((id) => !got[id]), [], "every path asserted");
   assert.deepEqual(Object.entries(got).flatMap(([id, xs]) => xs.filter(Boolean).map((x) => `${id}: ${x}`)), []);
 });
@@ -199,9 +239,11 @@ test("round 10 (b): every line to the owner about the ledger, checked at the mom
   const seen = new Set(), bad = [];
   const run = async (opts, body) => { const d = await rig(t, { ...opts, seen }); await body(d); bad.push(...d.badLines); };
   // L1, L2: a ledger that does not open, then opens
-  await run({}, async (d) => { await atHead(d); await d.o.r.save(d.now); let fail = true; const st = d.o.st;
+  // (round 11: the ledger opens behind the reader, a backlog taken a transfer a tick, so "open again" must wait for "live")
+  await run({ cap: 1 }, async (d) => { await atHead(d); await d.o.r.save(d.now); let fail = true; const st = d.o.st;
     await d.evict({ sql: { exec: (...a) => { if (fail) throw new Error("SQLITE_BUSY: locked"); return st.sql.exec(...a); }, get databaseSize() { return 0; } } });
-    await d.tick(3); fail = false; for (let i = 0; i < 20; i++) await d.tick(); });
+    for (let b = 71; b <= 90; b++) d.w.transfers.push(tr(b, 0, R[b % 10], R[(b + 1) % 10], 1)); d.w.head = 90;
+    await d.tick(3); fail = false; for (let i = 0; i < 60 && !liveOnFacts(d.o); i++) await d.tick(); await d.tick(2); });
   // L3: a rebuild
   await run({}, async (d) => { await atHead(d); d.o.kv.ledger = "rebuild 1"; await d.tick(4); });
   // L4: a deploy with a new bundle
@@ -211,7 +253,9 @@ test("round 10 (b): every line to the owner about the ledger, checked at the mom
   await run({ launch: { token_block: null, from_block: 25 } }, async (d) => { await atHead(d); d.o.setFacts({ from_block: 11 }); await d.tick(3); });
   // L6, L7, L8: 80% of the budget, the stop, and back once live
   await run({}, async (d) => { await atHead(d); const day = new Date(d.now).toISOString().slice(0, 10), sp = d.o.r.rowsSpent(d.o.r.ledger, day);
-    d.o.kv.ledger_rows_day = String(Math.ceil(sp / 0.85)); d.w.transfers.push(tr(71, 0, R[0], R[1], 1)); d.w.head = 71; await d.tick(2);
+    // (round 11: first at 60% of the budget, where no notice is due, then at 85%)
+    d.o.kv.ledger_rows_day = String(Math.ceil(sp / 0.6)); d.w.transfers.push(tr(71, 0, R[0], R[1], 1)); d.w.head = 71; await d.tick(2);
+    const sp2 = d.o.r.rowsSpent(d.o.r.ledger, day); d.o.kv.ledger_rows_day = String(Math.ceil(sp2 / 0.85)); d.w.transfers.push(tr(72, 0, R[0], R[1], 1)); d.w.head = 72; await d.tick(2);
     d.o.kv.ledger_rows_day = "1"; await d.tick(2); d.o.kv.ledger_rows_day = "400000000"; for (let i = 0; i < 6; i++) await d.tick(); });
   // L9, L10: behind, a replay while behind (no "caught up" then), caught up once live
   await run({ cap: 1 }, async (d) => { await atHead(d); for (let b = 71; b <= 110; b++) d.w.transfers.push(tr(b, 0, R[b % 10], R[(b + 1) % 10], 1)); d.w.head = 110;

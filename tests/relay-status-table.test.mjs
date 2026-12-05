@@ -21,7 +21,8 @@ function warranted(o) {
   if (r.lgc.status === "stopped") return "stopped";
   const inForce = M.factsDigest(r.ledgerCfg(o.facts(), t.key, t.decimals));
   if (r.replay || L.s.facts !== inForce || L.s.cursor !== L.cursor) return "replaying";
-  const target = t.reader.next === null || t.reader.next === undefined ? null : t.reader.next - 1;
+  // (the reader's last good block: the highest it could read at its last poll, round 12)
+  const target = t.reader.next === null || t.reader.next === undefined ? null : Math.max(t.reader.next - 1, Number.isFinite(t.reader.safe) ? t.reader.safe : -Infinity);
   const lag = target === null ? 0 : L.cursor === null ? Infinity : target - L.cursor;
   if (!(lag <= 0 || (t.slot > 0 && lag * t.slot <= r.cfg.LEDGER_LAG_S))) return "behind";
   if ((t.fails || 0) >= r.cfg.ALERT_CHAIN_FAILS) return "behind";

@@ -15,6 +15,7 @@ import { Relay } from "../relay/worker.js";
 import { CHAINS, TRANSFER } from "../relay/chain.js";
 import { VenueLink, OPENING } from "../relay/venues.js";
 import { sqlStorage } from "./relay-sql.mjs";
+import { cfSocket } from "./relay-cf-socket.mjs";
 
 const DOCS = readFileSync(new URL("../relay/fixtures/docs/llms-excerpt.txt", import.meta.url), "utf8");
 const A = (n) => "0x" + n.toString(16).padStart(40, "0"), TOKEN = A(0xe0), DIST = A(0xd1), R1 = A(0x71);
@@ -64,13 +65,13 @@ function rig(point, speed, cadence) {
     if (method === "eth_call") return { id: q, result: "0x" + "0".repeat(64) };
     return { id: q, error: { code: -32601, message: "no such method" } };
   });
-  const ws = () => ({ accept() {}, send() {}, addEventListener() {}, close() {} });
   const g = { id, point, speed, cadence, seen, store, st, delay };
   g.fetch = async (u, init) => {
     if (u.includes(`docs${id}.example`)) return slow("docs", init, () => new Response(DOCS));
     if (init.headers && (init.headers.Upgrade || init.headers.upgrade)) {
       seen.upgrades++; seen.opening++; seen.openingMax = Math.max(seen.openingMax, seen.opening);
-      try { return await slow("socket", init, () => ({ status: 101, webSocket: ws() })); } finally { seen.opening--; }
+      // (the socket as Cloudflare gives it: torn down whenever the request's signal aborts, round 14)
+      try { return await slow("socket", init, () => ({ status: 101, webSocket: cfSocket(init) })); } finally { seen.opening--; }
     }
     if (u.includes("/stats")) return slow("coinbase", init, () => new Response("{}", { status: 200 }));
     if (u.includes("bullet")) {
@@ -144,7 +145,7 @@ for (const cadence of ["real", "preview"]) {
     globalThis.fetch = dispatch;
     t.after(() => { globalThis.fetch = real; clearInterval(alive); });
     const cases = POINTS.flatMap((p) => ["inside", "outside"].map((s) => [p, s]));
-    const runs = await Promise.all(cases.map(([p, s]) => run(p, s, cadence)));
+    const began = Date.now(), runs = await Promise.all(cases.map(([p, s]) => run(p, s, cadence)));
     const bad = [];
     runs.forEach((o, i) => {
       const [point, speed] = cases[i], label = `${point} ${speed}`, r = o.r, g = o.g;
@@ -171,12 +172,16 @@ for (const cadence of ["real", "preview"]) {
       if (point === "decimals" && speed === "outside" && r.token && !Number.isInteger(r.token.decimals)) bad.push(`${label}: followed without its decimals`);
       if (point === "kucoin" && g.seen.bulletsMax > 1) bad.push(`${label}: ${g.seen.bulletsMax} connect-token requests at once`);
       if (point === "socket" && g.seen.openingMax > OPENING) bad.push(`${label}: ${g.seen.openingMax} sockets opening at once (at most ${OPENING})`);
+      // (round 14) a socket that opened stays open: the stand-in tears it down when its request's signal aborts, as
+      // Cloudflare does, so a bound left on the open socket would close it here; nothing else closes these
+      for (const [key, l] of r.links) if (l.stats.closes.venue + l.stats.closes.error > 0) bad.push(`${label}: ${key}'s socket closed ${l.stats.closes.venue + l.stats.closes.error} times (last: ${JSON.stringify(l.stats.last_close)})`);
       if (point === "code" && speed === "inside" && r.codeMemo) bad.push(`${label}: the hourly code check never finished`);
       if (point === "check" && speed === "outside" && (r.lgc.unverified || 0) > 0) bad.push(`${label}: a cut balance read counted as unverified`);
       // (a logs request slower than the whole of its bound can never finish: only inside is it asked to)
       if (point === "token" && speed === "inside" && !(r.ledger && r.ledger.cursor >= 1000)) bad.push(`${label}: the ledger never applied`);
       if (point === "ops" && speed === "inside" && !r.token) bad.push(`${label}: the operator's facts never read`);
     });
+    process.stdout.write(`# tick-slow ${cadence}: the runs lasted ${Math.round((Date.now() - began) / 1e3)} s\n`);
     for (const g of runs.map((o) => o.g)) rigs.delete(g.id);
     assert.deepEqual(bad, []);
   });
