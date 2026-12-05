@@ -1458,6 +1458,20 @@ first block) sends `genesis.tokens`, `genesis.share` and every share of the dist
 funded in tranches reads at most 100%. A failing hourly check tells the owner: "The token's ledger fails its hourly check
 at block N: the distributor holds X on the chain and Y in the ledger. Nothing was corrected; its figures carry on."
 `src.alerts.recent`: the last ten lines sent (time, kind, the first 120 characters), for either object.
+Round 13, item 6: the rehearsal object told "Binance stopped sending, so the price now follows Hyperliquid, the next
+largest exchange" 44 s after the venues opened. Hyperliquid, the largest, is the last of the eleven venues to connect
+(at most two sockets opening at once, in the configured order) and took the reference by its volume at a tick when
+Binance's socket was between a close and the next open, and the old rule took a link not `up` as a stop. The rehearsal's
+sockets were each replaced about every 15 s (`gaps` 70 to 73, `connects` 72 a venue in 18.5 minutes; on 4 Dec 1 and 0),
+and on the stand-in (tests/relay-round13.test.mjs: the eleven venues, ~15 s sockets, ticks of 2.75 and 5 s) the line
+went in 9 of 12 runs, 16 to 30 s in, and in none with sockets that stay open. Now nothing about the reference is told while the venues join (until each has been heard since they
+opened, or ALERT_VENUE_MS), and a change is told only when the venue that held it has sent nothing past the market's
+10-minute bound with its last volume still the largest; "the next largest exchange" only when no other venue's last
+volume is larger, else "the largest exchange still sending". A venue taken off the configuration is not "stopped".
+`src.venues.<venue>.gaps` counts sockets dropped after their trades had begun, one per socket replaced (each opens a gap
+in that minute's buys and sells: in the final state every minute reads `sides` 0, `gaps` 10). New `closes` ({venue,
+error, quiet}: the venue's close, a socket error, the relay's drop of a socket quiet past 90 s) and `last_close` ({at, by,
+code, reason, lived_s}) say why, which the saved state cannot.
 
 For the page builder (what readers are sent that changed in `relay5`; field, before, after, what the page must do):
 1. `lg.genesis.tokens`, `lg.genesis.share`, `lg.bands.rows[].share`, `lgs.claimed_share`, `lgs.held_share`,
@@ -1510,7 +1524,7 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
    complete, checks}`; `src.chain`/`src.treasury` `note` and `reach`; `src.endpoints.by[chain][host].archive`. Round 5:
    `src.ledger.block` is the log's cursor, new `figures_block` (the figures' own block, behind it while a replay
    runs), `log_first`, `replay` (`{at, to, rows_today}` while one runs, else null); `dropped` is gone. Round 13:
-   `src.ledger.step`, `steps`, `overpaid`; `src.alerts.recent`.
+   `src.ledger.step`, `steps`, `overpaid`; `src.alerts.recent`; `src.venues.<venue>.closes`, `last_close`.
 13. A venue's symbol in the launch facts must match `SYMBOL` (`relay/venues.js`):
    `/^(?=[^]*[A-Za-z0-9])[A-Za-z0-9@._:\/-]{1,40}$/` (letters, digits and `-` `_` `/` `.` `:` `@`, 1 to 40, at least
    one letter or digit), and its venue must be one of the eleven adapters' names as an own key. The relay leaves any
