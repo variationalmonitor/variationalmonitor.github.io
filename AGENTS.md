@@ -1413,6 +1413,15 @@ catching up, the facts read while stopped, the status from what is so): its depl
 transfers, it spends the budget before, during and after a replay, takes the chain down during one, runs garbage passes
 at any moment, damages the build, and polls the chain before the facts are read.
 
+Round 8 (5 Dec 2026, the review's third pass). `lg.status` comes from what is so, every tick (`lgStatus()`,
+`settledState()`, `refreshLg()`): "off" while the operator's switch is off (with the chain down too, and for a ledger
+not opened), "stopped" while stopped, "replaying" while the figures are not the facts in force or not at the log's
+cursor, "behind" while the log is short of the chain reader's last good block (one failed poll while behind read "live"
+until the next good poll), else "live". `fromLog()` replaces only a state that was "live" or "replaying"; a swap while
+behind is "behind". `tests/relay-status-table.test.mjs` holds every status (live, behind, replaying, off, stopped for the
+budget, unopened, rebuilding) against every event of a tick (a good, failed and cut poll, a replay step, a swap, the
+operator's keys) to the status the state warrants.
+
 For the page builder (what readers are sent that changed in `relay5`; field, before, after, what the page must do):
 1. `lg.genesis.tokens`, `lg.genesis.share`, `lg.bands.rows[].share`, `lgs.claimed_share`, `lgs.held_share`,
    `lgl.recipients[].share`. Before: 0 (and the total 0) when the distributor was funded before `from_block`. After: the

@@ -655,7 +655,7 @@ export class Relay {
       first: this.ledger.s.first ?? null,
       rows_written: this.ledger.stats.rows_written, rows_read: this.ledger.stats.rows_read, audit: this.lgAudit || null, error: this.ledgerErr || null };
     // a token followed whose ledger has not opened (B09): said, with the error
-    const unopened = !lg && this.token && this.ctx.storage.sql ? { status: "unopened", error: this.ledgerErr || null } : null;
+    const unopened = !lg && this.token && this.ctx.storage.sql ? { status: this.lgSwitch === "off" ? "off" : "unopened", error: this.ledgerErr || null } : null;
     return { venues, chain: rs(this.token), treasury: rs(this.treasury), ledger: lg || unopened, docs: this.docs, reset: this.resetAt ? { at: this.resetAt } : null,
       readers: { connected: this.readerCount(), frame_ms: this.frameMs(), refused: this.refused || 0, send_ms: this.sendMs || 0, send_max_ms: this.sendMax || 0 }, keyed: this.cfg.keyed,
       endpoints: { since: this.endpointsSince || null, by: Object.fromEntries([...this.rpcs].map(([k, r]) => [k, r.stats.by])) },
@@ -1115,7 +1115,7 @@ export class Relay {
 
   async pollChain() {
     const t = this.token;
-    if (!this.pollTime(t.reader, "chain")) return;
+    if (!this.pollTime(t.reader, "chain")) { this.refreshLg(); return; }
     try {
       const from0 = t.reader.next;
       // each range handed over whole before the reader's place moves past it (relay/chain.js LogReader.poll)
@@ -1132,6 +1132,7 @@ export class Relay {
       // alert's threshold they are no longer called live (B08)
       if (this.ledger) { this.fromLog(Date.now()); if (this.ledger) this.toHubLedger(this.ledger); }
     }
+    this.refreshLg();
   }
 
   /** Where the token's events mark a burn: the ledger's own list in force (B05: the same rule as its totals; an address
@@ -1221,13 +1222,29 @@ export class Relay {
     try { this.deriveFromLog(l, Date.now() + this.waitFor(this.cfg.LEDGER_MS)); } catch (e) { this.ledgerErr = short(e); console.log(`ledger: ${this.ledgerErr}`); return; }
     if (this.ledger !== l) this.toHubLedger(this.ledger, true);
     // the state from what is so now (round 7: a replay given up while the chain was down read "replaying" with nothing
-    // running): never "live" on facts not in force, never "replaying" with nothing to do
-    if (c.status !== "stopped") this.lgState(this.settledState(), now, this.settledState() === "live" ? null : this.replayNote(this.ledger));
+    // running); only a state that was "live" or "replaying" is replaced (round 8: one failed poll while behind the reader
+    // read "live" until the next good poll; "off", "stopped" and "behind" stay what they are)
+    if (c.status === "live" || c.status === "replaying") { const st = this.settledState(); this.lgState(st, now, st === "live" ? null : st === "replaying" ? this.replayNote(this.ledger) : c.reason || "catching up"); }
   }
 
-  /** "live" when the live generation is for the facts in force and at the log's cursor, else "replaying". */
+  /** From what is so (round 8): "replaying" while the figures are not the facts in force or not at the log's cursor (a
+   *  replay running, the facts changed, a catch-up to do); "behind" while the log is short of the chain reader's last
+   *  good block (the reader's lag rule, LEDGER_LAG_S, as feedLedger() judges it); else "live". */
   settledState(l = this.ledger) {
-    return l && !this.replay && !l.stale && l.s.cursor === l.cursor ? "live" : "replaying";
+    if (!l || this.replay || l.stale || l.s.cursor !== l.cursor) return "replaying";
+    const t = this.token, target = !t || t.reader.next === null || t.reader.next === undefined ? null : t.reader.next - 1;
+    if (target === null) return "live";
+    const lag = l.cursor === null ? Infinity : target - l.cursor;
+    return lag <= 0 || (t.slot > 0 && lag * t.slot <= this.cfg.LEDGER_LAG_S) ? "live" : "behind";
+  }
+
+  /** The hub's `lg.status` and `lg.note` brought to what is so without recomputing the figures (every tick: a tick whose
+   *  poll was cut or failed, or whose operator keys changed, leaves no stale word; round 8). */
+  refreshLg() {
+    const l = this.ledger, lg = this.hub.lg;
+    if (!l || !lg) return;
+    const st = this.lgStatus(l);
+    if (lg.status !== st.status || lg.note !== st.note) this.hub.set("lg", { ...lg, status: st.status, note: st.note });
   }
 
   replayNote(l) {
@@ -1280,7 +1297,7 @@ export class Relay {
    *  `names`, the supply and `token_block` are read at once (a failure stops the ledger, nothing else). */
   async ledgerFacts(facts, now) {
     // (also while stopped, round 7: a replay always runs, so a change of the facts is taken whatever stops live applying)
-    if (!this.ledger || !this.token || this.lgSwitch === "off") return;
+    if (!this.ledger || !this.token || this.lgSwitch === "off") { this.refreshLg(); return; }
     this.lgFacts = facts;
     // told once for each change (kept in the saved state: the ledger is opened again by an eviction or the swap)
     const pc = this.ledger.pubChanged, pk = pc ? `${pc.was}>${pc.now}` : null;
@@ -1312,6 +1329,7 @@ export class Relay {
       await this.stopLedger(now, `taking the launch facts failed: ${short(e)}`);
     }
     await this.tellUncovered(now);
+    this.refreshLg();
   }
 
   /** A launch fact the ledger's coverage does not reach (B01: a `token_block` or `from_block` given late, or earlier than
@@ -1499,8 +1517,8 @@ export class Relay {
     // back to the log's cursor after a replay was given up; also when reading a range failed (round 6)
     if (this.ledger === l && !stopped) { try { this.deriveFromLog(l, deadline); } catch (e) { err = err || short(e); } }
     if (!stopped && this.ledger !== l) {
-      // swapped: the generation the replay derived is live, at the log's cursor
-      if (this.ledger && this.ledger.s.cursor === this.ledger.cursor) { this.lgState("live", now); this.toHubLedger(this.ledger, true); }
+      // swapped: the generation the replay derived is in force, at the log's cursor (live, or behind the reader)
+      if (this.ledger && this.ledger.s.cursor === this.ledger.cursor) { const st = this.settledState(); this.lgState(st, now, st === "behind" ? "catching up" : null); this.toHubLedger(this.ledger, true); }
       this.lgMs = Date.now() - began; this.lgMaxMs = Math.max(this.lgMaxMs || 0, this.lgMs);
       return;
     }
@@ -1650,12 +1668,15 @@ export class Relay {
    *  that is otherwise live is "behind", with the reader's line, until a poll reads cleanly again. */
   lgStatus(l = this.ledger) {
     const c = this.lgc, t = this.token;
-    // "live" or "replaying" from what is so, not from the last tick's word (round 7: the tick a stop lifted read "live"
-    // on the old facts; an object woken read "replaying" with nothing to do): never "live" on facts not in force
-    const status = (c.status === "live" || c.status === "replaying") && l ? this.settledState(l) : c.status;
+    // from what is so, not from the last tick's word (rounds 7 and 8): the operator's switch first, then a stop, then the
+    // figures themselves; never "live" unless they are the facts in force read to the reader's last good block
+    if (this.lgSwitch === "off") return { status: "off", note: "turned off by the operator" };
+    if (c.status === "stopped") return { status: "stopped", note: c.reason };
+    if (!l) return { status: "unopened", note: this.ledgerErr || null };
+    const status = this.settledState(l);
     if (status === "live" && t && (t.fails || 0) >= this.cfg.ALERT_CHAIN_FAILS)
       return { status: "behind", note: `the chain reader has not read cleanly ${t.fails} times in a row (${t.err || "no answer"}): these figures are as of their own time` };
-    return { status, note: status === "live" ? null : status === "replaying" && l ? this.replayNote(l) : c.reason };
+    return { status, note: status === "live" ? null : status === "replaying" ? this.replayNote(l) : (c.status === "behind" && c.reason) || "catching up" };
   }
 
   /** The ledger's figures and hourly series into the hub on every range; its two lists at most every LIST_MS (each is a
