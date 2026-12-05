@@ -801,22 +801,24 @@ test("round 3, defect 6: a rebuild whose erase is refused four times carries the
 
 // ======== round 4 ========
 // ---------- 3: an alert whose message did not go is not told ----------
-test("round 4, 3: three alerts due in a tick out of time, the watch slow: none is marked told without its message, each is sent on a later tick", async (t) => {
+test("round 4, 3 (round 6's rule): three alerts due in a tick out of time, the watch slow: the one handed to the watch is told (it delivers it), the two never handed over are not, and each is sent on a later tick; each delivered once", async (t) => {
   quiet(t);
   const o = object(chain([]), {});
   await o.r.ready;
   let slow = true;
-  const sent = [];
-  o.r.env.WATCH = { send: (x) => (slow ? new Promise((ok) => setTimeout(() => ok(true), 800)) : (sent.push(x), Promise.resolve(true))) };
+  const delivered = [];
+  o.r.env.WATCH = { send: (x) => (slow ? new Promise((ok) => setTimeout(() => { delivered.push(x); ok(true); }, 800)) : (delivered.push(x), Promise.resolve(true))) };
   const now = Date.now();
   for (const k of ["venue:bybit", "venue:okx", "venue:gate"]) o.r.alerts.open[k] = { since: now - 400e3, told: false };
   o.r.tickEnd = Date.now() - 1;                                        // the tick out of time: each send gets its 500 ms
   for (const k of ["venue:bybit", "venue:okx", "venue:gate"]) await o.r.trouble(k, true, now, 300e3, () => `${k} down`, () => `${k} back`);
   o.r.tickEnd = undefined;
-  assert.deepEqual(Object.values(o.r.alerts.open).map((x) => x.told), [false, false, false], "nothing told that was not sent");
+  assert.deepEqual(Object.values(o.r.alerts.open).map((x) => x.told), [true, false, false], "told only what was handed to the watch");
+  assert.equal(o.r.alerts.win.n, 1, "the hour's count counts the one handed over");
+  await new Promise((ok) => setTimeout(ok, 400));                      // the slow watch delivers it
   slow = false;
   for (const k of ["venue:bybit", "venue:okx", "venue:gate"]) await o.r.trouble(k, true, now + 5e3, 300e3, () => `${k} down`, () => `${k} back`);
-  assert.deepEqual(sent, ["venue:bybit down", "venue:okx down", "venue:gate down"]);
+  assert.deepEqual(delivered, ["venue:bybit down", "venue:okx down", "venue:gate down"]);
   assert.deepEqual(Object.values(o.r.alerts.open).map((x) => x.told), [true, true, true]);
 });
 

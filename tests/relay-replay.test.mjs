@@ -142,7 +142,8 @@ test("the replay: a fact given late leaves the figures frozen (the old facts' fi
   // an eviction: both opened again on the same storage; the replay resumes from its own saved state
   L = new Ledger(st, cfg([X]));
   assert.deepEqual(exact(ref(cfg([]), 20), view(L, [X, R1, R2])), [], "frozen after the eviction, though opened with the new facts");
-  rp = new M.Replay(st, cfg([X]), { resume: true });
+  rp = new M.Replay(st, cfg([X]));
+  assert.equal(rp.resumed, true, "the record names this build for these facts: resumed");
   const before = rp.L.s.cursor;
   assert.ok(before !== null, "the replay kept its progress");
   assert.equal(rp.step(Infinity, 1, 1), false);
@@ -156,7 +157,7 @@ test("the replay: a fact given late leaves the figures frozen (the old facts' fi
   assert.deepEqual(L.setLists(cfg([X])), { replay: false });
   // the generation left behind dropped a table at a time
   let left = 8, n = 0;
-  while (left && n++ < 20) left = M.dropGen(st, rp.old);
+  while (left && n++ < 20) left = M.dropGarbage(st);
   assert.equal(left, 0);
   const names = ["meta", "addr", "pending", "vmin", "burn", "hist", "series", "xfer"].map((x) => rp.old + x);
   assert.deepEqual(st.sql.exec(`SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${names.map(() => "?").join(",")})`, ...names).toArray(), []);
