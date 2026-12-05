@@ -308,14 +308,20 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 --persist-to <dir>`, then `/cdn-cgi/handler/scheduled?cron=6,36+*+*+*+*`, and `ci/recorder.py restore --kv-local
 <dir>` reads what it stored. Every named export of `worker.js` must be a function, or workerd will not start it.
 
-## The relay (deployed at `c6be905` since 5 Dec 2026 16:16 UTC)
+## The relay (deployed at `646f5b1` since 5 Dec 2026 16:42 UTC)
 
-Cloudflare serves version `55de561e` from `c6be905`. Its rollback target is `0d33e87d` from `2587885`.
+Cloudflare serves version `e802cc4a` from `646f5b1`. Its rollback target is `55de561e` from `c6be905`.
+When no official time is available, an observed execution on any followed venue can establish the first trading minute.
 The opening price uses the selected venue's final supported close in the first five-minute bucket. Missing evidence
 leaves the price unavailable. The chain readers recover from a temporary endpoint refusal without dropping their place.
 The rehearsal login and socket expiry procedure is below. Both independent reviews cleared these bytes. The upgrade
 and rollback passed 14 checks and 187,045 recorded transfers matched the independent ledger. The deployed public relay
 kept its epoch, continued ticking and advanced the treasury reader with no open alerts. The token ledger was dormant.
+
+At 16:16 UTC the preceding version `55de561e` replaced `0d33e87d`. Its isolated rehearsal connected eleven exchanges
+but withheld the first trade after a complete positive-volume minute. The temporary keys were removed. Version
+`e802cc4a` corrects that case and recovers the preceding version's saved opening state. For a corrected official
+time, a gap in the earlier history still leaves the opening unavailable.
 
 Previous deployment on 5 Dec 2026 at 08:00:41 UTC: `relay5` at `2587885` (version `0d33e87d`; before it `relay5` at
 `91af126`, version `36d1558c`, from 05:20:41 UTC). Rounds 11 to 15 lie between the two: the
