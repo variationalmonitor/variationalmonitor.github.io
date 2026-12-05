@@ -1416,6 +1416,14 @@ blocks behind). `tests/relay-status-paths.test.mjs` lists, read from the code, t
 its reader with the state that must hold when each is sent; it asserts every path and checks every line at the moment
 it is sent.
 
+Round 11 (5 Dec 2026, the review's sixth pass). Every operator key the object acts on is in force from the first tick
+after an eviction, from what was saved: the ledger's switch and the day's budget are restored at load (the switch "off"
+applied and read "live" until the keys were read again, up to a minute), and a change of the budget, the facts or the
+rehearsal's sleep is saved at once, as the switch and a reset already were (`tests/relay-keys-wake.test.mjs`, seven keys
+and values). The owner is told the ledger is not open also when the facts name a token that is not followed yet. The
+paths list holds 27 (a wake with the switch off added), and P16, P17, P21, L2 and L6 now fail when the code under them is
+broken.
+
 For the page builder (what readers are sent that changed in `relay5`; field, before, after, what the page must do):
 1. `lg.genesis.tokens`, `lg.genesis.share`, `lg.bands.rows[].share`, `lgs.claimed_share`, `lgs.held_share`,
    `lgl.recipients[].share`. Before: 0 (and the total 0) when the distributor was funded before `from_block`. After: the
