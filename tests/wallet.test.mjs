@@ -65,3 +65,11 @@ test('a lookup answered 503 (relay5: unavailable for now) is treated as one told
   await W.latest(A, AT);
   assert.equal(asked, 1, 'a 503 is never kept');
 });
+
+test('no row (404) for the zero or the burn address, or an address no transfer reached: the panel shows what any 404 shows (entries 19, 23)', async () => {
+  for (const a of ['0x' + '0'.repeat(40), '0x000000000000000000000000000000000000dead', addr(0xd3)]) {
+    globalThis.fetch = async () => ({ ok: false, status: 404, headers: { get: () => null } });
+    const got = await W.latest(a, AT);
+    assert.equal(got.f, null, `${a}: no row, as for any address the ledger has none for`);
+  }
+});

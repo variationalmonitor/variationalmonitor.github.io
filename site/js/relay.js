@@ -15,7 +15,9 @@ const CHAIN = new Set(['transfer', 'claim']), TREASURY = new Set(['tin', 'tout']
 // `lgl` (the two lists) the same way; `lgs` (the hourly series) whole in a snapshot and by its tail in a `d` frame
 // ({at, each array from index at}), put in place here
 // `first` (relay5, audit B06): the launch's first trade and launch price, whole; relay4 sends none
-const STATE = ['tk', 'bar', 'heads', 'src', 'launch', 'market', 'lg', 'lgl', 'lgs', 'first'], PARTS = new Set(['lg', 'lgl']), TAILS = new Set(['lgs']);
+// the state fields, as relay/reader.js lists them (its FIELDS; tests/var-relay5.test.mjs holds them equal, entry 20)
+export const STATE = ['tk', 'bar', 'heads', 'src', 'launch', 'market', 'lg', 'lgl', 'lgs', 'first'];
+const PARTS = new Set(['lg', 'lgl']), TAILS = new Set(['lgs']);
 const tail = (cur, t) => { const out = { ...cur }; for (const [k, v] of Object.entries(t)) if (k !== 'at') out[k] = Array.isArray(v) ? (cur[k] || []).slice(0, t.at).concat(v) : v; return out; };
 const gt = (e, p) => e.block > p.block || (e.block === p.block && e.index > p.index);
 const place = p => {

@@ -171,6 +171,10 @@ function relayStub(server, relay = RELAY_SNAP) {
     sock.on('error', () => { clearInterval(hb); server.sockets.delete(sock); });
   });
 }
+// a frame the relay sends every reader (a `d` frame: what changed)
+function pushReaders(server, frame) {
+  for (const sock of server.sockets || []) { try { sock.write(wsText(JSON.stringify(frame))); } catch { /* gone */ } }
+}
 // the operator's reset as the relay does it: every reader's socket closed with 1012 (the page reconnects to a new epoch)
 function closeReaders(server) {
   for (const sock of server.sockets || []) { try { sock.end(Buffer.from([0x88, 0x02, 0x03, 0xf4])); } catch { /* gone */ } }
@@ -574,7 +578,7 @@ function launchSnapshot(B, { token = true, status = 'live', relay = 5, treasury 
     bar: null, bars, heads: { treasury: { chain: 'arbitrum', n: 1, ts: Math.floor(asOf / 1000) - 5 } },
     market: { price: m.price, ref: 'bybit', ts: asOf, venues: { bybit: { venue: 'bybit', symbol: sym, quote: 'USDT', price: m.price, price_usd: m.price, volume_24h_usd: m.volume_24h, fresh: true } } },
     src: { treasury: { up: treasury } }, cover: { chain: null, treasury: null }, gap: {}, events: [], more: 0,
-    lg: token ? { block: B.chain.block, ts: B.as_of, status, note: status === 'live' ? null : 'the chain reader has failed 12 polls in a row', genesis: B.genesis, did: B.did, bands: B.bands, holders,
+    lg: token ? { block: B.chain.block, ts: B.as_of, status, note: status === 'live' ? null : status === 'replaying' ? 'replaying the log: 40%' : 'the chain reader has failed 12 polls in a row', genesis: B.genesis, did: B.did, bands: B.bands, holders,
       burn: relay === 5 ? { ...B.burn, list: B.burn.list || [], days: { from: d.dates[0], tokens: d.burned } } : B.burn } : null,
     lgl: token ? { at: B.as_of, recipients: B.top, holders: top || [], ...(relay === 5 ? { claims: (B.claims_latest || []).map(r => ({ ts: r.ts, address: r.wallet, tokens: r.tokens, tx: r.tx })) } : {}) } : null,
     lgs: token ? { ts: hr.ts, claimed_share: hr.claimed_share, held_share: hr.held_share, holders: hr.holders, joined: hr.joined, left: hr.left } : null,
@@ -612,6 +616,10 @@ async function launchStates() {
   const c1 = Date.parse(day1.as_of) + 10000, c14 = Date.parse(day14.as_of) + 10000;
   const s1 = launchSnapshot(day1, { token: false }), s2 = launchSnapshot(day1), s3 = launchSnapshot(day14), s4 = launchSnapshot(day1, { relay: 4 });
   const s7 = launchSnapshot(day14, { status: 'behind', treasury: false });
+  const s8 = launchSnapshot(day14, { status: 'replaying' }), s9 = structuredClone(s8);
+  s9.lg = { ...s9.lg, status: 'live', note: null, block: s8.lg.block + 40, ts: new Date(Date.parse(s8.lg.ts) + 8000).toISOString().slice(0, 19) + 'Z',
+    genesis: { ...s8.lg.genesis, share: Math.round((s8.lg.genesis.share - 0.012345) * 1e6) / 1e6 }, holders: { ...s8.lg.holders, count: s8.lg.holders.count + 37 } };
+  s9.lgl = { ...s9.lgl, claims: s9.lgl.claims.map((c, i) => (i === 0 ? { ...c, tx: null } : c)) };
   const live = page => ({ header: 'Live', cards: LAUNCH_CARDS[page] });
   const ledgerValues = (s, page) => (page === 'token/var/genesis' ? { 'var.t_claimed': s.lg.genesis.share } : page === 'token/var/holders' ? { 'var.t_holders': s.lg.holders.count } : {});
   // the reset's next epoch: trading carries on (a new first trade, the ticker, a minute), the ledger knows nothing yet
@@ -638,6 +646,13 @@ async function launchStates() {
     { name: 'the ledger behind and the treasury reader down', relay: text(s7), clock: c14, files: { var_live: fallbackOf(s7), var_launch: {}, var_treasury: t14 },
       expect: page => (page === 'token/var' ? live(page) : page === 'token/var/buyback' ? { header: 'As of', at: new Date(s7.heads.treasury.ts * 1000).toISOString().slice(0, 19) + 'Z', cards: LAUNCH_CARDS[page] }
         : { header: 'As of', at: s7.lg.ts, cards: LAUNCH_CARDS[page], values: ledgerValues(s7, page) }) },
+    // the ledger replaying (relay5 round 5, entry 21: a launch fact that classifies transfers given late): its figures stand,
+    // As of their time, on Genesis Distribution and Holders; then they jump to the new facts' figures in the same tab,
+    // Live, no card blank in between. A claim filed again from stored movements carries no transaction: no link
+    { name: 'the ledger replaying, then live with new figures', relay: text(s8), clock: c14, files: { var_live: fallbackOf(s8), var_launch: {}, var_treasury: t14 },
+      expect: page => (page === 'token/var/genesis' || page === 'token/var/holders' ? { header: 'As of', at: s8.lg.ts, cards: LAUNCH_CARDS[page], values: ledgerValues(s8, page) } : live(page)),
+      swap: { relay: text(s9), frame: { t: 'd', seq: 2, ev: [], lg: { status: 'live', note: null, ts: s9.lg.ts, block: s9.lg.block, genesis: s9.lg.genesis, holders: s9.lg.holders }, lgl: { claims: s9.lgl.claims } },
+        expect: page => ({ ...live(page), values: ledgerValues(s9, page), ...(page === 'token/var/genesis' ? { tape: { 'var.claimed': s9.lgl.claims.map(c => !!c.tx) } } : {}) }) } },
     // the operator's reset: every socket closed 1012, a new epoch whose ledger knows nothing yet. No ledger figure of the
     // old epoch stands anywhere, and no page reads Live over one
     { name: 'a reset: a new epoch with the ledger null', relay: text(s2), clock: c1, files: { var_live: fallbackOf(s2), var_launch: {}, var_treasury: t1 },
@@ -652,6 +667,7 @@ const lookAt = page => page.evaluate(() => {
   const cards = [...document.querySelectorAll('section.card')].map(el => ({ id: el.getAttribute('data-card'), shown: !el.hidden && getComputedStyle(el).display !== 'none' && !el.closest('[hidden]'),
     empty: el.classList.contains('is-empty') || !!el.querySelector('.nodata'),
     values: [...el.querySelectorAll('.hl-v')].map(f => (f.dataset.value != null && f.dataset.value !== '' ? Number(f.dataset.value) : null)).filter(v => v !== null),
+    tape: [...el.querySelectorAll('.tape-r')].map(li => !!li.querySelector('a.tape-a')),
     points: [...el.querySelectorAll('.plot')].map(p => { const host = p.querySelector('.plot-canvas') || p, inst = window.echarts && window.echarts.getInstanceByDom(host);
       if (!inst) return null; let n = 0; for (const s of inst.getOption().series || []) for (const d of s.data || []) { const v = d && typeof d === 'object' && !Array.isArray(d) ? d.value : d; if (Array.isArray(v) ? v.some(x => typeof x === 'number') : typeof v === 'number') n++; } return n; }) }));
   return { header: hd ? hd.textContent.replace(/\s+/g, ' ').trim() : '', cards, path: location.pathname };
@@ -665,6 +681,7 @@ function meets(r, x) {
   if ((x.absent || []).some(id => { const c = card(id); return c && c.shown; })) return false;
   if (Object.entries(x.values || {}).some(([id, v]) => { const c = card(id); return !c || !c.values.includes(v); })) return false;
   if (x.noBurn) { const c = card('var.burn'); if (c && c.shown && c.values.length) return false; }
+  if (Object.entries(x.tape || {}).some(([id, want]) => { const c = card(id); return !c || JSON.stringify(c.tape) !== JSON.stringify(want); })) return false;
   return true;
 }
 // each fault of a look against its expectation, in words
@@ -683,6 +700,7 @@ function faults(where, r, x, expected) {
   for (const id of x.absent || []) { const c = r.cards.find(y => y.id === id); if (c && c.shown) out.push(`${where}: card ${id} is on the page`); }
   for (const [id, v] of Object.entries(x.values || {})) { const c = r.cards.find(y => y.id === id); if (!c || !c.values.includes(v)) out.push(`${where}: card ${id} prints ${c ? JSON.stringify(c.values) : 'nothing'}, not ${v}`); }
   if (x.noBurn) { const c = r.cards.find(y => y.id === 'var.burn'); if (c && c.shown && c.values.length) out.push(`${where}: card var.burn still prints a burn figure (${c.values.join(', ')})`); }
+  for (const [id, want] of Object.entries(x.tape || {})) { const c = r.cards.find(y => y.id === id); if (!c || JSON.stringify(c.tape) !== JSON.stringify(want)) out.push(`${where}: card ${id}'s list links ${c ? JSON.stringify(c.tape) : 'nothing'}, not ${JSON.stringify(want)}`); }
   for (const c of shown) c.points.forEach((n, i) => { if (n === 0) out.push(`${where}: card ${c.id} chart ${i + 1} has no point`); });
   return out;
 }
@@ -715,7 +733,14 @@ async function launchTab(browser, base, route, st) {
     await page.waitForTimeout(500);
     return { ...(await lookAt(page)), errors };
   };
-  return { context, wait };
+  // from now on, any of these cards hidden or empty even for a moment is noted (a swap of figures must not blank them)
+  const watch = ids => page.evaluate(list => {
+    window.__blank = [];
+    const look = () => { for (const id of list) { const el = document.querySelector(`section.card[data-card="${id}"]`); if (el && (el.hidden || el.classList.contains('is-empty') || el.querySelector('.nodata'))) window.__blank.push(id); } };
+    new MutationObserver(look).observe(document.getElementById('page'), { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class'] });
+  }, ids);
+  const blanks = () => page.evaluate(() => [...new Set(window.__blank || [])]);
+  return { context, wait, watch, blanks };
 }
 
 async function launchSweep(browser) {
@@ -735,6 +760,17 @@ async function launchSweep(browser) {
         seen.push(`${route.replace('token/var', '') || '/'} ${r.cards.filter(c => c.shown).length}`);
         if (r.path !== `/${route}`) problems.push(`${st.name}, /${route}: the router went to ${r.path}`);
         problems.push(...faults(`${st.name}, /${route} in a fresh tab`, r, st.expect(route)));
+      }
+      if (st.swap) {
+        // the relay's next frame in the same socket (a replay done): the cards that stood must never blank in between
+        await Promise.all(tabs.map(([route, t]) => t.watch(LAUNCH_CARDS[route])));
+        relay = st.swap.relay;
+        pushReaders(server, st.swap.frame);
+        const after = await Promise.all(tabs.map(([route, t]) => t.wait(st.swap.expect(route), 15000).then(async r => [route, r, await t.blanks()])));
+        for (const [route, r, blank] of after) {
+          problems.push(...faults(`${st.name}, /${route} after the swap`, r, st.swap.expect(route)));
+          if (blank.length) problems.push(`${st.name}, /${route}: ${blank.join(', ')} went empty during the swap`);
+        }
       }
       if (st.then) {
         // the relay resets: its next epoch, and every reader's socket closed with 1012

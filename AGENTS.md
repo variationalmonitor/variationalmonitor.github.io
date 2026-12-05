@@ -2256,7 +2256,10 @@ claim was reproduced with a failing test first (`tests/test_execution_verdict.py
   treasury's head), and a reset (each tab first on day one, then every socket closed 1012 and a new epoch with `lg`,
   `lgl`, `lgs` null: no ledger card and no burn figure of the old epoch stands on any page). On the round-1 code
   (`fdcafe3`) the behind state fails on Buyback and Burn (`Live` under a stopped treasury) and the reset on every page
-  (the old epoch's figures stand); about 45 s. The residency check takes a card declared as another card's table (`tableOf`: `var.burn_days`, the owner's
+  (the old epoch's figures stand); about 45 s. Since relay5's round 5 an eighth: the ledger "replaying" (entry 21: its
+  figures stand `As of` `lg.ts` on Genesis Distribution and Holders), then a `d` frame in the same socket swaps in the
+  new facts' figures, `Live`, with no card of the page hidden or empty in between (a watch in the page) and a claim
+  without its transaction listed without a link. The residency check takes a card declared as another card's table (`tableOf`: `var.burn_days`, the owner's
   call of 4 Dec 2026) as that card's copy by design.
 - Launch day, in order: the relay deployed and woken days before (AGENTS.md "The relay"); the time and the venues set in
   its KV `launch` key once public; the token's facts (`token`, `chain`, `distributor`, `burn`, `decimals`, `from_block`:
@@ -2378,6 +2381,11 @@ claim was reproduced with a failing test first (`tests/test_execution_verdict.py
     null leaves Net buy volume, 24h out (no page-made sum); the token's address alone no longer seeds a burn of 0 and
     0.0% of supply (`launch.js named`): that day-one look comes once `lg.burn` says so; a burn figure whose share of
     supply is unknown is printed without the label `{n} of supply` rather than with an empty number.
+  - Round 5 (entries 17 to 23): `lg.status` "replaying" reads as "behind" (`As of` `lg.ts`, the figures unmoved until
+    they jump); `lgs` and the holders' launch figures null while claims are unknown, and `lg.burn` null, draw nothing;
+    a claim or burn row with `tx` null is listed without its link; the wallet lookup's 404 for the zero, burn and
+    unreached addresses is any 404; the page's `STATE` (relay.js, exported) is held equal to `relay/reader.js`'s
+    `FIELDS` and the hub's `STATE`. Tests: `tests/var-relay5.test.mjs`, `tests/wallet.test.mjs`.
   - The wallet lookup's 503 (entry 8) is its 429: what the panel shows stays and it asks again after the `Retry-After`.
     No new words (the owner decides them): a panel opening on a 503 shows the address, busy, as on a 429; a 404 shows
     the address and nothing else, as today.

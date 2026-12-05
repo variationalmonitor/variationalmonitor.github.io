@@ -287,3 +287,46 @@ test('1003 "readers send nothing": the page never sends on its socket, through f
   const { readFileSync } = await import('node:fs');
   for (const f of ['relay.js', 'varlive.js']) assert.doesNotMatch(readFileSync(new URL(`../site/js/${f}`, import.meta.url), 'utf8'), /\.send\(/, `${f} has no send`);
 });
+
+// relay5 round 5 (entries 17 to 23)
+test('the page\'s state fields are the reader\'s it was lifted from, and the hub\'s (entry 20)', async () => {
+  const { STATE: page } = await import('../site/js/relay.js');
+  const { FIELDS } = await import('../relay/reader.js');
+  const { STATE: hub } = await import('../relay/hub.js');
+  assert.deepEqual(page, FIELDS);
+  assert.deepEqual(page, hub);
+});
+
+test('null while claims are unknown: no hourly series and no holders\' launch figures; no burn in the late-burn case (entries 17, 18)', async () => {
+  const { s } = open();
+  try {
+    await sleep(5);
+    const ws = FakeWS.last();
+    ws.push(snap({ first: { trade: '2026-03-31T12:00Z' }, bars: [bar('12:00')], lgs: null,
+      lg: LG({ genesis: null, holders: { count: 8, bands: [], at_launch: null, since_launch: null, change_24h: null }, burn: null }) }));
+    await sleep(300);
+    const f = s.file;
+    assert.equal(f.hourly, undefined, 'lgs null: no hourly block, so no claims or holders chart');
+    assert.equal(f.holders.count, 8);
+    assert.deepEqual([f.holders.at_launch, f.holders.since_launch, f.holders.change_24h], [null, null, null], 'drawn as nothing (no change beside the count)');
+    assert.equal(f.burn, null, 'no burn figure');
+    assert.ok(!(f.daily.burned || []).some(v => v != null), 'and no day of burns');
+  } finally { s.stop(); }
+});
+
+test('a claim filed again from stored movements (tx null) is a row without its link; nothing else changes (entry 18)', async () => {
+  const { s } = open();
+  try {
+    await sleep(5);
+    FakeWS.last().push(snap({ first: { trade: '2026-03-31T12:00Z' }, bars: [bar('12:00')], lg: LG({ burn: { tokens: 3, share: 0.000003, transfers: 1, list: [{ ts: '2026-03-31T12:10:00Z', tokens: 3, tx: null }], days: { from: '2026-03-31', tokens: [3] } } }),
+      lgl: { at: 'x', recipients: [], holders: [], claims: [{ ts: '2026-03-31T12:29:00Z', address: A(5), tokens: 8, tx: null }, { ts: '2026-03-31T12:20:00Z', address: A(6), tokens: 2, tx: '0x' + 'c'.repeat(64) }] } }));
+    await sleep(300);
+    assert.deepEqual(s.file.claims_latest.map(c => c.tx), [null, '0x' + 'c'.repeat(64)]);
+    assert.equal(s.file.burn.tokens, 3);
+    assert.deepEqual(s.file.daily.burned.slice(-1), [3]);
+    assert.deepEqual(s.file.events.filter(e => e.label === 'First burn').map(e => e.ts), ['2026-03-31T12:10Z'], 'the marker from its time, whatever its transaction');
+    // the tape draws a claim's link only from a well-formed transaction (card.js tapes): a null one is plain text
+    const { readFileSync } = await import('node:fs');
+    assert.match(readFileSync(new URL('../site/js/card.js', import.meta.url), 'utf8'), /t\.wallet && \/\^0x\[0-9a-fA-F\]\{64\}\$\/\.test\(r\.tx \|\| ''\) \? h\('a'/);
+  } finally { s.stop(); }
+});
