@@ -32,7 +32,12 @@
 //   P26 the operator's reset: a new epoch, a new hub                                           nothing until sent again
 //   P27 load(): a wake with the switch off, the keys not read yet (round 11: it applied and    "off"
 //       read "live" until they were; the switch and the day's budget come from what was saved)
-// 27 paths. (Every operator key in force after a wake: tests/relay-keys-wake.test.mjs.)
+//   The reader, not the ledger, behind (round 12: "live" up to 26 hours behind the head; settledState() measures
+//   against the reader's `safe`, the highest block it could read at its last poll):
+//   P28 its first read from a `from_block` far back                                            "behind", the reader's line
+//   P29 the operator's reset: the reader started again from the facts' block                   "behind" until at the head
+//   P30 a long outage: the chain unreadable while the head moved on, then readable             "behind" until at the head
+// 30 paths. (Every operator key in force after a wake: tests/relay-keys-wake.test.mjs.)
 //
 // (b) Every line to the owner about the ledger (and its chain reader), and what must hold when it is sent:
 //   L1  ledger:open       "could not be opened for N minutes"     no ledger open
@@ -134,7 +139,7 @@ test("round 10, defect 2: behind the reader, the owner told; a fact changes: no 
   assert.deepEqual(d.badLines, []);
 });
 
-test("round 10 (a): every path that sets or leaves lg.status, the status a reader is left holding (27 paths)", { timeout: 300000 }, async (t) => {
+test("round 10 (a): every path that sets or leaves lg.status, the status a reader is left holding (30 paths)", { timeout: 300000 }, async (t) => {
   const got = {};
   const want = (id, cond, what) => { got[id] = got[id] || []; got[id].push(cond ? null : what); };
   // P1, P26: nothing sent yet; a reset
@@ -207,7 +212,25 @@ test("round 10 (a): every path that sets or leaves lg.status, the status a reade
   // P27: a wake with the switch off, the keys unreadable
   { const d = await rig(t); await atHead(d); d.o.kv.ledger = "off"; await d.tick(); d.o = d.o.again(); await d.o.r.ready; d.o.r.env.OPS = { get: async () => { throw new Error("KV unavailable"); } }; await d.o.start(); await d.tick();
     want("P27", told(d.o) === "off", `a wake with the switch off: ${told(d.o)}`); }
-  const ids = Array.from({ length: 27 }, (_, i) => `P${i + 1}`);
+  // P28, P29, P30: the reader behind the head (a quiet token, the head 400,000 blocks on)
+  { const list = [tr(10, 0, ZERO, DIST, 100000)]; for (let i = 0; i < 6; i++) list.push(tr(30 + i, 0, DIST, R[i], 100 + i)); for (let b = 20000; b <= 400000; b += 20000) list.push(tr(b, 0, R[(b / 20000) % 5], R[(b / 20000) % 5 + 1], 1));
+    const w = chain(list, { head: 400000 }); t.mock.method(console, "log", () => {});
+    const o = object(w, { launch: { token_block: 10, from_block: 25, supply: 200000 }, env: ENV }); await o.start();
+    const d = { o, w, now: Date.now() }; d.tick = async () => { d.now += 5000; await d.o.step(d.now); };
+    const behindTicks = () => { const r = d.o.r, lg = r.hub.lg, safe = r.token && r.token.reader.safe; return lg && Number.isFinite(safe) && lg.block < safe - 4; };
+    let bad = 0, seen = 0;
+    for (let i = 0; i < 40 && !(d.o.r.hub.lg && d.o.r.hub.lg.block >= 400000); i++) { await d.tick(); if (behindTicks()) { seen++; if (told(d.o) !== "behind" || !/reading up to the chain's head/.test(note(d.o) || "")) bad++; } }
+    want("P28", seen > 0 && bad === 0, `first read from far back: ${bad} of ${seen} behind ticks not told "behind" with the reader's line`);
+    // P30: an outage while the head moves 300,000 blocks on
+    w.down = new Set([0, 1, 2]); for (let b = 420000; b <= 700000; b += 20000) list.push(tr(b, 0, R[1], R[2], 1)); w.head = 700000; await d.tick(); await d.tick(); w.down = new Set();
+    bad = 0; seen = 0;
+    for (let i = 0; i < 40 && !(d.o.r.hub.lg.block >= 700000); i++) { await d.tick(); if (behindTicks()) { seen++; if (told(d.o) !== "behind") bad++; } }
+    want("P30", seen > 0 && bad === 0, `after an outage: ${bad} of ${seen} behind ticks not "behind"`);
+    // P29: the operator's reset
+    d.o.kv.reset = "r12"; bad = 0; seen = 0;
+    for (let i = 0; i < 60 && (i === 0 || !(d.o.r.hub.lg && d.o.r.hub.lg.block >= 700000)); i++) { await d.tick(); if (behindTicks()) { seen++; if (told(d.o) !== "behind") bad++; } }
+    want("P29", seen > 0 && bad === 0, `after a reset: ${bad} of ${seen} behind ticks not "behind"`); }
+  const ids = Array.from({ length: 30 }, (_, i) => `P${i + 1}`);
   assert.deepEqual(ids.filter((id) => !got[id]), [], "every path asserted");
   assert.deepEqual(Object.entries(got).flatMap(([id, xs]) => xs.filter(Boolean).map((x) => `${id}: ${x}`)), []);
 });
