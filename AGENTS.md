@@ -510,33 +510,23 @@ How it works:
   run side by side so one that never answers cannot silence the other, the memo says told only once Telegram took the
   message (a refused one goes again on the next run, dated from the first), and "back" needs a tick under five minutes
   old, not just an answer.
-- The dress rehearsal on Cloudflare (`relay3`): a second object of the same class, named `rehearsal`, with its own
-  memory and its own OPS keys: `rehearsal_launch` (its launch facts, the same shape as `launch`), `rehearsal_reset`
-  (its reset) and `rehearsal`, the secret. It is reached only at `/live/r/<secret>/stream` and
-  `/live/r/<secret>/state.json` (the snapshot not cached, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy:
-  no-referrer`). Only a value shaped like a secret (24 to 128 of `A-Z a-z 0-9 _ -`) is looked up, and the key is read at
-  most once a minute per isolate; with no secret set, a wrong one or any other shape the answer is the same 404 as any
-  unknown path, so nobody can tell it exists. Without its secret the object closes its venues and readers and stops its
-  clock within a minute; it wakes only on a request, which needs the secret. Everything else is the real object's code
-  path: venues, chain, treasury, docs, buys and sells, alerts (its lines start "(rehearsal)"). The Worker names the
-  object it asks in a header on its own request to the object (`X-Relay-Role`, read by the object, never on the answer a
-  reader gets: corrected 4 Dec 2026 after the dress rehearsal looked for it there); a snapshot's `src.role` names the
-  object that answered. The object also takes its name from the runtime where it gives it.
-- What the page must do to read the rehearsal (the page builder's part; nothing here touches the page): enter rehearsal
-  mode only when the address carries `?rehearsal=<secret>`; keep the secret for the tab in `sessionStorage`, take it out
-  of the address bar (`history.replaceState`) and never write it into a link, a share card, a copied link or a link
-  preview (previews are built per page at build time and must stay so); connect to `/live/r/<secret>/stream` and read
-  `/live/r/<secret>/state.json` in place of `/live/stream` and `/live/state.json`, with the same reader; take every
-  launch fact from that snapshot's `launch` (never `var_launch.json`); show a `Rehearsal` header on every page while in
-  the mode; add `<meta name="robots" content="noindex, nofollow">` and `<meta name="referrer" content="no-referrer">`
-  while in it; and if the rehearsal path answers 404 (the secret wrong or removed) say "Rehearsal not running" and never
-  fall back to the live relay, so a rehearsal never mixes with the real figures.
-- Running it, from the owner's Mac: `S=$(openssl rand -base64 24 | tr '+/' '-_' | tr -d '=')`, then
-  `wrangler kv key put rehearsal "$S" --binding OPS --remote`, `wrangler kv key put rehearsal_launch '<facts>' --binding
-  OPS --remote` (and a new `rehearsal_reset` value for a clean start), then open `https://varmonitor.xyz/token/var?
-  rehearsal=$S` on a phone. Afterwards `wrangler kv key delete rehearsal --binding OPS --remote`: the path is gone within
-  a minute (the cached secret) and the object sleeps. While its venues are open the second object is billed like the
-  first (about 450 GB-s an hour).
+- The Cloudflare rehearsal runs the same relay class in the separate object named `rehearsal`, with its own memory,
+  `rehearsal_launch`, `rehearsal_reset` and operator key `rehearsal`. Readers use the fixed paths
+  `/live/rehearsal/state.json`, `/live/rehearsal/stream` and `/live/rehearsal/wallet/<address>`.
+  Open `https://varmonitor.xyz/token/var#rehearsal-login` and enter the operator key in the private password field.
+  The form sends it in a same-origin POST body to `/live/rehearsal/session`. A successful response sets a signed,
+  read-only, 30-minute Secure HttpOnly SameSite=Strict cookie scoped to `/live/rehearsal/`. The tab stores only the
+  mode flag. Operator clients follow the same POST and retain the cookie in memory. Keep both values out of URLs,
+  logs and shell arguments. An expired session requires a new sign-in. Private responses use `no-store`; private
+  readers never fall back to the public relay or hourly token file.
+- Source `src.role` identifies the rehearsal object. Private alerts carry the rehearsal prefix. The object closes
+  prior readers on observing a rotation or removal, including a change observed while authorising a read. It stops
+  sending on an expired session or a key that has gone a minute without successful validation. Retire the temporary
+  key and launch facts after each phase, write a new rehearsal reset, check the private state returns 404, and confirm
+  the live object's epoch, clock, treasury cursor and dormant token state.
+- For each rehearsal generate a fresh temporary key in the operator's `rehearsal.secret` with file mode 0600. Write
+  rehearsal values with Wrangler's `--path` and a short TTL. The main object's operator keys are separate.
+
 - The stand-in token (proposal, spec 47 item 8): for the venue side HYPE, trading on all eleven (4 Dec 2026): Bybit,
   Binance, Bitget and MEXC `HYPEUSDT`, OKX and KuCoin `HYPE-USDT`, Gate `HYPE_USDT`, Upbit and Bithumb `KRW-HYPE`,
   Coinbase `HYPE-USD`, Hyperliquid `@107`. For the chain side ENA on Ethereum (`0x57e114b691db790c35207b2e685d4a43181e6061`,
@@ -610,7 +600,7 @@ How it works:
   (`tests/relay-edge-chain.mjs`; the published addresses and Uniswap's pool contract in full, as the chain has them).
   At 31 Mar 2026 24:00 UTC and 14 Apr 2026 00:00 UTC every figure agrees with the reader as in the test below, the
   wallet rows of the largest recipients with the fixture's own transfers; about a minute.
-- The wallet lookup (step 6): `GET /live/wallet/<address>` (the rehearsal's `/live/r/<secret>/wallet/<address>`). The
+- The wallet lookup (step 6): `GET /live/wallet/<address>` (the rehearsal's `/live/rehearsal/wallet/<address>`). The
   Worker lets only a well-formed address (`0x` and 40 hex characters) reach the object; anything else is the same 404 as
   any unknown path, from the Worker. Answers are cached at the edge for 10 s and an unknown address's 404 for a minute,
   keyed by the address in lower case (the rehearsal's never cached, `noindex`). The object answers from its ledger: the
@@ -2568,18 +2558,10 @@ claim was reproduced with a failing test first (`tests/test_execution_verdict.py
   that exist once the token trades are the group home's page file (its title, description, address and image, noindex)
   and in neither sitemap.xml nor the images to draw (build_pages.py; the gate's page-file check knows it). None of the
   $VAR files can hold the build or the gate (build_reports.py block 3c; the gate's warnings).
-- The dress rehearsal (relay3's door; `site/js/rehearsal.js`, imported first by app.js): `?rehearsal=<secret>` of the
-  relay's shape is kept for the tab (sessionStorage `vm.rh`) and taken out of the address at once; any other value is
-  left as any unknown parameter is. In the mode the page reads `/live/r/<secret>/stream` and `state.json` only, takes the
-  launch facts from that snapshot (no launch file, no base read again, no real base mixed in), carries `robots noindex,
-  nofollow` and `referrer no-referrer`, and the header says `Rehearsal` on every page, `Rehearsal not running` once the
-  path answers 404 (the first snapshot poll comes as soon as the socket has failed twice). Previews ignore it. Close
-  code 4001 "rehearsal key changed" (relay5 entry 14): the page reads the secret the tab holds again
-  (`rehearsal.js secretNow`, relay.js `rekey`) and reconnects at once (0 to 2 s) from the copy on that path; with the
-  old secret the path answers 404 like any unknown path and the header says `Rehearsal not running`. The page never
-  sends on its socket, so 1003 "readers send nothing" cannot happen (`tests/var-relay5.test.mjs`: frames, a reset, a
-  stale resume, a key change and a drop, on the live and the rehearsal paths, and no `.send(` in relay.js or
-  varlive.js).
+- The dress rehearsal uses the private sign-in and tab marker described in the relay section. Only the tab in
+  rehearsal mode reads the signed session's endpoints. Its header reads `Rehearsal` or `Rehearsal not running`.
+  A closed rehearsal socket reconnects on its private address. A public tab reads the public relay.
+
 - The relay's ledger on the page (spec 48, from relay4's steps 1 and 2): the reader takes `lg` whole or merged by part,
   and `Ledger.applyLg` writes only what a card can take from it today (`LG_TAKES`: genesis tokens, claimed, share and
   recipients for `Genesis Distribution claimed`; buyback and burn with its chart's days and the first burn); the page's

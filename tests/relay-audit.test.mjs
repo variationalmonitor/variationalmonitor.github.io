@@ -1,3 +1,4 @@
+import { signIn, cookieOf, privateState } from './rehearsal-session.mjs';
 // The outside audit of 5 Dec 2026 (.cache/next/codex-audit.md), the relay's findings: each scenario as the audit states
 // it, through the relay object where the fault is the object's, failing on main (7505444) and passing after its fix.
 // The stand-in chain and object are tests/relay-audit-kit.mjs; nothing here calls a network.
@@ -442,7 +443,7 @@ test("B06: the first bar with turnover from a minute before `at` is the first tr
   const o = object(w, { launch: { at: new Date(at).toISOString() } });
   await o.r.ready;
   o.r.hub.set("launch", { at: new Date(at).toISOString() });
-  const bar = (min, v, c) => ({ start: at + min * 60e3, o: c, h: c, l: c, c, v, closed: true, ref: "bybit" });
+  const bar = (min, v, c) => ({ start: at + min * 60e3, o: c, h: c, l: c, c, v, closed: true, ref: "bybit", close_kind: "exchange", source_ts: at + (min + 1) * 60e3, volume_evidence: v > 0 ? "positive" : "zero" });
   assert.equal(o.r.hub.first, null, "nothing before it has happened");
   o.r.noteFirst(bar(-1, 0, 1.0));                          // a minute before `at`, no turnover: not a trade
   assert.equal(o.r.hub.first, null);
@@ -620,7 +621,8 @@ test("S03: the Worker's cached secret expires a minute after its last successful
   t.mock.method(Date, "now", () => now);
   const env = { OPS: { get: async (k) => { if (broken) throw new Error("KV unavailable"); return k === "rehearsal" ? SECRET : null; } },
     RELAY: { idFromName: (n) => n, get: () => ({ fetch: async () => new Response('{"t":"snap"}') }) } };
-  const go = () => worker.fetch(new Request(`https://varmonitor.xyz/live/r/${SECRET}/state.json`), env, { waitUntil() {} });
+  const Cookie = cookieOf(await signIn(env, SECRET));
+  const go = () => worker.fetch(new Request(privateState, { headers: { Cookie } }), env, { waitUntil() {} });
   assert.equal((await go()).status, 200);
   broken = true;
   now += 30e3; assert.equal((await go()).status, 200, "within the minute of its last read");
@@ -910,15 +912,17 @@ test("round 4, 5: requests during the Worker's KV read wait for it; the old secr
   const objEnv = { TREASURY: "off", OPS: { get: async (k) => { if (flags.broken) throw new Error("KV unavailable"); return k in kv ? kv[k] : null; } } };
   let obj = new Relay(ctx, objEnv); await obj.ready;
   const wenv = { OPS: { get: async (k) => { await new Promise((r) => setTimeout(r, 40)); return k in kv ? kv[k] : null; } }, RELAY: { idFromName: (n) => n, get: () => ({ fetch: (req) => obj.fetch(req) }) } };
-  const get = (s) => worker.fetch(new Request(`https://varmonitor.xyz/live/r/${s}/state.json`), wenv, { waitUntil() {} });
   forgetSecret();
-  assert.deepEqual((await Promise.all([get(S1), get(S1), get(S1)])).map((r) => r.status), [200, 200, 200], "(a) during the read: all answered");
+  const Cookie = cookieOf(await signIn(wenv, S1));
+  forgetSecret();
+  const get = () => worker.fetch(new Request(privateState, { headers: { Cookie } }), wenv, { waitUntil() {} });
+  assert.deepEqual((await Promise.all([get(), get(), get()])).map((r) => r.status), [200, 200, 200], "(a) during the read: all answered");
   // (b) rotated: the object reads its keys (closing the sockets opened with S1); the Worker's copy still says S1 for a
   // minute, and a new request with S1 reaches the object
   await obj.readOperator(Date.now());
   kv.rehearsal = S2;
   await obj.readOperator(Date.now());
-  assert.equal((await get(S1)).status, 404, "(b) the old secret refused by the object");
+  assert.equal((await get()).status, 404, "(b) the old secret refused by the object");
   // (c) asleep between alarms: a new instance each wake, on what was saved
   forgetSecret();
   kv.rehearsal = S2;

@@ -222,31 +222,25 @@ test('null is drawn as nothing: net buying before a minute is counted, a burn be
 
 // relay5 entry 14: the close codes a reader's socket can get, and a reader that never sends.
 import { relaySource, relayUrls } from '../site/js/relay.js';
-const OLD = 'a'.repeat(32), NEW = 'b'.repeat(32);
 const loc = { protocol: 'https:', host: 'varmonitor.xyz' };
 
-test('4001 "rehearsal key changed": the secret the tab holds is read again and the socket reconnects with it', async () => {
+test('4001 reconnects with the current browser session on the same private path', async () => {
   FakeWS.all = [];
-  let held = NEW;
   const asked = [];
-  const fetchImpl = async u => { asked.push(u); return u.includes(`/r/${NEW}/`) ? { ok: true, status: 200, json: async () => snap() } : { ok: false, status: 404 }; };
-  const urls = relayUrls(loc, OLD);
-  const src = relaySource(urls, {}, {}, { WS: FakeWS, fetchImpl, first: 1e5, quiet: 1e5, polls: 1e5, boot: 50, random: () => 0, rekey: () => relayUrls(loc, held) });
+  const fetchImpl = async u => { asked.push(u); return { ok: true, status: 200, json: async () => snap() }; };
+  const urls = relayUrls(loc, true);
+  const src = relaySource(urls, {}, {}, { WS: FakeWS, fetchImpl, first: 1e5, quiet: 1e5, polls: 1e5, boot: 50, random: () => 0 });
   try {
     for (let i = 0; i < 40 && !FakeWS.all.length; i++) await sleep(10);
-    assert.match(FakeWS.last().url, new RegExp(`/live/r/${OLD}/stream`));
-    FakeWS.last().push(snap());
-    FakeWS.last().close(4001);
+    FakeWS.last().push(snap()); FakeWS.last().close(4001);
     for (let i = 0; i < 100 && FakeWS.all.length < 2; i++) await sleep(10);
-    assert.match(FakeWS.last().url, new RegExp(`/live/r/${NEW}/stream`), 'reconnected with the secret the tab holds now');
-    assert.ok(asked.some(u => u.includes(`/r/${NEW}/state.json`)), 'its copy read from the new path');
+    assert.equal(FakeWS.all.length, 2);
+    assert.ok(FakeWS.all.every(ws => new URL(ws.url).pathname === '/live/rehearsal/stream'));
+    assert.ok(asked.length >= 2 && asked.every(u => new URL(u).pathname === '/live/rehearsal/state.json'));
   } finally { src.stop(); }
-  // the tab still holds the old secret: its path answers 404, as any unknown path, and the page says it is not running
   FakeWS.all = [];
-  held = OLD;
   const missing = [];
-  const src2 = relaySource(relayUrls(loc, OLD), {}, { missing: v => missing.push(v) }, { WS: FakeWS, fetchImpl: async () => ({ ok: false, status: 404 }), first: 1e5, quiet: 1e5, polls: 1e5, boot: 50, random: () => 0,
-    rekey: () => relayUrls(loc, held) });
+  const src2 = relaySource(relayUrls(loc, true), {}, { missing: v => missing.push(v) }, { WS: FakeWS, fetchImpl: async () => ({ ok: false, status: 404 }), first: 1e5, quiet: 1e5, polls: 1e5, boot: 50, random: () => 0 });
   try {
     for (let i = 0; i < 40 && !FakeWS.all.length; i++) await sleep(10);
     FakeWS.last().push(snap());
@@ -260,10 +254,10 @@ test('4001 "rehearsal key changed": the secret the tab holds is read again and t
 test('1003 "readers send nothing": the page never sends on its socket, through frames, reconnects and a rehearsal', async () => {
   const sent = [];
   class Quiet extends FakeWS { send(m) { sent.push(m); } }
-  for (const urls of [{ stream: 'ws://r/live/stream', state: 'http://r/live/state.json' }, relayUrls(loc, OLD)]) {
+  for (const urls of [{ stream: 'ws://r/live/stream', state: 'http://r/live/state.json' }, relayUrls(loc, true)]) {
     Quiet.all = FakeWS.all = [];
     const fetchImpl = async () => ({ ok: true, status: 200, json: async () => snap({ epoch: 'e1', seq: 1 }) });
-    const s = start({ file: { as_of: '2026-03-31T11:58:00Z', token: null }, relay: urls, relayOpts: { WS: Quiet, fetchImpl, first: 1e5, quiet: 1e5, polls: 1e5, boot: 50, random: () => 0, rekey: () => urls },
+    const s = start({ file: { as_of: '2026-03-31T11:58:00Z', token: null }, relay: urls, relayOpts: { WS: Quiet, fetchImpl, first: 1e5, quiet: 1e5, polls: 1e5, boot: 50, random: () => 0 },
       redraw: () => {}, status: () => {} });
     try {
       for (let i = 0; i < 40 && !FakeWS.all.length; i++) await sleep(10);

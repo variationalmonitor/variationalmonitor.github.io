@@ -20,6 +20,8 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .util import parse_time, write_json
+
 RPCS = ["https://arbitrum.gateway.tenderly.co", "https://arb1.arbitrum.io/rpc", "https://arbitrum-one-rpc.publicnode.com"]
 USDC = "0xaf88d065e77c8cc2239327c5edb3a432268e5831"
 TREASURY = "0x5e91b40467fb8902c46a7b6cb90482363188d645"
@@ -30,6 +32,7 @@ STALE_BLOCKS = 86400 * 4        # a state further behind than about a day is reb
 BUDGET_S = 150                  # seconds of reading an hour at most: a slow endpoint never holds the publish job
 TIMEOUT_S = 20                  # a request: an hour of the treasury's logs answers in about a second
 UA = "variational-monitor (+https://varmonitor.xyz)"
+KEEP_ORIGIN = object()           # the relay did not answer; None explicitly withdraws its opening
 
 stamp = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 dayof = lambda t: stamp(t)[:10]
@@ -139,19 +142,65 @@ def inflows(a, b, deadline=None):
 
 
 def empty_state(from_t: int) -> dict:
-    return {"v": 1, "block": None, "index": None, "head_t": None, "from_t": from_t, "minutes": {}, "hours": {}, "day": None, "today": 0.0, "latest": [], "days": {}}
+    return {"v": 1, "block": None, "index": None, "head_t": None, "from_t": from_t, "minutes": {}, "hours": {},
+            "hours_from": -(-from_t // 3600) * 3600, "day": None, "today": 0.0, "latest": [], "days": {}}
 
 
-def apply(state: dict, rows, head: int, head_t: int, launch_t: int | None = None) -> dict:
+def minutes_from(state):
+    """Earliest fully covered minute, including covered intervals with zero payments."""
+    start = -(-state["from_t"] // 60) * 60
+    head = state.get("head_t")
+    return max(start, (head // 60 - 2879) * 60) if head is not None else start
+
+
+def hours_from(state):
+    start, head = state.get("hours_from"), state.get("head_t")
+    if start is None or "hours" not in state:
+        return None
+    return max(start, ((head - 30 * 86400) // 3600 + 1) * 3600) if head is not None else start
+
+
+def set_origin(state, launch_t):
+    """Reconcile the exact first trade against the holdings before the next batch of transfers is applied."""
+    if launch_t is KEEP_ORIGIN or (state.get("since") or {}).get("t") == launch_t:
+        return False
+    if launch_t is None:
+        state.pop("since", None)
+        return True
+    total = None
+    if state["from_t"] <= launch_t:
+        if state.get("head_t") is None or launch_t > state["head_t"]:
+            total = 0.0
+        else:
+            for size, start, bins in ((60, minutes_from(state), state["minutes"]), (3600, hours_from(state), state.get("hours", {}))):
+                bucket = int(launch_t // size) * size
+                if start is not None and bucket >= start:
+                    # An aggregate cannot split payments on opposite sides of an origin inside the same nonempty bin.
+                    if bucket == launch_t or not bins.get(str(bucket)):
+                        total = sum(v for k, v in bins.items() if int(k) >= launch_t)
+                    break
+    state["since"] = {"t": launch_t, "usd": total or 0.0, "whole": total is not None}
+    return True
+
+
+def apply(state: dict, rows, head: int, head_t: int, launch_t=KEEP_ORIGIN) -> dict:
     """The rows (in chain order) onto the state, then the 24 hours run to the head's time: the Ledger's rule in
     site/js/varlive.js (treasuryIn, treasuryAt), so the page carries on from exactly this. `launch_t`: the token's first
     trade; from then on every payment is added up (`since`, spec 42), whole only when the state held every minute from it."""
     mins = {int(k): v for k, v in state["minutes"].items()}
-    if launch_t and not state.get("since"):
-        # whole when the state read every block from before the launch and still holds its minutes (48 hours)
-        whole = state["from_t"] <= launch_t and (state.get("head_t") is None or state["head_t"] - launch_t < 2880 * 60 - 60)
-        state["since"] = {"t": launch_t, "usd": sum(v for m, v in mins.items() if m >= -(-launch_t // 60) * 60), "whole": bool(whole)}
     hours = {int(k): v for k, v in state.get("hours", {}).items()}     # since launch past the 48 hours (spec 42), 30 days
+    if "hours_from" not in state:
+        # Older stores do not record when their hourly series started. The retained complete minutes can certify these
+        # hours even when an earlier build did not yet keep an hourly index.
+        start = -(-minutes_from(state) // 3600) * 3600
+        state["hours_from"] = start
+        hours = {h: v for h, v in hours.items() if h < start}
+        for m, v in mins.items():
+            if m >= start:
+                h = m // 3600 * 3600
+                hours[h] = hours.get(h, 0.0) + v
+        state["hours"] = {str(h): v for h, v in hours.items()}
+    set_origin(state, launch_t)
 
     def roll(t):
         d = dayof(t)
@@ -218,10 +267,12 @@ def base_of(state: dict, site_treasury: dict | None, days: int = 30) -> dict:
                          "as_of": stamp(state["head_t"]), "inflow_24h": round(last24, 6), "prev_24h": round(prev24, 6),
                          "change_24h": round(last24 / prev24 - 1, 6) if prev24 > 0 else None, "minutes_48h": True, "today": today_v, "day": today,
                          # whole hours before the minutes, for since launch on a long view (site/js/varlive.js sinceAt)
-                         "hours": hours_before(state, mins),
+                         "hours": hours_before(state, mins), "minutes_from": minutes_from(state), "hours_from": hours_from(state),
                          "minutes": mins, "latest": state["latest"], "outs": [], "buy_to": [],
                          # since launch, as of the block: the money from the token's first trade (site/js/varlive.js sinceAt)
-                         **({"since": stamp(state["since"]["t"]), "since_launch": round(state["since"]["usd"], 2)} if (state.get("since") or {}).get("whole") else {})},
+                         **({"since": datetime.fromtimestamp(state["since"]["t"], timezone.utc).isoformat().replace("+00:00", "Z"),
+                             "since_launch": round(state["since"]["usd"], 2) if state["since"]["whole"] else None}
+                            if state.get("since") else {})},
             "treasury_daily": {"dates": dates, "inflow": inflow}}
 
 
@@ -235,7 +286,7 @@ def check(doc) -> list[str]:
         return ["var_treasury: not {treasury, treasury_daily}"]
     if abs(sum(v for _, v in t.get("minutes", [])) - t.get("inflow_24h", 0) - t.get("prev_24h", 0)) > 0.01:
         errors.append("var_treasury: the minutes do not add to inflow_24h and prev_24h")
-    if t.get("since") and d.get("dates") and t["since"][:10] >= d["dates"][0]:
+    if t.get("since") and t.get("since_launch") is not None and d.get("dates") and t["since"][:10] >= d["dates"][0]:
         # since launch is never larger than the by-day rows from the launch's day (the table on the page, spec 42)
         held = sum(v for day, v in zip(d["dates"], d["inflow"]) if day >= t["since"][:10] and v is not None)
         if t.get("since_launch", 0) > held + 0.01:
@@ -249,11 +300,19 @@ def check(doc) -> list[str]:
     return errors
 
 
-def build(store: Path, site_treasury: dict | None, offline: bool, now: float | None = None, launch_at: str | None = None) -> dict:
+def build(store: Path, site_treasury: dict | None, offline: bool, now: float | None = None, launch_at=KEEP_ORIGIN) -> dict:
     """Read the treasury on from the stored state (online), save it, and return the base. `launch_at`: the token's
-    first trade (var_live.json market.first_trade), once it trades."""
+    first trade as sent by the relay, None for a withdrawn trade, or KEEP_ORIGIN during a source outage."""
     path = store / "var" / "treasury_state.json"
     state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    launch_t = launch_at
+    if launch_at is not KEEP_ORIGIN and launch_at is not None:
+        try:
+            launch_t = parse_time(launch_at).timestamp()
+        except (ValueError, TypeError, AttributeError, OverflowError):
+            launch_t = None       # a malformed opening has no bearing on the treasury's other figures
+    if state and set_origin(state, launch_t):
+        write_json(path, state)    # a correction survives even when the independent treasury RPC is down
     if offline:
         return base_of(state, site_treasury)
     head_blk = rpc("eth_getBlockByNumber", ["latest", False])
@@ -265,15 +324,15 @@ def build(store: Path, site_treasury: dict | None, offline: bool, now: float | N
         last = (site_treasury or {}).get("dates") or []
         after = int(datetime.strptime(last[-1], "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()) + 86400 if last else day0
         from_t = min(head_t - 2 * 86400, max(after, day0 - 3 * 86400), day0)
+        if launch_t is KEEP_ORIGIN and state and state.get("since"):
+            launch_t = state["since"]["t"]
         state = empty_state(from_t)
         first = block_at(from_t, head)
     else:
         first = state["block"] + 1
     rows, upto = inflows(first, head, deadline) if first <= head else ([], head)
-    launch_t = int(datetime.strptime(launch_at[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp()) if launch_at else None
     # read whole to the head, or to the last block the hour's budget reached (the state carries on from it next hour)
     state = apply(state, rows, upto, head_t if upto == head else block_ts(upto), launch_t)
     state["catching_up"] = upto < head
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state, separators=(",", ":")), encoding="utf-8")
+    write_json(path, state)
     return base_of(state, site_treasury)

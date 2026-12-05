@@ -43,6 +43,12 @@ def nan_state():
     return json.loads(json.dumps(STATE).replace('"lg": {', '"lg": {"x": NaN, ', 1))
 
 
+def trading_state():
+    state = copy.deepcopy(STATE)
+    state["first"] = {"trade": "2026-03-31T12:30Z", "launch_price": 5, "launch_price_at": "2026-03-31T12:35:00Z"}
+    return state
+
+
 def strict(path):
     def refuse(token):
         raise ValueError(token)
@@ -91,6 +97,106 @@ class Optional(unittest.TestCase):
         self.assertEqual(doc["token"]["contract"], STATE["launch"]["token"])
         self.assertEqual(strict(self.store / "var" / "live_fallback.json"), doc)
         self.assertNotIn("::warning", said)
+
+    def test_epoch_reset_no_token_then_repeated_outage_stays_dormant(self):
+        state = trading_state()
+        first, _ = self.live(state)
+        self.assertEqual(first["fallback"]["first"]["launch_price"], 5)
+        self.assertEqual(first["fallback"]["epoch"], state["epoch"])
+        reset = dict(state, epoch="next-epoch", first=None, lg=None)
+        self.assertIsNone(self.live(reset)[0]["token"])
+        self.assertIsNone(self.live(dict(reset, launch=dict(reset["launch"], token=None)))[0]["token"])
+        for offline in (False, False, True):
+            self.assertIsNone(self.live(None, offline)[0]["token"])
+            self.assertIsNone(strict(self.site / "var_live.json")["token"])
+
+    def test_each_authoritative_retraction_invalidates_the_store_without_waiting_for_another_snapshot(self):
+        for change in ("epoch", "chain", "token", "distributor", "no token", "no ledger"):
+            with self.subTest(change=change):
+                state = trading_state()
+                self.live(state)
+                if change == "epoch":
+                    state["epoch"] = "new-epoch"
+                elif change == "no token":
+                    state["launch"]["token"] = None
+                elif change == "no ledger":
+                    state["lg"] = None
+                else:
+                    state["launch"][change] = "base" if change == "chain" else "0x" + "a" * 40
+                if change not in ("no token", "no ledger"):
+                    del state["lg"]       # even without a new ledger, the changed identity is authoritative
+                self.assertIsNone(self.live(state)[0]["token"])
+                self.assertIsNone(self.live(None, offline=True)[0]["token"])
+
+    def test_same_epoch_opening_correction_is_kept_through_an_outage(self):
+        state = trading_state()
+        self.live(state)
+        state["first"] = None
+        corrected, _ = self.live(state)
+        self.assertIsNone(corrected["fallback"]["first"])
+        self.assertEqual(corrected["fallback"]["lg"], state["lg"])
+        self.assertEqual(self.live(None)[0], corrected)
+        self.assertEqual(self.live(None, offline=True)[0], corrected)
+
+    def test_malformed_response_preserves_known_figures_but_cannot_undo_a_reported_correction(self):
+        state = trading_state()
+        good, _ = self.live(state)
+        self.assertEqual(self.live({"error": "busy"})[0], good)
+        self.assertEqual(self.live({"t": "snap", "epoch": state["epoch"]})[0], good, "an absent field is not a retraction")
+        state["lg"] = dict(state["lg"], bad=float("nan"))
+        self.assertEqual(self.live(state)[0], good, "same token and epoch through a temporary source error")
+        state["first"] = None
+        self.assertIsNone(self.live(state)[0]["token"])
+        self.assertIsNone(self.live(None)[0]["token"])
+
+    def test_unbound_cache_waits_for_a_fresh_snapshot_then_survives_a_real_outage(self):
+        state = trading_state()
+        good, _ = self.live(state)
+        saved = self.store / "var" / "live_fallback.json"
+        old = copy.deepcopy(good)
+        del old["fallback"]["epoch"]
+        saved.write_text(json.dumps(old), encoding="utf-8")
+        self.assertIsNone(self.live(None, offline=True)[0]["token"])
+        self.assertEqual(self.live(state)[0], good)
+        self.assertEqual(self.live(None)[0], good)
+        legacy, _ = self.live(copy.deepcopy(STATE))
+        self.assertNotIn("first", legacy["fallback"], "relay4 keeps its original first-trade semantics")
+        self.assertEqual(self.live(None, offline=True)[0], legacy)
+
+    def test_hourly_relay_and_treasury_publish_the_exact_opening_or_an_unknown_total(self):
+        vt = br.var_treasury
+        source = trading_state()
+        t = int(br.parse_time(source["first"]["trade"]).timestamp())
+        path = self.store / "var" / "treasury_state.json"
+        st = vt.empty_state(t - 3600)
+        br.write_json(path, vt.apply(st, [], 100, t - 60))
+
+        def build_at(head, stamp, rows, source):
+            with mock.patch.object(var, "read_relay_state", return_value=source), contextlib.redirect_stdout(io.StringIO()):
+                _, launch_at = br.write_var_live(False, self.now, with_opening=True)
+            with mock.patch.object(vt, "rpc", return_value={"number": hex(head), "timestamp": hex(stamp)}), \
+                 mock.patch.object(vt, "inflows", return_value=(rows, head)):
+                return vt.build(self.store, None, False, launch_at=launch_at)["treasury"]
+
+        paid = build_at(101, t + 60, [(101, 0, t, 20, "a")], dict(source, lg=None))
+        self.assertEqual((paid["since"], paid["since_launch"]), (vt.stamp(t), 20), "opening available before the ledger")
+        for day in range(1, 32):          # the reader advances through the quiet blocks, past the 30-day hourly retention
+            build_at(101 + day * 4 * 86400, t + day * 86400, [], source)
+        head = 101 + 32 * 4 * 86400
+        paid = build_at(head, t + 32 * 86400, [(head, 0, t + 32 * 86400, 7, "b")], source)
+        self.assertEqual((paid["since"], paid["since_launch"]), (vt.stamp(t), 27))
+        fallback, _ = self.live(None, offline=True)
+        self.assertEqual(br.treasury_opening(fallback, None), source["first"]["trade"])
+        source["first"] = dict(source["first"], trade=vt.stamp(t - 60))
+        changed = build_at(head, t + 32 * 86400, [], source)
+        self.assertEqual((changed["since"], changed["since_launch"]), (vt.stamp(t - 60), None))
+        self.assertEqual((changed["today"], changed["inflow_24h"], changed["latest"]), (7, 7, paid["latest"]))
+        with mock.patch.object(vt, "rpc", side_effect=OSError("offline")):
+            with self.assertRaises(OSError):
+                vt.build(self.store, None, False, launch_at=br.treasury_opening({}, dict(source, first=None)))
+        recovered = vt.build(self.store, None, True)["treasury"]
+        self.assertNotIn("since", recovered)
+        self.assertEqual(recovered["inflow_24h"], 7)
 
     def test_a_malformed_file_left_by_an_earlier_build_is_replaced(self):
         (self.site / "var_live.json").write_text('{"as_of": "x", "tok', encoding="utf-8")

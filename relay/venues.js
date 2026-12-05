@@ -31,6 +31,9 @@ import { fields, str, num } from "./pb.js";
 
 export const PAR = ["USDT", "USDC", "USD", "USDH", "USDT0", "USDE", "FDUSD"];
 const MIN = 60e3;
+// These native minute feeds omit a final flag. A contiguous successor on the same successful socket is the closing
+// observation; a gap, reconnect or another venue's clock is not. Keep this provenance distinct from an explicit flag.
+const ROLLOVER_CANDLES = new Set(['upbit', 'kucoin', 'bitget', 'mexc']);
 const dec = new TextDecoder();
 const text = (data) => (typeof data === "string" ? data : dec.decode(data instanceof ArrayBuffer ? new Uint8Array(data) : data));
 const json = (s) => { try { return JSON.parse(s); } catch { return null; } };
@@ -68,7 +71,7 @@ export const ADAPTERS = {
         return m.data.map((d) => ({ k: "trade", id: String(d.i), ts: +d.T, px: +d.p, sz: +d.v, side: d.S === "Buy" ? "buy" : d.S === "Sell" ? "sell" : undefined, bar: false }));
       }
       if (m.topic.startsWith("kline.") && Array.isArray(m.data)) {
-        return m.data.map((d) => ({ k: "kline", start: +d.start, o: +d.open, h: +d.high, l: +d.low, c: +d.close, vq: +d.turnover, closed: !!d.confirm, ts: +d.timestamp || +m.ts }));
+        return m.data.map((d) => ({ k: "kline", start: +d.start, o: +d.open, h: +d.high, l: +d.low, c: +d.close, vq: n(d.turnover), closed: !!d.confirm, ts: +d.timestamp || +m.ts }));
       }
       return [];
     },
@@ -84,7 +87,7 @@ export const ADAPTERS = {
       if (!m || !m.data || typeof m.stream !== "string") return m && "result" in m ? [{ k: "alive" }] : [];
       const d = m.data;
       if (m.stream.endsWith("@ticker")) return [{ k: "tick", price: n(d.c), vq: n(d.q), ts: +d.E }];
-      if (m.stream.includes("@kline_")) { const k = d.k; return [{ k: "kline", start: +k.t, o: +k.o, h: +k.h, l: +k.l, c: +k.c, vq: +k.q, bq: n(k.Q), closed: !!k.x, ts: +d.E }]; }
+      if (m.stream.includes("@kline_")) { const k = d.k; return [{ k: "kline", start: +k.t, o: +k.o, h: +k.h, l: +k.l, c: +k.c, vq: n(k.q), bq: n(k.Q), closed: !!k.x, ts: +d.E }]; }
       return [];
     },
   },
@@ -107,7 +110,7 @@ export const ADAPTERS = {
       if (ch === "tickers" && Array.isArray(m.data)) return m.data.map((d) => ({ k: "tick", price: n(d.last), vq: n(d.volCcy24h), ts: +d.ts }));
       if (ch === "trades" && Array.isArray(m.data)) return m.data.map((d) => ({ k: "trade", id: String(d.tradeId), ts: +d.ts, px: +d.px, sz: +d.sz, side: side(d.side), bar: false }));
       if (ch === "candle1m" && Array.isArray(m.data)) {
-        return m.data.map((a) => ({ k: "kline", start: +a[0], o: +a[1], h: +a[2], l: +a[3], c: +a[4], vq: +a[7], closed: a[8] === "1", ts: +a[0] }));
+        return m.data.map((a) => ({ k: "kline", start: +a[0], o: +a[1], h: +a[2], l: +a[3], c: +a[4], vq: n(a[7]), closed: a[8] === "1", ts: +a[0] }));
       }
       return [];
     },
@@ -131,7 +134,7 @@ export const ADAPTERS = {
       }
       if (m.type === "candle.1m" && m.code === s) {
         return [{ k: "kline", start: Date.parse(m.candle_date_time_utc + "Z"), o: +m.opening_price, h: +m.high_price, l: +m.low_price, c: +m.trade_price,
-          vq: +m.candle_acc_trade_price, closed: false, ts: +m.timestamp }];
+          vq: n(m.candle_acc_trade_price), closed: false, ts: +m.timestamp }];
       }
       if (m.type === "trade" && m.code === s) return [{ ...upbitTrade(t, m), bar: false }];
       return [];
@@ -216,7 +219,7 @@ export const ADAPTERS = {
       }
       if ((m.subject === "trade.candles.update" || m.subject === "trade.candles.add") && m.data && Array.isArray(m.data.candles)) {
         const c = m.data.candles;
-        return [{ k: "kline", start: +c[0] * 1000, o: +c[1], c: +c[2], h: +c[3], l: +c[4], vq: +c[6], closed: false, ts: Math.floor(+m.data.time / 1e6) }];
+        return [{ k: "kline", start: +c[0] * 1000, o: +c[1], c: +c[2], h: +c[3], l: +c[4], vq: n(c[6]), closed: false, ts: Math.floor(+m.data.time / 1e6) }];
       }
       return [];
     },
@@ -238,7 +241,7 @@ export const ADAPTERS = {
       const r = m.result;
       if (m.channel === "spot.tickers" && r.currency_pair === s) return [{ k: "tick", price: n(r.last), vq: n(r.quote_volume), ts: +m.time_ms }];
       if (m.channel === "spot.trades" && r.currency_pair === s) return [{ k: "trade", id: String(r.id), ts: Math.floor(+r.create_time_ms), px: +r.price, sz: +r.amount, side: side(r.side), bar: false }];
-      if (m.channel === "spot.candlesticks" && r.n === `1m_${s}`) return [{ k: "kline", start: +r.t * 1000, o: +r.o, h: +r.h, l: +r.l, c: +r.c, vq: +r.v, closed: !!r.w, ts: +m.time_ms }];
+      if (m.channel === "spot.candlesticks" && r.n === `1m_${s}`) return [{ k: "kline", start: +r.t * 1000, o: +r.o, h: +r.h, l: +r.l, c: +r.c, vq: n(r.v), closed: !!r.w, ts: +m.time_ms }];
       return [];
     },
   },
@@ -261,7 +264,7 @@ export const ADAPTERS = {
       if (ch === "trade") return m.data.map((d) => ({ k: "trade", id: String(d.tradeId), ts: +d.ts, px: +d.price, sz: +d.size, side: side(d.side), bar: false })).reverse();
       if (ch === "candle1m" && m.data.length) {
         const a = m.data.reduce((x, y) => (+y[0] > +x[0] ? y : x));
-        return [{ k: "kline", start: +a[0], o: +a[1], h: +a[2], l: +a[3], c: +a[4], vq: +a[6], closed: false, ts: +m.ts || +a[0] }];
+        return [{ k: "kline", start: +a[0], o: +a[1], h: +a[2], l: +a[3], c: +a[4], vq: n(a[6]), closed: false, ts: +m.ts || +a[0] }];
       }
       return [];
     },
@@ -287,7 +290,7 @@ export const ADAPTERS = {
       if (w[308]) {      // PublicSpotKlineV3Api: 1 interval, 2 window start (s), 3 open, 4 close, 5 high, 6 low, 7 volume, 8 amount
         const k = fields(w[308][0]);
         if (str(k, 1) !== "Min1") return [];
-        return [{ k: "kline", start: num(k, 2) * 1000, o: num(k, 3), c: num(k, 4), h: num(k, 5), l: num(k, 6), vq: num(k, 8), closed: false, ts: sent }];
+        return [{ k: "kline", start: num(k, 2) * 1000, o: num(k, 3), c: num(k, 4), h: num(k, 5), l: num(k, 6), vq: n(str(k, 8) ?? num(k, 8)), closed: false, ts: sent }];
       }
       return [];
     },
@@ -359,6 +362,7 @@ export class VenueState {
     const has = Number.isFinite(u.ts) && u.ts > 0, ts = has ? u.ts : now;
     this.seen = Math.max(this.seen, now);
     this.touched = null;
+    this.rollover = null;
     switch (u.k) {
       case "tick":
         if (u.price !== undefined && u.price > 0) this.price = u.price;
@@ -372,7 +376,13 @@ export class VenueState {
       case "kline": {
         if (![u.start, u.o, u.h, u.l, u.c].every(Number.isFinite)) return false;
         if (this.bar && u.start < this.bar.start) return false;            // a minute already behind us
-        this.bar = { start: u.start, o: u.o, h: u.h, l: u.l, c: u.c, vq: Number.isFinite(u.vq) ? u.vq : 0, closed: !!u.closed };
+        if (ROLLOVER_CANDLES.has(this.venue) && this.bar && this.bar.origin === 'kline' && !this.bar.closed &&
+            u.start === this.bar.start + MIN && Number.isFinite(u.session_at) && u.session_at === this.bar.session_at) {
+          this.rollover = { ...this.bar, closed: true, rollover: true, source_ts: ts };
+        }
+        this.bar = { start: u.start, o: u.o, h: u.h, l: u.l, c: u.c, vq: Number.isFinite(u.vq) ? u.vq : 0, closed: !!u.closed,
+          origin: 'kline', source_ts: ts, activation_at: u.activation_at, session_at: u.session_at,
+          volume_evidence: Number.isFinite(u.vq) && u.vq >= 0 ? u.vq > 0 ? 'positive' : 'zero' : 'unknown' };
         if (ts >= this.ts) { this.price = u.c; this.ts = ts; }
         // the candle's own taker buys (Binance): the minute's buys and sells so far, replaced on each update
         if (this.reportsSides && Number.isFinite(u.bq) && u.bq >= 0 && Number.isFinite(u.vq)) {
@@ -396,10 +406,14 @@ export class VenueState {
         if (this.bar && m < this.bar.start) return false;
         if (!this.bar || m > this.bar.start) {
           this.prevIds = this.ids; this.ids = new Set();
-          this.bar = { start: m, o: u.px, h: u.px, l: u.px, c: u.px, vq: 0, closed: false };
+          this.bar = { start: m, o: u.px, h: u.px, l: u.px, c: u.px, vq: 0, closed: false,
+            origin: 'trades', source_ts: u.ts, open_ts: u.ts, activation_at: u.activation_at, volume_evidence: 'unknown' };
         }
         const b = this.bar;
-        b.h = Math.max(b.h, u.px); b.l = Math.min(b.l, u.px); b.c = u.px; b.vq += u.px * u.sz;
+        b.h = Math.max(b.h, u.px); b.l = Math.min(b.l, u.px); b.vq += u.px * u.sz;
+        if (u.sz > 0) b.volume_evidence = 'positive';
+        if (u.ts >= b.source_ts) { b.c = u.px; b.source_ts = u.ts; }
+        if (u.ts < b.open_ts) { b.o = u.px; b.open_ts = u.ts; }
         if (u.id !== undefined) this.ids.add(u.id);
         this.addSide(u);
         if (u.ts >= this.ts) { this.price = u.px; this.ts = u.ts; }
@@ -427,10 +441,12 @@ export class VenueState {
     return undefined;
   }
   basis() { return Number.isFinite(this.vq) ? "quote" : Number.isFinite(this.vb) ? "base" : null; }
-  barUsd() {
-    const f = this.usd(), b = this.bar;
+  barUsd(b = this.bar) {
+    const f = this.usd();
     if (!f || !b) return null;
-    return { start: b.start, o: b.o * f, h: b.h * f, l: b.l * f, c: b.c * f, v: b.vq * f, closed: b.closed };
+    return { start: b.start, o: b.o * f, h: b.h * f, l: b.l * f, c: b.c * f, v: b.vq * f, closed: b.closed,
+      close_kind: b.origin === 'trades' ? 'trades' : b.rollover ? 'rollover' : b.closed ? 'exchange' : 'clock', source_ts: b.source_ts, activation_at: b.activation_at ?? null,
+      volume_evidence: b.volume_evidence };
   }
   /** A minute's buys and sells in USD, or null (no sides, or a KRW venue without its USDT price yet). */
   sidesUsd(m) {
@@ -493,6 +509,10 @@ export class Market {
   apply(key, u, now) {
     const v = this.venues.get(key);
     if (!v || !v.apply(u, now)) return false;
+    if (v.rollover && v.rollover.start > this.closedUpTo) {
+      if (!this.minutes.has(v.rollover.start)) this.minutes.set(v.rollover.start, new Map());
+      this.minutes.get(v.rollover.start).set(key, v.barUsd(v.rollover));
+    }
     if (v.reportsSides && this.down.has(key)) this.setUp(key, true, now);
     const b = v.barUsd();
     if (b && b.start > this.closedUpTo) {
@@ -564,7 +584,13 @@ export class Market {
     if (!src) for (const b of m.values()) if (!src || b.v > src.v) src = b;
     let v = 0;
     for (const b of m.values()) v += b.v;
-    return { start, o: sig(src.o), h: sig(src.h), l: sig(src.l), c: sig(src.c), v: r2(v), ref: ref && m.has(ref) ? ref : [...m.entries()].find(([, b]) => b === src)[0], ...this.sidesOf(start) };
+    // Execution and proved absence are decided before display rounding. Zero requires a confirmed zero from every
+    // configured venue; a missing native volume, unconfirmed candle, or absent venue is not a zero-trade minute.
+    const rows = [...m.values()];
+    const volume_evidence = rows.some(b => b.volume_evidence === 'positive') ? 'positive' :
+      rows.length === this.venues.size && rows.every(b => b.volume_evidence === 'zero' && ['exchange', 'rollover'].includes(b.close_kind)) ? 'zero' : 'unknown';
+    return { start, o: sig(src.o), h: sig(src.h), l: sig(src.l), c: sig(src.c), v: r2(v), ref: ref && m.has(ref) ? ref : [...m.entries()].find(([, b]) => b === src)[0],
+      close_kind: src.close_kind || 'unknown', source_ts: src.source_ts ?? null, activation_at: src.activation_at ?? null, volume_evidence, ...this.sidesOf(start) };
   }
 
   /** The minute still forming, as the reader's kline: {start, o, h, l, c, v, closed: false, ref} */
@@ -732,7 +758,9 @@ export class VenueLink {
       if (!leg.gotData) { leg.gotData = true; leg.attempts = 0; if (leg.sides) this.onState(this.key, true, now); }
       if (real.some((u) => u.k === "tick" && (Number.isFinite(u.vq) || Number.isFinite(u.vb)))) this.volAt = now;
       this.stats.updates += real.length;
-      this.onUpdates(this.key, real, now);
+      // Only an actual successful socket carrying data provides this session proof. A failed handshake, REST ticker,
+      // or a different leg's connection never establishes when this execution/candle feed began.
+      this.onUpdates(this.key, real, now, { session_at: leg.openedAt, feed: this.legs.indexOf(leg) });
     }
   }
 

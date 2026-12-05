@@ -288,16 +288,52 @@ def fallback_from_state(state) -> dict | None:
     None when the relay names no token or its ledger has given nothing yet (then nothing is saved)."""
     if not isinstance(state, dict):
         return None
-    launch, lg = state.get("launch") or {}, state.get("lg")
-    if not launch.get("token") or not isinstance(lg, dict) or not lg.get("ts"):
+    launch, lg = state.get("launch"), state.get("lg")
+    if not isinstance(launch, dict) or not launch.get("token") or not isinstance(lg, dict) or not lg.get("ts"):
         return None
     at = state.get("at")
     at_iso = iso_z(datetime.fromtimestamp(at / 1000, timezone.utc)) if isinstance(at, (int, float)) else lg["ts"]
     # relay5's `first` (the first trade and the launch price, audit B06) is kept where the relay sends it; a relay4 state
     # has none, and the file then names none, so the page reads it as it always has
     first = {"first": state["first"]} if "first" in state else {}
+    epoch = {"epoch": state["epoch"]} if isinstance(state.get("epoch"), str) and state["epoch"] else {}
     return {"as_of": lg["ts"], "token": {"contract": launch["token"], "chain": launch.get("chain"), "distributor": launch.get("distributor")},
-            "fallback": {"at": at_iso, **{k: state.get(k) for k in ("lg", "lgl", "lgs", "tk", "market", "launch")}, **first}}
+            "fallback": {"at": at_iso, **epoch, **{k: state.get(k) for k in ("lg", "lgl", "lgs", "tk", "market", "launch")}, **first}}
+
+
+def is_relay_snapshot(state) -> bool:
+    if not isinstance(state, dict):
+        return False
+    return ("launch" in state and "lg" in state) or (state.get("t") == "snap" and any(k in state for k in ("epoch", "launch", "first")))
+
+
+def _token_identity(facts, address):
+    """The relay reader follows this chain, token and distributor. EVM address case is immaterial."""
+    if not isinstance(facts, dict):
+        return None
+    chain, token, distributor = facts.get("chain"), facts.get(address), facts.get("distributor")
+    if not isinstance(chain, str) or not chain or not isinstance(token, str) or not token:
+        return None
+    if distributor is not None and not isinstance(distributor, str):
+        return None
+    return chain.lower(), token.lower(), (distributor or "").lower()
+
+
+def reusable_fallback(live, state) -> bool:
+    """Can these dated figures still describe the relay? Old files with no epoch need one fresh snapshot to establish it."""
+    fb = live.get("fallback") if isinstance(live, dict) else None
+    if not isinstance(fb, dict) or not isinstance(fb.get("epoch"), str) or not fb["epoch"]:
+        return False
+    identity = _token_identity(fb.get("launch"), "token")
+    if not identity or identity != _token_identity(live.get("token"), "contract"):
+        return False
+    if not is_relay_snapshot(state):       # offline, no answer, or a response without the snapshot envelope
+        return True
+    if state.get("epoch") != fb["epoch"] or ("launch" in state and _token_identity(state["launch"], "token") != identity):
+        return False
+    if "first" in state and ("first" not in fb or state["first"] != fb["first"]):
+        return False
+    return all(k not in state or state[k] is not None or fb.get(k) is None for k in ("lg", "lgl", "lgs", "tk", "market"))
 
 
 def read_relay_state(url=RELAY_STATE, timeout=10):

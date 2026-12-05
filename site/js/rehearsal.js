@@ -1,31 +1,25 @@
-// The dress rehearsal on the relay (relay3; AGENTS.md "The dress rehearsal on Cloudflare"): the page reads a second
-// relay object, behind a secret path, in place of the real one. Imported first by app.js, so the secret is out of the
-// address before anything reads the address or builds a link from it.
-//
-// Entered only when the address carries `?rehearsal=<secret>` (24 to 128 of A-Z a-z 0-9 _ -, the relay's own shape):
-// the secret is kept for the tab (sessionStorage) and taken out of the address bar at once (history.replaceState), so it
-// is never in a link, a copied link, a share card or a link preview (those are built per page at build time). Any other
-// value of the parameter is left alone, exactly as the site treats an address parameter it does not know, so a reader
-// without the secret cannot tell the feature exists. The tab leaves the mode when it is closed.
+// A non-secret fragment selects the isolated rehearsal in this tab. The short-lived access cookie is HttpOnly.
+// The operator enters the key in a same-origin form body. Normal reader pages never see or store it.
+const KEY = 'vm.rehearsal-mode';
+const legacyKey = 'vm.rh';
 
-const KEY = 'vm.rh';
-const SHAPE = /^[A-Za-z0-9_-]{24,128}$/;
-
-/** The rehearsal's secret for this tab, or null: from the address (then kept and taken out of it) or from the tab's
- *  storage. `loc`, `store` and `hist` are the browser's location, sessionStorage and history (tests pass their own). */
+/** Only a mode marker survives navigation. Remove credentials left by a pre-session tab without using them. */
 export function take(loc, store, hist) {
-  let held = null;
+  const u = new URL(loc.href);
+  const enter = u.hash === '#rehearsal' || u.hash === '#rehearsal-login';
+  const oldLink = /^[A-Za-z0-9_-]{24,128}$/.test(u.searchParams.get('rehearsal') || '');
+  let mode = enter || oldLink;
   try {
-    const u = new URL(loc.href), v = u.searchParams.get('rehearsal');
-    if (v !== null && SHAPE.test(v)) {
-      held = v;
-      try { store.setItem(KEY, v); } catch { /* storage refused: this page only */ }
-      u.searchParams.delete('rehearsal');
-      hist.replaceState(hist.state, '', u.pathname + u.search + u.hash);
-    }
-  } catch { /* no address to read */ }
-  if (held) return held;
-  try { const s = store.getItem(KEY); return s && SHAPE.test(s) ? s : null; } catch { return null; }
+    mode ||= store?.getItem(KEY) === '1' || !!store?.getItem(legacyKey);
+    store?.removeItem(legacyKey);
+    if (mode) store?.setItem(KEY, '1');
+  } catch { /* storage may be disabled */ }
+  if (enter || oldLink) {
+    if (enter) u.hash = '';
+    if (oldLink) u.searchParams.delete('rehearsal');
+    hist.replaceState(hist.state, '', u.pathname + u.search + u.hash);
+  }
+  return !!mode;
 }
 
 /** The page's marks while in the mode: not indexed or followed, no referrer. */
@@ -39,9 +33,34 @@ export function mark(doc) {
   set('referrer', 'no-referrer');
 }
 
+// The operator opens /token/var#rehearsal-login. The form is absent on every public reader route.
+function showLogin(doc) {
+  const dialog = doc.createElement('dialog'), form = doc.createElement('form');
+  const label = doc.createElement('label'), input = doc.createElement('input'), submit = doc.createElement('button');
+  label.textContent = 'Rehearsal access key ';
+  input.type = 'password'; input.name = 'key'; input.required = true; input.maxLength = 128; input.autocomplete = 'off';
+  submit.type = 'submit'; submit.textContent = 'Sign in';
+  label.append(input); form.append(label, submit);
+  // The public site's form-action remains 'none'. Only its existing same-origin fetch policy is used.
+  form.method = 'dialog'; form.autocomplete = 'off';
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const body = new URLSearchParams({ key: input.value }); input.value = ''; submit.disabled = true;
+    try {
+      const response = await fetch('/live/rehearsal/session', { method: 'POST', body, credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
+      if (response.status === 204) { location.replace('/token/var#rehearsal'); location.reload(); return; }
+    } catch { /* show the same retry for an unavailable session */ }
+    submit.disabled = false; input.setCustomValidity('Rehearsal access is unavailable.'); input.reportValidity();
+  });
+  input.addEventListener('input', () => input.setCustomValidity(''));
+  dialog.append(form); doc.body.append(dialog); dialog.showModal();
+}
+
 const browser = typeof location !== 'undefined' && typeof history !== 'undefined';
+const asking = browser && location.hash === '#rehearsal-login';
 const storage = () => { try { return sessionStorage; } catch { return null; } };
-export const SECRET = browser ? take(location, storage(), history) : null;
-/** The secret the tab holds now (read again when the relay says the rehearsal's key changed: close code 4001). */
-export const secretNow = () => (browser ? take(location, storage(), history) : null);
-if (SECRET && typeof document !== 'undefined') mark(document);
+export const REHEARSAL = browser && take(location, storage(), history);
+if (REHEARSAL && typeof document !== 'undefined') {
+  mark(document);
+  if (asking) showLogin(document);
+}

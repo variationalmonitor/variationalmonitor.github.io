@@ -119,14 +119,12 @@ export class StreamReader {
   }
 }
 
-/** The relay's stream on the page's own origin (`wss://varmonitor.xyz/live/stream`), and its snapshot over plain HTTP; with
- *  a rehearsal's secret (rehearsal.js) the rehearsal object's own two, `/live/r/<secret>/...`, and never the real ones. */
-export const relayUrls = (loc, secret = null) => {
+/** Both relays have fixed same-origin addresses. Private reads and WebSocket handshakes carry the HttpOnly cookie. */
+export const relayUrls = (loc, rehearsal = false) => {
   const o = loc || (typeof location !== 'undefined' ? location : null);
-  if (!o || !/^https?:$/.test(o.protocol)) return null;
-  if (secret !== null && !/^[A-Za-z0-9_-]{24,128}$/.test(String(secret))) return null;
-  const at = secret ? `/live/r/${secret}` : '/live';
-  return { stream: `${o.protocol === 'https:' ? 'wss' : 'ws'}://${o.host}${at}/stream`, state: `${o.protocol}//${o.host}${at}/state.json`, rehearsal: !!secret };
+  if (!o || !/^https?:$/.test(o.protocol) || typeof rehearsal !== 'boolean') return null;
+  const at = rehearsal ? '/live/rehearsal' : '/live';
+  return { stream: `${o.protocol === 'https:' ? 'wss' : 'ws'}://${o.host}${at}/stream`, state: `${o.protocol}//${o.host}${at}/state.json`, rehearsal };
 };
 
 /** What a reader does with the edge's copy of the snapshot, `/live/state.json` (spec 49: cached two seconds at the edge,
@@ -171,7 +169,7 @@ const domOf = kind => (CHAIN.has(kind) ? 'chain' : TREASURY.has(kind) ? 'treasur
  *  older than the relay holds: the page reads its base again and calls `restart(newPlace)`), `up()`, `down()`.
  *  `WS` and `fetchImpl` for tests. Returns { stop, restart(base), reader }. */
 export function relaySource(urls, base, on, { WS = typeof WebSocket === 'function' ? WebSocket : null, fetchImpl = typeof fetch === 'function' ? fetch : null,
-  first = 15000, quiet = 75000, polls = 30000, boot = 5000, random = Math.random, rekey = null } = {}) {
+  first = 15000, quiet = 75000, polls = 30000, boot = 5000, random = Math.random } = {}) {
   let reader = new StreamReader(base, on), ws = null, dead = false, timer = 0, watchdog = 0, pollTimer = 0, fails = 0;
   const clear = () => { clearTimeout(timer); clearTimeout(watchdog); };
   const down = () => { if (on.down) on.down(); };
@@ -243,12 +241,8 @@ export function relaySource(urls, base, on, { WS = typeof WebSocket === 'functio
     ws.onclose = e => {
       ws.onmessage = ws.onclose = null; clearTimeout(watchdog);
       if (e && e.code === 4000 && !greeted) { reader.epoch = null; ws = null; timer = setTimeout(open, jitter(0, 2000)); return; }
-      // 4001 "rehearsal key changed" (relay5 entry 14): the secret the tab holds is read again (`rekey`) and the socket
-      // reconnects with it; with the old secret its path answers 404 like any unknown path, and the header says
-      // `Rehearsal not running`. The page never sends on its socket (1003 "readers send nothing" cannot be earned).
+      // A retired rehearsal session reconnects only to the private address. The browser supplies its current cookie.
       if (e && e.code === 4001) {
-        const fresh = rekey ? rekey() : null;
-        if (fresh && fresh.stream && fresh.state) Object.assign(urls, fresh);
         down(); ws = null; timer = setTimeout(open, jitter(0, 2000)); return;
       }
       down(); retry();

@@ -81,7 +81,7 @@ write both rows. The batch commits with the cursor in one synchronous block.
    `lgl` (top recipients with their 24-hour change, top holders with their 7-day change) and `lgs` (hourly series).
    `d` frames carry changed parts of `lg` and closed points of `lgs`. `Latest claims` keeps reading events.
 3. **Wallet lookup:** `GET /live/wallet/<address>` returns `{row, out: last 20 transfers out}` or 404, cached 10 s.
-   The rehearsal uses `/live/r/<secret>/wallet/<address>`.
+   The rehearsal uses `/live/rehearsal/wallet/<address>`.
 4. **Fallback:** the hourly publish job writes `var_live.json` from `/live/state.json`, figures only. A failure keeps
    the old file and never holds the build. The page reads it while its socket fails.
 5. **Agreement test:** relay figures at EDGE's day-one and day-fourteen blocks against an unrounded reader base.

@@ -1,5 +1,6 @@
+import { signIn, cookieOf } from './rehearsal-session.mjs';
 // The wallet lookup (spec 48 step 6, amendment 5): GET /live/wallet/<address> (and the rehearsal's
-// /live/r/<secret>/wallet/<address>). Only a well-formed address reaches the object; an answer is cached at the edge for
+// /live/rehearsal/wallet/<address>). Only a well-formed address reaches the object; an answer is cached at the edge for
 // 10 s, an unknown address's 404 for a minute, under the address in lower case; the object reads the address's row by key
 // and its latest movements, nothing more. The row in the shape of the reader's wallet files, with null where a list is
 // missing. No live endpoint is called.
@@ -60,8 +61,10 @@ test("the edge cache: an answer for 10 s, an unknown address's 404 for a minute,
 test("the rehearsal's wallet: behind its secret, never cached or indexed", async () => {
   forgetSecret();
   const secret = "s".repeat(32), e = env({ kv: { rehearsal: secret } });
-  assert.equal((await worker.fetch(new Request(`https://varmonitor.xyz/live/r/${"t".repeat(32)}/wallet/${R1}`), e, ctx)).status, 404, "a wrong secret");
-  const res = await worker.fetch(new Request(`https://varmonitor.xyz/live/r/${secret}/wallet/${R1}`), e, ctx);
+  const url = `https://varmonitor.xyz/live/rehearsal/wallet/${R1}`;
+  assert.equal((await worker.fetch(new Request(url), e, ctx)).status, 404);
+  const Cookie = cookieOf(await signIn(e, secret));
+  const res = await worker.fetch(new Request(url, { headers: { Cookie } }), e, ctx);
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("Cache-Control"), "no-store");
   assert.equal(res.headers.get("X-Robots-Tag"), "noindex, nofollow");

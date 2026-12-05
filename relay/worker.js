@@ -15,8 +15,8 @@
 // alarms; its state is saved before each frame is sent, so a reader's place survives that.
 //
 // A second object, `rehearsal`, runs the same code for a dress rehearsal on Cloudflare: its own launch facts and reset (OPS
-// keys `rehearsal_launch`, `rehearsal_reset`) and its own memory, reached only at /live/r/<secret>/stream and
-// /live/r/<secret>/state.json where <secret> is the OPS key `rehearsal` (absent: the path does not exist, and the object
+// keys `rehearsal_launch`, `rehearsal_reset`) and its own memory, reached only by a signed session at /live/rehearsal/stream and
+// /live/rehearsal/state.json. The operator logs in with the OPS key `rehearsal` (absent: the path does not exist, and the object
 // stops its clock within a minute). Its messages to the owner start "(rehearsal)".
 //
 // Alerts: once the venues are open the object tells the owner, through the watch's Notify entrypoint, when a venue's
@@ -35,6 +35,7 @@
 // Worker sets none of them.
 
 import { Hub } from "./hub.js";
+import { login as rehearsalLogin, readSession } from "./rehearsal.js";
 import { Opening } from "./opening.js";
 import { Market, VenueLink, ADAPTERS, own, SYMBOL } from "./venues.js";
 import { CHAINS, TREASURY, Rpc, LogReader, tokenFilters, tokenEvents, treasuryFilters, treasuryEvents, erc20, ledgerTransfers, agreedRange, stampLogs, RangeRefused, pad } from "./chain.js";
@@ -354,23 +355,31 @@ export class Relay {
     // the Worker names the object it asks; a rehearsal object woken by a request starts its clock again
     const said = request.headers.get("X-Relay-Role");
     if (!this.role && own(ROLES, said)) { this.role = said; await this.save(Date.now()); }
-    if (this.dormant && this.role === "rehearsal") {
-      this.dormant = false;
-      if ((await this.ctx.storage.getAlarm()) === null) await this.arm(Date.now() + 1000);
-    }
-    // a rehearsal request let through with a secret that is no longer the one in OPS (an isolate's copy stands a minute
-    // after a rotation): refused like any unknown path (round 4); on a digest it does not know, the object reads its key
-    if (this.keys === ROLES.rehearsal && request.headers.has("X-Relay-Key")) {
-      const gen = request.headers.get("X-Relay-Key");
-      if (gen !== this.secretGen) {
-        try { const v = await this.env.OPS.get(this.keys.secret); this.secretGen = v === null ? null : (await sha256(`rehearsal:${v}`)).slice(0, 16); this.secretOkAt = Date.now(); } catch { /* as it was */ }
-        if (gen !== this.secretGen) return new Response("Not found", { status: 404 });
+    const privateRead = this.keys === ROLES.rehearsal, waking = privateRead && this.dormant;
+    const gen = request.headers.get("X-Relay-Key"), expires = Number(request.headers.get("X-Relay-Until"));
+    if (privateRead) {
+      const now = Date.now();
+      if (!gen || !(expires > now)) return notFound();
+      if (gen !== this.secretGen || !this.secretOkAt || now - this.secretOkAt >= 60e3) {
+        const order = this.nextKeyRead();
+        try {
+          const v = await within(this.env.OPS.get(this.keys.secret), this.cfg.OPS_WAIT_MS, "the rehearsal key");
+          await this.updateRehearsalKey(v, now, order);
+        } catch {
+          await this.expireRehearsalKey(Date.now(), order);
+          return notFound();
+        }
       }
+      if (this.dormant || gen !== this.secretGen) return notFound();
     }
     // any request brings a stopped clock back (item 3a: before the venues open there is no venue timer)
-    await this.ensureClock(Date.now());
+    await this.ensureClock(Date.now(), waking);
     // (and what a reader is about to be sent says what is so: a wake before its first tick held the saved "live"; round 10)
     this.refreshLg();
+    if (privateRead) {
+      const now = Date.now();
+      if (this.dormant || gen !== this.secretGen || expires <= now || !this.secretOkAt || now - this.secretOkAt >= 60e3) return notFound();
+    }
     if (url.pathname === "/live/stream" && request.headers.get("Upgrade") === "websocket") {
       if (this.readerCount() >= this.cfg.MAX_READERS) {
         this.refused = (this.refused || 0) + 1;
@@ -378,6 +387,7 @@ export class Relay {
       }
       const [client, server] = Object.values(new WebSocketPair());
       this.ctx.acceptWebSocket(server);
+      if (privateRead) server.serializeAttachment({ gen, expires });
       this.greetSocket(server, Object.fromEntries(url.searchParams));
       return new Response(null, { status: 101, webSocket: client });
     }
@@ -454,6 +464,13 @@ export class Relay {
     if (!frames.length) return;
     const t = Date.now();
     for (const ws of this.ctx.getWebSockets()) {
+      if (this.keys === ROLES.rehearsal) {
+        const session = ws.deserializeAttachment?.();
+        if (!session || session.gen !== this.secretGen || !(session.expires > t) || !this.secretOkAt || t - this.secretOkAt >= 60e3) {
+          this.retireReader(ws);
+          continue;
+        }
+      }
       for (const f of frames) { try { ws.send(f); } catch { break; } }
     }
     this.lastSent = Date.now();
@@ -603,7 +620,7 @@ export class Relay {
       this.dutyEnd = Date.now() + B / 3;
       const read = await this.readOperator(now);
       this.dutyEnd = undefined;
-      if (read !== false) this.mark("ops", this.cfg.OPS_MS, now);
+      if (read !== false) this.mark("ops", this.keys === ROLES.rehearsal ? Math.min(30e3, this.cfg.OPS_MS) : this.cfg.OPS_MS, now);
     }
     if (this.dormant) { await this.sleep(now); return; }
     const facts = factsOf(this.operator, this.found, { conflicts: this.conflicts.slice(-10), seen: this.seen.slice(-10) });
@@ -693,7 +710,11 @@ export class Relay {
    *  window; only the selected five-minute bucket is pinned separately. No ticker or later bucket fills a missing
    *  launch close. The unchanged public shape is sent as a correction (including null) to existing and new readers. */
   reconcileFirst(bars = [], now = Date.now()) {
-    const changed = this.opening.update(this.hub.launch && this.hub.launch.at, this.hub.bars, bars, now);
+    const at = this.hub.launch && this.hub.launch.at;
+    const from = this.opening.from(at);
+    if (this.firstChecked && !bars.length && this.firstCheckedAt === at && this.firstCheckedFrom === from) return false;
+    const changed = this.opening.update(at, this.hub.bars, bars, now);
+    this.firstChecked = true; this.firstCheckedAt = at; this.firstCheckedFrom = from;
     this.first = this.opening.s.first;
     if (changed) this.saveOpening();
     this.hub.set("first", this.firstWire());
@@ -773,9 +794,39 @@ export class Relay {
   }
 
   // ---------- facts ----------
+  nextKeyRead() { this.keySequence = (this.keySequence || 0) + 1; return this.keySequence; }
+
+  retireReader(ws, code = 4001, reason = "rehearsal session expired") {
+    try { ws.close(code, reason); } catch { /* already closed */ }
+    this.gone(ws);
+  }
+
+  // Both the request and the alarm use this transition. Close the old generation before admitting a new reader.
+  // An older KV operation that returns after a later read must never reinstate the retired generation.
+  async updateRehearsalKey(value, now, order) {
+    const gen = value ? await keyGen(value) : null;
+    if (order < (this.appliedKeyRead || 0)) return;
+    this.appliedKeyRead = order;
+    const was = this.dormant, old = this.secretGen;
+    this.secretGen = gen;
+    this.secretOkAt = now;
+    this.dormant = !gen;
+    if (old !== gen || was !== this.dormant) {
+      for (const ws of this.ctx.getWebSockets()) {
+        this.retireReader(ws, gen ? 4001 : 1001, gen ? "rehearsal key changed" : "rehearsal over");
+      }
+      await this.saveKeys(now);
+    }
+  }
+
+  async expireRehearsalKey(now, order) {
+    if (!this.secretOkAt || now - this.secretOkAt >= 60e3) await this.updateRehearsalKey(null, now, order);
+  }
+
   async readOperator(now = Date.now()) {
     if (!this.env.OPS) return;
     const k = this.keys;
+    const order = k.secret ? this.nextKeyRead() : 0;
     // every key this object reads, at once, waited for at most OPS_WAIT_MS (round 2, item 4: five reads one after another
     // could each hang); a key not answered in time reads as failed, and what was read before stands
     const names = [k.secret, k.reset, k.ledger, k.rows, this.cfg.launchVar ? null : k.launch].filter(Boolean);
@@ -784,32 +835,16 @@ export class Relay {
     try { got = await within(Promise.allSettled(names.map((n) => this.env.OPS.get(n))), this.waitFor(this.cfg.OPS_WAIT_MS), "the OPS keys"); }
     catch (e) { got = names.map(() => ({ status: "rejected", reason: e })); cut = true; }
     // cut by the tick's bound: nothing read, nothing changed, and the keys are due again next tick (round 4)
-    if (cut) { console.log("the OPS keys took longer than their share of the tick: read again next tick"); return false; }
+    if (cut) {
+      if (k.secret) await this.expireRehearsalKey(now, order);
+      console.log("the OPS keys took longer than their share of the tick: read again next tick");
+      return false;
+    }
     const kv = Object.fromEntries(names.map((n, i) => [n, got[i]]));
     const ops = { get: async (n) => { const r = kv[n]; if (!r) return null; if (r.status === "rejected") throw r.reason; return r.value; } };
     if (k.secret) {
-      // a rehearsal object exists only while its secret does (S03): unreadable for a minute since its last successful
-      // read, it sleeps too; and when the secret changes, every reader's socket (opened with the old one) is closed
-      try {
-        const v = await ops.get(k.secret);
-        this.secretOkAt = now;
-        const was = this.dormant;
-        this.dormant = v === null;
-        // asleep or awake kept at once, so it holds after an eviction (round 11)
-        if (was !== this.dormant) await this.saveKeys(now);
-        if (v !== null) {
-          const gen = (await sha256(`rehearsal:${v}`)).slice(0, 16);           // (a digest: the secret itself is never kept)
-          if (this.secretGen && this.secretGen !== gen) {
-            console.log("rehearsal: the secret changed; every reader's socket closed");
-            for (const ws of this.ctx.getWebSockets()) { try { ws.close(4001, "rehearsal key changed"); } catch { /* gone */ } this.gone(ws); }
-          }
-          this.secretGen = gen;
-        }
-      } catch (e) {
-        console.log(`rehearsal secret could not be read: ${short(e)}`);
-        if (!this.secretOkAt) this.secretOkAt = now;
-        if (now - this.secretOkAt > 60e3) this.dormant = true;
-      }
+      try { await this.updateRehearsalKey(await ops.get(k.secret), now, order); }
+      catch { await this.expireRehearsalKey(now, order); }
       if (this.dormant) return;
     }
     try {
@@ -916,6 +951,7 @@ export class Relay {
     // the first trade and launch price start again (a rehearsal over): the next first trade is the new epoch's
     this.first = null;
     this.firstCompat = false;
+    this.firstChecked = false;
     this.opening = new Opening();
     try { await this.ctx.storage.delete("opening"); } catch (e) { console.log(`opening evidence not cleared: ${short(e)}`); }
     try { await this.ctx.storage.delete("first"); } catch (e) { console.log(`first trade not cleared: ${short(e)}`); }
@@ -1229,11 +1265,6 @@ export class Relay {
       if (this.links.has(k)) continue;
       const a = own(ADAPTERS, v.venue);
       if (!a) continue;
-      if (this.opening.s.activated_at === null) {
-        this.opening.activate(now);
-        if (!this.reconcileFirst([], now)) this.saveOpening();
-        await this.firstSaved; // activation is durable before any subscription can return archived minutes
-      }
       this.market.add(k, v.venue, v.symbol, v.quote || a.quote(v.symbol), { sides: !!a.sides, now });
       // a local run's stub address in place of the venue's own (a venue with two sockets takes one per socket, in order)
       const override = own(this.cfg.venueUrls, v.venue);
@@ -1243,7 +1274,7 @@ export class Relay {
       };
       const open = override ? (url) => openSocket(pick(url)) : openSocket;
       this.links.set(k, new VenueLink({ key: k, venue: v.venue, symbol: v.symbol, open, fetchImpl: (...x) => fetch(...x), rest: own(this.cfg.venueRest, v.venue) || null,
-        onUpdates: (kk, ups, t) => this.onVenue(kk, ups, t), onState: (kk, up, t) => this.market.setUp(kk, up, t), log: (s) => console.log(s) }));
+        onUpdates: (kk, ups, t, session) => this.onVenue(kk, ups, t, session), onState: (kk, up, t) => this.market.setUp(kk, up, t), log: (s) => console.log(s) }));
       console.log(`venue ${k} ${v.symbol} on`);
     }
     for (const [k, l] of this.links) if (!keys.has(k)) { l.stop(); this.links.delete(k); this.market.remove(k); console.log(`venue ${k} off`); }
@@ -1251,23 +1282,40 @@ export class Relay {
     for (const k of [...this.market.venues.keys()]) if (!keys.has(k)) this.market.remove(k);
   }
 
-  onVenue(key, ups, now) {
+  onVenue(key, ups, now, session = null) {
     this.watchClock(now);
     let changed = false;
     const late = [], v = this.market.venues.get(key);
+    const feed = session && Number.isInteger(session.feed) ? `${key}:${session.feed}` : null;
+    if (v && Number.isFinite(session && session.session_at) && ups.some(u => u.k === 'kline' || u.k === 'trade') &&
+      this.opening.activate(session.session_at, feed)) {
+      if (!this.reconcileFirst([], now)) this.saveOpening();
+      changed = true;
+    }
     // A confirmed candle can arrive after Market has moved on (reconnects and out-of-order venue messages). It may
     // correct opening evidence, but it does not rewind current prices, fabricate a whole minute from one trade, or
     // replace an already selected reference candle with another venue's close.
     for (const u of ups) {
+      u.activation_at = (feed && this.opening.s.feeds[feed]) ?? (v && v.bar && v.bar.activation_at);
+      u.session_at = session && session.session_at;
       const fx = v && v.usd();
       if (v && this.opening.confirmActivationTrade(u, key, now)) {
         if (!this.reconcileFirst([], now)) this.saveOpening();
         changed = true;
       }
       if (fx && u.k === "kline" && u.closed && (u.start <= this.market.closedUpTo || (v.bar && u.start < v.bar.start))) {
-        late.push({ start: u.start, c: u.c * fx, v: u.vq * fx, closed: true, ref: key, late: true });
+        late.push({ start: u.start, c: u.c * fx, v: u.vq * fx, closed: true, ref: key, late: true,
+          close_kind: 'exchange', source_ts: Number.isFinite(u.ts) ? u.ts : now });
+        late.at(-1).activation_at = u.activation_at;
+        late.at(-1).volume_evidence = Number.isFinite(u.vq) && u.vq > 0 ? 'positive' :
+          u.vq === 0 && this.market.venues.size === 1 ? 'zero' : 'unknown';
       }
       changed = this.market.apply(key, u, now) || changed;
+      if (v && v.rollover) {
+        const b = v.barUsd(v.rollover);
+        if (b) late.push({ ...b, closed: true, ref: key, late: true,
+          volume_evidence: b.volume_evidence === 'zero' && this.market.venues.size > 1 ? 'unknown' : b.volume_evidence });
+      }
     }
     if (late.length) changed = this.reconcileFirst(late, now) || changed;
     if (!changed || this.timer) return;
@@ -1979,15 +2027,14 @@ function relayOf(env, name = "live") {
 /** A request for the object named `role`, at its own path, saying which object it is for. */
 function asked(request, path, role) {
   const h = new Headers(request.headers);
+  for (const name of ["Cookie", "Authorization", "X-Relay-Key", "X-Relay-Until"]) h.delete(name);
   h.set("X-Relay-Role", role);
   const url = new URL(request.url);
   return new Request(`${url.origin}${path}${path === "/live/stream" ? url.search : ""}`, { method: request.method === "HEAD" ? "GET" : request.method, headers: h });
 }
 
-// The rehearsal's path: /live/r/<secret>/stream and /live/r/<secret>/state.json. Only a value shaped like a secret (24 to
-// 128 of A-Z a-z 0-9 _ -) is looked up, and the OPS key is read at most once a minute per isolate; anything else, a wrong
-// secret, or no secret set is the same 404 as any unknown path.
-export const REHEARSAL_PATH = /^\/live\/r\/([A-Za-z0-9_-]{24,128})\/(stream|state\.json|wallet\/0x[0-9a-fA-F]{40})$/;
+// Private reads always use fixed paths. Only the same-origin, signed rehearsal cookie authorizes them.
+export const REHEARSAL_PATH = /^\/live\/rehearsal\/(stream|state\.json|wallet\/0x[0-9a-fA-F]{40})$/;
 // The wallet lookup (spec 48 amendment 5): only a well-formed address reaches the object (anything else is the same 404
 // as any unknown path, from the Worker); an answer is cached at the edge for 10 s and an unknown address's 404 for a
 // minute, under the address in lower case; the object reads two rows by key and the latest movements, so nothing a caller
@@ -2074,14 +2121,7 @@ async function rehearsalSecret(env) {
 }
 /** The digest a rehearsal request carries to the object (round 4): of the secret the Worker let it through with. */
 const keyGen = async (secret) => (await sha256(`rehearsal:${secret}`)).slice(0, 16);
-function sameSecret(a, b) {
-  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
-  let d = 0;
-  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return d === 0;
-}
-
-const notFound = () => new Response("Not found", { status: 404 });
+const notFound = () => new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
 
 export default {
   async fetch(request, env, ctx) {
@@ -2119,21 +2159,28 @@ export default {
       if (cache && (ok || res.status === 404)) ctx.waitUntil(cache.put(key, out.clone()));
       return out;
     }
+    if (url.pathname === "/live/rehearsal/session") return rehearsalLogin(request, () => rehearsalSecret(env));
     const m = url.pathname.match(REHEARSAL_PATH);
     if (m) {
-      const secret = await rehearsalSecret(env);
-      if (!secret || !sameSecret(m[1], secret)) return notFound();
-      const stub = relayOf(env, "rehearsal"), gen = await keyGen(secret);
-      const ask = (path) => { const q = asked(request, path, "rehearsal"); q.headers.set("X-Relay-Key", gen); return q; };
-      if (m[2] === "stream") {
+      if (request.method !== "GET" && request.method !== "HEAD") return notFound();
+      const session = await readSession(request, () => rehearsalSecret(env));
+      if (!session) return notFound();
+      const stub = relayOf(env, "rehearsal"), gen = await keyGen(session.secret);
+      const ask = path => {
+        const q = asked(request, path, "rehearsal");
+        q.headers.set("X-Relay-Key", gen);
+        q.headers.set("X-Relay-Until", String(session.expires));
+        return q;
+      };
+      if (m[1] === "stream") {
         if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected a WebSocket", { status: 426 });
         return stub.fetch(ask("/live/stream"));
       }
       if (request.method !== "GET" && request.method !== "HEAD") return notFound();
-      if (m[2].startsWith("wallet/")) {
+      if (m[1].startsWith("wallet/")) {
         const wait = walletLimit(request.headers.get("CF-Connecting-IP") || "unknown");
         if (wait) return tooMany(wait);
-        const res = await askWallet(stub, ask(`/${m[2].toLowerCase()}`));
+        const res = await askWallet(stub, ask(`/${m[1].toLowerCase()}`));
         if (res && res.status === 429) return tooMany(res.headers.get("Retry-After") || "2");
         if (!res || (res.status !== 200 && res.status !== 404)) return unavailable(res && res.headers.get("Retry-After"), { "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" });
         return new Response(res.status === 200 ? res.body : "Not found", { status: res.status === 200 ? 200 : 404, headers: { "Content-Type": "application/json; charset=utf-8",

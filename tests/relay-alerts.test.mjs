@@ -1,3 +1,4 @@
+import { signIn, cookieOf, privateState } from './rehearsal-session.mjs';
 // The relay's own alerts (spec 47) through the watch's Notify entrypoint, and the dress rehearsal's second object:
 // a venue down five minutes and back, a flapping venue held to one message per half hour, the reference exchange
 // changing because the larger one stopped, the readers failing, the docs unread, the hourly cap; the rehearsal path
@@ -153,22 +154,24 @@ test("the rehearsal path: a secret in OPS, the same 404 as any unknown path othe
       get: (id) => ({ fetch: async (req) => { seen.push(`${id} ${new URL(req.url).pathname} ${req.headers.get("X-Relay-Role")}`); return new Response('{"t":"snap"}'); } }) },
   });
   const go = (path, e, init = {}) => worker.fetch(new Request(`https://varmonitor.xyz${path}`, init), e, { waitUntil() {} });
-  // a value not shaped like a secret is never looked up
-  assert.equal((await go("/live/r/short/state.json", env(SECRET))).status, 404);
+  assert.equal((await go("/live/rehearsal/state.json", env(SECRET))).status, 404);
   assert.equal(opsReads, 0);
-  // no secret set: the path does not exist
-  assert.equal((await go(`/live/r/${SECRET}/state.json`, env(null))).status, 404);
+  assert.equal((await signIn(env(null), SECRET)).status, 404);
   forgetSecret();
-  assert.equal((await go(`/live/r/${"x".repeat(24)}/state.json`, env(SECRET))).status, 404, "a wrong secret");
-  const right = await go(`/live/r/${SECRET}/state.json`, env(SECRET));
+  assert.equal((await signIn(env(SECRET), "x".repeat(24))).status, 404);
+  const login = await signIn(env(SECRET), SECRET), Cookie = cookieOf(login);
+  assert.equal(login.status, 204);
+  assert.equal(Cookie.includes(SECRET), false);
+  assert.match(login.headers.get("Set-Cookie"), /Path=\/live\/rehearsal\/; Secure; HttpOnly; SameSite=Strict/);
+  const right = await go("/live/rehearsal/state.json", env(SECRET), { headers: { Cookie } });
   assert.equal(right.status, 200);
   assert.equal(right.headers.get("Cache-Control"), "no-store");
   assert.equal(right.headers.get("X-Robots-Tag"), "noindex, nofollow");
   assert.equal(right.headers.get("Referrer-Policy"), "no-referrer");
-  assert.equal((await go(`/live/r/${SECRET}/stream`, env(SECRET))).status, 426);
-  assert.equal((await go(`/live/r/${SECRET}/stream?epoch=a&seq=1`, env(SECRET), { headers: { Upgrade: "websocket" } })).status, 200);
-  assert.equal((await go(`/live/r/${SECRET}/state.json`, env(SECRET), { method: "POST", body: "x" })).status, 404, "no write path");
-  assert.equal((await go(`/live/r/${SECRET}/other`, env(SECRET))).status, 404);
+  assert.equal((await go("/live/rehearsal/stream", env(SECRET), { headers: { Cookie } })).status, 426);
+  assert.equal((await go("/live/rehearsal/stream?epoch=a&seq=1", env(SECRET), { headers: { Upgrade: "websocket", Cookie } })).status, 200);
+  assert.equal((await go("/live/rehearsal/state.json", env(SECRET), { method: "POST", body: "x", headers: { Cookie } })).status, 404);
+  assert.equal((await go("/live/rehearsal/other", env(SECRET), { headers: { Cookie } })).status, 404);
   assert.deepEqual(seen.filter((x) => !x.startsWith("id:")), ["rehearsal /state rehearsal", "rehearsal /live/stream rehearsal"]);
   assert.equal(opsReads, 2, "the secret read at most once a minute per isolate (after the cache was cleared once)");
   // the real object's paths say which object they are for
@@ -205,7 +208,10 @@ test("the rehearsal object: its own launch facts and reset keys, its lines tagge
   await again.ready;
   assert.equal(f.store.has("alarm"), false, "a sleeping rehearsal sets no alarm when built again");
   f.kv.rehearsal = "Zq3v9-wE_7kR2mP8xL4nT6yB";
-  await again.fetch(new Request("https://x/state", { headers: { "X-Relay-Role": "rehearsal" } }));
+  forgetSecret();
+  const env = { OPS: f.env.OPS, RELAY: { idFromName: n => n, get: () => ({ fetch: req => again.fetch(req) }) } };
+  const Cookie = cookieOf(await signIn(env, f.kv.rehearsal));
+  assert.equal((await worker.fetch(new Request(privateState, { headers: { Cookie } }), env, { waitUntil() {} })).status, 200);
   assert.equal(again.dormant, false);
   assert.ok(f.store.has("alarm"));
 });

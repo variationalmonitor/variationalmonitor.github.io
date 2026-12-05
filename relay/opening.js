@@ -7,37 +7,62 @@ const bucketOf = t => Math.floor(t / BUCKET) * BUCKET;
 const minuteOf = t => Math.floor(t / MIN) * MIN;
 const validFirst = f => f && finite(f.trade) && f.trade % MIN === 0 && f.bucket === bucketOf(f.trade) &&
   (f.price === null || (finite(f.price) && f.price > 0 && f.price_at === f.bucket + BUCKET));
+const strength = k => ({ exchange: 4, rollover: 3, trades: 2, clock: 1 })[k] || 0;
 const compact = b => b && b.closed && finite(b.start) && b.start % MIN === 0 && finite(b.c) && b.c > 0 && finite(b.v) && b.v >= 0
-  ? [b.start, b.c, b.v, typeof b.ref === 'string' ? b.ref : null] : null;
-const expand = r => ({ start: r[0], c: r[1], v: r[2], ref: r[3], closed: true });
+  ? [b.start, b.c, b.v, typeof b.ref === 'string' ? b.ref : null, strength(b.close_kind) ? b.close_kind : 'unknown', finite(b.source_ts) ? b.source_ts : null, finite(b.activation_at) ? b.activation_at : null,
+    ['positive', 'zero'].includes(b.volume_evidence) ? b.volume_evidence : 'unknown'] : null;
+const expand = r => ({ start: r[0], c: r[1], v: r[2], ref: r[3], close_kind: r[4], source_ts: r[5], activation_at: r[6], volume_evidence: r[7], closed: true });
+// Confirmed same-reference evidence wins over clock-closed history, even when Hub still carries the older candle.
+const preferred = (held, next) => !held || (held[3] === next[3] &&
+  (strength(next[4]) > strength(held[4]) || (strength(next[4]) === strength(held[4]) &&
+    ((held[7] === 'unknown' && next[7] !== 'unknown') || (finite(next[5]) && (!finite(held[5]) || next[5] > held[5]))))));
+const covered = (from, origin, rows) => {
+  let next = Math.ceil(from / MIN) * MIN;
+  for (const r of rows) {
+    if (r[0] < next) continue;
+    if (r[0] >= origin) break;
+    if (r[0] !== next || r[7] !== 'zero' || strength(r[4]) < 2) return false;
+    next += MIN;
+  }
+  return next === origin;
+};
 
 export class Opening {
   constructor(saved = null, legacy = null) {
     this.s = saved && saved.v === 1 ? structuredClone(saved) : {
-      v: 1, activated_at: null, activation_trade: null, at: null, from: null, first: validFirst(legacy) ? { ...legacy } : null,
-      minutes: [], skipped_through: null, unavailable_through: null,
+      v: 1, activated_at: null, feeds: {}, activation_trades: {}, at: null, from: null, first: validFirst(legacy) ? { ...legacy } : null,
+      minutes: [], skipped_through: null, needs_coverage: false,
     };
     this.s.minutes = (this.s.minutes || []).filter(r => Array.isArray(r) && compact(expand(r))).slice(0, 5);
+    if (!this.s.feeds) { this.s.feeds = {}; this.s.activated_at = null; if (!this.s.at) this.s.first = null; }
+    this.s.activation_trades ||= {};
     if (!validFirst(this.s.first)) this.s.first = null;
     this.legacy = !saved && !!legacy;
   }
 
-  activate(now) {
-    if (this.s.activated_at === null && finite(now)) this.s.activated_at = now;
+  activate(now, venue) {
+    if (venue && finite(now) && !Object.prototype.hasOwnProperty.call(this.s.feeds, venue)) {
+      this.s.feeds[venue] = now;
+      this.s.activated_at = this.s.activated_at === null ? now : Math.min(this.s.activated_at, now);
+      return true;
+    }
+    return false;
   }
 
   confirmActivationTrade(u, key, now) {
-    const a = this.s.activated_at;
-    if (!finite(a) || a % MIN === 0 || this.s.activation_trade || u.k !== 'trade' || !finite(u.ts) ||
+    const a = u.activation_at;
+    if (!finite(a) || a % MIN === 0 || this.s.activation_trades[key] || u.k !== 'trade' || !finite(u.ts) ||
       u.ts < a || u.ts > now || minuteOf(u.ts) !== minuteOf(a) || !finite(u.px) || !finite(u.sz) || !(u.px > 0) || !(u.sz > 0)) return false;
     // The adapter's executed fill, not an archival candle or ticker, proves trading after mid-minute activation.
-    this.s.activation_trade = { ts: u.ts, venue: key };
+    this.s.activation_trades[key] = { ts: u.ts, venue: key, activation_at: a };
     return true;
   }
 
   from(at) {
     const t = Date.parse(at || '');
-    return finite(t) ? t - MIN : (this.s.activation_trade ? minuteOf(this.s.activated_at) : this.s.activated_at ?? Infinity);
+    if (finite(t)) return t - MIN;
+    const start = Object.values(this.s.feeds).reduce((from, a) => Math.min(from, a), Infinity);
+    return Object.values(this.s.activation_trades).reduce((from, p) => Math.min(from, minuteOf(p.ts)), start);
   }
 
   /** `history`: Hub's bounded saved minutes. `incoming`: newly closed minutes, including excluded ones, or a late
@@ -47,56 +72,57 @@ export class Opening {
     const before = JSON.stringify(this.s), s = this.s, from = this.from(at), oldFrom = s.from, old = s.first;
     const changed = oldFrom !== (finite(from) ? from : null);
     const rows = new Map();
-    for (const b of s.minutes.map(expand).concat(history)) { const r = compact(b); if (r) rows.set(r[0], r); }
+    for (const b of s.minutes.map(expand).concat(history)) { const r = compact(b); if (r && preferred(rows.get(r[0]), r)) rows.set(r[0], r); }
     for (const b of incoming) {
       const r = compact(b);
       if (!r) continue;
       // A late candle of another venue cannot replace the reference candle already selected for this minute.
       const held = rows.get(r[0]);
-      if (!b.late || !held || held[3] === r[3]) rows.set(r[0], r);
-      if (r[0] < from && r[2] > 0) s.skipped_through = Math.max(s.skipped_through ?? -Infinity, r[0]);
+      if (preferred(held, r)) rows.set(r[0], r);
+      if (r[0] < from && r[7] === 'positive') s.skipped_through = Math.max(s.skipped_through ?? -Infinity, r[0]);
     }
     const all = [...rows.values()].sort((a, b) => a[0] - b[0]);
-    const eligible = all.filter(r => r[0] >= from);
-    const oldEligible = validFirst(old) && old.trade >= from;
+    const official = finite(Date.parse(at || ''));
+    const allowed = r => {
+      if (r[0] < from) return false;
+      if (official) return true;
+      const a = r[6], proof = s.activation_trades[r[3]];
+      return finite(a) && (r[0] >= a || (proof && r[0] === minuteOf(proof.ts)));
+    };
+    const eligible = all.filter(allowed);
+    const originRow = old && all.find(r => r[0] === old.trade);
+    const oldEligible = validFirst(old) && old.trade >= from && (!originRow || originRow[7] !== 'zero') && (official || (originRow && allowed(originRow)));
     const stable = oldEligible && (!changed || (oldFrom !== null && from >= oldFrom));
-    const recent = history.map(compact).filter(Boolean).sort((a, b) => a[0] - b[0]);
-    // An earlier corrected boundary may admit minutes previously suppressed, or a prefix no longer in Hub. A later
-    // boundary that invalidates the origin needs historical bars at that boundary, not today's first retained bar.
+    // A correction needs continuous actual zero-volume coverage from its new eligible boundary to a later origin.
+    // A bar somewhere before the boundary does not establish coverage across a disconnection. A previously valid
+    // opening that remains eligible is already evidence; an explicitly withheld versioned result never falls back
+    // to the compatibility key's older value.
     if (changed && finite(from)) {
-      if (oldFrom !== null && from < oldFrom) {
-        if (s.skipped_through !== null && s.skipped_through >= from && !rows.has(s.skipped_through)) s.unavailable_through = Math.max(s.unavailable_through ?? -Infinity, s.skipped_through);
-        if (old && recent.length && recent[0][0] > old.trade && from < old.trade) s.unavailable_through = Math.max(s.unavailable_through ?? -Infinity, old.trade - MIN);
-      }
-      if (old && !oldEligible && from <= now && (!recent.length || recent[0][0] > from)) {
-        s.unavailable_through = Math.max(s.unavailable_through ?? -Infinity,
-          recent.length ? recent[0][0] - MIN : minuteOf(now) - MIN);
-      }
-      if (s.unavailable_through !== null && from > s.unavailable_through) s.unavailable_through = null;
+      if ((old && !oldEligible) || (oldFrom !== null && from < oldFrom) || (this.legacy && !old)) s.needs_coverage = true;
     }
     // A legacy no-time record has no activation evidence. It is not proof that an archived minute was observed after
     // activation. Known-time legacy records remain valid when their native origin satisfies the official boundary.
     const legacyValid = this.legacy && oldEligible && finite(Date.parse(at || ''));
-    let origin = eligible.find(r => r[2] > 0)?.[0] ?? null;
+    let origin = eligible.find(r => r[7] === 'positive')?.[0] ?? null;
     if ((stable || legacyValid) && (origin === null || old.trade < origin)) origin = old.trade;
     if (!finite(from)) origin = null;
-    const firstEligibleMinute = Math.ceil(from / MIN) * MIN;
-    if (s.unavailable_through !== null && !(stable || legacyValid)) {
-      if (origin === firstEligibleMinute) s.unavailable_through = null;
+    if (s.needs_coverage && !(stable || legacyValid)) {
+      if (origin !== null && covered(from, origin, eligible)) s.needs_coverage = false;
       else origin = null;
     }
     if (origin === null) { s.first = null; s.minutes = []; }
     else {
       const bucket = bucketOf(origin), minutes = eligible.filter(r => r[0] >= origin && r[0] < bucket + BUCKET);
-      const last = minutes.find(r => r[0] === bucket + BUCKET - MIN);
+      const final = minutes.find(r => r[0] === bucket + BUCKET - MIN);
+      const last = final && strength(final[4]) >= 2 ? final : null;
       // Only an observed final closed minute establishes a new bucket close. An older legitimate complete record is
       // already evidence of that close and survives the rolling history's eviction and an upgrade.
-      const keepPrice = oldEligible && old.bucket === bucket && old.price !== null;
+      const keepPrice = oldEligible && old.bucket === bucket && old.price !== null && (!final || strength(final[4]) >= 2);
       const price = last ? last[1] : keepPrice ? old.price : null;
       const close = minutes.at(-1);
       s.first = { trade: origin, bucket, close: close ? close[1] : oldEligible && old.bucket === bucket ? old.close : null,
         close_at: close ? close[0] : oldEligible && old.bucket === bucket ? old.close_at ?? null : null,
-        price, price_at: price !== null ? bucket + BUCKET : null };
+        price, price_at: price !== null ? bucket + BUCKET : null, price_kind: last ? last[4] : keepPrice ? old.price_kind || 'legacy' : null };
       s.minutes = minutes.slice(-5);
     }
     s.from = finite(from) ? from : null;

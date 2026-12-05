@@ -63,7 +63,42 @@ class TreasuryBase(unittest.TestCase):
         self.assertTrue(any("since_launch" in e for e in vt.check(base)), "larger than the days from the launch fails the check")
         # a state that began after the launch cannot know it: no figure
         late = vt.apply(vt.empty_state(T("2026-12-03T13:00")), [], 140, T("2026-12-03T14:00"), launch_t=T("2026-12-03T12:05"))
-        self.assertNotIn("since", vt.base_of(late, None)["treasury"])
+        unknown = vt.base_of(late, None)["treasury"]
+        self.assertEqual(unknown["since"], "2026-12-03T12:05:00Z")
+        self.assertIsNone(unknown["since_launch"])
+
+    def test_a_corrected_origin_recomputes_only_the_since_launch_total(self):
+        start = T("2026-12-01T00:00")
+        st = vt.empty_state(start)
+        rows = [(1, 0, start + 60, 5, "a"), (2, 0, start + 3600, 20, "b")]
+        vt.apply(st, rows, 2, start + 7200, start)
+        before = vt.base_of(st, None)
+        self.assertEqual(before["treasury"]["since_launch"], 25)
+        vt.apply(st, [], 2, start + 7200, start + 3600)
+        after = vt.base_of(st, None)
+        self.assertEqual((after["treasury"]["since"], after["treasury"]["since_launch"]), (vt.stamp(start + 3600), 20))
+        for k in before["treasury"].keys() - {"since", "since_launch"}:
+            self.assertEqual(before["treasury"][k], after["treasury"][k], k)
+        self.assertEqual(before["treasury_daily"], after["treasury_daily"])
+        vt.apply(st, [], 2, start + 7200, None)
+        self.assertNotIn("since", vt.base_of(st, None)["treasury"])
+        self.assertEqual(vt.base_of(st, None)["treasury"]["today"], 25)
+
+    def test_recompute_uses_only_retained_complete_minutes_or_hours(self):
+        import copy
+        t = T("2026-12-01T00:00")
+        st = vt.empty_state(t)
+        vt.apply(st, [(1, 0, t + 3601, 20, "a"), (2, 0, t + 4 * 86400, 7, "b")], 2, t + 4 * 86400, t)
+        for delta, expected in ((3600, 27), (2 * 3600, 7), (3601, None), (-86400, None)):
+            with self.subTest(delta=delta):
+                state = copy.deepcopy(st)
+                vt.set_origin(state, t + delta)
+                base = vt.base_of(state, None)["treasury"]
+                self.assertEqual((base["since"], base["since_launch"]), (vt.stamp(t + delta), expected))
+        old = copy.deepcopy(st)
+        del old["hours_from"]
+        vt.apply(old, [], 2, t + 4 * 86400, t + 3600)
+        self.assertIsNone(vt.base_of(old, None)["treasury"]["since_launch"], "a legacy hour without coverage cannot certify the total")
 
     def test_an_empty_answer_is_asked_again_of_every_endpoint(self):
         # an endpoint that is throttled or behind answers [] where the chain holds transfers: the next one is asked

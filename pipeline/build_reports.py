@@ -72,30 +72,50 @@ def write_optional(name: str, doc, empty, check):
     return doc
 
 
-def write_var_live(offline: bool, now):
-    """var_live.json: once the token trades, the relay's current figures (spec 48), read with a short timeout, so that a
-    reader whose socket and snapshot both fail sees them As of their time. Before it, or when the relay does not answer,
-    the last saved figures stay (kept in the store), else the pre-launch state. Figures that are not strict JSON are
-    neither saved nor written: the pre-launch state is, with a warning."""
+def write_var_live(offline: bool, now, *, with_opening=False):
+    """Keep the hourly relay figures as of their own time through an outage. A current snapshot can retract them."""
     empty = {"as_of": var.iso_z(now), "token": None}
+    state = None
     try:
         saved = STORE / "var" / "live_fallback.json"
         state = None if offline else var.read_relay_state()
-        fb = var.fallback_from_state(state)
-        if fb and not var.check_live(fb) and _strict(fb):
-            saved.parent.mkdir(parents=True, exist_ok=True)
-            saved.write_text(json.dumps(fb, separators=(",", ":"), allow_nan=False), encoding="utf-8")
+        try:
+            fb = var.fallback_from_state(state)
+            if fb and (not _strict(fb) or var.check_live(fb)):
+                raise ValueError("the relay's figures do not satisfy the JSON contract")
+        except (TypeError, ValueError, OverflowError, OSError) as exc:
+            say("::warning title=var_live::the relay's figures could not be saved (%s)" % str(exc)[:160])
+            fb = None
+        if fb:
+            write_json(saved, fb)
             live = fb
             say("VarLive the relay's figures as of %s saved" % fb["as_of"])
         else:
-            if fb and not _strict(fb):
-                say("::warning title=var_live::the relay's figures hold a value that is not JSON; not saved")
             last = read_json_or_none(saved)
-            live = last if last and _strict(last) and not var.check_live(last) and (state is None or (state.get("launch") or {}).get("token")) else var.build_live(now)
+            if var.reusable_fallback(last, state) and _strict(last) and not var.check_live(last):
+                live = last
+            else:
+                live = empty
+                if var.is_relay_snapshot(state):
+                    saved.unlink(missing_ok=True)   # the next offline build must respect this retraction too
     except Exception as exc:  # noqa: BLE001 - never holds the build
         say("VarLive could not be built (%s); written in its pre-launch state" % str(exc)[:160])
         live = empty
-    return write_optional("var_live", live, empty, var.check_live)
+    live = write_optional("var_live", live, empty, var.check_live)
+    return (live, treasury_opening(live, state)) if with_opening else live
+
+
+def treasury_opening(live, state):
+    """Use the observed first trade, including when the ledger is still warming. The venue schedule is a separate fact."""
+    if var.is_relay_snapshot(state) and ("first" in state or "launch" in state or not (live or {}).get("fallback")):
+        first = state.get("first")
+        return first.get("trade") if isinstance(first, dict) else None
+    fb = (live or {}).get("fallback")
+    if fb and "first" in fb:
+        first = fb["first"]
+        return first.get("trade") if isinstance(first, dict) else None
+    trade = ((live or {}).get("market") or {}).get("first_trade")
+    return trade or var_treasury.KEEP_ORIGIN
 
 
 # ------------------------------------------------------------------ refresh
@@ -244,7 +264,7 @@ def build(args) -> int:
     # 3c. the $VAR live page's three files (specs 33 and 36). None of them can hold the build: a file that cannot be
     # made is written in its empty state and the reason said (the page then keeps its pre-launch state, takes the launch
     # facts from the relay, or shows no treasury figure)
-    live = write_var_live(args.offline, now)
+    live, launch_at = write_var_live(args.offline, now, with_opening=True)
     try:
         # the launch file the page switches itself on from (spec 33): the config the launch watcher or a person fills
         launch = var.build_launch(read_json_or_none(CONFIG / "var_launch.json"))
@@ -260,10 +280,10 @@ def build(args) -> int:
         # read keeps the state's last base, a missing state an empty file (the page then shows no treasury figure)
         treasury_file = read_json_or_none(SITE_DATA / "treasury.json")
         try:
-            vt = var_treasury.build(STORE, treasury_file, args.offline, launch_at=((live or {}).get("market") or {}).get("first_trade"))
+            vt = var_treasury.build(STORE, treasury_file, args.offline, launch_at=launch_at)
         except Exception as e:  # noqa: BLE001 - the treasury's endpoints never hold the build
             say("VarTreasury could not be read (%s); the stored base stays" % str(e)[:160])
-            vt = var_treasury.build(STORE, treasury_file, True)
+            vt = var_treasury.build(STORE, treasury_file, True, launch_at=launch_at)
         errors = var_treasury.check(vt)
         if errors:
             raise ValueError("; ".join(errors))

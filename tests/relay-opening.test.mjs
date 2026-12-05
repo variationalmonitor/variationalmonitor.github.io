@@ -3,23 +3,26 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Relay, factsOf } from '../relay/worker.js';
 import { Hub } from '../relay/hub.js';
+import { ADAPTERS, VenueState } from '../relay/venues.js';
 const MIN = 60000, T = s => Date.parse(`2026-12-05T${s}:00Z`);
 const iso = n => new Date(n).toISOString().replace('.000Z', 'Z');
 const venue = { venue: 'bybit', symbol: 'VARUSDT' };
-const bar = (t, c = 1, v = 100) => ({ start: t, o: c, h: c, l: c, c, v, closed: true, ref: 'bybit' });
+const bar = (t, c = 1, v = 100) => ({ start: t, o: c, h: c, l: c, c, v, closed: true, ref: 'bybit', close_kind: 'exchange', source_ts: t + MIN, volume_evidence: v > 0 ? 'positive' : v === 0 ? 'zero' : 'unknown' });
 const first = (t, price = null) => ({ trade: t, bucket: Math.floor(t / 300000) * 300000, close: price ?? 1,
   price, price_at: price === null ? null : Math.floor(t / 300000) * 300000 + 300000 });
 function fixture(launch = {}, store = new Map()) {
+  let clock = T('12:00');
   const kv = { launch: JSON.stringify({ venues: [venue], ...launch }) }, writes = [];
   const storage = { get: async k => structuredClone(store.get(k)), put: async (k, v) => { const c = structuredClone(v); store.set(k, c); writes.push([k, JSON.stringify(c).length]); },
     delete: async k => store.delete(k), getAlarm: async () => 1, setAlarm: async () => {}, deleteAlarm: async () => {} };
   const ctx = { storage, blockConcurrencyWhile: f => f(), getWebSockets: () => [] };
   const r = new Relay(ctx, { TREASURY: 'off', OPS: { get: async k => kv[k] ?? null } });
   return { r, store, writes, kv,
-    async facts(more, now = T('12:10')) { kv.launch = JSON.stringify({ ...JSON.parse(kv.launch), ...more }); await r.readOperator(now); await r.arrange(factsOf(r.operator, r.found), now); },
+    async facts(more, now = T('12:10')) { kv.launch = JSON.stringify({ ...JSON.parse(kv.launch), ...more }); await r.readOperator(now); await r.arrange(factsOf(r.operator, r.found), now); clock = now; for (const link of r.links.values()) { link.clock = () => clock; link.open = async () => ({ send() {}, close() {}, addEventListener() {} }); link.fetchImpl = async () => ({ json: async () => ({ data: { token: 'local-public-fixture', instanceServers: [{ endpoint: 'wss://local.fixture', pingInterval: 18000 }] } }) }); await link.ensure(now); } },
     async start(now = T('12:00')) { await r.ready; await this.facts({}, now); },
     async bars(rows, now = Math.max(...rows.map(x => x.start)) + 65000) {
-      r.onVenue('bybit', rows.map(b => ({ k: 'kline', start: b.start, o: b.o, h: b.h, l: b.l, c: b.c, vq: b.v, closed: b.closed, ts: b.start + 65000 })), now);
+      clock = now; const link = r.links.get('bybit');
+      link.message(link.legs[0], JSON.stringify({ topic: 'kline.1.VARUSDT', ts: now, data: rows.map(b => ({ start: b.start, open: b.o, high: b.h, low: b.l, close: b.c, turnover: b.v, confirm: b.closed, timestamp: b.start + 65000 })) }));
       clearTimeout(r.timer); r.timer = 0; r.toHub(now); await r.firstSaved;
     },
     async state() { const res = await r.fetch(new Request('https://local.test/state')); return res.json(); },
@@ -172,4 +175,165 @@ test('mid-minute activation needs an executed post-activation fill, not a ticker
   assert.deepEqual(n.r.hub.first, o.r.hub.first);
   await n.facts({ at: iso(T('12:06')) }, T('12:07'));
   assert.equal(n.r.hub.first, null, 'the official T-minus-one rule overrides the activation-minute proof');
+});
+
+test('clock-closed provisional .50 cannot establish the launch price; confirmed .70 survives ticks and eviction', async t => {
+  t.mock.method(console, 'log', () => {});
+  const o = fixture({ at: iso(T('12:00')) }); t.after(() => o.stop()); await o.start(T('11:59'));
+  await o.bars([bar(T('12:00'), .2), { ...bar(T('12:04'), .5), closed: false }], T('12:05') + 5000);
+  assert.equal(o.r.hub.bars.at(-1).close_kind, 'clock');
+  assert.equal(o.r.hub.first.launch_price, null);
+  await o.bars([bar(T('12:04'), .7)], T('12:06'));
+  assert.equal(o.r.hub.first.launch_price, .7);
+  assert.equal(o.r.hub.bars.at(-1).c, .5, 'ordinary rolling bar remains the original aggregate');
+  for (let i = 0; i < 20; i++) o.r.toHub(T('12:07'));
+  await o.r.save(T('12:07'));
+  const n = await o.restart(); t.after(() => n.stop());
+  assert.equal(n.r.hub.first.launch_price, .7, 'confirmed pinned evidence beats provisional saved Hub history');
+  await n.facts({}, T('12:08')); n.r.toHub(T('12:08'));
+  assert.equal(n.r.hub.first.launch_price, .7);
+});
+
+test('a corrected boundary cannot cross an unobserved hour, even with a bar before the gap and a stale compatibility key', async t => {
+  t.mock.method(console, 'log', () => {});
+  const o = fixture(); t.after(() => o.stop()); await o.start(T('12:00'));
+  await o.bars([bar(T('12:00')), bar(T('13:00'), 9), bar(T('13:04'), 10)]);
+  await o.facts({ at: iso(T('12:05')) }, T('13:05'));
+  assert.equal(o.r.hub.first, null);
+  o.store.set('first', first(T('13:00'), 10));
+  const n = await o.restart(); t.after(() => n.stop());
+  assert.equal(n.r.hub.first, null, 'versioned unknown outranks the old compatibility record');
+  await n.facts({}, T('13:06')); await n.bars([bar(T('13:06'), 20)]);
+  assert.equal(n.r.hub.first, null);
+});
+
+test('complete confirmed zero-volume minutes bridge a corrected boundary to a later positive minute', async t => {
+  t.mock.method(console, 'log', () => {});
+  const o = fixture(); t.after(() => o.stop()); await o.start(T('12:00'));
+  await o.bars([bar(T('12:00')), bar(T('12:04'), .5, 0), bar(T('12:05'), .6, 0), bar(T('12:06'), .7)]);
+  await o.facts({ at: iso(T('12:05')) });
+  assert.equal(o.r.hub.first.trade, iso(T('12:06')));
+  assert.equal(o.r.hub.first.launch_price, null);
+});
+
+test('actual adapter failure then success activates only the successful data session, not constructing the link', async t => {
+  t.mock.method(console, 'log', () => {});
+  const o = fixture(); t.after(() => o.stop()); await o.r.ready;
+  await o.r.readOperator(T('12:00')); await o.r.arrange(factsOf(o.r.operator, null), T('12:00'));
+  const link = o.r.links.get('bybit'); let now = T('12:00'); link.clock = () => now;
+  link.open = async () => { throw new Error('fixture handshake failed'); }; await link.ensure(now);
+  assert.equal(o.r.opening.s.activated_at, null);
+  now = T('12:10'); link.open = async () => ({ send() {}, close() {}, addEventListener() {} }); await link.ensure(now);
+  now = T('12:11');
+  link.message(link.legs[0], JSON.stringify({ topic: 'kline.1.VARUSDT', data: [{ start: T('12:04'), open: '.5', high: '.5', low: '.5', close: '.5', turnover: '100', confirm: true, timestamp: T('12:05') }] }));
+  clearTimeout(o.r.timer); o.r.timer = 0; o.r.toHub(now); await o.r.firstSaved;
+  assert.equal(o.r.opening.s.activated_at, T('12:10'));
+  assert.equal(o.r.hub.first, null);
+});
+
+test('OKX ticker leg cannot activate a failed candle leg; its later archive remains ineligible', async t => {
+  t.mock.method(console, 'log', () => {});
+  const o = fixture({ venues: [{ venue: 'okx', symbol: 'VAR-USDT' }] }); t.after(() => o.stop()); await o.r.ready;
+  await o.r.readOperator(T('12:00')); await o.r.arrange(factsOf(o.r.operator, null), T('12:00'));
+  const link = o.r.links.get('okx'); let now = T('12:00'); link.clock = () => now;
+  link.open = async url => { if (url.endsWith('business')) throw new Error('fixture candle leg failed'); return { send() {}, close() {}, addEventListener() {} }; };
+  await link.ensure(now);
+  link.message(link.legs[0], JSON.stringify({ arg: { channel: 'tickers' }, data: [{ last: '1', volCcy24h: '1000', ts: now }] }));
+  assert.equal(o.r.opening.s.activated_at, null);
+  now = T('12:10'); link.open = async () => ({ send() {}, close() {}, addEventListener() {} }); await link.ensure(now);
+  link.message(link.legs[1], JSON.stringify({ arg: { channel: 'candle1m' }, data: [[T('12:04'), '.5', '.5', '.5', '.5', '10', '100', '100', '1']] }));
+  clearTimeout(o.r.timer); o.r.timer = 0; o.r.toHub(now); await o.r.firstSaved;
+  assert.equal(o.r.opening.s.feeds['okx:1'], T('12:10'));
+  assert.equal(o.r.hub.first, null);
+});
+
+test('trade-derived final minute closes only after grace and keeps the last execution by source time', async t => {
+  t.mock.method(console, 'log', () => {});
+  const o = fixture({ at: iso(T('12:00')) }); t.after(() => o.stop()); await o.start(T('11:59'));
+  const input = u => { o.r.onVenue('bybit', [u], T('12:05') + 5000, { session_at: T('11:59'), feed: 0 }); clearTimeout(o.r.timer); o.r.timer = 0; };
+  input({ k: 'trade', id: 'later', ts: T('12:04') + 30000, px: .7, sz: 1 });
+  input({ k: 'trade', id: 'earlier', ts: T('12:04') + 10000, px: .5, sz: 1 });
+  o.r.toHub(T('12:04') + 40000);
+  assert.equal(o.r.hub.first, null);
+  input({ k: 'tick', ts: T('12:05') + 5000, price: .8, vq: 100 });
+  o.r.toHub(T('12:05') + 5000);
+  assert.equal(o.r.hub.first.launch_price, .7);
+  assert.equal(o.r.first.price_kind, 'trades');
+});
+
+test('native Bybit missing, zero and tiny positive turnover remain distinct after display rounding and restore', async t => {
+  t.mock.method(console, 'log', () => {});
+  for (const quantity of [undefined, null, '', '0', '0.004']) {
+    const o = fixture(); t.after(() => o.stop()); await o.start(T('12:00'));
+    await o.bars([bar(T('12:00')), { ...bar(T('12:04')), v: quantity }, bar(T('12:05')), bar(T('12:09'))]);
+    await o.facts({ at: iso(T('12:05')) });
+    assert.equal(o.r.hub.bars.find(b => b.start === T('12:04')).v, 0, 'chart rounding remains unchanged');
+    const expected = quantity === '0.004' ? iso(T('12:04')) : quantity === '0' ? iso(T('12:05')) : null;
+    assert.equal(o.r.hub.first?.trade ?? null, expected, String(quantity));
+    const n = await o.restart(); t.after(() => n.stop());
+    assert.equal(n.r.hub.first?.trade ?? null, expected, 'restore retains execution evidence');
+  }
+});
+
+// Native public message shapes; protobuf fields are encoded locally, never fetched.
+function vint(n) { const out = []; do { const b = n % 128; n = Math.floor(n / 128); out.push(b + (n ? 128 : 0)); } while (n); return out; }
+function pb(fields) { return Uint8Array.from(fields.flatMap(([k, v]) => { const b = v instanceof Uint8Array ? [...v] : [...new TextEncoder().encode(String(v))]; return [...vint(k * 8 + 2), ...vint(b.length), ...b]; })); }
+const symbols = { bybit: 'VARUSDT', binance: 'VARUSDT', okx: 'VAR-USDT', gate: 'VAR_USDT', upbit: 'USDT-VAR', kucoin: 'VAR-USDT', bitget: 'VARUSDT', mexc: 'VARUSDT' };
+function frame(venue, start, price, volume, now = start + 58000) {
+  if (venue === 'mexc') return pb([[3, symbols[venue]], [6, now], [308, pb([[1, 'Min1'], [2, start / 1000], [3, price], [4, price], [5, price], [6, price], ...(volume === undefined ? [] : [[8, volume]])])]]);
+  return JSON.stringify({
+    bybit: { topic: 'kline.1.VARUSDT', ts: now, data: [{ start, open: price, high: price, low: price, close: price, turnover: volume, confirm: true, timestamp: now }] },
+    binance: { stream: 'varusdt@kline_1m', data: { E: now, k: { t: start, o: price, h: price, l: price, c: price, q: volume, x: true } } },
+    okx: { arg: { channel: 'candle1m' }, data: [[start, price, price, price, price, 1, 1, volume, '1']] },
+    gate: { channel: 'spot.candlesticks', event: 'update', time_ms: now, result: { n: '1m_VAR_USDT', t: start / 1000, o: price, h: price, l: price, c: price, v: volume, w: true } },
+    upbit: { type: 'candle.1m', code: symbols[venue], candle_date_time_utc: iso(start).slice(0, -1), opening_price: price, high_price: price, low_price: price, trade_price: price, candle_acc_trade_price: volume, timestamp: now },
+    kucoin: { subject: 'trade.candles.update', data: { time: now * 1e6, candles: [start / 1000, price, price, price, price, 1, volume] } },
+    bitget: { arg: { channel: 'candle1m', instId: symbols[venue] }, action: 'update', ts: now, data: [[start, price, price, price, price, 1, volume]] },
+  }[venue]);
+}
+
+test('all eight candle adapters preserve absent, empty, zero and tiny-positive native amount evidence', () => {
+  for (const venue of Object.keys(symbols)) for (const q of [undefined, '', '0', '0.004']) {
+    const u = ADAPTERS[venue].parse(frame(venue, T('12:04'), 1, q), symbols[venue])[0];
+    assert.equal(u.vq, q === undefined || q === '' ? undefined : Number(q), `${venue}: ${String(q)}`);
+    const v = new VenueState(venue, symbols[venue], 'USDT'); v.apply(u, T('12:05'));
+    assert.equal(v.barUsd().volume_evidence, q === '0.004' ? 'positive' : q === '0' ? 'zero' : 'unknown', venue);
+  }
+});
+
+for (const venue of ['upbit', 'kucoin', 'bitget', 'mexc']) test(`${venue}: actual contiguous native successor closes its prior minute, but a gap or reconnect cannot`, async t => {
+  t.mock.method(console, 'log', () => {});
+  for (const mode of ['continuous', 'gap', 'reconnect']) {
+    const o = fixture({ at: iso(T('12:00')), venues: [{ venue, symbol: symbols[venue] }] }); t.after(() => o.stop()); await o.start(T('11:59'));
+    const link = o.r.links.get(venue); let now = T('12:00'); link.clock = () => now;
+    const send = async i => {
+      const start = T('12:00') + i * MIN; now = start + 58000;
+      link.message(link.legs[0], frame(venue, start, i + 1, 100, now));
+      clearTimeout(o.r.timer); o.r.timer = 0; o.r.toHub(now); await o.r.firstSaved;
+    };
+    for (let i = 0; i <= 4; i++) await send(i);
+    assert.equal(o.r.hub.first.launch_price, null, 'elapsed clock alone cannot finalize the last bucket minute');
+    if (mode === 'reconnect') { now = T('12:05'); link.drop(link.legs[0], now); now += 5000; await link.ensure(now); }
+    for (let i = mode === 'gap' ? 6 : 5; i <= 10; i++) await send(i);
+    assert.equal(o.r.hub.first.launch_price, mode === 'continuous' ? 5 : null, mode);
+    if (mode === 'continuous') {
+      assert.equal(o.r.first.price_kind, 'rollover');
+      const n = await o.restart(); t.after(() => n.stop());
+      assert.equal(n.r.hub.first.launch_price, 5, 'confirmed close survives restore');
+    }
+  }
+});
+
+test('legacy rounded bars do not become positive/zero evidence and unchanged reconciliation skips historical work', async t => {
+  t.mock.method(console, 'log', () => {});
+  const o = fixture(); t.after(() => o.stop()); await o.start(T('12:00'));
+  await o.bars([bar(T('12:00')), bar(T('12:04'), 1, 0), bar(T('12:05'))]);
+  for (const b of o.r.hub.bars) { delete b.volume_evidence; delete b.close_kind; }
+  o.r.opening.s.minutes = [];
+  await o.facts({ at: iso(T('12:05')) });
+  assert.equal(o.r.hub.first, null);
+  o.r.hub.bars = Array.from({ length: 1500 }, (_, i) => bar(T('12:00') + i * MIN));
+  const update = t.mock.method(o.r.opening, 'update');
+  for (let i = 0; i < 1000; i++) o.r.reconcileFirst([], T('13:00'));
+  assert.equal(update.mock.callCount(), 0, 'no scan, sort, or opening storage write on unchanged ticks');
 });

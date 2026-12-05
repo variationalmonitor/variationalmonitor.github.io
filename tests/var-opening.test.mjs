@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { start } from '../site/js/varlive.js';
+import { readFileSync } from 'node:fs';
 const T = s => Date.parse(`2026-12-05T${s}:00Z`), pause = ms => new Promise(r => setTimeout(r, ms));
 const L = { at: '2026-12-05T12:00Z', venues: [{ venue: 'bybit', symbol: 'VARUSDT' }] };
 const B = (s, c = 1) => ({ start: T(s), o: c, h: c, l: c, c, v: 100, closed: true });
@@ -49,7 +50,7 @@ test('a newer first:null withdraws a live or hourly opening and an old fallback 
   const { s, ws, stages } = await open(file);
   try {
     ws.push(snap({ first: F('12:00', .5), bars: [B('12:00'), B('12:04')], tk: { price: 1, ts: T('12:10') } }));
-    ws.push({ t: 'd', seq: 2, ev: [], first: null });
+    ws.push(snap({ epoch: 'newer-epoch', seq: 2, first: null }));
     assert.equal(s.stage, 'before');
     assert.equal(s.file.market.first_trade, undefined);
     assert.equal(s.file.market.launch_price, undefined);
@@ -74,5 +75,82 @@ test('a correction to an earlier first trade changes the marker without inventin
     assert.equal(s.file.market.first_trade, '2026-12-05T12:00Z');
     assert.equal(s.file.market.launch_price, .5);
     assert.equal(s.file.candles.m1.ts[0], '2026-12-05T12:05Z');
+  } finally { s.stop(); }
+});
+
+test('a corrected open tab converges to a fresh tab for every net-buy view, including ticker-first delivery', async () => {
+  const older = await open(), fresh = await open();
+  const bars = [{ ...B('12:00'), net: 50 }, { ...B('12:05'), net: 3 }];
+  const tk = { price: 1, ts: T('12:10'), net_from: T('12:05'), net_24h: 3 };
+  try {
+    older.ws.push(snap({ first: F('12:00', .5), bars }));
+    assert.equal(older.s.file.daily.net_buy.at(-1), 53);
+    older.ws.push({ t: 'd', seq: 2, ev: [], tk, first: F('12:05', .8) });
+    fresh.ws.push(snap({ first: F('12:05', .8), bars, tk }));
+    assert.equal(older.s.file.market.net_buy_24h, 3);
+    assert.equal(older.s.file.daily.net_buy.at(-1), 3);
+    assert.equal(older.s.file.daily.net_buy.at(-1), fresh.s.file.daily.net_buy.at(-1));
+    assert.equal(older.s.file.market.net_buy_24h, fresh.s.file.market.net_buy_24h);
+    assert.deepEqual(older.s.file.candles.m1.n, fresh.s.file.candles.m1.n);
+  } finally { older.s.stop(); fresh.s.stop(); }
+});
+
+test('since-launch Treasury uses the exact corrected minute and explicit coverage, never a nearby old anchor', async () => {
+  const { Ledger } = await import('../site/js/varlive.js');
+  const doc = { treasury: { since: '2026-12-05T12:00:00Z', since_launch: 27, as_of: '2026-12-05T12:10:00Z',
+    day: '2026-12-05', today: 27, inflow_24h: 27, minutes_from: T('11:00') / 1000, hours_from: null,
+    minutes: [[T('12:00') / 1000, 20], [T('12:01') / 1000, 7]], hours: [] } };
+  const l = new Ledger(doc); l.sinceAt(T('12:01'));
+  assert.equal(doc.treasury.since_launch, 7);
+  l.sinceAt(T('10:01'));
+  assert.equal(doc.treasury.since_launch, null, 'missing source window is unknown');
+  const unknown = new Ledger({ treasury: { ...doc.treasury, since: '2026-12-05T12:01:00Z', since_launch: null } });
+  unknown.sinceAt(T('12:01'));
+  assert.equal(unknown.f.treasury.since_launch, null, 'an explicitly uncertified same-origin anchor stays unknown');
+  const partial = new Ledger({ treasury: { ...doc.treasury, since: '2026-12-05T12:01:00Z', since_launch: 7 } });
+  partial.sinceAt(T('12:01') + 1000);
+  assert.equal(partial.f.treasury.since_launch, null, 'a one-second origin correction cannot borrow its whole minute');
+});
+
+test('new relay epoch and chain/token identity exclude every older hourly field, including unknown legacy epoch', async () => {
+  const base = JSON.parse(readFileSync(new URL('./fixtures/relay_state.json', import.meta.url), 'utf8'));
+  const oldLaunch = { ...L, chain: 'ethereum', token: `0x${'a'.repeat(40)}`, decimals: 18 };
+  const newLaunch = { ...oldLaunch, token: `0x${'b'.repeat(40)}` };
+  for (const mode of ['epoch', 'token', 'chain', 'legacy']) {
+    const at = '2026-12-05T12:10:00Z';
+    const fb = { epoch: mode === 'epoch' ? 'old' : mode === 'legacy' ? undefined : 'new', at,
+      launch: mode === 'epoch' || mode === 'legacy' ? newLaunch : oldLaunch, first: F('12:00', 5),
+      tk: { price: 5, ts: T('12:09'), turnover: 250 }, lg: { ...base.lg, ts: at, holders: { count: 123, bands: [] } },
+      lgl: base.lgl, lgs: base.lgs, market: base.market };
+    if (mode === 'chain') fb.launch = { ...newLaunch, chain: 'arbitrum' };
+    const { s, ws } = await open({ as_of: at, token: { contract: oldLaunch.token, chain: 'ethereum' }, fallback: fb });
+    try {
+      ws.push(snap({ epoch: 'new', launch: newLaunch, first: F('12:05', 9), tk: null, lg: null }));
+      assert.equal(s.file.token.contract, newLaunch.token);
+      WS.refused = true; ws.close();
+      for (let i = 0; i < 100 && !s.fallbackAt; i++) await pause(10);
+      assert.ok(s.fallbackAt, mode);
+      assert.equal(s.file.market.price, undefined, `${mode}: quote cannot cross authority boundary`);
+      assert.equal(s.file.holders?.count, undefined, `${mode}: ledger cannot cross authority boundary`);
+      assert.equal(s.file.market.launch_price, 9);
+    } finally { s.stop(); }
+  }
+});
+
+test('explicit same-epoch native field retractions cannot be refilled from a compatible hourly copy', async () => {
+  const base = JSON.parse(readFileSync(new URL('./fixtures/relay_state.json', import.meta.url), 'utf8'));
+  const launch = { ...L, chain: 'ethereum', token: `0x${'b'.repeat(40)}`, decimals: 18 }, at = '2026-12-05T12:10:00Z';
+  const { s, ws } = await open({ as_of: at, token: null, fallback: { epoch: 'one', launch, at, first: F('12:00', 5),
+    tk: { price: 5, ts: T('12:09'), turnover: 250 }, lg: { ...base.lg, ts: at, holders: { count: 123, bands: [] } },
+    lgl: base.lgl, lgs: base.lgs, market: base.market } });
+  try {
+    ws.push(snap({ launch, first: F('12:05', 9), tk: null, lg: null, market: null, lgl: null, lgs: null }));
+    WS.refused = true; ws.close();
+    for (let i = 0; i < 100 && !s.fallbackAt; i++) await pause(10);
+    assert.ok(s.fallbackAt);
+    assert.equal(s.file.market.price, undefined);
+    assert.equal(s.file.holders?.count, undefined);
+    assert.equal(s.file.market.launch_price, 9);
+    assert.equal(s.file.exchanges?.length ?? 0, 0);
   } finally { s.stop(); }
 });

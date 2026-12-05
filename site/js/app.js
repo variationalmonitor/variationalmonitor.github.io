@@ -5,7 +5,7 @@
 // History API; an old `#/...` link is turned into its path (route.js adopt).
 
 // first: a rehearsal's secret is taken out of the address before anything reads it (rehearsal.js)
-import { SECRET as REHEARSAL, secretNow } from './rehearsal.js';
+import { REHEARSAL } from './rehearsal.js';
 import { NAV, FOOT, HOME, CATALOG, PAGES, cardsOf, pageCard, byId, assertResidency, pageReady, own } from './catalog.js';
 import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture, previewed, previewStart, forget, ROOT, loadLaunch, loadTreasury, pin, unpin, isPinned, relayFor } from './data.js';
 import { Card, applyParams, paramsOf } from './card.js';
@@ -36,6 +36,10 @@ const pick = (obj, path) => path.split('.').reduce((o, k) => (o == null ? undefi
 function stateOf(page) {
   if (!page || !page.state) return null;
   const f = peek(page.state.file), v = f ? pick(f, page.state.live) : null;
+  // An hourly relay copy can know the token/ledger while explicitly withholding its opening trade. That is still the
+  // before-launch view; a contract address alone must not select an empty live grid on a cold visit.
+  if (f?.fallback && Object.prototype.hasOwnProperty.call(f.fallback, 'first') &&
+      !Number.isFinite(Date.parse(f.fallback.first?.trade || ''))) return 'before';
   return v != null && v !== false ? 'live' : 'before';
 }
 const liveOf = page => stateOf(page) === 'live';
@@ -216,7 +220,7 @@ const LEDGER_PAGES = new Set(['token/var/genesis', 'token/var/holders']);
 const TREASURY_PAGES = new Set(['token/var/buyback']);
 // the treasury's clock goes stale after two of the relay's polls (20 s each) without a new head
 const TREASURY_STALE_MS = 40000;
-let treasuryTimer = 0;
+let treasuryTimer = 0, priceTimer = 0;
 
 // The dress rehearsal on the relay (rehearsal.js): outside a preview build only
 const rehearsing = () => !!REHEARSAL && !previewed('var_live');
@@ -253,9 +257,12 @@ function drawAsOf() {
   // `Live` only over something: a page whose every card is hidden (nothing true to show yet) reads As of (audit B07)
   const shows = cards.some(c => c.el && !c.el.hidden);
   // on the ledger's pages Live only while its state is live and the socket up, else As of the ledger's time (entry 5)
-  const rh = rehearsalLine(), lv = fbAt ? { at: fbAt, on: false } : lgd && lgd.ts && (lgd.status !== 'live' || !app.live.on) ? { at: lgd.ts, on: false }
+  clearTimeout(priceTimer);
+  const price = isLive && app.live && !sub && (tab === 'token/var' || builtHome) ? priceClock() : null;
+  const rh = rehearsalLine(), lv = price?.at ? { at: price.at, on: !fbAt && app.live.on && price.fresh && shows }
+    : fbAt ? { at: fbAt, on: false } : lgd && lgd.ts && (lgd.status !== 'live' || !app.live.on) ? { at: lgd.ts, on: false }
     : tr && isLive ? { at: tr.at, on: app.live.on && tr.fresh && shows }
-    : app.live && (isLive || rh) ? { at: app.live.at, on: app.live.on && isLive && shows } : null;
+    : app.live && (isLive || rh) ? { at: app.live.at, on: !price && app.live.on && isLive && shows } : null;
   // a page whose live sources are connected: Live and the time of the last event; once they stop, As of that time
   // (a phone gives the time alone: the title, the rehearsal's note and the time share one line)
   const sec = s => `${s.slice(11, 19)} UTC`;
@@ -286,6 +293,15 @@ function drawAsOf() {
     ].filter(Boolean));
   });
   fitHead();
+}
+
+// Price follows the reference spot quote. A treasury head and an open transport cannot make an old price current.
+function priceClock() {
+  const L = app.live, ts = L.priceTs, limit = 10 * 60000; // the relay's Market freshness window
+  const now = Number.isFinite(L.marketClock) ? L.marketClock : Date.now();
+  const fresh = L.priceFresh && Number.isFinite(ts) && now - ts <= limit;
+  if (fresh && !Number.isFinite(L.marketClock)) priceTimer = setTimeout(drawAsOf, Math.max(0, ts + limit - now) + 100);
+  return { at: Number.isFinite(ts) ? new Date(ts).toISOString() : null, fresh };
 }
 
 /** The Protocol Treasury's clock on the live page: { at (ISO), fresh }. The header is drawn again when it would go stale. */
@@ -661,7 +677,7 @@ async function startLive(seq) {
   // a rehearsal (rehearsal.js) reads the rehearsal object only: its launch facts from its own snapshot, never the launch
   // file, and never the real relay, whatever answers
   const rh = rehearsing();
-  const [relay, launchRaw] = await Promise.all([relayFor(() => relayUrls(undefined, rh ? REHEARSAL : null)), f.token || rh ? null : loadLaunch()]);
+  const [relay, launchRaw] = await Promise.all([relayFor(() => relayUrls(undefined, rh)), f.token || rh ? null : loadLaunch()]);
   if (seq !== routing) return;
   if (rh && !relay) return;
   const launch = readLaunch(launchRaw);
@@ -687,8 +703,7 @@ async function startLive(seq) {
   const rereadBase = async () => { const t = await loadTreasury(); return t && t.treasury ? { treasury: t.treasury, treasury_daily: t.treasury_daily } : null; };
   app.live = start({ file, relay, launch, redraw, status: drawAsOf, rereadLaunch: rh ? null : loadLaunch, rereadBase: rh ? null : rereadBase,
     // a preview's market clock is its recording's (the local relay plays it)
-    // in a rehearsal, the secret the tab holds is read again when the relay says the key changed (close code 4001)
-    relayOpts: { ...(preview ? { market: true } : {}), ...(rh ? { rekey: () => relayUrls(undefined, secretNow()) } : {}) },
+    relayOpts: preview ? { market: true } : {},
     // the launch's stages: the page shows the file the engine keeps (the seed) and switches state
     onStage: (stage, doc) => { pin(page.state.file, doc); if (livePage && sameSection(livePage, page)) restate(); } });
   if (!app.live) { livePage = null; return; }
@@ -746,7 +761,7 @@ async function openWallet(address, link = false) {
   if (!walletMod) walletMod = await import('./wallet.js');
   walletMod.open(app, address.toLowerCase(), walletAt());
 }
-// where the relay answers a wallet (its state address's folder: /live/wallet/, a rehearsal's /live/r/<secret>/wallet/)
+// where the relay answers a wallet (its state address's folder: /live/wallet/, a rehearsal's /live/rehearsal/wallet/)
 // the wallet lookup asks the relay's ledger: offered only while that ledger can answer, with the token named and the
 // ledger's own state given and not off (never on the hourly copy, nor before the relay has sent its ledger)
 const walletAt = () => {
