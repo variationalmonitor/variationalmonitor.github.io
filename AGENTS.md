@@ -592,9 +592,8 @@ How it works:
   (`relay/e2e/ledger_fixture.py`, run offline on the rehearsal's cache and reproducible byte for byte; the fixture,
   `relay/fixtures/ledger/edge.json.gz`, 5.4 MB, keeps addresses as their first and last six hex characters). Recipients
   92,328, exited 65,094 (the one wallet the page's agreement test found off was the recipients file's 1e-4 rounding),
-  holders 28,697 and every band's count agree exactly, and the deposit addresses learned are the reader's 389 and every
-  other forwarder into a published address (507 in all since `relay5`'s B18, spec 42's rule as written; no figure
-  moved); every token sum within a
+  holders 28,697, every band's count and the same 389 deposit addresses learned agree exactly (`relay5`'s B18 learned
+  507 for a while; round 3's rule learns the reader's 389 again, matched by an independent replay); every token sum within a
   thousandth of a token (the reader's float sums move in the fifth decimal with the order of Python's sets). The same
   fixture holds 14 Apr 2026 00:00 UTC for the day-fourteen test: run by hand, it agrees too (213,808 recipients, 18,544
   holders, 628 deposit addresses, 12 burns). Measured on day one (Node's SQLite, one range per block, as a live poll sees
@@ -1209,7 +1208,8 @@ object in `tests/relay-audit-kit.mjs`; item 10's cells in `tests/relay-endpoint-
   read there (a catch-up, a rebuild) has one serving endpoint and waits, said in the reader's line.
 - B15: an accepted rebuild (`lgc.rebuild`) is saved with the switch and cleared once the tables are erased.
 - B18: an address that forwards into a published exchange address is a deposit address from then on, pending or not
-  (EDGE: 389 learned to 507 on day one, 628 to 865 on day fourteen; no figure moved).
+  (EDGE: 389 learned to 507 on day one, 628 to 865 on day fourteen; no figure moved). Superseded in round 3 (below):
+  a bare forwarder is learned when a recipient's transfer to it comes; EDGE learns 389 and 628 again.
 - B19: the largest wallets leave out learned deposit addresses (the ranking selected no `dep`).
 - B20 and E08: every UTC day's burns (`lg.burn.days`); the burn's windows from running sums (exact() at 100,000 burns
   5.969 ms to 0.002 ms).
