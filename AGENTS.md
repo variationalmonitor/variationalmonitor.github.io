@@ -1319,14 +1319,48 @@ it, the Worker carries the secret's digest (`X-Relay-Key`) and the object refuse
 read its secret is saved. `tests/relay-tick-slow.test.mjs`: twelve calls slow in turn, just inside and just outside
 their bounds, ten ticks, at 5 s and at a preview's 1 s: (i), (ii), (iii) and every tick inside its period.
 
+Round 5 (5 Dec 2026, the coordinator's decision after the second review of round three found six more re-filing
+defects and a class test that passed wrong figures): the ledger is a function of two inputs, with one code path. The
+log (`lg_log`) holds every Transfer the ledger accepts, one row each, written with its cursor, the time of its last
+block and that block's hash (`lg_logmeta`), never rewritten; what the chain said each address is lives in `lg_kind`.
+Everything else is derived by `derive()` alone, into one of two generations of the derived tables (`lg_` and `lgr_`;
+`lg_gen` names the live one). A change of a fact that classifies a transfer (the distributor, `from_block`,
+`exclude`, `exchange`, `pools`, `vesting`, `burn`, the bundled published addresses; a list shrinking too) makes
+`setLists()` answer `{replay: true}` and change nothing: the relay derives the other generation from the log
+(`Replay`: whole blocks, no more transfers a range than fit in the ledger's share at 0.3 ms each, resumable across an
+eviction from its own saved state, its rows counted in the day's budget), the live figures frozen at their block
+meanwhile (`lg.status` "replaying") while new ranges keep going into the log; then it swaps in one statement and
+drops the old generation a table a tick. `token_block`, `names` and the supply only say what may be read: taken at
+once (names given late used to wait for an eviction). The derivation keeps the facts it was made with in its state,
+so an eviction during a replay reopens the frozen figures as they were. The re-filing paths are gone (`refile`,
+`refileTo`, `refileBurn`, `refileExcluded`, `relock`, `reclaim`, `learn()`'s moves of past transfers, the dropped
+list, `wallets_from`, the `burn` and `transactions` gaps). What a replay cannot serve: a `token_block` or `from_block`
+before the log's first block (null, told at once, until the operator's rebuild reads the chain from there), and a
+block replaced after it was applied (the log keeps its last block's hash only, so how deep the chain changed is
+unknown: the rebuild reads it again; with a hash kept per hour the same replay could serve it after cutting the log).
+Kinds: a destination's kind is the one looked up when it first appears; the hourly code check's later finding (a smart
+wallet deployed after it received tokens) applies from then on, so until a replay that address's earlier movements
+keep the old label and the hourly largest-wallets points before it the old ranking; a replay gives every address its
+current kind from the first block. Figures saved before the log are read again from the chain once on deploy (the
+rebuild's path, one message to the owner). The ledger's key is the chain and the token; the chain reader still starts
+again for a new distributor (its claim events are the distributor's). Measured on EDGE with Node's SQLite: the log adds
+187,364 rows and 26.9 MB on day one (566,432 rows and 105.6 MB before), 529,200 rows and 75 MB by day fourteen; a
+replay writes what the derivation writes (565,950 rows for day one, 1,682,654 for day fourteen). Tests: the six
+defects (`tests/relay-replay.test.mjs`, each failing on 7655265) and the strict class test
+(`tests/relay-late-facts-kit.mjs`, `tests/relay-late-facts.test.mjs`, `tests/relay-late-facts-hard.test.mjs`): after
+every range and every fact, check 1 exactly against a ledger that read the same log with the facts the live figures
+were derived with (the old while a replay runs, the new after its swap; the frozen block must not move), check 2
+against the truth with a null only where a told gap covers it; the lists ranked first; the review's harder
+histories. The review's 2,484 orders: 126 wrong on 7655265 by its own check, 802 by this one, none now.
+
 For the page builder (what readers are sent that changed in `relay5`; field, before, after, what the page must do):
 1. `lg.genesis.tokens`, `lg.genesis.share`, `lg.bands.rows[].share`, `lgs.claimed_share`, `lgs.held_share`,
    `lgl.recipients[].share`. Before: 0 (and the total 0) when the distributor was funded before `from_block`. After: the
    total counts what it held as the window opened; each is null while the total is unknown (no `token_block` covered)
    and each share null when it is zero. The page hides null, never draws 0% for it.
 2. Any of `lg.holders`, `lg.burn`, `lg.genesis`, `lg.did`, `lg.bands`, `lgl.recipients`, `lgl.holders` and the `lgs`
-   arrays. After: null also when a launch fact names a block the ledger's coverage does not reach (B01), until a
-   rebuild. The page: its null rule, nothing new.
+   arrays. After: null also when `token_block` or `from_block` names a block before the ledger's first (B01; round 5:
+   only then, a later one is read or replayed), until a rebuild. The page: its null rule, nothing new.
 3. `lg.burn`. Before: present with the `burn` list alone; transfers to the zero address not counted. After: null without
    the balances from `token_block` (it is a total since the token's first block); zero-address burns and burns before
    the window count. New `lg.burn.days` `{from: "YYYY-MM-DD", tokens: [...]}`: each UTC day's burned tokens from the
@@ -1354,7 +1388,8 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
    The page takes the first trade and the launch price from it (not from the first candle it sees), and the hourly
    publish copies it into `var_live.json`.
 10. `lgl.claims` (new part): the latest 5 claims, newest first, `[{ts, address, tokens, tx}]`, as the ledger files them
-   (a payment to an `exclude` address is none, one named late leaves; a late distributor is a new ledger), null while
+   (a payment to an `exclude` address is none, one named late leaves once the log is replayed; round 5: so does a late
+   distributor), null while
    claims are unknown; sent with every range, about 900 bytes when it changes (in nearly every 500 ms frame at EDGE's
    busiest hour). The page draws Latest claims from it and drops its own rule over transfer events.
 11. The treasury's freshness (item 10, from the code): during the stall of 4 Dec 2026 no reader saw Live from it: the
@@ -1364,7 +1399,9 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
    `heads.treasury.ts` and show them `As of` that time once `src.treasury.up` is false or that time is more than two
    polls (40 s) old.
 12. Operator-facing only (the page reads none): `src.ledger.uncovered`, `first`, `status` "unopened", `audit.{ok,
-   complete, checks}`; `src.chain`/`src.treasury` `note` and `reach`; `src.endpoints.by[chain][host].archive`.
+   complete, checks}`; `src.chain`/`src.treasury` `note` and `reach`; `src.endpoints.by[chain][host].archive`. Round 5:
+   `src.ledger.block` is the log's cursor, new `figures_block` (the figures' own block, behind it while a replay
+   runs), `log_first`, `replay` (`{at, to, rows_today}` while one runs, else null); `dropped` is gone.
 13. A venue's symbol in the launch facts must match `SYMBOL` (`relay/venues.js`):
    `/^(?=[^]*[A-Za-z0-9])[A-Za-z0-9@._:\/-]{1,40}$/` (letters, digits and `-` `_` `/` `.` `:` `@`, 1 to 40, at least
    one letter or digit), and its venue must be one of the eleven adapters' names as an own key. The relay leaves any
@@ -1381,14 +1418,24 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
    a code, never the provider's text (operator-facing).
 17. `lgs` and `lg.holders.at_launch`, `since_launch`, `change_24h` (round 3). Before: present whenever holders were
    known. After: null while the claims are unknown or not covered (no `exclude`, no distributor, no `from_block`, or a
-   `from_block` given late), since every hour runs from the first claim's. The page hides null.
-18. `lg.burn`: also null when a burn address was named late after receiving tokens before the claims window (told in
-   `src.ledger.uncovered`, fact `burn`), until a rebuild. `lg.burn.list[].tx` and `lgl.claims[].tx`: null for a burn or
-   a claim filed again from the movements after a list named late (told, fact `burn` or `exclude`, value
-   `transactions`). The page shows such a row without its link.
+   `from_block` before the ledger's first block), since every hour runs from the first claim's. The page hides null.
+18. (Round 5, replacing round 3's) `lg.burn`, `lg.burn.list[].tx`, `lgl.claims[].tx`: no longer null after a burn
+   address or an `exclude` named late (the log is replayed with it; every transaction is in the log). Nothing for the
+   page to change; `src.ledger.uncovered` has only the facts `token_block` and `from_block`.
 19. The wallet lookup: the zero and the burn addresses have no row (404) unless they claimed.
 20. `relay/reader.js` (the reader the page can lift): `FIELDS` now includes `first`; it is exported, held equal to the
    hub's `STATE`.
+21. `lg.status` (round 5), new value "replaying": a launch fact that classifies transfers was given or changed (a list,
+   the distributor, `from_block`) and the ledger is deriving its figures again from its log: about three minutes at
+   EDGE's day-one size and seven by day fourteen (estimated: workerd applied 3,000 transfers in 0.73 s, the ledger's
+   share is 1.5 s of a 5 s tick). Meanwhile `lg`, `lgl`, `lgs` and the wallet lookup stay the old facts'
+   figures as of `lg.block` and `lg.ts`, unmoved, and `lg.note` says how far it is; then they jump to the new facts'
+   figures, "live". The page: as "behind" (not Live: `As of` `lg.ts`); the page's rule already says Live only while
+   `lg.status` is "live".
+22. `lg.holders.wallets_top.change_7d` (round 5): no longer null for a week after an exchange or a burn address named
+   late (round 4 withheld it); the replay derives every hour's point with the list. Nothing for the page to change.
+23. A wallet row (`/live/wallet/<a>`): an address the chain classified but no transfer reached has no row (404), as an
+   address the ledger never saw (a test artefact before: kinds looked up made a row).
 
 ## Changes on 24 Nov 2026
 
