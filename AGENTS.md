@@ -1424,6 +1424,17 @@ and values). The owner is told the ledger is not open also when the facts name a
 paths list holds 27 (a wake with the switch off added), and P16, P17, P21, L2 and L6 now fail when the code under them is
 broken.
 
+Round 12 (5 Dec 2026, the review's seventh pass, read end to end). The wallet lookup answers 503 for an address it has
+no record of while the figures are not "live" (a replay, a stop, a rebuild part way): never the 404 the edge keeps a
+minute. "Live" is measured against the chain reader's `safe` (the highest block it could read at its last poll), so a
+reader still walking up to the head (its first read from `from_block`, after a reset, after an outage) is "behind",
+with the reader's line; paths P28 to P30. The budget stop's line is tried again on later ticks while it has not gone.
+Every part of the launch facts (`launch`, `rehearsal_launch`) the relay drops or cannot use is said once with the part
+and the reason and listed in `src.launch_problems` (`launchProblems()`): not JSON, not an object, a chain not among
+CHAINS' keys, a venue with no adapter, a symbol that fails SYMBOL, an address that is not 0x and 40 hex, a block or
+decimals not a whole number, a supply not positive, a time that does not parse, a list that is not a list, a fact the
+relay does not read; each with the nearest name where one is near. An accepted value says nothing.
+
 For the page builder (what readers are sent that changed in `relay5`; field, before, after, what the page must do):
 1. `lg.genesis.tokens`, `lg.genesis.share`, `lg.bands.rows[].share`, `lgs.claimed_share`, `lgs.held_share`,
    `lgl.recipients[].share`. Before: 0 (and the total 0) when the distributor was funded before `from_block`. After: the
@@ -1469,7 +1480,8 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
    the socket and its time the last event of any kind: the page should date the treasury's cards by
    `heads.treasury.ts` and show them `As of` that time once `src.treasury.up` is false or that time is more than two
    polls (40 s) old.
-12. Operator-facing only (the page reads none): `src.ledger.uncovered`, `first`, `status` "unopened", `audit.{ok,
+12. Operator-facing only (the page reads none; round 12: `src.launch_problems`, `[{part, value, reason}]`, empty when
+   the launch facts are all usable): `src.ledger.uncovered`, `first`, `status` "unopened", `audit.{ok,
    complete, checks}`; `src.chain`/`src.treasury` `note` and `reach`; `src.endpoints.by[chain][host].archive`. Round 5:
    `src.ledger.block` is the log's cursor, new `figures_block` (the figures' own block, behind it while a replay
    runs), `log_first`, `replay` (`{at, to, rows_today}` while one runs, else null); `dropped` is gone.
@@ -1493,7 +1505,8 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
 18. (Round 5, replacing round 3's) `lg.burn`, `lg.burn.list[].tx`, `lgl.claims[].tx`: no longer null after a burn
    address or an `exclude` named late (the log is replayed with it; every transaction is in the log). Nothing for the
    page to change; `src.ledger.uncovered` has only the facts `token_block` and `from_block`.
-19. The wallet lookup: the zero and the burn addresses have no row (404) unless they claimed.
+19. The wallet lookup: the zero and the burn addresses have no row (404) unless they claimed. Round 12: while `lg.status`
+   is not "live", an address without a record answers 503 (unavailable), not 404; the page shows "unavailable".
 20. `relay/reader.js` (the reader the page can lift): `FIELDS` now includes `first`; it is exported, held equal to the
    hub's `STATE`.
 21. `lg.status` (round 5), new value "replaying": a launch fact that classifies transfers was given or changed (a list,
