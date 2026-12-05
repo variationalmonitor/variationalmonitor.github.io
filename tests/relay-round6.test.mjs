@@ -1,5 +1,4 @@
-// The third review's defects 2 to 6 (round 6; scratchpad review5c/) and the day's row budget for a replay (item 8). Each
-// failed on 8fce7ad. Offline: the audit kit's chain and Node's SQLite.
+// The third review's defects 2 to 6 (round 6; scratchpad review5c/). Each failed on 8fce7ad. Offline: the audit kit's chain and Node's SQLite.
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as M from "../relay/ledger.js";
@@ -116,43 +115,4 @@ test("review 3, defect 6: while the chain cannot be read the replay carries on (
   assert.equal(o.r.ledger.s.cursor, 100);
 });
 
-test("the day's row budget and a replay (item 8): one that would not fit does not begin, the old facts' figures stay live, the operator is told the rows and the key; raised, it begins; begun, the budget never cuts it", { timeout: 120000 }, async (t) => {
-  t.mock.method(console, "log", () => {});
-  const step0 = Replay.prototype.step;
-  Replay.prototype.step = function (deadline) { return step0.call(this, deadline, 5, 1); };
-  t.after(() => { Replay.prototype.step = step0; });
-  const R = Array.from({ length: 12 }, (_, i) => A(0x7001 + i)), X = A(0xe8c);
-  const list = [tr(10, 0, ZERO, DIST, 100000)];
-  let b = 30;
-  for (let i = 0; i < 12; i++) list.push(tr(b++, 0, DIST, R[i], 100 + i * 10));
-  for (let i = 0; i < 12; i++) { list.push(tr(b, 0, R[i], X, 20 + i)); list.push(tr(b++, 1, R[i], R[(i + 1) % 12], 5)); }
-  const o = object(chain(list), { launch: { token_block: 10, from_block: 25 } });
-  await o.start();
-  await until(o, settled());
-  const day = new Date().toISOString().slice(0, 10), spent = o.r.rowsSpent(o.r.ledger, day), need = o.r.ledger.replayRows();
-  assert.ok(need > 0);
-  o.kv.ledger_rows_day = String(spent + Math.floor(need / 2));            // half of what it needs is left
-  const before = JSON.stringify(o.r.hub.lg.genesis);
-  o.setFacts({ exchange: [X] });
-  await o.step(); await o.step();
-  assert.equal(o.r.replay, null, "not begun");
-  assert.equal(o.r.hub.lg.status, "live", "the old facts' figures, live");
-  assert.equal(JSON.stringify(o.r.hub.lg.genesis), before);
-  const told = o.sent.find((s) => /deriving the token's figures again from its log needs about/.test(s));
-  assert.ok(told, "the operator told");
-  assert.match(told, new RegExp(`needs about ${need.toLocaleString("en-US")} rows`));
-  assert.match(told, /`ledger_rows_day` to at least/);
-  assert.deepEqual(Object.keys(o.r.status(Date.now()).ledger.replay).sort(), ["budget", "left", "need", "waiting"]);
-  await o.step();
-  assert.equal(o.sent.filter((s) => /needs about/.test(s)).length, 1, "told once");
-  // raised: it begins; then the budget is set under what was written: the replay is not cut, it swaps
-  o.kv.ledger_rows_day = "400000000";
-  await o.step();
-  assert.ok(o.r.replay, "begun");
-  o.kv.ledger_rows_day = "1";
-  for (let i = 0; i < 60 && o.r.replay; i++) { await o.step(); assert.notEqual(o.r.hub.lg.status, "stopped", "never stopped half way"); }
-  assert.equal(o.r.replay, null, "swapped");
-  assert.equal(o.r.ledger.s.cursor, 100);
-  await o.step();
-  assert.equal(o.r.lgc.status, "stopped", "and then the budget stops the ledger");
-});
+// (round 6's item 8, a replay refused for the day's budget, was taken out in round 7: tests/relay-round7.test.mjs)

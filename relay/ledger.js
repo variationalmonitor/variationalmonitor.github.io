@@ -92,7 +92,7 @@ const schema = (P) => `
 CREATE TABLE IF NOT EXISTS ${P}meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ${P}addr (a TEXT PRIMARY KEY, bal TEXT NOT NULL, claimed TEXT NOT NULL, inn TEXT NOT NULL, sent TEXT NOT NULL,
   locked TEXT NOT NULL, ex TEXT NOT NULL, pool TEXT NOT NULL, kind TEXT, owner TEXT, until INTEGER, lk_in TEXT, h INTEGER, dep INTEGER,
-  n INTEGER) WITHOUT ROWID;
+  n INTEGER, pub INTEGER) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ${P}addr_bal ON ${P}addr (bal) WHERE bal > '${ZPAD}';
 CREATE INDEX IF NOT EXISTS ${P}addr_claim ON ${P}addr (claimed, a DESC) WHERE claimed > '${ZPAD}';
 CREATE TABLE IF NOT EXISTS ${P}pending (dest TEXT NOT NULL, sender TEXT NOT NULL, amount TEXT NOT NULL);
@@ -123,6 +123,8 @@ DROP INDEX IF EXISTS lg_addr_claimed;
 `;
 const GENS = ["lg_", "lgr_"];
 const tables = (P) => ["meta", "addr", "pending", "vmin", "burn", "hist", "series", "xfer"].map((t) => P + t);
+/** A generation's tables by its prefix. */
+export const GEN_TABLES = tables;
 /** The live generation's prefix (lg_ until a replay has swapped). */
 /** The one record of the generations (round 6): `live`, the generation in force (the only one readers are given), and
  *  `build`, the one a replay is deriving ({P, facts}: its prefix and the digest of the facts it is for; its cursor is
@@ -258,6 +260,8 @@ export class Ledger {
     this.P = prefix || liveGen(this.sql);
     // the schema on every wake: what it costs, counted by the runtime
     const sc = this.sql.exec(INPUTS + schema(this.P));
+    // (a table made before round 7 has no `pub` column: added, its rows read as unknown, taken from the bundle)
+    if (!this.sql.exec(`PRAGMA table_info(${this.P}addr)`).toArray().some((c) => c.name === "pub")) this.sql.exec(`ALTER TABLE ${this.P}addr ADD COLUMN pub INTEGER`);
     this.stats.schema = { read: Number.isFinite(sc.rowsRead) ? sc.rowsRead : null, written: Number.isFinite(sc.rowsWritten) ? sc.rowsWritten : null };
     this.tally(sc);
     this.load();
@@ -359,10 +363,14 @@ export class Ledger {
       this.dist = dist; this.cfg.flows_from = flows; this.origins();
       this.s.lists = next; this.s.pub = this.pubNow; this.s.dist = dist; this.s.flows_cfg = flows; this.useLists(next);
       this.s.facts = this.digest(next, flows, dist);
+      this.stale = false;
       if (JSON.stringify(cur) !== JSON.stringify(next)) this.saveState();
       return { replay: false };
     }
-    if (this.digest(next, flows, dist) !== this.s.facts) { this.origins(); return { replay: true }; }
+    // (round 7: a ledger whose facts or bundle are not the ones in force is stale: it only logs, never applies a
+    // transfer under facts it was not built for, until a replay has swapped in a generation that was)
+    this.stale = this.digest(next, flows, dist) !== this.s.facts;
+    if (this.stale) { this.origins(); return { replay: true }; }
     this.origins();
     // the same classification: only whether the balances run from the token's first block may differ
     if (cur.known.holders !== next.known.holders) { this.s.lists = { ...cur, known: { ...cur.known, holders: next.known.holders } }; this.useLists(this.s.lists); this.saveState(); }
@@ -506,7 +514,7 @@ export class Ledger {
     const todo = c === null ? transfers : transfers.filter((t) => t.block > c);
     // the figures move with the log only while they stand at its cursor (a replay deriving the other generation: frozen,
     // round 5); behind it, catchUp() derives them from the log
-    const moving = derive && this.s.cursor === c;
+    const moving = derive && !this.stale && this.s.cursor === c;
     const saved = toText(this.s), savedLog = this.logm;
     try {
       this.storage.transactionSync(() => {
@@ -518,10 +526,9 @@ export class Ledger {
         }
         const was = this.log, first = was.first === null || was.first === undefined;
         // (`first_ts`: the time the first range gave its derivation, kept so a replay starts its days where the live
-        // figures did, round 6; `n`: the log's rows, what a replay's cost is estimated from; `k`: a replay's measured
-        // rows a log row)
+        // figures did, round 6; `n`: the log's rows)
         this.logm = { first: first ? from : was.first, first_ts: first ? (todo.length ? todo[0].ts : ts) : was.first_ts ?? null, cursor: to,
-          ts: ts !== null ? ts : was.ts, hash: typeof hash === "string" && hash ? { block: to, hash } : null, n: (was.n || 0) + todo.length, k: was.k ?? null };
+          ts: ts !== null ? ts : was.ts, hash: typeof hash === "string" && hash ? { block: to, hash } : null, n: (was.n || 0) + todo.length };
         this.run("INSERT INTO lg_logmeta (k, v) VALUES ('log', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", JSON.stringify(this.logm));
         if (kinds) for (const [a, k] of Object.entries(kinds)) this.storeKind(lc(a), k);
         if (moving) this.derive(from, to, ts, todo);
@@ -559,18 +566,14 @@ export class Ledger {
     }
   }
 
-  /** The rows a replay of the whole log is expected to write (round 6): the log's rows times the rows a log row the last
-   *  replay measured (else 6.5, EDGE's measured 5.8 to 6.0 with the index entries the runtime bills, rounded up), and a
-   *  tenth more. */
-  replayRows() {
-    const log = this.log, n = Number.isFinite(log.n) ? log.n : this.s.transfers || 0;
-    return Math.ceil(n * (Number.isFinite(log.k) && log.k > 0 ? log.k : 6.5) * 1.1);
-  }
+
 
   /** The derived figures brought up to the log's cursor from the log itself, at most `max` transfers a range (whole
    *  blocks), until `deadline` (ms since the epoch): true once there. A replay's generation does this from the log's
    *  first block; the live one after a replay was given up (it froze while the replay ran). Reads no chain. */
   catchUp(deadline, max = 3000, chunks = Infinity) {
+    // (a live generation built for facts no longer in force derives nothing more: round 7)
+    if (!this.shadow && this.stale) return false;
     for (let n = 0; ; n++) {
       const log = readLog(this);
       if (log.cursor === null) return true;
@@ -632,12 +635,15 @@ export class Ledger {
 
   row(r) {
     return { a: r.a, bal: dec(r.bal), claimed: dec(r.claimed), inn: dec(r.inn), sent: dec(r.sent), locked: dec(r.locked), ex: dec(r.ex),
-      pool: dec(r.pool), kind: r.kind, owner: r.owner, until: r.until, lkIn: dec(r.lk_in), h: r.h, dep: r.dep || 0, n: r.n || 0, isNew: false, dirty: false, claimedDirty: false };
+      pool: dec(r.pool), kind: r.kind, owner: r.owner, until: r.until, lkIn: dec(r.lk_in), h: r.h, dep: r.dep || 0, n: r.n || 0,
+      pub: r.pub === null || r.pub === undefined ? this.published.has(r.a) : !!r.pub, isNew: false, dirty: false, claimedDirty: false };
   }
 
   blank(a) {
+    // (`pub`: whether the bundle this generation is derived with publishes the address, kept on its row so a generation
+    // read while stale, after a deploy changed the bundle, ranks with its own bundle and not the new one: round 7)
     return { a, bal: 0n, claimed: 0n, inn: 0n, sent: 0n, locked: 0n, ex: 0n, pool: 0n, kind: null, owner: null, until: null, lkIn: 0n, h: null,
-      dep: 0, n: 0, isNew: true, dirty: false, claimedDirty: false };
+      dep: 0, n: 0, pub: this.published.has(a), isNew: true, dirty: false, claimedDirty: false };
   }
 
   /** What the chain says an address is (relay/classify.js kindsOf()), onto its row. */
@@ -728,7 +734,7 @@ export class Ledger {
     return "elsewhere";
   }
 
-  isExchange(r) { return this.exchange.has(r.a) || this.published.has(r.a) || r.dep === 1; }
+  isExchange(r) { return this.exchange.has(r.a) || (r.pub ?? this.published.has(r.a)) || r.dep === 1; }
 
   /** A movement's kind, as the reader's dest_kind() names where a recipient's tokens went: the exchange's own contract,
    *  a vesting contract it owns (else a contract), a DEX pool, a wallet (no code) or a contract. */
@@ -871,9 +877,9 @@ export class Ledger {
     let off = 0;
     while (cand.length < TOP * 4) {
       // (with the learned deposit flag: B19, a deposit address learned is an exchange's and no wallet)
-      const rows = this.rows(`SELECT a, bal, kind, dep FROM ${this.P}addr WHERE bal > '${ZPAD}' ORDER BY bal DESC LIMIT 500 OFFSET ${off}`);
+      const rows = this.rows(`SELECT a, bal, kind, dep, pub FROM ${this.P}addr WHERE bal > '${ZPAD}' ORDER BY bal DESC LIMIT 500 OFFSET ${off}`);
       for (const r of rows) {
-        const x = { a: r.a, bal: dec(r.bal), kind: r.kind, dep: r.dep || 0 };
+        const x = { a: r.a, bal: dec(r.bal), kind: r.kind, dep: r.dep || 0, pub: r.pub === null || r.pub === undefined ? this.published.has(r.a) : !!r.pub };
         if (this.skip.has(x.a) || !this.isHolder(x.bal) || this.isExchange(x)) continue;
         if (cand.length < TOP * 4) cand.push(x);
       }
@@ -988,7 +994,7 @@ export class Ledger {
     for (const r of b.rows.values()) {
       if (!r.dirty) continue;
       const v = [enc(r.bal), enc(r.claimed), String(r.inn), String(r.sent), String(r.locked), String(r.ex), String(r.pool), r.kind, r.owner, r.until, String(r.lkIn), r.h, r.dep, r.n];
-      if (r.isNew) this.run(`INSERT INTO ${this.P}addr (a, bal, claimed, inn, sent, locked, ex, pool, kind, owner, until, lk_in, h, dep, n) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, r.a, ...v);
+      if (r.isNew) this.run(`INSERT INTO ${this.P}addr (a, bal, claimed, inn, sent, locked, ex, pool, kind, owner, until, lk_in, h, dep, n, pub) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, r.a, ...v, r.pub ? 1 : 0);
       else if (r.claimedDirty) this.run(`UPDATE ${this.P}addr SET bal = ?, claimed = ?, inn = ?, sent = ?, locked = ?, ex = ?, pool = ?, kind = ?, owner = ?, until = ?, lk_in = ?, h = ?, dep = ?, n = ? WHERE a = ?`, ...v, r.a);
       else this.run(`UPDATE ${this.P}addr SET bal = ?, inn = ?, sent = ?, locked = ?, ex = ?, pool = ?, kind = ?, owner = ?, until = ?, lk_in = ?, h = ?, dep = ?, n = ? WHERE a = ?`, v[0], ...v.slice(2), r.a);
       r.isNew = false; r.dirty = false; r.claimedDirty = false;
@@ -1314,8 +1320,9 @@ export class Replay {
     const empty = () => tables(P).every((t) => !hasTable(sql, t) || !sql.exec(`SELECT 1 FROM ${t} LIMIT 1`).toArray().length);
     const m = hasTable(sql, P + "meta") ? sql.exec(`SELECT v FROM ${P}meta WHERE k = 'state'`).toArray()[0] : null;
     if (!m) return empty();
+    // (and every one of its tables there: a generation missing one is no generation, round 7)
     const st = fromText(m.v);
-    return st.v === 1 && st.key === cfg.key && st.facts === this.facts;
+    return st.v === 1 && st.key === cfg.key && st.facts === this.facts && tables(P).every((t) => hasTable(sql, t));
   }
 
   /** Derive until `deadline` (ms since the epoch), at most `max` transfers a range: true once at the log's cursor. */
@@ -1323,18 +1330,13 @@ export class Replay {
 
   /** The replayed generation made the live one, in one transaction with the record (the old one garbage from then);
    *  the day's rows written so far (the live ledger's and the replay's) carried into it. `live`: the ledger that was
-   *  live. The replay's rows a log row, measured, kept with the log for the next replay's estimate (round 6). */
+   *  live. */
   swap(live) {
     const day = new Date().toISOString().slice(0, 10), L = this.L, sql = this.storage.sql;
     this.storage.transactionSync(() => {
       L.foldDay();
       L.s.rows_day = { day, written: L.rowsToday(day) + (live ? live.rowsToday(day) : 0) };
       L.run(`INSERT INTO ${L.P}meta (k, v) VALUES ('state', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v`, toText(L.s));
-      const log = readLog(L);
-      if (!this.resumed && log.n > 0 && L.stats.rt_written > 0) {
-        log.k = +(L.stats.rt_written / log.n).toFixed(3);
-        L.run("INSERT INTO lg_logmeta (k, v) VALUES ('log', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", JSON.stringify(log));
-      }
       putGen(sql, { live: this.P, build: null });
     });
     this.old = live ? live.P : null;
