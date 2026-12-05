@@ -308,10 +308,24 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 --persist-to <dir>`, then `/cdn-cgi/handler/scheduled?cron=6,36+*+*+*+*`, and `ci/recorder.py restore --kv-local
 <dir>` reads what it stored. Every named export of `worker.js` must be a function, or workerd will not start it.
 
-## The relay (deployed: `relay4` at `f8a2414` since 4 Dec 2026 17:09 UTC)
+## The relay (deployed: `relay5` at `91af126` since 5 Dec 2026 05:20 UTC)
 
-What is deployed: `relay4` at `f8a2414`, since 4 Dec 2026 17:09:31 UTC (before it `relay3` at `b50897b`, from 11:16
-UTC). The ledger (spec 48), spec 49 (workerd's SQLite, the reader limit, the edge path for reconnects) and the fixes of
+What is deployed: `relay5` at `91af126`, since 5 Dec 2026 05:20:41 UTC (version `36d1558c`; before it `relay4` at
+`f8a2414`, version `eff4e810`, the rollback target). It is the answer to an outside audit's findings on the ledger:
+ten builder rounds and nine review passes by three independent reviewers (4 and 5 Dec 2026). The ledger is now a
+function of a log of transfers and the launch facts (a fact that changes a classification replays the log; readers
+keep the last complete figures, frozen, until one swap), a tick's steps have deadlines, and `lg.status` says what is
+so. Reviewed how: the last three passes found nothing wrong in a figure a reader is sent nor in the commits under
+review (400 random sequences of stops, evictions, deploys and late facts; 2,253 random histories, replay equal to
+facts from the start), and two older, operator-only corners each time. It was deployed for a private rehearsal
+with two of those known and open (round 11: the switch `ledger` "off" is not in force for up to a minute after an
+eviction; a wake that follows no token tells the owner nothing): the coordinator's call, since the ledger is dormant
+for readers. Before any launch fact is set the bar is again a review pass with nothing new. `relay/e2e/upgrade.mjs`
+passed from the deployed relay4 and back (14 checks). After the deploy: the epoch kept (`b33725e6f058`), the clock
+moving, `src.chain` and `src.ledger` null, no alert; the treasury reader stood still once more, 05:21:36 to 05:23:29
+UTC (five polls: `arb1.arbitrum.io` answering HTTP 429 while the other public endpoint refuses ranges beyond its
+reach; since 17:09 UTC 4 Dec `arb1` refused 1,168 of 3,813 requests). Until then: `relay4` at `f8a2414`, from 4 Dec
+2026 17:09:31 UTC (before it `relay3` at `b50897b`, from 11:16 UTC). The ledger (spec 48), spec 49 (workerd's SQLite, the reader limit, the edge path for reconnects) and the fixes of
 five review rounds are all in it; an independent reviewer's last word on that commit was "nothing new". The ledger is
 dormant until the launch facts name a token (`src.chain` and `src.ledger` are null). The object woke on relay3's saved
 state with the same epoch. The watch was not part of that deploy. It was deployed again on 4 Dec 2026 at 23:04:43 UTC
