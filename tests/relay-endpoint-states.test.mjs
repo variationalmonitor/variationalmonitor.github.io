@@ -66,8 +66,8 @@ const cells = [];
 for (let a = 0; a < 7; a++) for (let b = a; b < 7; b++) for (let c = b; c < 7; c++) cells.push([STATES[c], STATES[b], STATES[a]]);
 
 /** The chain and three endpoints in `states`; `w.T` is the chain's head (moved by the test). */
-function world(states, cadence, zero = false, reach = 6, lat = 0) {
-  const w = { T: 1000, n429: {}, lat };
+function world(states, cadence, zero = false, reach = 6, lat = 0, { T0 = 1000, first = START, codeLat = 0 } = {}) {
+  const w = { T: T0, n429: {}, lat, first, codeLat, limit: Infinity };
   const tsOf = (b) => TS0 + Math.round(((b - 1000) * cadence) / PER_POLL);
   // (item 10) archive: at the head, serving only ranges that start within `reach` blocks of it (publicnode's free tier);
   // holds: a block under the head, holding its own head; under: four under; *429: the same, every third request HTTP 429
@@ -78,7 +78,7 @@ function world(states, cadence, zero = false, reach = 6, lat = 0) {
   w.flip = 0;
   const logsIn = (f, from, to) => {
     const out = [];
-    for (let b = Math.max(from, START); b <= to; b++) {
+    for (let b = Math.max(from, w.first); b <= to; b++) {
       const base = { blockNumber: h(b), logIndex: "0x0", blockHash: "0x" + b.toString(16).padStart(64, "0"), blockTimestamp: zero ? "0x0" : h(tsOf(b)), removed: false,
         transactionHash: "0x" + (b * 7).toString(16).padStart(64, "0") };
       if (String(f.address).toLowerCase() === TREASURY.usdc && f.topics && f.topics[2]) out.push({ ...base, address: TREASURY.usdc, topics: [TRANSFER, pad(A(0x11)), pad(TREASURY.address)], data: h(1e6) });
@@ -95,6 +95,7 @@ function world(states, cadence, zero = false, reach = 6, lat = 0) {
     }
     if (method === "eth_getLogs") {
       const f = params[0];
+      if (parseInt(f.toBlock, 16) - parseInt(f.fromBlock, 16) + 1 > w.limit) return { id, error: { code: -32000, message: w.rpcError } };
       const old = parseInt(f.fromBlock, 16) < head - reach;
       if ((st === "archive" && old) || (st === "flaky" && old && w.flip++ % 2 === 0)) return { id, error: { code: -32602, message: "Archive requests require a personal token. Get one at: https://www.allnodes.com/publicnode" } };
       return { id, result: logsIn(f, parseInt(f.fromBlock, 16), Math.min(parseInt(f.toBlock, 16), held)) };
@@ -109,6 +110,8 @@ function world(states, cadence, zero = false, reach = 6, lat = 0) {
     // (a fixed pseudo-random draw per endpoint: about one request in eight refused, arb1's share on 4 Dec 2026 was 11%)
     if (st.endsWith("429") && ((w.n429[st] = ((w.n429[st] ?? (st.length * 7919)) * 1103515245 + 12345) % 2147483648) / 2147483648) < 0.12) return new Response("Too Many Requests", { status: 429 });
     const body = JSON.parse(init.body), out = Array.isArray(body) ? body.map((x) => answer(st, x)) : answer(st, body);
+    // (round 16) an answer of contract code (the ledger's lookups of new addresses) takes `codeLat` ms
+    if (w.codeLat && init.body.includes("eth_getCode")) await sleepOn(w.codeLat, init.signal);
     // (round 15) an answer with logs in it takes `lat` ms, however many blocks it covers (an empty list's stays quick)
     if (w.lat && [].concat(out).some((x) => Array.isArray(x.result) && x.result.length && x.result[0].topics)) await sleepOn(w.lat, init.signal);
     if (st === "slow") {
@@ -126,8 +129,8 @@ const urls = ["https://e0.example", "https://e1.example", "https://e2.example"];
 const names = (msg) => /e[012]\.example/.test(String(msg));
 
 /** One reader (treasury or token) over `polls` polls on a simulated clock: what each poll did. */
-async function runReader(kind, states, polls, variant = "a", reach = 6, { lat = 0, per = PER_POLL, from = null } = {}) {
-  const v = VARIANTS[variant], cadence = kind === "treasury" ? 20 : 5, w = world(states, cadence, v.zero, reach, lat);
+async function runReader(kind, states, polls, variant = "a", reach = 6, { lat = 0, per = PER_POLL, from = null, T0 = 1000, first = START } = {}) {
+  const v = VARIANTS[variant], cadence = kind === "treasury" ? 20 : 5, w = world(states, cadence, v.zero, reach, lat, { T0, first });
   let now = TS0 * 1000;
   const rpc = new Rpc(urls, { fetchImpl: w.fetchImpl, timeoutMs: TIMEOUT });
   const r = new LogReader({ rpc, filters: kind === "treasury" ? treasuryFilters() : tokenFilters({ token: TOKEN, distributor: DIST }), from: from ?? v.from,
@@ -200,8 +203,8 @@ for (const kind of ["treasury", "token"]) for (const variant of ["a", "b"]) {
 test("every state of three endpoints, the ledger (one range a poll; catch-ups with zero block times): moves with the reader, applies every transfer once, bounded feeds (84 cells)", { timeout: 600000 }, async (t) => {
   t.mock.method(console, "log", () => {});
   const LEDGER = 300;
-  async function runLedger(states, variant) {
-    const w = world(states, 5, VARIANTS[variant].zero);
+  async function runLedger(states, variant, codeLat = 0) {
+    const w = world(states, 5, VARIANTS[variant].zero, 6, 0, { codeLat });
     const st = sqlStorage(), store = new Map();
     const ctx = { storage: { get: async (k) => store.get(k), put: async (k, v) => store.set(k, JSON.parse(JSON.stringify(v))), getAlarm: async () => 1, setAlarm: async () => {}, deleteAlarm: async () => {},
       sql: st.sql, transactionSync: st.transactionSync }, blockConcurrencyWhile: (fn) => fn(), acceptWebSocket() {}, getWebSockets: () => [] };
@@ -241,6 +244,15 @@ test("every state of three endpoints, the ledger (one range a poll; catch-ups wi
     });
   }
   process.stdout.write(`# ledger: 168 runs (84 cells, two ways), ${stalled} where it stops (with the token reader, which tells); the longest ledger share ${maxLg} ms, poll ${maxPoll} ms\n`);
+  // (round 16, C2: no cell above reaches the ledger's share, so its bound could not fail) the lookups of new addresses
+  // answered only after 400 ms, longer than the share: the share is reached in every poll that looks one up, and never
+  // passed by more than the clock's step
+  for (const variant of ["a", "b"]) {
+    const { out } = await runLedger(["healthy", "healthy", "healthy"], variant, 400), most = Math.max(...out.map((p) => p.lgMs));
+    process.stdout.write(`# ledger ${variant}, lookups slower than its share: the longest share ${most} ms of ${LEDGER}\n`);
+    assert.ok(most >= LEDGER, `ledger ${variant}: the share reached (${most} ms)`);
+    for (const p of out) assert.ok(p.lgMs <= LEDGER + STEP, `ledger ${variant}, slow lookups: poll ${p.k}: the ledger's share took ${p.lgMs} ms`);
+  }
 });
 
 test("the relay counts a reader's trouble and tells the owner with its line: a stuck second endpoint under the treasury", async (t) => {
@@ -520,3 +532,156 @@ test("round 15: answers taking 10 to 110% of the poll's read share, one-block an
   });
   assert.deepEqual(bad, []);
 });
+
+// Round 16 (the review of 2587885, C1): a wider try got less time than one answer takes (with a 900 ms answer in a 2 s
+// poll, the room kept for what last worked left it 875 ms), so it always failed and the span flipped between 2,000 and
+// 1,000: a 20,000-block backlog took 13 polls, 91af126 5. The catch-up of a 20,000-block backlog (a log in every block,
+// all three endpoints at the head, every answer carrying logs taking 20, 45, 70 or 90% of READ, both readers) must take
+// no more polls than 91af126 did, measured with this very test on a copy of 91af126 (CATCHUP_OUT=1 prints them):
+const CATCHUP_91AF126 = { "treasury 0.2": 3, "treasury 0.45": 7, "treasury 0.7": 20, "treasury 0.9": 20, "token 0.2": 3, "token 0.45": 7, "token 0.7": 20, "token 0.9": 20 };
+test("round 16: the catch-up of a 20,000-block backlog at 20, 45, 70 and 90% latency takes no more polls than 91af126", { timeout: 300000 }, async () => {
+  const cellsC = [];
+  for (const kind of ["treasury", "token"]) for (const p of [0.2, 0.45, 0.7, 0.9]) cellsC.push([kind, p]);
+  const runs = await Promise.all(cellsC.map(([kind, p]) => runReader(kind, ["healthy", "healthy", "healthy"], 60, "a", 6, { lat: Math.round(p * READ), from: 1000, T0: 21000, first: 1000 })));
+  const polls = Object.fromEntries(cellsC.map(([kind, p], i) => [`${kind} ${p}`, runs[i].out.findIndex((x) => x.level) + 1 || Infinity]));
+  if (process.env.CATCHUP_OUT) { process.stdout.write(`# CATCHUP ${JSON.stringify(polls)}\n`); return; }
+  const worse = [];
+  for (const [k, n] of Object.entries(polls)) {
+    process.stdout.write(`# catch-up ${k}: ${n} polls (91af126: ${CATCHUP_91AF126[k]}); spans ${runs[cellsC.findIndex(([a, b]) => `${a} ${b}` === k)].out.slice(0, n).map((x) => x.span).join(" ")}\n`);
+    if (!(n <= CATCHUP_91AF126[k])) worse.push(`${k}: ${n} polls, 91af126 ${CATCHUP_91AF126[k]}`);
+  }
+  assert.deepEqual(worse, []);
+});
+
+// Ordinary provider responses on the same clock, blocks and event decoders as the endpoint matrix. Each returned poll
+// has already checked its time budget and the hand-over of every block through its cursor, including partial polls.
+function recoveryReader(kind, { span = 7200, maxRanges = 4 } = {}) {
+  const first = 1000, readMs = 250, treasury = kind === "treasury";
+  const w = world(["healthy", "healthy", "healthy"], treasury ? 20 : 5, false, 6, 0, { first });
+  let profile, attempts, next = first;
+  const rpc = new Rpc(urls, { timeoutMs: 800, fetchImpl: async (url, init) => {
+    const calls = [].concat(JSON.parse(init.body));
+    const filter = calls.find((x) => x.method === "eth_getLogs")?.params[0];
+    const width = filter ? parseInt(filter.toBlock, 16) - parseInt(filter.fromBlock, 16) + 1 : 0;
+    const primary = filter && (treasury ? filter.topics[2] : filter.address === TOKEN);
+    if (primary) attempts.push(width);
+    const refused = width > w.limit;
+    const latency = primary && !refused ? profile.latency : 10;
+    await sleepOn(typeof latency === "function" ? latency(width) : latency, init.signal);
+    if (refused && profile.status) return new Response("busy", { status: profile.status });
+    return w.fetchImpl(url, init);
+  } });
+  const filters = treasury ? treasuryFilters() : tokenFilters({ token: TOKEN, distributor: DIST });
+  const reader = new LogReader({ rpc, filters, from: first, span, maxRanges, readMs, headMs: 120 });
+  return async (head, { latency = 10, limit = Infinity, status = null, rpcError = "block range limit exceeded" } = {}) => {
+    w.T = head; w.limit = limit; w.rpcError = rpcError; profile = { latency, status }; attempts = [];
+    const start = Date.now(), before = next, requests = rpc.stats.requests, handed = [];
+    let error;
+    try { await reader.poll({ hand: (range) => handed.push(range) }); } catch (e) { error = e; }
+    for (const range of handed) {
+      assert.equal(range.from, next, `${kind} hand-over starts at its cursor`);
+      const events = treasury ? treasuryEvents(range.logs, TREASURY) : tokenEvents(range.logs, { decimals: 0 });
+      const blocks = events.filter(([k]) => k === (treasury ? "tin" : "transfer")).map(([, e]) => e.block);
+      assert.equal(blocks.length, range.to - range.from + 1);
+      assert.ok(blocks.every((block, i) => block === next + i), `${kind} events arrive in order, each once`);
+      next = range.to + 1;
+    }
+    assert.equal(reader.next, next);
+    assert.ok(Date.now() - start <= readMs + STEP, `${kind} poll exceeded ${readMs} ms`);
+    return { moved: next - before, level: next > head, requests: rpc.stats.requests - requests, attempts, error };
+  };
+}
+
+for (const kind of ["token", "treasury"]) {
+  const per = kind === "token" ? 20 : 80;
+  test(`${kind} recovers from a single timeout as soon as the smaller range works`, {}, async () => {
+    const poll = recoveryReader(kind);
+    let head = 999 + per;
+    const warm = await poll(head, { latency: 165 });
+    assert.equal(warm.moved, per);
+    head += 2000 + per;
+    const outage = await poll(head, { latency: 400 });
+    assert.ok(outage.error);
+    assert.equal(outage.moved, 0);
+    const recovery = [];
+    do { head += per; recovery.push(await poll(head)); } while (!recovery.at(-1).level && recovery.length < 10);
+    assert.equal(recovery[0].attempts[0], per, "return to the width that last worked");
+    assert.ok(recovery[0].attempts.some((width) => width > per), "the healthy provider serves wider ranges again");
+    assert.ok(recovery.at(-1).level && recovery.length <= 2, "catch up by the fourth poll, including the outage");
+    const requests = [warm, outage, ...recovery].reduce((sum, row) => sum + row.requests, 0);
+    assert.ok(requests <= (kind === "token" ? 52 : 44), `${requests} requests (deployed reader 52/44)`);
+  });
+
+  test(`${kind} makes progress under persistent JSON-RPC, HTTP 429 and HTTP 503 range limits`, {}, async () => {
+    const cases = [10, 150].flatMap((latency) => [null, 429, 503].map((status) => ({ latency, status })));
+    await Promise.all(cases.map(async ({ latency, status }) => {
+      const poll = recoveryReader(kind), trace = [];
+      let head = 21000;
+      do {
+        trace.push(await poll(head, { latency, limit: 1000, status }));
+        head += per;
+      } while (!trace.at(-1).level && trace.length < 40);
+      const label = `${kind} ${status || "JSON-RPC range refusal"} at ${latency} ms`;
+      assert.ok(trace.every((p) => p.moved > 0), `${label} advances on every poll`);
+      const maxPolls = latency === 10 ? 7 : kind === "token" ? 21 : 22;
+      assert.ok(trace.at(-1).level && trace.length <= maxPolls, `${label} catches up within ${maxPolls} polls`);
+      const probes = trace.filter((row) => row.attempts.some((width) => width > 1000)).length;
+      assert.ok(probes >= (latency === 10 ? 1 : 2) && probes <= (status ? 3 : 2), `${label} probes the refused width on ${probes} polls`);
+      assert.ok(trace.every((p) => p.requests <= (latency === 10 ? 28 : 19)), `${label} has bounded retries even during a four-range poll`);
+      const total = trace.reduce((sum, row) => sum + row.requests, 0);
+      assert.ok(total <= (kind === "token" ? 227 : 238), `${label} sent ${total} requests`);
+    }));
+  });
+
+  test(`${kind} catches up as response time varies with width and between polls`, {}, async () => {
+    const profiles = [() => (n) => 10 + n * 0.16, (i) => [165, 62, 185, 85, 110, 48][i % 6]];
+    await Promise.all(profiles.map(async (latency) => {
+      const poll = recoveryReader(kind), trace = [];
+      let head = 21000;
+      do {
+        trace.push(await poll(head, { latency: latency(trace.length) }));
+        head += per;
+      } while (!trace.at(-1).level && trace.length < 40);
+      assert.ok(trace.at(-1).level && trace.length <= (kind === "token" ? 21 : 22), `caught up in ${trace.length} polls`);
+      assert.ok(trace.every((p, i) => p.moved || !i || trace[i - 1].moved), "no consecutive stalls");
+    }));
+  });
+
+  test(`${kind} relearns a lower range limit, waits for ten advancing polls, then grows up to its configured span`, {}, async () => {
+    const poll = recoveryReader(kind, { span: 1500, maxRanges: 1 });
+    assert.equal((await poll(1999)).moved, 1000);
+    const cut = await poll(3499, { limit: 750 });
+    assert.deepEqual(cut.attempts, [1500, 1000, 500], "the previously successful width can also be refused");
+    assert.equal(cut.moved, 500);
+    for (let i = 0; i < 2; i++) assert.equal((await poll(3499)).moved, 500);
+    for (let i = 0; i < 12; i++) assert.deepEqual((await poll(3499)).attempts, []);
+    for (let i = 0; i < 8; i++) assert.deepEqual((await poll(15000)).attempts, [500], "idle polls cannot expire the hold");
+    assert.deepEqual((await poll(15000)).attempts, [1000], "retry the last refused width");
+    assert.deepEqual((await poll(15000)).attempts, [1500], "respect the current configured cap when doubling");
+  });
+
+  test(`${kind} narrows a head-limited first request and reports a refused single block`, {}, async () => {
+    const poll = recoveryReader(kind);
+    const missing = await poll(1000, { limit: 0 });
+    assert.equal(missing.moved, 0);
+    assert.ok(missing.error);
+    assert.deepEqual(missing.attempts, [1], "one block cannot be split");
+    const recovered = await poll(1007, { limit: 3 });
+    assert.deepEqual(recovered.attempts, [8, 4, 2, 2, 2, 2], "split the attempted eight blocks, even with a 7,200-block configured span");
+    assert.equal(recovered.moved, 8);
+  });
+
+  test(`${kind} recovers after the provider sends a temporary JSON-RPC response`, {}, async () => {
+    await Promise.all(["request timed out", "too many requests"].map(async (rpcError) => {
+      const poll = recoveryReader(kind);
+      assert.equal((await poll(999 + per)).moved, per);
+      const head = 2999 + per;
+      const outage = await poll(head, { limit: 0, rpcError });
+      assert.ok(outage.error);
+      assert.equal(outage.moved, 0);
+      const restored = await poll(head);
+      assert.ok(restored.attempts.some((width) => width > per), "a temporary response allows growth once service resumes");
+      assert.ok((await poll(head)).level, "catch up by the fourth poll");
+    }));
+  });
+}

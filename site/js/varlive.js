@@ -643,7 +643,7 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
   let pending = new Set(), timer = 0, last = 0, clock = null, lastTicker = null, lastMarket = null, lastLg = null, lastLgl = null, lastLgs = null, src = null, fallback = null;
   // relay5 names the first trade itself (`first`, audit B06): once it has said anything (null too), no candle decides it,
   // and the minutes seen before it are held for the moment it names the trade
-  let relayFirst = false, held = [], heldForming = null;
+  let relayFirst = false, liveFirst = false, held = [], heldForming = null;
   // the newest ticker and exchanges' figures applied from the relay (the hourly file never replaces them, audit B08)
   let seenTk = null, seenMarket = null;
   const flush = () => { timer = 0; last = performance.now(); const ids = [...pending]; pending = new Set(); state.at = ledger.at; redraw(ids); status(); };
@@ -674,10 +674,28 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
   // opened twenty minutes after the first trade used to date it then). null: none yet. The minutes held before it from
   // its own minute on are drawn with it.
   const takeFirst = v => {
-    relayFirst = true; ledger.relayFirst = true;
+    relayFirst = true; liveFirst = true; ledger.relayFirst = true;
     state.first = v || null;
     const t = v ? Date.parse(v.trade || '') : NaN, lp = v && Number.isFinite(v.launch_price) ? v.launch_price : null;
-    if (!Number.isFinite(t)) return;
+    if (!Number.isFinite(t)) {
+      if (state.stage !== 'before') {
+        // A corrected schedule can withdraw the opening. Keep source minutes for a later evidenced correction, but
+        // return to the before-launch state now; an old hourly file must not resurrect the withdrawn price/return.
+        const m1 = doc.candles && doc.candles.m1;
+        if (m1) held = m1.ts.map((ts, i) => ({ start: Date.parse(ts), o: m1.o[i], h: m1.h[i], l: m1.l[i], c: m1.c[i], v: m1.v[i], closed: i < m1.ts.length - 1 })).slice(-1500);
+        lastTicker = seenTk || lastTicker; lastMarket = seenMarket || lastMarket;
+        const fresh = seedDoc(L || { at: null, venues: [{ venue: 'bybit', symbol: 'VARUSDT' }] },
+          { treasury: doc.treasury, treasury_daily: doc.treasury_daily }, doc.rehearsal || null);
+        for (const k of Object.keys(doc)) delete doc[k];
+        Object.assign(doc, fresh);
+        if (!L) doc.unarmed = true;
+        ledger.reset(doc); ledger.relayFirst = true;
+        ledger.launchAt = null;
+        if (doc.treasury) doc.treasury.since_launch = null;
+        go('before');
+      }
+      return;
+    }
     const start = Math.floor(t / MIN) * MIN;
     if (state.stage === 'before') {
       if (doc.unarmed || !L) return;              // taken again when the launch facts come (sink.launch)
@@ -689,19 +707,33 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
       if (lastTicker && !(lastTicker.ts < start)) ledger.ticker(lastTicker);
       if (lastMarket) ledger.venues(lastMarket);
       go('trading');
+      if (based && L.token) named(doc, L, false);
       learnToken();
       ledgerParts();
       return;
     }
     // trading already (a base, or the launch price arriving later): the relay's figures win over the tab's own
     const m = doc.market || (doc.market = {});
-    if (!based || !m.first_trade) {
+    if (m.first_trade !== iso(start)) {
       m.first_trade = iso(start);
       doc.events = [{ ts: iso(start), label: 'First trade', on: 'price' }].concat((doc.events || []).filter(e => e.label !== 'First trade'));
+      // Remove all bars that contain a now-ineligible minute. A partial coarse bucket is omitted, not relabelled as
+      // entirely after launch. Future bars still form normally; an earlier corrected origin never invents history.
+      for (const b of Object.values(doc.candles || {})) {
+        const keep = b.ts.map((ts, i) => Date.parse(ts) >= start ? i : -1).filter(i => i >= 0);
+        for (const k of Object.keys(b)) if (Array.isArray(b[k])) b[k] = keep.map(i => b[k][i]);
+      }
+      for (const [name, fm] of ledger.forming) if (!doc.candles[name]?.ts.includes(iso(fm.start))) ledger.forming.delete(name);
+      m.high = m.low = m.change_24h = null;
+      if (ledger.nmin) for (const k of ledger.nmin.keys()) if (k * 1000 < start) ledger.nmin.delete(k);
+      ledger.nForm = null;
+      since();
     }
-    if (lp != null && (!based || !Number.isFinite(m.launch_price))) m.launch_price = lp;
+    if (lp != null) m.launch_price = lp;
+    else delete m.launch_price;
+    delete m.since_launch;
     if (Number.isFinite(m.price)) ledger.change(Date.parse(ledger.at || '') || Date.now());
-    mark(['var.t_price', 'var.price']);
+    mark(['var.t_price', 'var.price', 'var.net']);
   };
   // the ledger's figures gone (a part sent as null, or a reset's new epoch): what the relay's ledger gave is cleared, never
   // left standing as if it were current (audit B08); nothing a base file brought is touched
@@ -734,7 +766,7 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
   // new epoch is drawn as a fresh tab would draw it; the treasury carries on (the relay does not reset its reader)
   const renew = () => {
     lastTicker = lastMarket = null; held = []; heldForming = null; seenTk = seenMarket = null;
-    relayFirst = false; state.first = undefined;
+    relayFirst = false; liveFirst = false; state.first = undefined;
     if (based) { clearLedger(new Set(['lg', 'lgl', 'lgs'])); return; }
     const T = doc.treasury, TD = doc.treasury_daily, rh = doc.rehearsal || null;
     for (const k of Object.keys(doc)) delete doc[k];
@@ -768,10 +800,11 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
         ledgerParts();
         return;
       }
+      if (relayFirst && k.start < Date.parse(doc.market && doc.market.first_trade)) return;
       mark(ledger.kline(k));
     },
     transfer: e => { if (state.stage !== 'before') mark(ledger.transfer(e)); },
-    netMinute: (start, net, closed) => { if (state.stage !== 'before') mark(ledger.netMinute(start, net, closed)); },
+    netMinute: (start, net, closed) => { if (state.stage !== 'before' && (!relayFirst || start >= Date.parse(doc.market && doc.market.first_trade))) mark(ledger.netMinute(start, net, closed)); },
     treasury: e => { mark(ledger.treasuryIn(e)); since(); },
     treasuryOut: e => mark(ledger.treasuryOut(e)),
     treasuryAt: t => { mark(ledger.treasuryAt(t)); since(); },
@@ -817,7 +850,7 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
       }
       else if (f === 'src' && v) { const up = v.treasury && typeof v.treasury.up === 'boolean' ? v.treasury.up : null; if (up !== state.treasuryUp) { state.treasuryUp = up; status(); } }
       else if (f === 'first') takeFirst(v);
-      else if (f === 'launch' && !based) { const l = relayLaunch(v); if (l) sink.launch(l); }
+      else if (f === 'launch') { const l = relayLaunch(v); if (l) sink.launch(l); }
       // the exchanges' figures; before the switch the latest is kept and drawn with the first trade
       else if (f === 'market' && v) { seenMarket = v; if (state.stage !== 'before') mark(ledger.venues(v)); else lastMarket = v; }
       // a ledger part gone (null): its figures are cleared, never left standing (audit B08)
@@ -882,7 +915,7 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
     const tkOk = fb.tk && Number.isFinite(fb.tk.price) && !(seenTk && !(fb.tk.ts > seenTk.ts));
     const mkOk = fb.market && !(seenMarket && !(fb.market.ts > seenMarket.ts));
     state.fallbackAt = (keep || !tkOk) && ledger.at && ledger.at > file.as_of ? ledger.at : file.as_of;
-    if (state.stage === 'before' && L) {
+    if (state.stage === 'before' && L && !liveFirst) {
       // the first trade the file keeps (relay5's `first`, copied by the publish job); a relay4-era file has none: as before
       const f1 = 'first' in fb ? fb.first : undefined, t1 = f1 ? Date.parse(f1.trade || '') : NaN;
       if (f1 !== undefined) {

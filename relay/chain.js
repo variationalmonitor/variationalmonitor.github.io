@@ -58,6 +58,13 @@ const safeText = (e) => {
   if (/^HTTP \d{3}$/.test(m)) return m;
   return "no answer";
 };
+// Providers also use range-error responses for a timeout or a throttle. A different endpoint or a later poll may serve
+// the very same width. Keep only the safe category and this distinction.
+const rangeRefusal = (error) => {
+  const e = mark(new RangeRefused(safeRpc(error)));
+  e.temporary = /timed out|too many requests|rate[- ]limit/i.test(error.message || "");
+  return e;
+};
 
 /** No second endpoint holding a range's last block confirmed an empty list (the range waits, or is read shorter). */
 export class Unconfirmed extends Error {}
@@ -65,6 +72,8 @@ export class Unconfirmed extends Error {}
 const REACH_MS = 600e3;
 // the widest range a reader reads before it has read one (round 13: it learns the endpoints' pace from there)
 const FIRST_SPAN = 1000;
+// Recheck a provider's range limit after ten polls that actually handed over blocks.
+const LIMIT_POLLS = 10;
 // how far the second of the endpoints that surely serve a range may trail the second serving head and still end it
 const SURE_GAP = 4;
 
@@ -141,7 +150,7 @@ export class Rpc {
   /** calls: [[method, params], ...] -> results in order. One HTTP request (a batch) per endpoint tried. A range refused
    *  by the endpoint throws RangeRefused at once (the caller narrows the range); anything else moves to the next.
    *  `tolerant`: a call the endpoint answers with an error (a revert) gives null in its place instead. */
-  async batch(calls, { tolerant = false, deadline = null, only = null, share = false, first = null } = {}) {
+  async batch(calls, { tolerant = false, deadline = null, only = null, share = false, first = null, retry429 = true } = {}) {
     let last = null, k = 0;
     // `only`: the endpoints to ask first (a reader's logs: those not known to refuse ranges this far back, item 10); the
     // others after them, last (round 3, defect 5: refusals come and go, and an endpoint never asked is never seen back)
@@ -175,7 +184,7 @@ export class Rpc {
         const bad = results.find((r) => r.error);
         if (bad) {
           const msg = safeRpc(bad.error);
-          if (RANGE.test(bad.error.message || "")) throw mark(new RangeRefused(msg));
+          if (RANGE.test(bad.error.message || "")) throw rangeRefusal(bad.error);
           if (ARCHIVE.test(bad.error.message || "")) throw mark(new ArchiveRefused(msg));
           throw mark(new Error(msg));
         }
@@ -186,13 +195,14 @@ export class Rpc {
         return results.map((r) => r.result);
       } catch (e) {
         this.count(i, this.kindOf(e));
-        if (e instanceof RangeRefused) { this.stats.last_error = `${new URL(url).host}: ${safeText(e)}`; throw e; }
+        if (e instanceof RangeRefused && !e.temporary) { this.stats.last_error = `${new URL(url).host}: ${safeText(e)}`; throw e; }
         last = e;
         this.stats.failures++;
         this.stats.last_error = `${new URL(url).host}: ${safeText(e)}`;
-        if (q < seq.length && /HTTP 429/.test(String(e && e.message))) again.push(i);
+        if (retry429 && q < seq.length && /HTTP 429/.test(String(e && e.message))) again.push(i);
       }
     }
+    if (last instanceof RangeRefused) throw last;
     throw mark(new Error(`no endpoint answered: ${last ? safeText(last) : "none asked"}`));
   }
 
@@ -242,7 +252,7 @@ export class Rpc {
       const got = calls.map((_, id) => {
         const r = byId.get(id);
         if (!r) throw mark(new Error("missing answer"));
-        if (r.error && RANGE.test(r.error.message || "")) throw mark(new RangeRefused(safeRpc(r.error)));
+        if (r.error && RANGE.test(r.error.message || "")) throw rangeRefusal(r.error);
         return r.error || r.result === undefined ? null : r.result;
       });
       this.count(i, "ok");
@@ -340,6 +350,39 @@ export class LogReader {
     this.head = null; this.trouble = null; this.endAt = null;
   }
 
+  /** Retry the last width that worked, or half the width actually requested if that no longer works. An explicit
+   *  range refusal or a second failed probe at the same width merits a longer hold. */
+  narrow(n, { refused = false, timedOut = false } = {}) {
+    const repeated = this.widthLimit && n === this.widthLimit.n;
+    this.widthLimit = { n, polls: refused || repeated ? LIMIT_POLLS : 0, timedOut };
+    if (this.lastGood && n <= this.lastGood.n) this.lastGood = null;
+    this.span = this.lastGood ? this.lastGood.n : Math.max(1, Math.floor(n / 2));
+    return this.span;
+  }
+
+  /** Record a range only after hand-over. A single failure permits growth on the next successful poll. An explicit
+   *  or repeated limit expires after ten advancing polls. Idle and failed polls supply no evidence about range width. */
+  recordRead(n, ms, previousLimit, first) {
+    const good = this.lastGood, limit = this.widthLimit;
+    this.lastRead = { n, ms };
+    if (!good || n >= good.n) this.lastGood = this.lastRead;
+    if (!this.paced) { this.paced = true; this.span = Math.min(this.span, n); }
+    if (limit && n >= limit.n) this.widthLimit = null;
+    else if (limit && limit === previousLimit && first && limit.polls > 0) limit.polls--;
+
+    if (n < this.span) return;
+    const wider = Math.min(this.maxSpan, this.span * 2);
+    if (!this.widthLimit || wider < limit.n) { this.span = wider; return; }
+    if (limit !== previousLimit || limit.polls > 0) return;
+    this.span = limit.n;
+    // A larger read used up a whole poll. While successful reads get slower with width, try the amount their measured
+    // pace suggests can fit. A fast recovery or two widths at the same latency can retry the full width.
+    if (limit.timedOut && !(good && n > good.n && ms <= good.ms)) {
+      const fit = Math.floor(n * this.readMs * 0.9 / Math.max(1, ms));
+      if (fit > n) this.span = Math.min(this.span, fit);
+    }
+  }
+
   /** The range it may read this poll ends at the highest block a second endpoint also holds (the second highest of the
    *  endpoints' heads, less the blocks held back), so the range's last block is one two endpoints can show and an empty
    *  list can be confirmed (finding A). It reads from the endpoint with the highest head first, except one more than
@@ -415,7 +458,8 @@ export class LogReader {
     }
     this.safe = safe;
     const logs = [];
-    let ranges = 0, aimed = false;
+    const previousLimit = this.widthLimit;
+    let ranges = 0, aimed = false, retried = false;
     this.ranges = [];
     // (round 13: this poll's ranges are as wide as the span learned, halved here for a range too slow for its share of the
     // poll and read again at once; the span itself is halved by a range slow on a fair share (a quarter of the poll's
@@ -430,20 +474,25 @@ export class LogReader {
       // than what last worked, with room left to read that; the rest are read with the whole of what is left)
       const t0 = Date.now(), left = deadline - t0, first = ranges === 0, good = this.lastGood;
       const share = Math.floor(Math.max(Math.min(this.readMs / 8, left), (left * 2) / 3));
-      // (no wider than the last read's pace says fits this share, and never narrower than the widest range read whole
-      // since: what last worked)
-      const pace = this.lastRead ? Math.floor((this.lastRead.n * share * 0.9) / Math.max(1, this.lastRead.ms)) : Infinity;
+      // (a later range of the poll: no wider than the last read's pace says fits what is left, and never narrower than
+      // the widest range read whole since, what last worked. The poll's first is as wide as the span: round 16, the pace
+      // took an answer's latency for a cost per block and held a catch-up at the width it started with)
+      const pace = !first && this.lastRead ? Math.floor((this.lastRead.n * share * 0.9) / Math.max(1, this.lastRead.ms)) : Infinity;
       const fit = Math.max(1, good ? good.n : 1, pace);
       const from = this.next;
-      let n = Math.min(safe, from + Math.min(size, fit) - 1) - from + 1, mainBy = deadline;
+      const n = Math.min(size, fit, safe - from + 1);
+      let mainBy = deadline;
       // read with the whole of what is left: one block (nothing narrower to try); the poll's first range when it is no
       // wider than what last worked, or before anything has (91af126's way); any range with no time left for a halved
-      // retry after it. Else its logs by a part of the poll, so one too slow is read again halved within it; the poll's
-      // first range keeps room for a read of what last worked, else it is that read
+      // retry after it. Else its logs by a part of the poll, so one too slow is read again halved within it. The poll's
+      // first range wider than what last worked keeps room to read that after it, when its own part is still as long as
+      // that read took. A later range as wide as the last success waits for a fresh poll if that read would no longer fit.
+      if (!first && good && n >= good.n && left < good.ms) break;
       if (n > 1 && !(first && (!good || n <= good.n))) {
-        const probe = first && good ? Math.min(share, left - good.ms * 1.25) : share;
-        if (probe >= this.readMs / 8 && left - probe >= this.readMs / 5) mainBy = t0 + Math.floor(probe);
-        else if (first && good) n = Math.min(n, good.n);
+        if (first && good) {
+          const probe = Math.min(share, left - good.ms * 1.25);
+          if (probe >= good.ms && probe >= this.readMs / 8) mainBy = t0 + Math.floor(probe);
+        } else if (share >= this.readMs / 8 && left - share >= this.readMs / 5) mainBy = t0 + share;
       }
       const to = from + n - 1, budget = mainBy - t0;
       let range;
@@ -453,20 +502,33 @@ export class LogReader {
         range = await this.readRange(from, to, deadline, mainBy);
         if (hand) await hand(range);
       } catch (e) {
-        if (e instanceof RangeRefused && this.span > 1) { this.span = Math.max(1, Math.floor(this.span / 2)); size = Math.min(size, this.span); continue; }
-        // a try wider than what last worked that failed otherwise (an endpoint throttled or refusing before its part was
-        // out): what last worked, with the rest of the poll, while it fits (round 15)
-        if (first && good && n > good.n && mainBy < deadline && !(e instanceof RangeSlow) && !(e instanceof RangeRefused) && !(e instanceof Unconfirmed)
-          && deadline - Date.now() >= Math.max(good.ms * 1.25, this.readMs / 5)) { size = good.n; continue; }
+        // A hand-over is retried from the same cursor. Only the provider's reads supply evidence about range sizes.
+        if (range) {
+          if (ranges) break;
+          throw e;
+        }
+        if (e instanceof RangeRefused && !e.temporary && n > 1) {
+          size = this.narrow(n, { refused: true });
+          retried = true;
+          continue;
+        }
+        // A provider can report overload before its deadline, even on a probe given the entire poll. Try a smaller
+        // range once if time remains. Otherwise the smaller width is already selected for the next poll.
+        if ((first || (good && n > good.n)) && n > 1 && !(e instanceof RangeSlow) && !(e instanceof Unconfirmed)) {
+          const left = deadline - Date.now();
+          if ((first && !retried) || left > 0) size = this.narrow(n, { timedOut: left <= 0 });
+          if (!retried && left >= Math.max(this.lastGood?.ms || 0, this.readMs / 5)) { retried = true; continue; }
+        }
         // too slow for its part of the poll: halved, never below what last worked, and read again now while a fifth of
         // the poll is left (round 13; round 15: the floor)
         if (e instanceof RangeSlow && n > 1) {
           const floor = good ? Math.min(good.n, n - 1) : 1;
           size = Math.max(1, Math.floor(n / 2), floor);
+          if (first && good && n > good.n) size = this.narrow(n);
           // (what this read showed: n blocks take longer than its part)
           if (!this.lastRead || this.lastRead.n / Math.max(1, this.lastRead.ms) > n / budget) this.lastRead = { n, ms: budget * 1.25 };
           if (budget >= this.readMs / 5) this.span = Math.max(floor, Math.min(this.span, size));
-          if (deadline - Date.now() >= this.readMs / 5) continue;
+          if (deadline - Date.now() >= this.readMs / 5) { retried = true; continue; }
           if (ranges) break;
         }
         // no second endpoint confirmed the range's end, and this poll found one of them refusing ranges this far back
@@ -475,16 +537,10 @@ export class LogReader {
           aimed = true;
           const sv = this.heads.filter((h) => this.rpc.servesSurely(h.i, from, h.n));
           const alt = sv.length >= 2 ? sv[1].n - this.confirm : null;
-          if (alt !== null && alt >= from && alt < to) { safe = alt; continue; }
+          if (alt !== null && alt >= from && alt < to) { safe = alt; retried = true; continue; }
         }
         // the ranges handed over before this one stand; this one is read again next poll
         if (ranges) break;
-        // out of time with nothing read, the whole poll given (a slow endpoint, a heavy range): the next poll tries half as
-        // wide, and what last worked is no floor once a range no wider failed with the whole poll (round 15)
-        if (Date.now() >= deadline && !(e instanceof RangeSlow)) {
-          if (this.span > 1) this.span = Math.max(1, Math.floor(this.span / 2));
-          if (good && n <= good.n) this.lastGood = null;
-        }
         if (e instanceof RangeRefused) throw e;
         throw new Error(`blocks ${from} to ${to} (to the second head, ${host(second)}'s) could not be read: ${short(e)}`);
       }
@@ -494,16 +550,10 @@ export class LogReader {
       logs.push(...range.logs);
       this.ranges.push({ from, to, toHash: range.toHash, at: range.at });
       ranges++;
-      // grown back while reads are fast, as far as the chain's span
-      const ms = Date.now() - t0;
-      this.lastRead = { n, ms };
-      // (what last worked: the widest range read whole since, the floor of every later range and span)
-      if (!good || n >= good.n) this.lastGood = { n, ms };
-      if (!this.paced) { this.paced = true; this.span = Math.min(this.span, n); }
-      // (fast: under 60% of the time it was given, so twice as wide would likely still fit)
-      if (n >= this.span && ms <= budget * 0.6) this.span = Math.min(this.maxSpan, this.span * 2);
+      this.recordRead(n, Date.now() - t0, previousLimit, first);
       size = this.span;
     }
+    if (!ranges && this.next <= safe && Date.now() >= deadline) throw new Error(`no range from block ${this.next} (to the second head, ${host(second)}'s) was read before the poll deadline`);
     logs.sort((a, b) => parseInt(a.log.blockNumber, 16) - parseInt(b.log.blockNumber, 16) || parseInt(a.log.logIndex, 16) - parseInt(b.log.logIndex, 16));
     return { head, logs, to: this.next - 1, trouble: this.trouble };
   }
@@ -513,6 +563,9 @@ export class LogReader {
    *  sorted by block and log index. Throws if any of it fails; nothing is kept from a range that throws. */
   async readRange(from, to, deadline, mainBy = deadline) {
     const params = this.filters.map((f) => [{ address: f.address, topics: f.topics, fromBlock: hex(from), toBlock: hex(to) }]);
+    // When a wider probe is throttled, spend its retry on the known working width. That read gets the normal second
+    // pass over throttled endpoints for both its logs and its confirmations.
+    const retry429 = !this.lastGood || to - from + 1 <= this.lastGood.n;
     // the range's last block in the same request: an endpoint that does not hold it yet answers it null, which counts as
     // no answer (the next endpoint is asked), so an empty list from an endpoint behind the head never counts
     // (asked only of endpoints not known to refuse a range starting this far back: item 10; those that surely serve it
@@ -529,13 +582,13 @@ export class LogReader {
       const cand = this.rpc.order().filter((i) => this.rpc.servesSurely(i, from) && held(i));
       // (every one at once, the first too: the range may come from another after a refusal or a throttle, and one throttled
       // is not waited on; the answer used is one from an endpoint that did not send the range)
-      if (cand.length >= 2) conf = cand.map((j2) => this.rpc.batchAt(j2, [...rest.map((j) => ["eth_getLogs", params[j]]), ["eth_getBlockByNumber", [hex(to), false]]], { deadline })
+      if (cand.length >= 2) conf = cand.map((j2) => this.rpc.batchAt(j2, [...rest.map((j) => ["eth_getLogs", params[j]]), ["eth_getBlockByNumber", [hex(to), false]]], { deadline, again: retry429 })
         .then((r) => ({ i: j2, r })).catch(() => null));
     }
     let got;
     try {
       got = await this.rpc.batch([...params.map((p) => ["eth_getLogs", p]), ["eth_getBlockByNumber", [hex(to), false]]],
-        { deadline: Math.min(deadline, mainBy), only: (i) => this.rpc.servesSurely(i, from) });
+        { deadline: Math.min(deadline, mainBy), only: (i) => this.rpc.servesSurely(i, from), retry429 });
     } catch (e) {
       if (!(e instanceof RangeRefused) && Date.now() >= Math.min(deadline, mainBy) - 5 && mainBy < deadline) throw new RangeSlow(`blocks ${from} to ${to} took longer than their share of the poll`);
       throw e;

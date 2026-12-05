@@ -35,6 +35,7 @@
 // Worker sets none of them.
 
 import { Hub } from "./hub.js";
+import { Opening } from "./opening.js";
 import { Market, VenueLink, ADAPTERS, own, SYMBOL } from "./venues.js";
 import { CHAINS, TREASURY, Rpc, LogReader, tokenFilters, tokenEvents, treasuryFilters, treasuryEvents, erc20, ledgerTransfers, agreedRange, stampLogs, RangeRefused, pad } from "./chain.js";
 import { Ledger, Replay, abandonBuild, dropGarbage, factsDigest, genRecord } from "./ledger.js";
@@ -275,10 +276,12 @@ export class Relay {
     // the epoch goes on across a restart (a deploy, an eviction): readers that were live resume (round 2 of the review);
     // a state not saved after every event has its seqs and versions skipped past (relay/hub.js)
     this.hub = Hub.restore(saved && saved.hub, {}, true, { skip: !(saved && saved.clean) });
-    // the launch's first trade and launch price (B06): their own key, written the moment each is known, so neither a
-    // restart nor an eviction can change them; only the operator's reset starts them again
-    this.first = (await this.ctx.storage.get("first")) || null;
-    this.hub.set("first", this.firstWire());
+    // The opening evidence is authoritative across evictions. `first` is the previous release's record (also kept as
+    // a compatibility copy); an upgrade validates it against the actual saved/configured launch facts before sending.
+    const legacyFirst = await this.ctx.storage.get("first");
+    this.firstCompat = !!legacyFirst;
+    this.opening = new Opening(await this.ctx.storage.get("opening"), legacyFirst);
+    this.first = this.opening.s.first;
     if (saved) {
       this.market.restore(saved.market);
       const f = saved.facts || {};
@@ -307,6 +310,11 @@ export class Relay {
       // never reached a minute unread and never slept on an unreadable secret)
       this.secretOkAt = saved.secret_ok_at || null;
     } else this.cursors = {};
+    const launch = factsOf(this.operator, this.found);
+    if (!saved && !this.operator && this.opening.s.at) launch.at = this.opening.s.at;
+    this.hub.set("launch", launch);
+    this.reconcileFirst([], Date.now());
+    await this.firstSaved;
     if (!this.dormant && (await this.ctx.storage.getAlarm()) === null) await this.arm(Date.now() + 1000);
   }
 
@@ -660,12 +668,16 @@ export class Relay {
    *  as bars nor counted in the 24-hour buys and sells; the exchanges' own 24-hour volume and the price are theirs. */
   firstMinute() {
     const at = Date.parse((this.hub.launch && this.hub.launch.at) || "");
+    // Rolling bar/net coverage is unchanged without `at`. Opening eligibility alone additionally requires activation
+    // evidence (Opening.from), so an archived minute can be useful history without becoming a fictitious launch.
     return Number.isFinite(at) ? at - 60e3 : -Infinity;
   }
 
   toHub(now, withStatus = false) {
     const from = this.firstMinute();
-    for (const b of this.market.close(this.market.clock(now))) if (b.start >= from) { this.hub.event("bar", b); this.noteFirst(b); }
+    const closed = this.market.close(this.market.clock(now));
+    this.reconcileFirst(closed, now);
+    for (const b of closed) if (b.start >= from) this.hub.event("bar", b);
     const f = this.market.forming(now), forming = f && f.start >= from ? f : null, tk = this.market.ticker(now);
     this.hub.set("tk", tk && { ...tk, ...this.net24(now, forming) });
     this.hub.set("bar", forming);
@@ -677,25 +689,29 @@ export class Relay {
     }
   }
 
-  /** The launch's first confirmed execution and its launch price (B06), from the closed one-minute bars the relay sends
-   *  (the first minute that counts is a minute before `at`, or any once the venues are open without `at`: firstMinute()):
-   *  the first trade is the first such bar with turnover (the page's isFirstTrade()); the launch price is the close of the
-   *  first five-minute bucket that holds it (the page's m5 rule), taken once a closed minute reaches the bucket's end.
-   *  Each is written to storage the moment it is known (the runtime holds outgoing messages until the write is durable),
-   *  never changed after, and started again only by the operator's reset. Null until it has happened. */
-  noteFirst(b) {
-    if (!b || !b.closed || !Number.isFinite(b.start) || !Number.isFinite(b.c)) return;
-    let f = this.first;
-    if (!f) {
-      if (!(b.v > 0)) return;
-      f = this.first = { trade: b.start, bucket: Math.floor(b.start / 300e3) * 300e3, close: null, price: null, price_at: null };
-    }
-    if (f.price !== null) return;
-    if (b.start >= f.bucket && b.start < f.bucket + 300e3) f.close = b.c;
-    // the bucket closed: its last minute, or a later one (a minute without a bar inside it leaves the last close)
-    if (b.start + 60e3 >= f.bucket + 300e3) { f.price = f.close; f.price_at = f.bucket + 300e3; }
-    try { this.ctx.storage.put("first", { ...f }); } catch (e) { console.log(`first trade not saved: ${short(e)}`); }
+  /** Recheck opening facts on facts changes, restores and closed bars. Recent historical evidence is Hub's own saved
+   *  window; only the selected five-minute bucket is pinned separately. No ticker or later bucket fills a missing
+   *  launch close. The unchanged public shape is sent as a correction (including null) to existing and new readers. */
+  reconcileFirst(bars = [], now = Date.now()) {
+    const changed = this.opening.update(this.hub.launch && this.hub.launch.at, this.hub.bars, bars, now);
+    this.first = this.opening.s.first;
+    if (changed) this.saveOpening();
     this.hub.set("first", this.firstWire());
+    return changed;
+  }
+
+  noteFirst(b) { return this.reconcileFirst(b ? [b] : []); }
+
+  saveOpening() {
+    const record = structuredClone(this.opening.s), first = record.first;
+    // One small record only when evidence changes, never a copy of the rolling history on every tick. Writes are
+    // started synchronously: Durable Object output gates hold outgoing corrections until their storage is durable.
+    const writes = [this.ctx.storage.put("opening", record)];
+    if (first) writes.push(this.ctx.storage.put("first", first));
+    else if (this.firstCompat) writes.push(this.ctx.storage.delete("first"));
+    this.firstCompat = !!first;
+    this.firstSaved = Promise.all(writes);
+    this.firstSaved.catch(e => console.log(`opening evidence not saved: ${short(e)}`));
   }
 
   /** `first` as readers are sent it: {trade: the first trade's minute (ISO), launch_price, launch_price_at (ISO)}, null
@@ -899,6 +915,9 @@ export class Relay {
     delete this.alerts.sent["ledger:overpaid"];
     // the first trade and launch price start again (a rehearsal over): the next first trade is the new epoch's
     this.first = null;
+    this.firstCompat = false;
+    this.opening = new Opening();
+    try { await this.ctx.storage.delete("opening"); } catch (e) { console.log(`opening evidence not cleared: ${short(e)}`); }
     try { await this.ctx.storage.delete("first"); } catch (e) { console.log(`first trade not cleared: ${short(e)}`); }
     this.resetDone = value; this.resetAt = iso(now);
     for (const ws of this.ctx.getWebSockets()) { try { ws.close(1012, "reset"); } catch { /* gone */ } }
@@ -1165,6 +1184,9 @@ export class Relay {
 
   // ---------- sources ----------
   async arrange(facts, now) {
+    // Facts may have been saved just before an eviction; repair a previously invalid opening before another snapshot.
+    this.hub.set("launch", facts);
+    this.reconcileFirst([], now);
     // the treasury: always (it is the live part before the launch)
     if (this.cfg.treasury && !this.treasury) {
       const t = this.cfg.treasury, c = this.cfg.chains[t.chain];
@@ -1207,6 +1229,11 @@ export class Relay {
       if (this.links.has(k)) continue;
       const a = own(ADAPTERS, v.venue);
       if (!a) continue;
+      if (this.opening.s.activated_at === null) {
+        this.opening.activate(now);
+        if (!this.reconcileFirst([], now)) this.saveOpening();
+        await this.firstSaved; // activation is durable before any subscription can return archived minutes
+      }
       this.market.add(k, v.venue, v.symbol, v.quote || a.quote(v.symbol), { sides: !!a.sides, now });
       // a local run's stub address in place of the venue's own (a venue with two sockets takes one per socket, in order)
       const override = own(this.cfg.venueUrls, v.venue);
@@ -1227,7 +1254,22 @@ export class Relay {
   onVenue(key, ups, now) {
     this.watchClock(now);
     let changed = false;
-    for (const u of ups) changed = this.market.apply(key, u, now) || changed;
+    const late = [], v = this.market.venues.get(key);
+    // A confirmed candle can arrive after Market has moved on (reconnects and out-of-order venue messages). It may
+    // correct opening evidence, but it does not rewind current prices, fabricate a whole minute from one trade, or
+    // replace an already selected reference candle with another venue's close.
+    for (const u of ups) {
+      const fx = v && v.usd();
+      if (v && this.opening.confirmActivationTrade(u, key, now)) {
+        if (!this.reconcileFirst([], now)) this.saveOpening();
+        changed = true;
+      }
+      if (fx && u.k === "kline" && u.closed && (u.start <= this.market.closedUpTo || (v.bar && u.start < v.bar.start))) {
+        late.push({ start: u.start, c: u.c * fx, v: u.vq * fx, closed: true, ref: key, late: true });
+      }
+      changed = this.market.apply(key, u, now) || changed;
+    }
+    if (late.length) changed = this.reconcileFirst(late, now) || changed;
     if (!changed || this.timer) return;
     this.timer = setTimeout(() => { this.timer = 0; this.toHub(Date.now()); this.flush(); }, this.frameMs());
   }
