@@ -224,6 +224,11 @@ export class Relay {
       if (!this.role && own(ROLES, saved.role)) this.role = saved.role;
       if (saved.alerts) this.alerts = saved.alerts;
       if (saved.ledger) this.lgc = { ...this.lgc, ...saved.ledger };
+      // the operator's keys in force from the first tick, from what was saved, not from the next read of the keys (round
+      // 11: the switch "off" applied nothing only after the keys were read again, up to a minute): the ledger's switch and
+      // the day's budget (the facts, the reset done and the rehearsal's sleep are restored above and below)
+      if (this.lgc.seen) this.lgSwitch = this.lgc.switch ?? null;
+      if (this.lgc.rows_ops !== undefined) this.rowsDayOps = this.lgc.rows_ops;
       // the endpoints' counters, kept across wakes (they used to start again at every alarm)
       if (saved.endpoints) { this.endpointsSince = saved.endpoints.since; this.savedBy = saved.endpoints.by || {}; }
       this.dormant = !!saved.dormant;
@@ -238,7 +243,15 @@ export class Relay {
   /** The OPS keys and the tag of this object (`live` when nothing says otherwise: the object deployed first). */
   get keys() { return own(ROLES, this.role) || ROLES.live; }
 
+  /** A save at once for an operator's key that changed (round 11: in force after an eviction), and the tick's own save
+   *  still made at its end (the tick may change more after the keys are read). */
+  async saveKeys(now) {
+    try { await this.save(now); } catch (e) { console.log(`state not saved: ${short(e)}`); }
+    this.saveDue = true;
+  }
+
   async save(now) {
+    this.saveDue = false;
     // clean: saved after every tick (nothing followed but the treasury, no venues), so a restore loses nothing
     const clean = this.links.size === 0 && !this.token;
     if (!this.endpointsSince) this.endpointsSince = iso(now);
@@ -545,7 +558,7 @@ export class Relay {
     const clean = this.links.size === 0;
     // each tick while nothing is followed (a 20 s tick); with a token, every SAVE_MS: at a 5 s tick, a save each tick was
     // 17,280 rows written a day before the venues open (item 3's daily rows)
-    if ((clean && !this.token) || now - this.lastSave >= this.cfg.SAVE_MS) await this.save(now);
+    if ((clean && !this.token) || this.saveDue || now - this.lastSave >= this.cfg.SAVE_MS) await this.save(now);
     this.flush();
   }
 
@@ -688,7 +701,10 @@ export class Relay {
       try {
         const v = await ops.get(k.secret);
         this.secretOkAt = now;
+        const was = this.dormant;
         this.dormant = v === null;
+        // asleep or awake kept at once, so it holds after an eviction (round 11)
+        if (was !== this.dormant) await this.saveKeys(now);
         if (v !== null) {
           const gen = (await sha256(`rehearsal:${v}`)).slice(0, 16);           // (a digest: the secret itself is never kept)
           if (this.secretGen && this.secretGen !== gen) {
@@ -726,7 +742,7 @@ export class Relay {
         if (this.lgc.seen && typeof v === "string" && v.startsWith("rebuild")) this.lgc.rebuild = v;
         this.lgc.switch = v;
         // kept at once: an eviction right after a "rebuild" must not start it over, nor lose it
-        if (this.lgc.seen) { try { await this.save(now); } catch (e) { console.log(`state not saved: ${short(e)}`); } }
+        if (this.lgc.seen) await this.saveKeys(now);
       }
       this.lgc.seen = true;
       this.lgSwitch = v;
@@ -740,8 +756,10 @@ export class Relay {
       const n = v !== null && /^\s*\d+\s*$/.test(v) ? parseInt(v, 10) : null;
       if (n !== this.rowsDayOps) {
         if (v !== null && n === null) console.log(`the OPS key \`${k.rows}\` is not a whole number; LEDGER_ROWS_DAY stands`);
-        this.rowsDayOps = n;
+        this.rowsDayOps = n; this.lgc.rows_ops = n;
         if (this.lgc.status === "stopped" && this.lgc.rows_stop) this.lgc.retry_at = 0;
+        // kept at once, so it is in force after an eviction (round 11)
+        await this.saveKeys(now);
       }
     } catch (e) {
       console.log(`the ledger's day budget could not be read: ${short(e)}`);
@@ -751,8 +769,11 @@ export class Relay {
       const v = await ops.get(k.launch);
       const op = parse(v);
       if (v !== null && !op) { console.log("operator facts: the KV value `launch` is not JSON; ignored"); return; }
-      if (JSON.stringify(op) !== JSON.stringify(this.operator)) console.log(`operator facts changed: ${v === null ? "none" : v.slice(0, 300)}`);
+      const changed = JSON.stringify(op) !== JSON.stringify(this.operator);
+      if (changed) console.log(`operator facts changed: ${v === null ? "none" : v.slice(0, 300)}`);
       this.operator = op;
+      // kept at once, so they are in force after an eviction (round 11)
+      if (changed) await this.saveKeys(now);
     } catch (e) {
       console.log(`operator facts could not be read: ${short(e)}`);
     }
@@ -985,9 +1006,11 @@ export class Relay {
         () => "The token's chain reader is reading again.");
     }
     // a ledger that does not open (B09): told once it has failed for LEDGER_BEHIND_MS, and when it opens
-    if (this.token && this.ctx.storage.sql && (!this.ledger || this.lgStatus(this.ledger).status === "live" || !a.open["ledger:open"])) {
+    // (also when the facts name a token that is not followed yet, its decimals unknown and the chain unreadable: round 11)
+    const fl = factsOf(this.operator, this.found), named = !!(fl.token && fl.chain && own(this.cfg.chains, fl.chain));
+    if ((this.token || named) && this.ctx.storage.sql && (!this.ledger || this.lgStatus(this.ledger).status === "live" || !a.open["ledger:open"])) {
       await this.trouble("ledger:open", !this.ledger, now, c.LEDGER_BEHIND_MS,
-        (ms) => `The token's ledger could not be opened for ${Math.max(1, Math.round(ms / 60e3))} minutes (${this.ledgerErr || "no error kept"}); none of its figures are sent until it opens. It is tried again every tick.`,
+        (ms) => `The token's ledger could not be opened for ${Math.max(1, Math.round(ms / 60e3))} minutes (${this.ledgerErr || (this.token ? "no error kept" : "no token is followed yet: its decimals are not known")}); none of its figures are sent until it opens. It is tried again every tick.`,
         () => "The token's ledger is open again.");
     }
     if (!this.links.size) {
