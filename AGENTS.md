@@ -1276,6 +1276,32 @@ The audit's round, part two (`relay5`, 5 Dec 2026; the same tests file, each fai
   gateway (`optimism.gateway.tenderly.co`; its Arbitrum, Ethereum and Base gateways are in use), BNB Chain's other
   data seeds (`bsc-dataseed1.bnbchain.org`).
 
+The independent review of round one, and the class it opened (round 3, 5 Dec 2026). Eight defects, all reproduced:
+1 (on `main` too) a deposit address rule (b) learned, later named in `exchange`, `pools` or `vesting`, had its earlier
+transfers filed again (EDGE, edgeX's spot contract named after day one: Sent to an exchange 22,119,194.15 became
+27,755,157.28 at day fourteen); 2 B18 made any sender into a published address a deposit address (a pool, the largest
+wallet); 3 a burn address named late missed what it received before the window; 4 a `from_block` given late left the
+holders' launch figures and the series anchored at a payment filed as a claim; 5 one archive refusal kept an endpoint
+out for ten minutes; 6 refused erases carried the day's rows again each time; 7 a late `exclude` could empty
+`lgl.claims`; 8 the reference reader dropped `first`. One test closes the class of a fact that arrives late
+(`tests/relay-late-facts.test.mjs`): every fact and list (token_block, from_block, distributor, exclude, exchange, pools,
+vesting, burn, supply) given late at every point of small seeded histories (1,296 orders) and at four points of 30
+more (1,080), in pairs both orders (2,916 and their singles), with evictions; EDGE's spot contract named late in
+`exchange`, `exclude` and with every list; and each fact late through the relay object, then the operator's rebuild.
+Every figure sent ends equal to the ledger that had every fact from the first block, or null while `covered().gaps`
+names the fact (the operator told, `src.ledger.uncovered`); after the rebuild, equal. It fails on 7505444 and 6ae2d54.
+What changed besides the eight: rule (b) learns a forwarder at once only with recipients' tokens pending at it, marks a
+bare forwarder (`dep` 2) and learns it when a recipient's transfer to it would be filed elsewhere, never the
+distributor (EDGE learns the reader's 389 and 628 again, matched by an independent replay); the series and the
+holders' launch figures need the claims; a late burn address that received tokens before the window leaves the burn
+null and told until a rebuild; a burn address has no wallet row; a late burn address's movements lose the kind the
+chain gave it; the hour in progress is taken again after a re-filing; `lgl` is ranked before `lg` is built (its
+largest wallets' share was the previous ranking's); a supply given or changed re-ranks the lists at once; the erase is
+one transaction. Defect 5: with fewer than two endpoints that serve and could move the reader, their reach is
+forgotten; a refusing endpoint is asked last, not never; the endpoint table adds refusals that come and go (81 cells
+with it or a lasting refusal, 324 runs): none stalls longer than 7505444 in the same cell
+(`tests/relay-endpoint-deployed.json`, measured once on that commit).
+
 For the page builder (what readers are sent that changed in `relay5`; field, before, after, what the page must do):
 1. `lg.genesis.tokens`, `lg.genesis.share`, `lg.bands.rows[].share`, `lgs.claimed_share`, `lgs.held_share`,
    `lgl.recipients[].share`. Before: 0 (and the total 0) when the distributor was funded before `from_block`. After: the
@@ -1336,6 +1362,16 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
    fewer of each). `lgl.recipients`: equal claims ordered by address. Nothing for the page to change.
 16. `src.*.last_error`, `src.chain.trouble`, `src.treasury.trouble`: an endpoint's failure as its host, a category and
    a code, never the provider's text (operator-facing).
+17. `lgs` and `lg.holders.at_launch`, `since_launch`, `change_24h` (round 3). Before: present whenever holders were
+   known. After: null while the claims are unknown or not covered (no `exclude`, no distributor, no `from_block`, or a
+   `from_block` given late), since every hour runs from the first claim's. The page hides null.
+18. `lg.burn`: also null when a burn address was named late after receiving tokens before the claims window (told in
+   `src.ledger.uncovered`, fact `burn`), until a rebuild. `lg.burn.list[].tx` and `lgl.claims[].tx`: null for a burn or
+   a claim filed again from the movements after a list named late (told, fact `burn` or `exclude`, value
+   `transactions`). The page shows such a row without its link.
+19. The wallet lookup: the zero and the burn addresses have no row (404) unless they claimed.
+20. `relay/reader.js` (the reader the page can lift): `FIELDS` now includes `first`; it is exported, held equal to the
+   hub's `STATE`.
 
 ## Changes on 24 Nov 2026
 
