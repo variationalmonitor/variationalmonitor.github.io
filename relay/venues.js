@@ -699,7 +699,8 @@ export class VenueLink {
     try {
       const ws = await this.open(leg.url);
       if (this.stopped) { try { ws.close(1000, "stopped"); } catch { /* gone */ } return; }
-      leg.ws = ws; leg.state = "open"; leg.lastMsg = now; leg.lastPing = now; leg.gotData = false; leg.openedAt = now;
+      // (its life counted from its own opening, not from the tick that asked for it: round 15)
+      leg.ws = ws; leg.state = "open"; leg.lastMsg = now; leg.lastPing = now; leg.gotData = false; leg.openedAt = this.clock();
       ws.addEventListener("message", (e) => this.message(leg, e.data));
       ws.addEventListener("close", (e) => { if (leg.ws === ws) { const t = this.clock(); this.noteClose(leg, "venue", e, t); this.drop(leg, t, true); } });
       ws.addEventListener("error", (e) => { if (leg.ws === ws) { const t = this.clock(); this.noteClose(leg, "error", e, t); this.drop(leg, t, true); } });
@@ -756,6 +757,8 @@ export class VenueLink {
   drop(leg, now, remote = false) {
     const ws = leg.ws;
     if (leg.sides && leg.gotData) { this.stats.gaps++; this.onState(this.key, false, now); }
+    // (one gap a socket that had sent trades: the failed reconnects after it are the same gap, round 15)
+    leg.gotData = false;
     leg.ws = null; leg.state = "closed";
     if (ws && !remote) { try { ws.close(1000, "reconnect"); } catch { /* gone */ } }
     leg.retryAt = now + Math.min(60e3, 2e3 * 2 ** leg.attempts);

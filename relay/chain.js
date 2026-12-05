@@ -424,13 +424,28 @@ export class LogReader {
     // thousand blocks at most and grows from there, twice as wide after each fast read, within the poll too)
     let size = this.paced ? this.span : Math.min(this.span, FIRST_SPAN);
     while (this.next <= safe && ranges < this.maxRanges && Date.now() < deadline) {
-      // its logs may take at most half of what is left of the poll (round 13): one too large for the endpoints' pace
-      // fails early enough to be read again halved within the same poll, and leaves time for the confirmations and the
-      // blocks' times
-      const t0 = Date.now(), share = Math.floor(Math.max(Math.min(this.readMs / 8, deadline - t0), ((deadline - t0) * 2) / 3)), mainBy = t0 + share;
-      // (no wider than the last read's pace says fits this share: its blocks and its time, latency included)
-      const fit = this.lastRead ? Math.max(1, Math.floor((this.lastRead.n * share * 0.9) / Math.max(1, this.lastRead.ms))) : Infinity;
-      const from = this.next, to = Math.min(safe, from + Math.min(size, fit) - 1), n = to - from + 1;
+      // (round 15, the review of 8cb351a: round 13 cut every range at two thirds of what was left of the poll and took the
+      // time for a cost per block, so an endpoint whose answers take 70% of the poll, however few blocks, had every range
+      // cut and halved to one block, and that one cut too: the reader never moved. Now a range is cut only to try wider
+      // than what last worked, with room left to read that; the rest are read with the whole of what is left)
+      const t0 = Date.now(), left = deadline - t0, first = ranges === 0, good = this.lastGood;
+      const share = Math.floor(Math.max(Math.min(this.readMs / 8, left), (left * 2) / 3));
+      // (no wider than the last read's pace says fits this share, and never narrower than the widest range read whole
+      // since: what last worked)
+      const pace = this.lastRead ? Math.floor((this.lastRead.n * share * 0.9) / Math.max(1, this.lastRead.ms)) : Infinity;
+      const fit = Math.max(1, good ? good.n : 1, pace);
+      const from = this.next;
+      let n = Math.min(safe, from + Math.min(size, fit) - 1) - from + 1, mainBy = deadline;
+      // read with the whole of what is left: one block (nothing narrower to try); the poll's first range when it is no
+      // wider than what last worked, or before anything has (91af126's way); any range with no time left for a halved
+      // retry after it. Else its logs by a part of the poll, so one too slow is read again halved within it; the poll's
+      // first range keeps room for a read of what last worked, else it is that read
+      if (n > 1 && !(first && (!good || n <= good.n))) {
+        const probe = first && good ? Math.min(share, left - good.ms * 1.25) : share;
+        if (probe >= this.readMs / 8 && left - probe >= this.readMs / 5) mainBy = t0 + Math.floor(probe);
+        else if (first && good) n = Math.min(n, good.n);
+      }
+      const to = from + n - 1, budget = mainBy - t0;
       let range;
       try {
         // every await of a range (its logs, the confirmations of empty lists, its blocks' times), then its hand-over to
@@ -439,12 +454,18 @@ export class LogReader {
         if (hand) await hand(range);
       } catch (e) {
         if (e instanceof RangeRefused && this.span > 1) { this.span = Math.max(1, Math.floor(this.span / 2)); size = Math.min(size, this.span); continue; }
-        // too slow for its share: halved, and read again now while a fifth of the poll is left (round 13)
+        // a try wider than what last worked that failed otherwise (an endpoint throttled or refusing before its part was
+        // out): what last worked, with the rest of the poll, while it fits (round 15)
+        if (first && good && n > good.n && mainBy < deadline && !(e instanceof RangeSlow) && !(e instanceof RangeRefused) && !(e instanceof Unconfirmed)
+          && deadline - Date.now() >= Math.max(good.ms * 1.25, this.readMs / 5)) { size = good.n; continue; }
+        // too slow for its part of the poll: halved, never below what last worked, and read again now while a fifth of
+        // the poll is left (round 13; round 15: the floor)
         if (e instanceof RangeSlow && n > 1) {
-          size = Math.max(1, Math.floor(n / 2));
-          // (what this read showed: n blocks take longer than its share)
-          if (!this.lastRead || this.lastRead.n / Math.max(1, this.lastRead.ms) > n / share) this.lastRead = { n, ms: share * 1.25 };
-          if (share >= this.readMs / 5) this.span = Math.max(1, Math.min(this.span, size));
+          const floor = good ? Math.min(good.n, n - 1) : 1;
+          size = Math.max(1, Math.floor(n / 2), floor);
+          // (what this read showed: n blocks take longer than its part)
+          if (!this.lastRead || this.lastRead.n / Math.max(1, this.lastRead.ms) > n / budget) this.lastRead = { n, ms: budget * 1.25 };
+          if (budget >= this.readMs / 5) this.span = Math.max(floor, Math.min(this.span, size));
           if (deadline - Date.now() >= this.readMs / 5) continue;
           if (ranges) break;
         }
@@ -458,8 +479,12 @@ export class LogReader {
         }
         // the ranges handed over before this one stand; this one is read again next poll
         if (ranges) break;
-        // out of time with nothing read (a slow endpoint, a heavy range): the next poll tries half as wide
-        if (Date.now() >= deadline && this.span > 1 && !(e instanceof RangeSlow)) this.span = Math.max(1, Math.floor(this.span / 2));
+        // out of time with nothing read, the whole poll given (a slow endpoint, a heavy range): the next poll tries half as
+        // wide, and what last worked is no floor once a range no wider failed with the whole poll (round 15)
+        if (Date.now() >= deadline && !(e instanceof RangeSlow)) {
+          if (this.span > 1) this.span = Math.max(1, Math.floor(this.span / 2));
+          if (good && n <= good.n) this.lastGood = null;
+        }
         if (e instanceof RangeRefused) throw e;
         throw new Error(`blocks ${from} to ${to} (to the second head, ${host(second)}'s) could not be read: ${short(e)}`);
       }
@@ -469,11 +494,14 @@ export class LogReader {
       logs.push(...range.logs);
       this.ranges.push({ from, to, toHash: range.toHash, at: range.at });
       ranges++;
-      // grown back while reads are fast (a third of the poll's bound or less for a whole range), as far as the chain's span
-      this.lastRead = { n, ms: Date.now() - t0 };
+      // grown back while reads are fast, as far as the chain's span
+      const ms = Date.now() - t0;
+      this.lastRead = { n, ms };
+      // (what last worked: the widest range read whole since, the floor of every later range and span)
+      if (!good || n >= good.n) this.lastGood = { n, ms };
       if (!this.paced) { this.paced = true; this.span = Math.min(this.span, n); }
-      // (fast: under half of its own share, so twice as wide would still fit it)
-      if (n >= this.span && Date.now() - t0 <= share * 0.6) this.span = Math.min(this.maxSpan, this.span * 2);
+      // (fast: under 60% of the time it was given, so twice as wide would likely still fit)
+      if (n >= this.span && ms <= budget * 0.6) this.span = Math.min(this.maxSpan, this.span * 2);
       size = this.span;
     }
     logs.sort((a, b) => parseInt(a.log.blockNumber, 16) - parseInt(b.log.blockNumber, 16) || parseInt(a.log.logIndex, 16) - parseInt(b.log.logIndex, 16));

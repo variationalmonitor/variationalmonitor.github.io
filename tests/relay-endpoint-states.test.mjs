@@ -13,11 +13,10 @@
 // (2) it never passes over a log an honest endpoint holds (every block from its start to its place, each once); (3) when
 // it stops moving, the owner is told (the relay's count of polls that failed or reported trouble reaches its threshold)
 // within the bound, with a line that names an endpoint; (4) no poll takes longer than its bound. Times are scaled down
-// (timeout 2,500 ms, a poll 200 ms, the heads 80 ms; production: 8 s, 2.5 s, 1.2 s; the bounds in real time below are SLACK times their own), the minutes are the relay's own (a
+// (timeout 2,500 ms, a poll 200 ms, the heads 80 ms; production: 8 s, 2.5 s, 1.2 s; on a clock the test controls, round 15), the minutes are the relay's own (a
 // simulated clock: the treasury read every 20 s, the token every 5 s, the stuck time 60 s, told after 6 and 12 in a row).
-import test from "node:test";
+import test0 from "node:test";
 import assert from "node:assert/strict";
-import { performance } from "node:perf_hooks";
 import { LogReader, Rpc, tokenFilters, treasuryFilters, treasuryEvents, tokenEvents, TRANSFER, TREASURY } from "../relay/chain.js";
 import { Relay, factsOf } from "../relay/worker.js";
 import { sqlStorage } from "./relay-sql.mjs";
@@ -33,13 +32,32 @@ const SEEN = (states) => states.some((x) => HEALTHY.has(x));
 const VARIANTS = { a: { from: 900, span: 2000, zero: false }, b: { from: 600, span: 100, zero: true } };
 const MARGIN = 20, PER_POLL = 8, START = 900, TS0 = Math.floor(Date.now() / 1000);
 const READ = 200, HEAD = 80;
-// The bounds in real milliseconds hold on a loaded machine (a full rehearsal at load average 4.3, 4 Dec 2026, made one
-// 200 ms poll take 385 ms: its timers fired late): a poll may take SLACK times its own bound (READ, or READ and the
-// ledger's share, plus what a request in flight takes to stop), and the endpoints' timeout is set far enough above that
-// (TIMEOUT, 12 times READ) that a request outliving its poll's deadline would still take more than three times the
-// bound allowed. What is proven stays: no poll outlasts its read bound, and a request in flight stops at it.
-const SLACK = 2, TIMEOUT = 2500;
-const POLL_MAX = SLACK * (READ + 150);
+// (round 15) Every run here is on a clock the test controls (`onClock`): Date and setTimeout are mocked, AbortSignal.timeout
+// runs on that clock, and the clock moves a millisecond at a time while a run is pending, all its pending work settled
+// first. A poll's time is then its own, whatever the machine's load (real-time bounds with a slack of two failed on busy
+// machines: 385 ms for a 200 ms poll on 4 Dec, 702 ms on 5 Dec), so the bounds are exact: no poll outlasts its read
+// bound by more than the clock's step, and a request in flight stops at it (the endpoints' timeout, TIMEOUT, is twelve
+// times the bound).
+const TIMEOUT = 2500, STEP = 1;
+// every test of this file on that clock
+const test = (name, opts, fn) => test0(name, opts, (t) => onClock(t, () => fn(t)));
+const POLL_MAX = READ + STEP;
+async function onClock(t, fn) {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const orig = AbortSignal.timeout;
+  AbortSignal.timeout = (ms) => { const c = new AbortController(); setTimeout(() => c.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError")), ms); return c.signal; };
+  let done = false, out, err;
+  Promise.resolve().then(fn).then((v) => { out = v; }, (e) => { err = e; }).finally(() => { done = true; });
+  try {
+    while (!done) {
+      for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r));
+      if (!done) t.mock.timers.tick(STEP);
+    }
+  } finally { AbortSignal.timeout = orig; t.mock.timers.reset(); }
+  if (err) throw err;
+  return out;
+}
+const sleepOn = (ms, signal) => new Promise((ok, no) => { const x = setTimeout(ok, ms); if (signal) signal.addEventListener("abort", () => { clearTimeout(x); no(signal.reason); }); });
 const h = (n) => "0x" + n.toString(16), pad = (a) => "0x" + "0".repeat(24) + a.slice(2);
 const A = (n) => "0x" + n.toString(16).padStart(40, "0");
 const TOKEN = A(0xe0), DIST = A(0xd1);
@@ -48,8 +66,8 @@ const cells = [];
 for (let a = 0; a < 7; a++) for (let b = a; b < 7; b++) for (let c = b; c < 7; c++) cells.push([STATES[c], STATES[b], STATES[a]]);
 
 /** The chain and three endpoints in `states`; `w.T` is the chain's head (moved by the test). */
-function world(states, cadence, zero = false, reach = 6) {
-  const w = { T: 1000, n429: {} };
+function world(states, cadence, zero = false, reach = 6, lat = 0) {
+  const w = { T: 1000, n429: {}, lat };
   const tsOf = (b) => TS0 + Math.round(((b - 1000) * cadence) / PER_POLL);
   // (item 10) archive: at the head, serving only ranges that start within `reach` blocks of it (publicnode's free tier);
   // holds: a block under the head, holding its own head; under: four under; *429: the same, every third request HTTP 429
@@ -91,6 +109,8 @@ function world(states, cadence, zero = false, reach = 6) {
     // (a fixed pseudo-random draw per endpoint: about one request in eight refused, arb1's share on 4 Dec 2026 was 11%)
     if (st.endsWith("429") && ((w.n429[st] = ((w.n429[st] ?? (st.length * 7919)) * 1103515245 + 12345) % 2147483648) / 2147483648) < 0.12) return new Response("Too Many Requests", { status: 429 });
     const body = JSON.parse(init.body), out = Array.isArray(body) ? body.map((x) => answer(st, x)) : answer(st, body);
+    // (round 15) an answer with logs in it takes `lat` ms, however many blocks it covers (an empty list's stays quick)
+    if (w.lat && [].concat(out).some((x) => Array.isArray(x.result) && x.result.length && x.result[0].topics)) await sleepOn(w.lat, init.signal);
     if (st === "slow") {
       await new Promise((resolve, reject) => {
         const t = setTimeout(resolve, 5000);
@@ -106,16 +126,16 @@ const urls = ["https://e0.example", "https://e1.example", "https://e2.example"];
 const names = (msg) => /e[012]\.example/.test(String(msg));
 
 /** One reader (treasury or token) over `polls` polls on a simulated clock: what each poll did. */
-async function runReader(kind, states, polls, variant = "a", reach = 6) {
-  const v = VARIANTS[variant], cadence = kind === "treasury" ? 20 : 5, w = world(states, cadence, v.zero, reach);
+async function runReader(kind, states, polls, variant = "a", reach = 6, { lat = 0, per = PER_POLL, from = null } = {}) {
+  const v = VARIANTS[variant], cadence = kind === "treasury" ? 20 : 5, w = world(states, cadence, v.zero, reach, lat);
   let now = TS0 * 1000;
   const rpc = new Rpc(urls, { fetchImpl: w.fetchImpl, timeoutMs: TIMEOUT });
-  const r = new LogReader({ rpc, filters: kind === "treasury" ? treasuryFilters() : tokenFilters({ token: TOKEN, distributor: DIST }), from: v.from,
+  const r = new LogReader({ rpc, filters: kind === "treasury" ? treasuryFilters() : tokenFilters({ token: TOKEN, distributor: DIST }), from: from ?? v.from,
     confirm: kind === "treasury" ? 0 : 2, span: v.span, maxRanges: 4, readMs: READ, headMs: HEAD, margin: MARGIN, stuckMs: 60000, clock: () => now });
   const seen = new Map(), out = [];
   for (let k = 0; k < polls; k++) {
     now = (TS0 + k * cadence) * 1000;
-    const before = r.next, t = performance.now();
+    const before = r.next, t = Date.now();
     let err = null;
     try {
       // handed over range by range, as the relay does
@@ -126,8 +146,9 @@ async function runReader(kind, states, polls, variant = "a", reach = 6) {
       err = r.trouble;
     } catch (e) { err = String(e.message || e); }
     // how far behind the chain's real head its place is, and whether it read all it could (level with its second head)
-    out.push({ k, at: k * cadence, moved: r.next > before, err, ms: performance.now() - t, lag: w.T - (r.next - 1), level: Number.isFinite(r.safe) && r.next - 1 >= r.safe, next: r.next });
-    w.T += PER_POLL;
+    out.push({ k, at: k * cadence, moved: r.next > before, err, ms: Date.now() - t, lag: w.T - (r.next - 1), level: Number.isFinite(r.safe) && r.next - 1 >= r.safe, next: r.next,
+      span: r.span, last: r.ranges && r.ranges.length ? r.ranges.at(-1).to - r.ranges.at(-1).from + 1 : null });
+    w.T += per;
   }
   return { out, seen, next: r.next, cadence };
 }
@@ -172,7 +193,7 @@ for (const kind of ["treasury", "token"]) for (const variant of ["a", "b"]) {
     for (let i = 0; i < cells.length; i += 21) runs.push(...(await Promise.all(cells.slice(i, i + 21).map((st) => runReader(kind, st, polls, variant)))));
     let stalled = 0;
     cells.forEach((st, i) => { if (check(kind, st, runs[i], variant).stalled) stalled++; });
-    console.log(`# ${kind} ${variant}: 84 cells, ${stalled} where it stops (each told within its bound)`);
+    process.stdout.write(`# ${kind} ${variant}: 84 cells, ${stalled} where it stops (each told within its bound); the longest poll ${Math.max(...runs.flatMap((x) => x.out.map((p) => p.ms)))} ms\n`);
   });
 }
 
@@ -195,15 +216,15 @@ test("every state of three endpoints, the ledger (one range a poll; catch-ups wi
     const out = [];
     for (let k = 0; k < 20; k++) {
       now = (TS0 + k * 5) * 1000;
-      const before = r.ledger.cursor, t0 = performance.now();
+      const before = r.ledger.cursor, t0 = Date.now();
       await r.pollChain();
       out.push({ k, moved: r.ledger.cursor !== null && (before === null || r.ledger.cursor > before), at: r.ledger.cursor, end: r.token.reader.next - 1, err: r.token.err || r.ledgerErr,
-        ms: performance.now() - t0, lgMs: r.lgMs || 0 });
+        ms: Date.now() - t0, lgMs: r.lgMs || 0 });
       w.T += PER_POLL;
     }
     return { out, transfers: r.ledger.s.transfers, cursor: r.ledger.cursor, fails: r.token.fails, err: r.token.err };
   }
-  let stalled = 0;
+  let stalled = 0, maxLg = 0, maxPoll = 0;
   for (const variant of ["a", "b"]) for (let i = 0; i < cells.length; i += 12) {
     const part = cells.slice(i, i + 12), runs = await Promise.all(part.map((st) => runLedger(st, variant)));
     part.forEach((states, j) => {
@@ -216,10 +237,10 @@ test("every state of three endpoints, the ledger (one range a poll; catch-ups wi
       // every transfer from the start to its cursor, once (one a block; the first funds the distributor)
       if (cursor !== null) assert.equal(transfers, cursor - START + 1, `${label}: transfers applied`);
       if (!out[out.length - 1].moved && !out[out.length - 2].moved) { stalled++; assert.ok(err && (names(err) || /no endpoint/.test(err)), `${label}: stopped, and the reader's line says why: ${err}`); }
-      for (const p of out) { assert.ok(p.lgMs <= SLACK * (LEDGER + 150), `${label}: the ledger's share took ${Math.round(p.lgMs)} ms`); assert.ok(p.ms <= SLACK * (READ + LEDGER + 400), `${label}: poll ${p.k} took ${Math.round(p.ms)} ms`); }
+      for (const p of out) { maxLg = Math.max(maxLg, p.lgMs); maxPoll = Math.max(maxPoll, p.ms); assert.ok(p.lgMs <= LEDGER + STEP, `${label}: the ledger's share took ${Math.round(p.lgMs)} ms`); assert.ok(p.ms <= READ + LEDGER + STEP, `${label}: poll ${p.k} took ${Math.round(p.ms)} ms`); }
     });
   }
-  console.log(`# ledger: 168 runs (84 cells, two ways), ${stalled} where it stops (with the token reader, which tells)`);
+  process.stdout.write(`# ledger: 168 runs (84 cells, two ways), ${stalled} where it stops (with the token reader, which tells); the longest ledger share ${maxLg} ms, poll ${maxPoll} ms\n`);
 });
 
 test("the relay counts a reader's trouble and tells the owner with its line: a stuck second endpoint under the treasury", async (t) => {
@@ -422,4 +443,80 @@ test("round 13: a backlog of thousands of blocks and logs, two endpoints serving
   // reads slower than half a poll for a thousand blocks (0.9 ms a log): moving within its first two polls
   const heavy = await backlogRun(0.9, 2600);
   assert.ok(heavy[0].moved > 0 || heavy[1].moved > 0, `0.9 ms a log: ${heavy.map((p) => (p.moved > 0 ? "." : "x")).join("")}`);
+});
+
+// Round 15 (the review of 8cb351a, defect A): round 13's pace model took an endpoint's latency for a cost per block. An
+// answer taking more than two thirds of what was left of the poll, but less than all of it, cut every range as too slow,
+// halved down to one block, and one block was cut too: the reader never moved and its span fell from 2,000 to 1 (91af126
+// read the same backlog in one poll). The family: all three endpoints at the head, every answer with logs in it taking
+// 10, 50, 70, 90 or 110% of the poll's read share (READ) however many blocks it covers, the heads fast; each reader (the
+// treasury's, the token's, the ledger behind the token's) with a backlog of one block a poll and of 400 blocks. Each must
+// move every poll whenever an answer fits the poll at all, never let its span fall below the last range it read, and
+// never stand still longer than 91af126 did in the same cell nor end behind it (its places measured with this very
+// table on a copy of 91af126: tests/relay-endpoint-latency-91af126.json, written with FAMILY_OUT=<file>). An answer
+// with no logs (an empty list confirmed) stays quick, as the distributor's claim lists were on the rehearsal.
+const LATS = [0.1, 0.5, 0.7, 0.9, 1.1];
+async function familyLedger(back, lat, polls) {
+  const per = back === "one" ? 1 : PER_POLL, w = world(["healthy", "healthy", "healthy"], 5, false, 6, lat), sq = sqlStorage(), store = new Map();
+  const ctx = { storage: { get: async (k) => store.get(k), put: async (k, v) => store.set(k, JSON.parse(JSON.stringify(v))), getAlarm: async () => 1, setAlarm: async () => {}, deleteAlarm: async () => {},
+    sql: sq.sql, transactionSync: sq.transactionSync }, blockConcurrencyWhile: (fn) => fn(), acceptWebSocket() {}, getWebSockets: () => [] };
+  const first = back === "one" ? 1000 - 2 : 600;
+  const facts = { chain: "arbitrum", token: TOKEN, distributor: DIST, decimals: 0, from_block: first, token_block: first, supply: 1e9, exclude: [], exchange: [], pools: [], vesting: {}, burn: [] };
+  const r = new Relay(ctx, { TREASURY: "off", LAUNCH: JSON.stringify(facts), READ_MS: String(READ), HEAD_MS: String(HEAD), LAG_S: String(MARGIN * 0.25), LEDGER_MS: "300", LEDGER_LAG_S: "1" });
+  await r.ready;
+  r.rpcs.set("arbitrum", new Rpc(urls, { fetchImpl: w.fetchImpl, timeoutMs: TIMEOUT }));
+  await r.arrange(factsOf(r.operator, null), Date.now());
+  let now = TS0 * 1000;
+  r.token.reader.clock = () => now;
+  const out = [];
+  for (let k = 0; k < polls; k++) {
+    now = (TS0 + k * 5) * 1000;
+    const before = r.ledger.cursor, rd = r.token.reader;
+    await r.pollChain();
+    out.push({ moved: r.ledger.cursor !== null && (before === null || r.ledger.cursor > before), next: (r.ledger.cursor ?? first - 1) + 1, span: rd.span,
+      last: rd.ranges && rd.ranges.length ? rd.ranges.at(-1).to - rd.ranges.at(-1).from + 1 : null });
+    w.T += per;
+  }
+  return out;
+}
+async function familyRun(kind, back, p, polls = 16) {
+  const lat = Math.round(p * READ);
+  if (kind === "ledger") return familyLedger(back, lat, polls);
+  const opts = back === "one" ? { lat, per: 1, from: 1000 - (kind === "token" ? 2 : 0) } : { lat, per: PER_POLL, from: 600 };
+  const run = await runReader(kind, ["healthy", "healthy", "healthy"], polls, "a", 6, opts);
+  return run.out.map((x) => ({ moved: x.moved, next: x.next, span: x.span, last: x.last }));
+}
+test("round 15: answers taking 10 to 110% of the poll's read share, one-block and 400-block backlogs, all three readers: moves every poll when an answer fits, never shrinks below what last worked, never worse than 91af126", { timeout: 600000 }, async () => {
+  const { readFileSync, writeFileSync, existsSync } = await import("node:fs");
+  const file = new URL("./relay-endpoint-latency-91af126.json", import.meta.url), cellsF = [];
+  for (const kind of ["treasury", "token", "ledger"]) for (const back of ["one", "many"]) for (const p of LATS) cellsF.push([kind, back, p]);
+  const runs = await Promise.all(cellsF.map(([k, b, p]) => familyRun(k, b, p)));
+  if (process.env.FAMILY_OUT) { writeFileSync(process.env.FAMILY_OUT, JSON.stringify(Object.fromEntries(cellsF.map((c, i) => [c.join(" "), runs[i].map((x) => [x.moved ? 1 : 0, x.next])])))); return; }
+  const deployed = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
+  assert.ok(deployed, "91af126's places (tests/relay-endpoint-latency-91af126.json)");
+  const bad = [];
+  cellsF.forEach(([kind, back, p], i) => {
+    const out = runs[i], key = `${kind} ${back} ${p}`, d = deployed[key], marks = out.map((x) => (x.moved ? "." : "x")).join("");
+    process.stdout.write(`# latency ${key}: ${marks} to ${out.at(-1).next - 1}, span ${out.at(-1).span} (91af126: ${d.map((x) => (x[0] ? "." : "x")).join("")} to ${d.at(-1)[1] - 1})\n`);
+    if (p < 1) out.forEach((x, k) => { if (!x.moved) bad.push(`${key}: poll ${k} did not move (${marks})`); });
+    // (while answers fit the poll: at 110% a range no wider than one read before fails with the whole poll, which drops
+    // that floor, else a range grown heavier, logs where the last had none, would hold the reader there for good)
+    let last = null;
+    if (p < 1) out.forEach((x, k) => {
+      if (last !== null && x.span < Math.min(last, x.last ?? last)) bad.push(`${key}: poll ${k}: span ${x.span}, below the last range read (${last} blocks)`);
+      if (x.last !== null) last = x.last;
+    });
+    // (never worse, as the refusals test below counts it: its longest run of polls without moving, a poll counted while
+    // it is behind 91af126's place or level with it while that one does not move either, no longer than 91af126's own;
+    // and never ending behind it)
+    let run = 0, worst = 0, drun = 0, dworst = 0;
+    out.forEach((x, j) => {
+      const dn = d[j][1], dmoved = d[j][0];
+      run = !x.moved && (x.next < dn || (x.next === dn && !dmoved)) ? run + 1 : 0; worst = Math.max(worst, run);
+      drun = dmoved ? 0 : drun + 1; dworst = Math.max(dworst, drun);
+    });
+    if (worst > dworst) bad.push(`${key}: ${worst} polls in a row without moving, 91af126 ${dworst} (${marks})`);
+    if (out.at(-1).next < d.at(-1)[1]) bad.push(`${key}: ends at ${out.at(-1).next - 1}, 91af126 at ${d.at(-1)[1] - 1}`);
+  });
+  assert.deepEqual(bad, []);
 });
