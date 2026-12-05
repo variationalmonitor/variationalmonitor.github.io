@@ -783,3 +783,132 @@ test("round 3, defect 6: a rebuild whose erase is refused four times carries the
   assert.equal(o.r.lgc.rebuild, null, "started");
   assert.equal(o.r.lgc.rows_carry.written, truly, "the day's rows, once");
 });
+
+// ======== round 4 ========
+// ---------- 3: an alert whose message did not go is not told ----------
+test("round 4, 3: three alerts due in a tick out of time, the watch slow: none is marked told without its message, each is sent on a later tick", async (t) => {
+  quiet(t);
+  const o = object(chain([]), {});
+  await o.r.ready;
+  let slow = true;
+  const sent = [];
+  o.r.env.WATCH = { send: (x) => (slow ? new Promise((ok) => setTimeout(() => ok(true), 800)) : (sent.push(x), Promise.resolve(true))) };
+  const now = Date.now();
+  for (const k of ["venue:bybit", "venue:okx", "venue:gate"]) o.r.alerts.open[k] = { since: now - 400e3, told: false };
+  o.r.tickEnd = Date.now() - 1;                                        // the tick out of time: each send gets its 500 ms
+  for (const k of ["venue:bybit", "venue:okx", "venue:gate"]) await o.r.trouble(k, true, now, 300e3, () => `${k} down`, () => `${k} back`);
+  o.r.tickEnd = undefined;
+  assert.deepEqual(Object.values(o.r.alerts.open).map((x) => x.told), [false, false, false], "nothing told that was not sent");
+  slow = false;
+  for (const k of ["venue:bybit", "venue:okx", "venue:gate"]) await o.r.trouble(k, true, now + 5e3, 300e3, () => `${k} down`, () => `${k} back`);
+  assert.deepEqual(sent, ["venue:bybit down", "venue:okx down", "venue:gate down"]);
+  assert.deepEqual(Object.values(o.r.alerts.open).map((x) => x.told), [true, true, true]);
+});
+
+// ---------- round 4, 1: a docs check cut short is neither "not VAR" nor forgotten ----------
+async function docsRig(t, { docs, rpc }) {
+  const { Relay } = await import("../relay/worker.js");
+  const { CHAINS } = await import("../relay/chain.js");
+  const real = globalThis.fetch, alive = setInterval(() => {}, 1000);       // (AbortSignal.timeout's timer holds no event loop)
+  t.after(() => { globalThis.fetch = real; clearInterval(alive); });
+  const TOK = A(0x7a4), abi = (s) => "0x" + (32).toString(16).padStart(64, "0") + s.length.toString(16).padStart(64, "0") + Buffer.from(s).toString("hex").padEnd(64, "0");
+  const answer = (chain, body, has) => [].concat(body).map(({ id, method, params }) => {
+    const mine = has && String((params[0] && params[0].to) || params[0]).toLowerCase() === TOK;
+    if (method === "eth_getCode") return { id, result: mine ? "0x6080" : "0x" };
+    if (method === "eth_call") return { id, result: !mine ? "0x" : params[0].data === "0x313ce567" ? "0x" + (18).toString(16).padStart(64, "0") : abi("VAR") };
+    return { id, error: { code: -32601, message: "no" } };
+  });
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes("docs.example")) return new Response(docs(TOK));
+    const m = u.match(/https:\/\/(\w+)\.rpc\.example(\/b)?/);
+    if (m) return rpc(m[1], m[2] ? "b" : "a", init, () => new Response(JSON.stringify(answer(m[1], JSON.parse(init.body), m[1] === docs.chain))));
+    throw new Error(`unexpected ${u}`);
+  };
+  const store = new Map();
+  const ctx = { storage: { get: async (k) => store.get(k), put: async (k, v) => { store.set(k, JSON.parse(JSON.stringify(v))); }, getAlarm: async () => 1, setAlarm: async () => {}, deleteAlarm: async () => {} },
+    blockConcurrencyWhile: (fn) => fn(), acceptWebSocket() {}, getWebSockets: () => [] };
+  const r = new Relay(ctx, { TREASURY: "off", DOCS_URL: "https://docs.example/llms-full.txt", LAUNCH: JSON.stringify({ at: new Date(Date.now() + 3600e3).toISOString() }),
+    CHAIN_RPC: JSON.stringify(Object.fromEntries(Object.keys(CHAINS).map((k) => [k, [`https://${k}.rpc.example`, `https://${k}.rpc.example/b`]]))) });
+  await r.ready;
+  return { r, TOK };
+}
+const hang = (init) => new Promise((_, no) => init.signal && init.signal.addEventListener("abort", () => no(init.signal.reason)));
+const late = (ms, init, make) => new Promise((ok, no) => { const x = setTimeout(() => ok(make()), ms); init.signal && init.signal.addEventListener("abort", () => { clearTimeout(x); no(init.signal.reason); }); });
+
+test("round 4, 1: the token's chain's first endpoint hanging: the second answers within the same bound and the token is found that round", async (t) => {
+  quiet(t);
+  const docs = (tok) => `# $VAR\n\nThe token: [${tok}](https://basescan.org/token/${tok})\n\n# Next\n`; docs.chain = "base";
+  const { r, TOK } = await docsRig(t, { docs, rpc: (chain, ep, init, ok) => (chain === "base" && ep === "a" ? hang(init) : ok()) });
+  await r.tick(Date.now());
+  assert.equal(r.found && r.found.token, TOK);
+});
+
+test("round 4, 1: six chains at 320 ms each with no explorer link: the bound cuts the check; nothing recorded as not VAR; the next round finishes it", async (t) => {
+  quiet(t);
+  const docs = (tok) => `# $VAR\n\nContract address: ${tok}\n\n# Next\n`; docs.chain = "hyperevm";
+  const { r, TOK } = await docsRig(t, { docs, rpc: (chain, ep, init, ok) => late(320, init, ok) });
+  const t0 = Date.now();
+  await r.tick(t0);
+  assert.equal(r.found, null);
+  assert.ok(!r.seen.some((s) => s.address === TOK), "not recorded as not a VAR ERC-20");
+  assert.ok(r.checked[TOK] && r.checked[TOK].done && r.checked[TOK].done.length > 0, "the chains it finished kept");
+  r.next = {}; r.docsMeta.read_at = 0;
+  await r.tick(t0 + 61e3);
+  assert.equal(r.found && r.found.token, TOK, "found a minute later, not an hour");
+});
+
+// ---------- round 4, 6: the hourly code check resumes where its bound cut it ----------
+test("round 4, 6: 400 candidates in batches slower than the check's bound: what was read is kept, the check resumes next tick and finishes", async (t) => {
+  quiet(t);
+  const W = (i) => A(0x50000 + i), N = 450, transfers = [tr(10, 0, ZERO, DIST, 1e6)];
+  for (let k = 1; k <= N; k++) transfers.push(tr(10 + k, 0, DIST, W(k), 1 + (k % 7)));
+  let slow = false, deployed = false, batches = 0;
+  const w = chain(transfers, { head: 10 + N + 5, lie: (i, m, p, res) => (m === "eth_getCode" && deployed && [W(6), W(13), W(20)].includes(String(p[0]).toLowerCase()) ? "0x6080" : undefined) });
+  const fetch0 = w.fetchImpl;
+  const alive = setInterval(() => {}, 1000); t.after(() => clearInterval(alive));
+  w.fetchImpl = async (u, init) => (slow && init.body.includes("eth_getCode") ? (batches++, late(700, init, () => fetch0(u, init))) : fetch0(u, init));
+  const o = object(w, { launch: { token_block: 10, from_block: 10, supply: 1e6 }, env: { CODE_WAIT_MS: "1500" } });
+  await o.start();
+  await until(o, () => o.r.ledger.cursor === 10 + N + 5, 60);
+  slow = true; deployed = true;
+  const t0 = Date.now();
+  for (let k = 0; k < 4 && o.r.ledger.rows("SELECT kind FROM lg_addr WHERE a = ?", W(20))[0].kind !== "contract"; k++) {
+    o.r.tickEnd = Date.now() + 1500;
+    await o.r.recheckWallets(t0 + k * 5000);
+    o.r.tickEnd = undefined;
+  }
+  assert.deepEqual([W(6), W(13), W(20)].map((a) => o.r.ledger.rows("SELECT kind FROM lg_addr WHERE a = ?", a)[0].kind), ["contract", "contract", "contract"]);
+  assert.ok(batches <= 6, `each candidate read once (${batches} batches for 400)`);
+});
+
+// ---------- round 4, 5: the rehearsal secret in three more orders ----------
+test("round 4, 5: requests during the Worker's KV read wait for it; the old secret through an isolate's copy after a rotation is refused by the object; an object asleep between alarms still sleeps on an unreadable secret", async (t) => {
+  quiet(t);
+  const { default: worker, Relay, forgetSecret } = await import("../relay/worker.js");
+  const S1 = "Zq3v9-wE_7kR2mP8xL4nT6yB", S2 = "Nw4x8-qR_2tY7uI1oP3aS5dF";
+  const kv = { rehearsal: S1, rehearsal_launch: "{}" }, store = new Map(), flags = { broken: false };
+  const ctx = { id: { name: "rehearsal" }, storage: { get: async (k) => store.get(k), put: async (k, v) => { store.set(k, JSON.parse(JSON.stringify(v))); }, getAlarm: async () => 1, setAlarm: async () => {}, deleteAlarm: async () => {} },
+    blockConcurrencyWhile: (fn) => fn(), acceptWebSocket() {}, getWebSockets: () => [] };
+  const objEnv = { TREASURY: "off", OPS: { get: async (k) => { if (flags.broken) throw new Error("KV unavailable"); return k in kv ? kv[k] : null; } } };
+  let obj = new Relay(ctx, objEnv); await obj.ready;
+  const wenv = { OPS: { get: async (k) => { await new Promise((r) => setTimeout(r, 40)); return k in kv ? kv[k] : null; } }, RELAY: { idFromName: (n) => n, get: () => ({ fetch: (req) => obj.fetch(req) }) } };
+  const get = (s) => worker.fetch(new Request(`https://varmonitor.xyz/live/r/${s}/state.json`), wenv, { waitUntil() {} });
+  forgetSecret();
+  assert.deepEqual((await Promise.all([get(S1), get(S1), get(S1)])).map((r) => r.status), [200, 200, 200], "(a) during the read: all answered");
+  // (b) rotated: the object reads its keys (closing the sockets opened with S1); the Worker's copy still says S1 for a
+  // minute, and a new request with S1 reaches the object
+  await obj.readOperator(Date.now());
+  kv.rehearsal = S2;
+  await obj.readOperator(Date.now());
+  assert.equal((await get(S1)).status, 404, "(b) the old secret refused by the object");
+  // (c) asleep between alarms: a new instance each wake, on what was saved
+  forgetSecret();
+  kv.rehearsal = S2;
+  const t0 = Date.now();
+  await obj.readOperator(t0); await obj.save(t0);
+  flags.broken = true;
+  for (let m = 1; m <= 3 && !obj.dormant; m++) { obj = new Relay(ctx, objEnv); await obj.ready; obj.next = {}; await obj.readOperator(t0 + m * 30e3); await obj.save(t0 + m * 30e3); }
+  assert.equal(obj.dormant, true, "(c) a minute and more unread across wakes: asleep");
+  forgetSecret();
+});

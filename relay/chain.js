@@ -118,14 +118,16 @@ export class Rpc {
   /** calls: [[method, params], ...] -> results in order. One HTTP request (a batch) per endpoint tried. A range refused
    *  by the endpoint throws RangeRefused at once (the caller narrows the range); anything else moves to the next.
    *  `tolerant`: a call the endpoint answers with an error (a revert) gives null in its place instead. */
-  async batch(calls, { tolerant = false, deadline = null, only = null } = {}) {
-    let last = null;
+  async batch(calls, { tolerant = false, deadline = null, only = null, share = false } = {}) {
+    let last = null, k = 0;
     // `only`: the endpoints to ask first (a reader's logs: those not known to refuse ranges this far back, item 10); the
     // others after them, last (round 3, defect 5: refusals come and go, and an endpoint never asked is never seen back)
     const ord = this.order();
     for (const i of only ? [...ord.filter((k) => only(k)), ...ord.filter((k) => !only(k))] : ord) {
-      // a caller with a deadline (the ledger's share of a tick) waits no longer than it, however many endpoints are slow
-      const wait = this.wait(deadline);
+      // a caller with a deadline (the ledger's share of a tick) waits no longer than it, however many endpoints are slow;
+      // with `share`, each endpoint at most its share of what is left, so a hung first one leaves the others time (round 4)
+      const left = this.urls.length - k++;
+      const wait = share && deadline !== null ? Math.min(this.timeoutMs, Math.max(Math.min(300, deadline - Date.now()), (deadline - Date.now()) / left)) : this.wait(deadline);
       if (wait <= 0) throw mark(new Error(`no endpoint answered within the time left${last ? `: ${safeText(last)}` : ""}`));
       const url = this.urls[i];
       this.stats.requests++; this.count(i, "request");
@@ -442,7 +444,7 @@ export class LogReader {
     this.lastAt = at;                          // the endpoint that gave these logs (the ledger's agreement asks another)
     const batch = [];
     got.forEach((list, j) => list.forEach((log) => { if (!log.removed) batch.push({ kind: this.filters[j].kind, log }); }));
-    await stampLogs(this.rpc, batch, { deadline: Math.max(deadline, Date.now() + 500) });
+    await stampLogs(this.rpc, batch, { deadline: Math.max(deadline, Date.now() + (Number.isFinite(this.stampMs) ? this.stampMs : 500)) });
     if (batch.some((x) => !Number.isFinite(x.ts))) throw new Error(`a block time in blocks ${from} to ${to} was not answered`);
     batch.sort((a, b) => parseInt(a.log.blockNumber, 16) - parseInt(b.log.blockNumber, 16) || parseInt(a.log.logIndex, 16) - parseInt(b.log.logIndex, 16));
     return { from, to, toHash, at, logs: batch };
@@ -609,14 +611,14 @@ export function abiString(h) {
 }
 
 /** {code, symbol, decimals, name} of an address on one chain, in one batch. */
-export async function erc20(rpc, address, { deadline = null } = {}) {
+export async function erc20(rpc, address, { deadline = null, share = false } = {}) {
   const a = lc(address);
   const [code, symbol, decimals, name] = await rpc.batch([
     ["eth_getCode", [a, "latest"]],
     ["eth_call", [{ to: a, data: SEL.symbol }, "latest"]],
     ["eth_call", [{ to: a, data: SEL.decimals }, "latest"]],
     ["eth_call", [{ to: a, data: SEL.name }, "latest"]],
-  ], { tolerant: true, deadline });
+  ], { tolerant: true, deadline, share });
   const d = typeof decimals === "string" && decimals.length > 2 ? parseInt(decimals, 16) : NaN;
   return { code: typeof code === "string" && code.length > 2, symbol: abiString(symbol), decimals: Number.isInteger(d) && d >= 0 && d <= 36 ? d : null, name: abiString(name) };
 }
