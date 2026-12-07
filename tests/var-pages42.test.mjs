@@ -39,7 +39,9 @@ test('the volume by exchange table: largest first, each one\'s share of the sum,
 test('since launch never prints the 24-hour figure, and a tile with nothing to count is not drawn', () => {
   const all = CATALOG.find(c => c.id === 'var.t_burn_all');
   assert.equal(all.distinctFrom, 'treasury.inflow_24h');
-  for (const id of ['var.t_burn_all', 'var.t_venues', 'var.t_exited']) assert.equal(CATALOG.find(c => c.id === id).figure.hideZero, true, id);
+  assert.equal(all.figure.hideZero, true);
+  // These two approved Genesis tiles show an observed zero as soon as the relevant transfers are covered.
+  for (const id of ['var.t_venues', 'var.t_exited']) assert.equal(Boolean(CATALOG.find(c => c.id === id).figure.hideZero), false, id);
   // the count is the tile's: the chart's header is the range's joined and left (item 12)
   assert.deepEqual(CATALOG.find(c => c.id === 'var.holders').headline, { rule: 'sum', col: 'joined', label: 'Joined', also: [{ col: 'left', label: 'Left' }] });
 });

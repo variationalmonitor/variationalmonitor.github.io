@@ -33,7 +33,7 @@ test('the page has two states, and the before-launch page is what it was', () =>
   assert.deepEqual(cards('live'), ['var.t_price', 'var.t_volume', 'var.t_net', 'var.price', 'var.net', 'var.venues']);
   const on = tab => CATALOG.filter(c => c.tab === tab).map(c => c.id);
   assert.deepEqual(on('token/var/buyback'), ['var.t_burn24', 'var.t_burn_all', 'var.burn', 'var.burn_days']);
-  assert.deepEqual(on('token/var/genesis'), ['var.t_claimed', 'var.t_held', 'var.t_venues', 'var.t_exited', 'var.claimed', 'var.where', 'var.bands', 'var.top']);
+  assert.deepEqual(on('token/var/genesis'), ['var.t_claimed', 'var.t_recipients', 'var.t_held', 'var.t_venues', 'var.t_exited', 'var.claimed', 'var.where', 'var.bands', 'var.top', 'var.traded_again']);
   assert.deepEqual(on('token/var/holders'), ['var.t_holders', 'var.t_wallets', 'var.holders', 'var.holder_bands', 'var.holders_top']);
   assert.deepEqual(PAGES.filter(p => p.section === '$VAR').map(p => [p.id, p.label]),
     [['token/var', 'Price'], ['token/var/buyback', 'Buyback and Burn'], ['token/var/genesis', 'Genesis Distribution'], ['token/var/holders', 'Holders']]);
@@ -51,7 +51,7 @@ test('the page has two states, and the before-launch page is what it was', () =>
 test('the live cards are clean data: no valuation, no sentence on the face, figures from var_live', () => {
   const live = CATALOG.filter(c => c.state === 'live');
   for (const c of live) {
-    assert.equal(c.file, 'var_live', c.id);
+    assert.equal(c.file, c.id === 'var.traded_again' ? 'var_trading' : 'var_live', c.id);
     const face = [c.title, c.titleShort, c.figure && c.figure.label, c.figure && c.figure.or && c.figure.or.label, c.headline && c.headline.label,
       ...(c.rates || []).map(r => r.label), c.tape && c.tape.title, ...(c.controls || []).flatMap(k => k.options.map(o => o.label))]
       .concat((c.columns || []).map(x => x.label)).filter(Boolean).join(' | ');
