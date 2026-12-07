@@ -310,8 +310,15 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 
 ## The relay
 
+On 7 Dec 2026 at 04:47 UTC, Cloudflare deployed the rehearsed $VAR relay with the Treasury archive repair.
+Version `7e7c7a09` serves the `relay/` tree `d6fddbe6769e1cbb1b7ab461f4934df18a6405ef`; the previous version is
+`7c3754cb`. The release is dormant. Only an explicit instruction from the owner to arm the public launch authorizes
+setting the Boolean `public_armed` to `true` in the existing public OPS `launch` record with verified launch facts.
+A TGE date or a documentation change alone cannot arm it. The read-only `/live/var-arm` endpoint reports the decision.
+Treasury continues independently. Arming uses configuration and takes effect on the relay's normal operator poll.
+
 On 7 Dec 2026 at 04:02 UTC, Cloudflare moved all live relay traffic to version `7c3754cb`. The previous version
-was `4f820901`. The deployed `relay/` source tree is `7f4e0499d848c4cc8774304432f0fc803d121e17`
+was `4f820901`. That release’s `relay/` source tree was `7f4e0499d848c4cc8774304432f0fc803d121e17`
 (`git rev-parse HEAD:relay`). Treasury can use Pocket as an additional archive source and still requires agreement
 from two sources. The public token tabs were dormant at the time of the GitHub sync.
 
@@ -437,6 +444,7 @@ How it works:
   what the docs gave. Every fact the relay reads (4 Dec 2026), what it is for, where a public source gives it, and what
   a reader of the page sees while it is missing ("null" is null in `lg`, `lgl` or `lgs`, which the page hides by its
   own rule; never a 0 standing in for an unknown):
+  - `public_armed`: explicit owner authorization for the public $VAR pages. Only the Boolean `true` opens the public launch.
   - `at`: the launch time. Variational's announcement or docs. Missing: the venues open at once when named; the docs
     are read every ten minutes instead of every minute in the day before.
   - `venues` ([{venue, symbol}]): each exchange's spot market. The exchanges' listing announcements. Missing: no price,
@@ -1060,7 +1068,7 @@ The review's fourth round and the deploy (5 Dec 2026; `tests/relay-review-4.test
   5. If the first tick fails (state.json does not answer, or `src.ticks.last_at` does not move within a minute):
      `wrangler tail` for 30 s to catch the error line, then `wrangler rollback` to the version before (relay3) and read
      state.json the same way; send the error line to the reviewer.
-  6. On launch day: the launch facts go in the OPS key `launch` as before; from 24 hours before `at` the readers'
+  6. After the owner instructs the operator to arm: write verified launch facts and the Boolean `public_armed: true` in the public OPS key `launch`. From 24 hours before `at` the readers'
      troubles are told; once the token is followed `src.chain` and `src.ledger` appear (`src.ledger.status` "live");
      the 80% notice says when to raise `ledger_rows_day`.
 
