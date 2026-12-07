@@ -19,3 +19,12 @@ test("harder histories in pairs, both orders: 9 x 8 pairs at every two of 4 poin
   assert.equal(n, 3 * 72 * 10);
   assert.deepEqual(bad.slice(0, 5), [], `${bad.length} of ${n} wrong`);
 });
+
+test("a missing opening balance forbids Genesis holdings and still requires verified payout amounts", () => {
+  const ledger = (held, claimed) => ({ lg: { genesis_distribution: { genesis: { held, claimed } } } });
+  const truth = ledger(40, 100);
+  assert.deepEqual(K.covered(truth, ledger(null, 100), ["token_block"]), { wrong: [], unexplained: [] });
+  assert.equal(K.covered(truth, ledger(40, 100), ["token_block"]).wrong.length, 1);
+  assert.deepEqual(K.covered(truth, ledger(null, null), ["token_block"]).unexplained, [".lg.genesis_distribution.genesis.claimed"]);
+  assert.deepEqual(K.covered(truth, ledger(null, 100), []).unexplained, [".lg.genesis_distribution.genesis.held"]);
+});

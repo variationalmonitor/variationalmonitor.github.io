@@ -124,6 +124,15 @@ export const COVERS = {
   from_block: [/^\.lg\.(genesis|did|bands)/, /^\.lgl\.(recipients|claims)/, /^\.lgs/, /^\.lg\.holders\.(change_24h|since_launch|at_launch|wallets_top)/, /^\.lgl\.wallets/, /^\.wallets\.[^.]+(\.(row\.[0-5]|recipients|moves))?/],
   "first block": [/./],
 };
+// These new Genesis fields require balances from the token's first block. Payout counts, amounts,
+// ranks, and amount bands still have to match the reference exactly when that earlier block is missing.
+const GENESIS_BALANCE_FIELDS = [
+  /^\.lg\.genesis_distribution\.genesis\.(tokens|share|held|held_share|exited|exited_share|to_venues_24h|to_venues_share)$/,
+  /^\.lg\.genesis_distribution\.(did|bands\.rows\.\d+\.held_share)$/,
+  /^\.lgl\.genesis_recipients\.rows\.\d+\.(held|held_share|change_24h|exited|where)$/,
+  /^\.lgs\.genesis_(hours|held|released)(_[1-3])?$/,
+  /^\.wallets\.0x[a-f0-9]{40}\.genesis$/,
+];
 /** Check 2: against the truth, a figure equal or null, a null only where a told gap covers it; a list of another length
  *  is wrong unless it is empty where a told gap covers it. {wrong, unexplained}. */
 export function covered(truth, got, gaps) {
@@ -131,6 +140,12 @@ export function covered(truth, got, gaps) {
   // a row that says "claimed nothing, balance unknown" where the truth has none is no figure (the round-3 reviewer's rule)
   if (got && got.wallets) for (const [a, w] of Object.entries(got.wallets)) if (w && truth.wallets[a] === null && w.row[0] === null && w.row[6] === null && !(w.row[1] > 0)) got.wallets[a] = null;
   const walk = (a, c, p) => {
+    const missingBalance = gaps.includes("token_block") && GENESIS_BALANCE_FIELDS.some(re => re.test(p));
+    const missingPayout = gaps.includes("from_block") && (p === ".lg.genesis_distribution" || p === ".lgl.genesis_recipients");
+    if (missingBalance || missingPayout) {
+      if (c !== null && c !== undefined) wrong.push([p, c, null]);
+      return;
+    }
     if (c === null || c === undefined) { if (a !== null && a !== undefined && !allowed.some((re) => re.test(p))) unexplained.push(p); return; }
     if (typeof c !== "object") { if (a !== c) wrong.push([p, c, a]); return; }
     if (a === null || typeof a !== "object") { wrong.push([p, JSON.stringify(c).slice(0, 60), a]); return; }
