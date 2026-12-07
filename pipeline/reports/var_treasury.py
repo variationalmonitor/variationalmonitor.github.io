@@ -15,130 +15,267 @@ holds it, no read. Public endpoints only, the relay's (relay/chain.js CHAINS.arb
 from __future__ import annotations
 
 import json
+import re
 import time
+import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from email.utils import parsedate_to_datetime
+from itertools import chain
+from typing import NamedTuple
+from urllib.parse import urlsplit
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .util import parse_time, write_json
 
-RPCS = ["https://arbitrum.gateway.tenderly.co", "https://arb1.arbitrum.io/rpc", "https://arbitrum-one-rpc.publicnode.com"]
+RPCS = ["https://arb1.arbitrum.io/rpc", "https://nodes.sequence.app/arbitrum",
+        "https://arbitrum.gateway.tenderly.co", "https://arbitrum-one-rpc.publicnode.com"]
 USDC = "0xaf88d065e77c8cc2239327c5edb3a432268e5831"
 TREASURY = "0x5e91b40467fb8902c46a7b6cb90482363188d645"
 TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
 PAD = "0x" + "0" * 24 + TREASURY[2:]
 CHUNK = 7200                    # blocks a request (about 30 minutes on Arbitrum)
-STALE_BLOCKS = 86400 * 4        # a state further behind than about a day is rebuilt (unless it is still catching up)
 BUDGET_S = 150                  # seconds of reading an hour at most: a slow endpoint never holds the publish job
 TIMEOUT_S = 20                  # a request: an hour of the treasury's logs answers in about a second
 UA = "variational-monitor (+https://varmonitor.xyz)"
 KEEP_ORIGIN = object()           # the relay did not answer; None explicitly withdraws its opening
+SANE = 1577836800                # missing block times cannot put financial rows at 1970
+CHAIN = 42161
+WORD = re.compile(r"0x[0-9a-f]{64}", re.I)
+ADDR_TOPIC = re.compile(r"0x0{24}[0-9a-f]{40}", re.I)
+QUANTITY = re.compile(r"0x[0-9a-f]+", re.I)
+ROWS_CAP = 10_000                # a list at a common provider cap cannot prove the range complete
+RESPONSE_CAP = 16 * 1024 * 1024
+LOG_LIMIT = re.compile(r"(?:maximum|max) (?:allowed )?block range|limited to .{0,60}block range|"
+                       r"range (?:is )?too (?:large|wide)|range limit|too many (?:logs|results)|"
+                       r"(?:logs?|results?|response size) (?:limit|exceed)|query returned more than", re.I)
+_paused_until = {}
+
+
+class TreasuryRangeLimit(ValueError):
+    """The provider explicitly refused the requested log range or reached a response cap."""
+
+
+class Header(NamedTuple):
+    block: int
+    hash: str
+    ts: int
 
 stamp = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 dayof = lambda t: stamp(t)[:10]
 
 
-_answered = 0                   # the endpoint that answered last is asked first, as the relay does
+def quantity(value):
+    if not isinstance(value, str) or not QUANTITY.fullmatch(value):
+        raise ValueError("invalid Arbitrum quantity")
+    return int(value, 16)
 
 
-def rpc(method, params, tries=3):
-    """One call. The endpoint that answered last is asked first and a refusal goes to the next at once, so a throttled
-    endpoint costs one refused request and not three tries with their pauses on every call (4 Dec 2026: the first one
-    answered HTTP 429 and each call then took about seven seconds). A null result (a block the endpoint does not hold
-    yet) is a refusal too. Every endpoint is asked up to `tries` times, with a pause between the rounds."""
-    global _answered
-    last = None
-    for attempt in range(tries):
-        for k in range(len(RPCS)):
-            i = (_answered + k) % len(RPCS)
+def word(value, pattern=WORD):
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        raise ValueError("invalid Arbitrum hash, topic or data")
+    return value.lower()
+
+
+def header(raw, now, expected=None):
+    n, h, t = quantity(raw["number"]), word(raw["hash"]), quantity(raw["timestamp"])
+    if n <= 0 or (expected is not None and n != expected) or not SANE <= t <= now:
+        raise ValueError("invalid Arbitrum block header")
+    return Header(n, h, t)
+
+
+def request(url, calls, deadline):
+    now = time.monotonic()
+    if now < _paused_until.get(url, 0):
+        raise TimeoutError("Arbitrum endpoint is honoring Retry-After")
+    timeout = min(TIMEOUT_S, deadline - now)
+    if timeout <= 0:
+        raise TimeoutError("Treasury reading budget exhausted")
+    batch = [{"jsonrpc": "2.0", "id": i, "method": method, "params": params}
+             for i, (method, params) in enumerate(calls)]
+    payload = batch if len(batch) > 1 else batch[0]
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                 headers={"Content-Type": "application/json", "User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as response:
+            body = response.read(RESPONSE_CAP + 1)
+    except urllib.error.HTTPError as err:
+        retry = err.headers.get("Retry-After") if err.headers else None
+        if retry and err.code in (429, 503):
             try:
-                req = urllib.request.Request(RPCS[i], data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode(),
-                                             headers={"Content-Type": "application/json", "User-Agent": UA})
-                d = json.loads(urllib.request.urlopen(req, timeout=TIMEOUT_S).read())
-                if "error" in d:
-                    raise RuntimeError(d["error"])
-                if d.get("result") is None:
-                    raise RuntimeError("no result")
-                _answered = i
-                return d["result"]
-            except Exception as e:     # the next endpoint, then the next round
-                last = e
-        time.sleep(1 + attempt)
-    raise RuntimeError("no Arbitrum endpoint answered %s: %s" % (method, last))
+                delay = float(retry) if retry.isascii() and retry.isdigit() else parsedate_to_datetime(retry).timestamp() - time.time()
+                _paused_until[url] = time.monotonic() + max(0, delay)
+            except (OverflowError, ValueError, TypeError):
+                pass
+        err.close()
+        raise
+    if time.monotonic() >= deadline:
+        raise TimeoutError("Treasury reading budget exhausted")
+    if len(body) > RESPONSE_CAP:
+        if any(method == "eth_getLogs" for method, _ in calls):
+            raise TreasuryRangeLimit("Treasury logs exceeded the response size limit")
+        raise ValueError("oversized Arbitrum response")
+    result = json.loads(body)
+    replies = result if len(batch) > 1 else [result]
+    if not isinstance(replies, list) or len(replies) != len(calls):
+        raise ValueError("incomplete Arbitrum RPC response")
+    indexed = {r["id"]: r for r in replies}
+    if set(indexed) != set(range(len(calls))):
+        raise ValueError("incomplete Arbitrum RPC response")
+    for i, (method, _) in enumerate(calls):
+        error = indexed[i].get("error")
+        if isinstance(error, dict) and method == "eth_getLogs" and LOG_LIMIT.search(str(error.get("message", ""))):
+            raise TreasuryRangeLimit("Arbitrum provider refused the Treasury log range")
+    results = [indexed[i].get("result") for i in range(len(calls))]
+    if any(result is None for result in results):
+        raise ValueError("incomplete Arbitrum RPC response")
+    if time.monotonic() >= deadline:
+        raise TimeoutError("Treasury reading budget exhausted")
+    return results
 
 
-def block_ts(b):
-    return int(rpc("eth_getBlockByNumber", [hex(b), False])["timestamp"], 16)
+def providers():
+    seen = set()
+    for url in RPCS:
+        host = urlsplit(url).hostname.rstrip(".")
+        if host not in seen:
+            seen.add(host)
+            yield url
 
 
-def block_at(ts, hi):
-    """The first block at or after unix time `ts`."""
-    lo = max(1, hi - int((block_ts(hi) - ts) * 4.5) - 50000)
-    while block_ts(lo) > ts:
+def advisory_header(which, deadline, now):
+    # Head selection and the bootstrap search are advisory. Each financial range binds both headers again.
+    for url in providers():
+        try:
+            raw, = request(url, [("eth_getBlockByNumber", [which, False])], deadline)
+            return header(raw, now, None if which == "latest" else int(which, 16))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    raise RuntimeError(f"no Arbitrum endpoint supplied block {which}")
+
+
+def block_at(ts, head, deadline, now):
+    """Find the first block at or after the start of the first complete UTC day to scan."""
+    lo, hi = max(1, head.block - int((head.ts - ts) * 4.5) - 50000), head.block
+    while lo > 1 and advisory_header(hex(lo), deadline, now).ts >= ts:
         lo = max(1, lo - 200000)
     while lo < hi:
         mid = (lo + hi) // 2
-        if block_ts(mid) < ts:
+        if advisory_header(hex(mid), deadline, now).ts < ts:
             lo = mid + 1
         else:
             hi = mid
     return lo
 
 
-def logs(params):
-    """eth_getLogs for one range. An endpoint that is throttled, behind the head or caps its range can answer [] where
-    the chain holds transfers, and the state would then move past them for good: an empty answer is asked again of
-    every endpoint and kept only if none has any."""
-    got = rpc("eth_getLogs", [params])
-    if got:
-        return got
-    for url in RPCS:
+def log_list(raw, start, end):
+    if not isinstance(raw, list):
+        raise ValueError("missing Treasury log list")
+    if len(raw) >= ROWS_CAP:
+        raise TreasuryRangeLimit("capped Treasury log list")
+    ordered, positions, blocks, transactions = [], set(), {}, {}
+    for item in raw:
+        if item.get("removed", False) is not False:
+            raise ValueError("removed Treasury log")
+        n, i = quantity(item["blockNumber"]), quantity(item["logIndex"])
+        block_hash, tx = word(item["blockHash"]), word(item["transactionHash"])
+        topics = item["topics"]
+        if (not start <= n <= end.block or i >= 2 ** 53 or (n, i) in positions or
+                (n == end.block and block_hash != end.hash) or blocks.setdefault(n, block_hash) != block_hash or
+                not isinstance(item["address"], str) or item["address"].lower() != USDC or
+                not isinstance(topics, list) or len(topics) != 3 or word(topics[0]) != TRANSFER or
+                word(topics[2], ADDR_TOPIC) != PAD):
+            raise ValueError("out-of-range, duplicate or mismatched Treasury log")
+        sender = word(topics[1], ADDR_TOPIC)
+        transaction_index = quantity(item["transactionIndex"])
+        if transactions.setdefault(tx, (n, transaction_index)) != (n, transaction_index):
+            raise ValueError("inconsistent Treasury transaction position")
+        positions.add((n, i))
+        ordered.append((n, i, block_hash, tx, transaction_index, sender, int(word(item["data"]), 16)))
+    return tuple(sorted(ordered)), blocks
+
+
+def range_vote(url, start, stop, deadline, now, anchor, origin):
+    query = {"address": USDC, "topics": [TRANSFER, None, PAD], "fromBlock": hex(start), "toBlock": hex(stop)}
+    raw, end_raw, prev_raw, chain = request(url, [("eth_getLogs", [query]),
+                                                ("eth_getBlockByNumber", [hex(stop), False]),
+                                                ("eth_getBlockByNumber", [hex(start - 1), False]),
+                                                ("eth_chainId", [])], deadline)
+    end, prev = header(end_raw, now, stop), header(prev_raw, now, start - 1)
+    if quantity(chain) != CHAIN or prev.ts > end.ts or (anchor is not None and prev != anchor):
+        raise ValueError("range does not join the Arbitrum Treasury anchor")
+    rows, blocks = log_list(raw, start, end)
+    times = {end.block: end.ts}
+    # A bootstrap proves that the persisted start really precedes the first scanned block.
+    if anchor is None:
+        start_raw, = request(url, [("eth_getBlockByNumber", [hex(start), False])], deadline)
+        first = header(start_raw, now, start)
+        if not prev.ts < origin <= first.ts <= end.ts or (start in blocks and blocks[start] != first.hash):
+            raise ValueError("Treasury bootstrap does not begin at the UTC boundary")
+        times[start] = first.ts
+    other = sorted(blocks.keys() - times.keys())
+    for offset in range(0, len(other), 32):
+        batch = other[offset:offset + 32]
+        stamps = request(url, [("eth_getBlockByNumber", [hex(n), False]) for n in batch], deadline)
+        for n, raw_block in zip(batch, stamps):
+            b = header(raw_block, now, n)
+            if b.hash != blocks[n] or not prev.ts <= b.ts <= end.ts:
+                raise ValueError("Treasury log is outside its canonical block")
+            times[n] = b.ts
+    ordered = [times[n] for n in sorted(times)]
+    if ordered != sorted(ordered):
+        raise ValueError("Treasury block times are out of order")
+    return prev, end, rows, times
+
+
+def agreed_range(start, stop, deadline, now, anchor, origin):
+    def vote(url):
         try:
-            req = urllib.request.Request(url, data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_getLogs", "params": [params]}).encode(),
-                                         headers={"Content-Type": "application/json", "User-Agent": UA})
-            d = json.loads(urllib.request.urlopen(req, timeout=TIMEOUT_S).read())
-            if d.get("result"):
-                return d["result"]
-        except Exception:      # noqa: BLE001 - the next endpoint
-            time.sleep(2)
-    return []
+            return range_vote(url, start, stop, deadline, now, anchor, origin)
+        except TreasuryRangeLimit as error:
+            return error
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return None
+
+    urls = list(providers())
+    if len(urls) < 2:
+        return None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = list(pool.map(vote, urls[:2]))
+
+    votes, capped = [], 0
+    for result in chain(first, (vote(url) for url in urls[2:])):
+        if isinstance(result, TreasuryRangeLimit):
+            capped += 1
+        elif result is not None:
+            if result in votes:
+                _, end, rows, times = result
+                return [(n, i, times[n], amount / 1e6, tx) for n, i, _, tx, _, _, amount in rows], end
+            votes.append(result)
+    if capped and capped + len(votes) >= 2:
+        raise TreasuryRangeLimit("Treasury range requires a narrower proof")
+    return None
 
 
-def inflows(a, b, deadline=None):
-    """USDC transfers into the treasury in blocks a..b: [(block, index, unix time, usd, tx)], in chain order, and the last
-    block read whole (b, or less when `deadline`, a time.time(), comes first: the next hour reads on from there)."""
-    out, x, times, asked = [], a, {}, 0
-    while x <= b:
-        if deadline is not None and time.time() > deadline:
-            return sorted(out), x - 1
-        y = min(b, x + CHUNK - 1)
-        got = logs({"address": USDC, "topics": [TRANSFER, None, PAD], "fromBlock": hex(x), "toBlock": hex(y)})
-        rows, whole = [], y
-        for l in sorted(got, key=lambda l: (int(l["blockNumber"], 16), int(l["logIndex"], 16))):
-            n = int(l["blockNumber"], 16)
-            # Arbitrum endpoints answer blockTimestamp "0x0" for their newest blocks (relay4's review), and one of them for
-            # every log (arb1.arbitrum.io, 4 Dec 2026: an hour's 8,734 transfers in 121 blocks, all zero): a zero or
-            # absent time is read from the block itself, never taken as 1970, and a block is asked for once however many
-            # transfers it holds. The hour's budget holds here too: when it runs out the blocks before this one are
-            # kept and the next hour reads on from it (the first block that needs its time is always read, so a read
-            # moves on by a block at least).
-            t = int(l.get("blockTimestamp") or "0x0", 16)
-            if t:
-                times.setdefault(n, t)
-            else:
-                if n not in times:
-                    if asked and deadline is not None and time.time() > deadline:
-                        whole = n - 1
-                        break
-                    times[n] = block_ts(n)
-                    asked += 1
-                t = times[n]
-            rows.append((n, int(l["logIndex"], 16), t, int(l["data"], 16) / 1e6, l["transactionHash"]))
-        out += [r for r in rows if r[0] <= whole]
-        if whole < y:
-            return sorted(out), whole
-        x = y + 1
-    return sorted(out), b
+def inflows(first, head, deadline, now, anchor, origin):
+    """Apply only whole agreed ranges. Split refused ranges without advancing past an unverified block."""
+    rows, start, span = [], first, CHUNK
+    while start <= head.block and time.monotonic() < deadline:
+        stop = min(head.block, start + span - 1)
+        try:
+            agreed = agreed_range(start, stop, deadline, now, anchor, origin)
+        except TreasuryRangeLimit:
+            if start == stop:
+                break
+            span = (stop - start + 1) // 2
+            continue
+        if agreed is None:
+            break
+        batch, anchor = agreed
+        rows.extend(batch)
+        start = stop + 1
+    return rows, anchor
 
 
 def empty_state(from_t: int) -> dict:
@@ -263,7 +400,9 @@ def base_of(state: dict, site_treasury: dict | None, days: int = 30) -> dict:
     mins = sorted([int(k), v] for k, v in state["minutes"].items())
     cut = state["head_t"] // 60 * 60 - 1440 * 60
     last24, prev24 = sum(v for m, v in mins if m > cut), sum(v for m, v in mins if m <= cut)
-    return {"treasury": {"address": TREASURY, "usdc": USDC, "explorer": "https://arbiscan.io", "block": state["block"], "index": state["index"],
+    coverage = {"from": state["from_t"], "hash": state["head_hash"]} if state.get("head_hash") else None
+    return {"treasury": {"address": TREASURY, "usdc": USDC, "chain": "arbitrum", "coverage": coverage, "explorer": "https://arbiscan.io",
+                         "block": state["block"], "index": state["index"],
                          "as_of": stamp(state["head_t"]), "inflow_24h": round(last24, 6), "prev_24h": round(prev24, 6),
                          "change_24h": round(last24 / prev24 - 1, 6) if prev24 > 0 else None, "minutes_48h": True, "today": today_v, "day": today,
                          # whole hours before the minutes, for since launch on a long view (site/js/varlive.js sinceAt)
@@ -301,38 +440,45 @@ def check(doc) -> list[str]:
 
 
 def build(store: Path, site_treasury: dict | None, offline: bool, now: float | None = None, launch_at=KEEP_ORIGIN) -> dict:
-    """Read the treasury on from the stored state (online), save it, and return the base. `launch_at`: the token's
-    first trade as sent by the relay, None for a withdrawn trade, or KEEP_ORIGIN during a source outage."""
+    """Read advancing, independently agreed Treasury ranges. Keep a dated legacy base while a new scan catches up."""
     path = store / "var" / "treasury_state.json"
-    state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
     launch_t = launch_at
     if launch_at is not KEEP_ORIGIN and launch_at is not None:
         try:
             launch_t = parse_time(launch_at).timestamp()
         except (ValueError, TypeError, AttributeError, OverflowError):
-            launch_t = None       # a malformed opening has no bearing on the treasury's other figures
-    if state and set_origin(state, launch_t):
-        write_json(path, state)    # a correction survives even when the independent treasury RPC is down
+            launch_t = None
+
+    active = saved if saved and saved.get("head_hash") else (saved or {}).get("verified_scan")
+    if active and set_origin(active, launch_t):
+        write_json(path, saved)
     if offline:
-        return base_of(state, site_treasury)
-    head_blk = rpc("eth_getBlockByNumber", ["latest", False])
-    head, head_t = int(head_blk["number"], 16), int(head_blk["timestamp"], 16)
-    deadline = time.time() + BUDGET_S
-    if not state or state.get("block") is None or (head - state["block"] > STALE_BLOCKS and not state.get("catching_up")):
-        # from the first day the site's series does not hold (three days back at most), and the 24 hours to the head
-        day0 = head_t // 86400 * 86400
-        last = (site_treasury or {}).get("dates") or []
-        after = int(datetime.strptime(last[-1], "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()) + 86400 if last else day0
-        from_t = min(head_t - 2 * 86400, max(after, day0 - 3 * 86400), day0)
-        if launch_t is KEEP_ORIGIN and state and state.get("since"):
-            launch_t = state["since"]["t"]
-        state = empty_state(from_t)
-        first = block_at(from_t, head)
+        return base_of(saved, site_treasury)
+
+    now = time.time() if now is None else now
+    deadline = time.monotonic() + BUDGET_S
+    head = advisory_header("latest", deadline, now)
+    if active is None:
+        day = head.ts // 86400 * 86400
+        active = empty_state(day - 2 * 86400)
+        if launch_t is KEEP_ORIGIN and saved and saved.get("since"):
+            launch_t = saved["since"]["t"]
+    origin = active["from_t"]
+    prior = Header(active["block"], active["head_hash"], active["head_t"]) if active.get("head_hash") else None
+    first = prior.block + 1 if prior else block_at(origin, head, deadline, now)
+    rows, covered = inflows(first, head, deadline, now, prior, origin)
+    if not covered or covered == prior:
+        return base_of(saved, site_treasury)
+
+    active = apply(active, rows, covered.block, covered.ts, launch_t)
+    active["head_hash"] = covered.hash
+    active["catching_up"] = covered.block < head.block
+    # The previous one-provider result remains frozen until the replacement independently holds the full comparison
+    # window and reaches at least that observation. Historical reports are read as published, never rewritten here.
+    if covered.ts - origin >= 2 * 86400 and covered.block >= ((saved or {}).get("block") or 0) and covered.ts >= ((saved or {}).get("head_t") or 0):
+        saved = active
     else:
-        first = state["block"] + 1
-    rows, upto = inflows(first, head, deadline) if first <= head else ([], head)
-    # read whole to the head, or to the last block the hour's budget reached (the state carries on from it next hour)
-    state = apply(state, rows, upto, head_t if upto == head else block_ts(upto), launch_t)
-    state["catching_up"] = upto < head
-    write_json(path, state)
-    return base_of(state, site_treasury)
+        saved = {**(saved or {}), "verified_scan": active}
+    write_json(path, saved)
+    return base_of(saved, site_treasury)

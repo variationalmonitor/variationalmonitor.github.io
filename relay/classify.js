@@ -24,7 +24,7 @@ export const isWallet = (code) => !code || code.length <= 2 || (lc(code).startsW
  *  Addresses are taken in their order, each chunk's code and contract probes finished before the next. A positive
  *  latest code result identifies a candidate. Its code and dependent selectors are then read at the same pin.
  *  `memo` retains completed addresses between calls. Incomplete dependent probes are retried together. */
-export function kindsMemo() { return { kind: new Map(), code: new Map(), retry: new Map(), codeWidths: new Map() }; }
+export function kindsMemo() { return { kind: new Map(), code: new Map(), retry: new Map(), codeWidths: new Map(), probeWidths: new Map(), codeThrottles: new Set() }; }
 
 // Keep each incomplete address's peer queue despite changes in the global preference and parallel hints. A failed
 // peer goes to the back. A paused peer stays in place and can be tried as soon as its cooldown ends.
@@ -74,10 +74,23 @@ export async function kindsOf(rpc, token, addresses, batch = 100, { deadline = n
   const list = [...new Set(addresses.map(lc))];
   // (round 13: `par` > 1 splits the addresses across that many endpoints at once, each part asked of its own first)
   // (only endpoints that answered their heads lately, so a slow or down one is not handed a part to hold up)
+  // A multi-batch ledger read uses smaller, shared lanes once multiple independent sources have asked it to back off.
+  // Its retry queues can converge on one source, so those lanes allow one in-flight request per source.
+  const bulk = !!snapshot.bulk || (par > 1 && (rpc.urls?.length ?? 0) > 1 && deadline !== null && !pinInitialCode && list.length > batch);
+  if (bulk) snapshot.bulk = true;
+  const bounded = !!snapshot.active || (bulk && m.codeThrottles.size > 1);
+  if (bounded) snapshot.active ||= new Set();
   const live = rpc.order ? rpc.order().filter((i) => !Array.isArray(rpc.alive) || rpc.alive.includes(i) || i === rpc.at) : [];
-  const n = Math.min(par || 1, live.length || 1);
+  const sources = new Set();
+  const parallel = bounded ? live.filter(i => {
+    const source = rpc.source(i);
+    if (rpc.paused(i) || sources.has(source)) return false;
+    sources.add(source);
+    return true;
+  }) : live;
+  const n = Math.min(par || 1, parallel.length || 1);
   if (n > 1 && list.filter((a) => !m.kind.has(a)).length > 1) {
-    const todo = list.filter((a) => !m.kind.has(a)), size = Math.ceil(todo.length / n), ord = live;
+    const todo = list.filter((a) => !m.kind.has(a)), size = Math.ceil(todo.length / n), ord = parallel;
     const done = await Promise.allSettled(Array.from({ length: n }, (_, k) => todo.slice(k * size, (k + 1) * size)).filter((x) => x.length)
       .map((part, k) => kindsOf(rpc, token, part, batch, { deadline, memo: m, par: 1, first: ord[k % ord.length] ?? null, blockHash, pinInitialCode, adaptCode, snapshot })));
     const error = done.find(x => x.status === "rejected");
@@ -88,35 +101,67 @@ export async function kindsOf(rpc, token, addresses, batch = 100, { deadline = n
   const codeProof = pinInitialCode ? new Map() : null;
   const latest = () => (snapshot.tag ||= classificationBlock(rpc, null, deadline, first));
   let last;
-  const read = async (i, part, calls, width, accept, rejectedHint = null, narrowCode = false) => {
-    if (rpc.paused(i) || rpc.wait(deadline) <= 0) return;
-    let values;
+  const read = async (i, part, calls, width, accept, rejectedHint = null, widths = null, codeOnly = false) => {
+    const window = rpc.wait(deadline);
+    if (rpc.paused(i) || window <= 0) return;
+    const provider = rpc.source(i), learned = widths?.get(provider);
+    // The unfinished addresses stay in the caller's memo and can be tried on the next feed.
+    if (snapshot.active?.has(provider)) return;
+    snapshot.active?.add(provider);
+    let values, narrowed = false;
     try { values = await rpc.batchAt(i, calls, { deadline, again: false, execution: true }); }
     catch (error) {
       last = error;
-      // A blocked wide getCode call contributes no evidence. Use one smaller request on a later invocation,
-      // without retrying the same peer here or changing the dependent selector proof.
-      if (narrowCode && calls.length > 1 && (error.name === "TimeoutError" ||
-          /^(?:HTTP (?:413|429)|timeout|eth_getCode batch width limit)$/.test(error.message))) {
-        const max = Math.min(error.max || Infinity, Math.floor(calls.length / 2));
-        m.codeWidths.set(rpc.source(i), { max, until: Infinity });
+      // Narrow failed batches on a later invocation. Count complete address bundles so that the contract code,
+      // selectors and owner still come from one canonical block and source.
+      if (codeOnly) rpc.rememberCodeLimit?.(i, error.max);
+      if (codeOnly && bulk && error.throttled) m.codeThrottles.add(provider);
+      const timed = error.name === "TimeoutError" || error.message === "timeout";
+      const widthEvidence = /^(?:HTTP (?:413|429)|classification batch width limit)$/.test(error.message) ||
+        (timed && (deadline === null || window >= Math.min(300, rpc.timeoutMs)));
+      if (widths && widthEvidence && (part.length > 1 || Number.isSafeInteger(error.max))) {
+        const cap = Math.min(learned?.cap ?? Infinity, Number.isSafeInteger(error.max) ? Math.max(1, Math.floor(error.max / width)) : Infinity);
+        // A transient refusal during a multi-batch read does not establish a hard width cap.
+        const factor = bounded && !Number.isSafeInteger(error.max) ? 0.75 : 0.5;
+        const max = Math.max(1, Math.min(cap, Math.floor(part.length * factor)));
+        widths.set(provider, { max, cap, paced: bounded,
+          until: Infinity, successes: 0 });
+        narrowed = true;
       }
-    }
+    } finally { snapshot.active?.delete(provider); }
     // A width learned with Retry-After must survive the entire provider pause. Start its expiry only after
     // the peer actually answers a request at the learned width.
-    const learned = narrowCode ? m.codeWidths.get(rpc.source(i)) : null;
-    if (values && learned?.until === Infinity && calls.length === learned.max) learned.until = Date.now() + 60000;
+    let accepted = 0;
     part.forEach(({ a, peers }, j) => {
-      if (values && accept(a, values.slice(j * width, (j + 1) * width))) return;
+      if (values && accept(a, values.slice(j * width, (j + 1) * width))) { accepted++; return; }
       m.retry.set(a, { peers: [...peers.filter(peer => peer !== i), i], rejectedHint: rejectedHint || m.retry.get(a)?.rejectedHint });
     });
+    if (values && learned && part.length === learned.max) {
+      if (learned.until === Infinity) learned.until = Date.now() + 60000;
+      // A healthy smaller code read should not leave a recovered wallet source at one address for a minute.
+      // Increase only after fully answered reads, at the next existing request slot and below an advertised cap.
+      if (widths === m.codeWidths && accepted === part.length && ++learned.successes >= 2) {
+        learned.max = Math.min(batch, learned.cap, learned.max + (bounded ? 1 : Math.max(1, Math.ceil(learned.max / 2))));
+        learned.successes = 0;
+      }
+    }
+    return narrowed;
   };
   for (let i = 0; i < list.length; i += batch) {
     const chunk = list.slice(i, i + batch).filter((a) => !m.kind.has(a));
     const needCode = chunk.filter((a) => !m.code.has(a));
     for (const [peer, group] of peerBatches(rpc, needCode, first, m.retry)) {
-      const learned = adaptCode ? m.codeWidths.get(rpc.source(peer)) : null;
-      const part = learned && learned.until > Date.now() ? group.slice(0, learned.max) : group;
+      const provider = rpc.source(peer);
+      // Probe a small fraction of the requested width on a fresh source. A healthy source grows gradually;
+      // a long catch-up never jumps back to full width solely because a minute passed.
+      const previous = m.codeWidths.get(provider);
+      if (bounded && !previous?.paced) {
+        const cap = previous?.cap ?? Infinity, max = Math.min(previous?.max ?? Infinity, Math.ceil(Math.sqrt(batch)));
+        m.codeWidths.set(provider, { max, cap, paced: true, until: Infinity, successes: 0 });
+      }
+      const learned = adaptCode || bounded ? m.codeWidths.get(provider) : null;
+      const learnedMax = learned && (bounded || learned.until > Date.now()) ? learned.max : Infinity;
+      const part = group.slice(0, Math.min(learnedMax, rpc.codeBatchLimit?.(peer) ?? Infinity));
       const tag = pinInitialCode ? await latest() : "latest";
       await read(peer, part, part.map(({ a }) => ["eth_getCode", [a, tag]]), 1, (a, [code]) => {
         if (typeof code !== "string") return false;
@@ -126,14 +171,17 @@ export async function kindsOf(rpc, token, addresses, batch = 100, { deadline = n
         m.code.set(a, wallet);
         if (codeProof && !wallet) codeProof.set(a, { peer, tag, code });
         return true;
-      }, null, adaptCode);
+      }, null, adaptCode || bounded ? m.codeWidths : null, true);
     }
     for (const a of chunk) if (m.code.get(a) === true) m.kind.set(a, { kind: "wallet" });
     const contracts = chunk.filter((a) => m.code.get(a) === false && !m.kind.has(a));
     for (const [peer, group] of peerBatches(rpc, contracts, first, m.retry, codeProof)) {
-      for (let k = 0; k < group.length; k += per) {
+      const learned = m.probeWidths.get(rpc.source(peer));
+      const stride = Math.min(per, learned ? (learned.until > Date.now() ? learned.max : learned.cap) : per);
+      // Never spend more RPC batches on narrow probes than this lane's configured full-size grouping permits.
+      for (let k = 0; k < group.length && k / stride < Math.ceil(group.length / per); k += stride) {
         if (rpc.paused(peer) || rpc.wait(deadline) <= 0) break;
-        const part = group.slice(k, k + per);
+        const part = group.slice(k, k + stride);
         const preferred = blockHash && !part.some(({ a }) => lc(blockHash) === m.retry.get(a)?.rejectedHint) ? blockHash : null;
         const tag = preferred ? await classificationBlock(rpc, preferred, deadline, first) : await latest();
         // The hourly pass may already have read code at this exact hash and peer in this feed.
@@ -142,14 +190,15 @@ export async function kindsOf(rpc, token, addresses, batch = 100, { deadline = n
           ...(reuse ? [] : [["eth_getCode", [a, tag]]]),
           ...PROBES.map(data => ["eth_call", [{ to: a, data }, tag]])
         ]);
-        await read(peer, part, calls, reuse ? PROBES.length : width, (a, values) => {
+        const narrowed = await read(peer, part, calls, reuse ? PROBES.length : width, (a, values) => {
           const pinned = reuse ? [codeProof.get(a).code, ...values] : values;
           const currentWallet = pinInitialCode && !preferred && typeof pinned[0] === "string" && isWallet(pinned[0]);
           const kind = currentWallet ? { kind: "wallet" } : contractKind(t, pinned);
           if (!kind) return false;
           m.kind.set(a, kind);
           return true;
-        }, preferred && tag.blockHash);
+        }, preferred && tag.blockHash, m.probeWidths);
+        if (narrowed) break;
       }
     }
     for (const a of chunk) if (m.kind.has(a)) m.retry.delete(a);

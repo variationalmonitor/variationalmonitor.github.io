@@ -7,7 +7,7 @@
 // first: a rehearsal's secret is taken out of the address before anything reads it (rehearsal.js)
 import { REHEARSAL } from './rehearsal.js';
 import { NAV, FOOT, HOME, CATALOG, PAGES, cardsOf, pageCard, byId, assertResidency, pageReady, own } from './catalog.js';
-import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture, previewed, previewStart, forget, ROOT, loadLaunch, loadTreasury, pin, unpin, isPinned, relayFor } from './data.js';
+import { load, peek, loadScope, peekScope, scopeFile, lastAt, reset, onFixture, hasFixture, previewed, previewStart, forget, ROOT, loadLaunch, loadPublicArm, loadTreasury, pin, unpin, isPinned, relayFor } from './data.js';
 import { Card, applyParams, paramsOf } from './card.js';
 import { MarketsTable, MarketPage } from './markets.js';
 import { LibraryPage } from './research.js';
@@ -33,9 +33,15 @@ const G = { range: '90d', f: {} };
 const chosen = {};
 // A page with two states ($VAR) keeps a range of its own in its live state, with its own options and default.
 const pick = (obj, path) => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
+let publicArm = false;
+let armCheck = null;
+let armCheckedAt = -Infinity;
+const publicVar = page => !previewed(page.state.file) && !rehearsing();
+const markedVar = file => file?.public_armed === true || file?.fallback?.launch?.public_armed === true;
 function stateOf(page) {
   if (!page || !page.state) return null;
   const f = peek(page.state.file), v = f ? pick(f, page.state.live) : null;
+  if (publicVar(page) && (!publicArm || !markedVar(f))) return 'before';
   // An hourly relay copy can know the token/ledger while explicitly withholding its opening trade. That is still the
   // before-launch view; a contract address alone must not select an empty live grid on a cold visit.
   if (f?.fallback && Object.prototype.hasOwnProperty.call(f.fallback, 'first') &&
@@ -218,9 +224,7 @@ function setRange(v) {
 const LEDGER_PAGES = new Set(['token/var/genesis', 'token/var/holders']);
 // the page whose figures are the Protocol Treasury's (the header follows the treasury's own clock there: audit B08)
 const TREASURY_PAGES = new Set(['token/var/buyback']);
-// the treasury's clock goes stale after two of the relay's polls (20 s each) without a new head
-const TREASURY_STALE_MS = 40000;
-let treasuryTimer = 0, priceTimer = 0;
+let treasuryTimer = 0, priceTimer = 0, ledgerTimer = 0;
 
 // The dress rehearsal on the relay (rehearsal.js): outside a preview build only
 const rehearsing = () => !!REHEARSAL && !previewed('var_live');
@@ -247,12 +251,14 @@ function drawAsOf() {
   // a page the relay's ledger feeds (spec 48): while the ledger is not live (behind, a rebuild, stopped, off) the header
   // reads As of the figures' own time, as when the relay cannot be reached; nothing on it looks live
   // (a page drawn as its group's home, waiting for its own figures, follows the home's sources)
-  const lgd = app.live && app.live.ledger && LEDGER_PAGES.has(tab) && !sub && !builtHome ? app.live.ledger : null;
+  clearTimeout(ledgerTimer);
+  const lgd = app.live && isLive && LEDGER_PAGES.has(tab) && !sub && !builtHome ? app.live.ledgerClock() : null;
+  const ledgerFresh = lgd?.liveUntil != null && lgd.liveUntil >= Date.now();
+  if (ledgerFresh && Number.isFinite(lgd.liveUntil)) ledgerTimer = setTimeout(drawAsOf, Math.max(0, lgd.liveUntil - Date.now()) + 1);
   // the treasury's page (audit B08): dated by the treasury's own clock (`heads.treasury.ts`), Live only while its reader
   // is up and that clock moved in the last 40 s, else As of it; before any head, As of the treasury base's time
   const tr = app.live && TREASURY_PAGES.has(tab) && !sub && !builtHome ? treasuryClock() : null;
-  // the hourly copy of the relay's figures, used while neither the socket nor the snapshot answers: As of its time on
-  // every page of the group
+  // When the hourly copy takes over, each page keeps the time of the figures it actually displays.
   const fbAt = app.live && app.live.fallbackAt && pg && pg.state ? app.live.fallbackAt : null;
   // `Live` only over something: a page whose every card is hidden (nothing true to show yet) reads As of (audit B07)
   const shows = cards.some(c => c.el && !c.el.hidden);
@@ -260,8 +266,9 @@ function drawAsOf() {
   clearTimeout(priceTimer);
   const price = isLive && app.live && !sub && (tab === 'token/var' || builtHome) ? priceClock() : null;
   const rh = rehearsalLine(), lv = price?.at ? { at: price.at, on: !fbAt && app.live.on && price.fresh && shows }
-    : fbAt ? { at: fbAt, on: false } : lgd && lgd.ts && (lgd.status !== 'live' || !app.live.on) ? { at: lgd.ts, on: false }
-    : tr && isLive ? { at: tr.at, on: app.live.on && tr.fresh && shows }
+    : tr && isLive ? { at: tr.at, on: !fbAt && app.live.on && tr.fresh && shows }
+    : lgd ? { at: lgd.at, on: !fbAt && ledgerFresh && shows }
+    : fbAt ? { at: fbAt, on: false }
     : app.live && (isLive || rh) ? { at: app.live.at, on: !price && app.live.on && isLive && shows } : null;
   // a page whose live sources are connected: Live and the time of the last event; once they stop, As of that time
   // (a phone gives the time alone: the title, the rehearsal's note and the time share one line)
@@ -269,13 +276,14 @@ function drawAsOf() {
   const live = lv && lv.at ? [...(lv.on ? [h('span', { class: 'live-dot', 'aria-hidden': 'true' })] : []), h('span', { text: lv.on ? 'Live ' : 'As of ' }),
     h('b', { class: 'long' + (lv.on ? ' is-live' : ''), text: `${fmtDate(lv.at.slice(0, 10))}, ${sec(lv.at)}` }),
     h('b', { class: 'short' + (lv.on ? ' is-live' : ''), text: sec(lv.at) })] : null;
-  if (rh || live) {
+  const emptyClock = (tr && isLive && !tr.at) || (lgd && !lgd.at);
+  if (rh || live || emptyClock) {
     els.forEach(e => {
       e.classList.remove('is-stale');
       // a preview's rehearsal note: on a phone it takes a line of its own under the title (`has-note`), so a longer page
       // name ($VAR group, spec 37) never runs under it
       e.classList.toggle('has-note', !!rh);
-      e.replaceChildren(...(rh ? [h('b', { text: rh })] : []), ...(rh && live ? [h('span', { class: 'asof-gap' })] : []), ...(live || []));
+      e.replaceChildren(...(rh ? [h('b', { text: rh })] : []), ...(rh && live ? [h('span', { class: 'asof-gap' })] : []), ...(live || (emptyClock ? [h('span', { text: 'No data yet' })] : [])));
     });
     fitHead(); return;
   }
@@ -306,11 +314,14 @@ function priceClock() {
 
 /** The Protocol Treasury's clock on the live page: { at (ISO), fresh }. The header is drawn again when it would go stale. */
 function treasuryClock() {
-  const L = app.live, ts = L.treasuryTs, T = L.file && L.file.treasury;
-  const fresh = L.treasuryUp !== false && Number.isFinite(ts) && Date.now() - ts <= TREASURY_STALE_MS;
+  const L = app.live, T = L.file && L.file.treasury, until = L.treasuryLiveUntil(), now = Date.now();
+  const fresh = until !== null && until >= now;
   clearTimeout(treasuryTimer);
-  if (fresh) treasuryTimer = setTimeout(drawAsOf, ts + TREASURY_STALE_MS - Date.now() + 250);
-  const at = Number.isFinite(ts) ? new Date(ts).toISOString().slice(0, 19) + 'Z' : T && typeof T.as_of === 'string' ? T.as_of : L.at;
+  if (fresh) treasuryTimer = setTimeout(drawAsOf, until - now + 250);
+  // With no Treasury base, this page can still display the token ledger's burn figures.
+  const burnAt = L.file && L.file.burn && L.ledger && L.ledger.ts;
+  const ts = Math.max(L.treasuryTs ?? -Infinity, Date.parse(T?.as_of) || -Infinity);
+  const at = Number.isFinite(ts) ? new Date(ts).toISOString().slice(0, 19) + 'Z' : burnAt || null;
   return { at, fresh };
 }
 
@@ -468,9 +479,12 @@ async function layoutFile(page) {
 }
 // a page with two states waits for its state file once (prefetch has started it): its cards and its range follow it
 async function stateFile(page) {
-  if (page && page.state && peek(page.state.file) === undefined) {
-    try { await load(page.state.file); } catch { /* read as before launch */ }
-  }
+  if (!page?.state) return;
+  const verify = publicVar(page) && !app.live && Date.now() - armCheckedAt > 2000 ? (armCheck ||= loadPublicArm().then(armed => {
+    publicArm = armed; armCheckedAt = Date.now();
+  }).finally(() => { armCheck = null; })) : null;
+  const state = peek(page.state.file) === undefined ? load(page.state.file).catch(() => {}) : null;
+  await Promise.all([state, verify]);
 }
 let builtState = null;
 // once a Markets page is shown, the scopes of its other tabs load, so a tab opens at once
@@ -666,7 +680,8 @@ function liveFor(page) {
   }
 }
 async function startLive(seq) {
-  const page = pageOf(tab), f = peek(page.state.file);
+  const page = pageOf(tab), raw = peek(page.state.file), publicPage = publicVar(page);
+  const f = publicPage && raw && (!publicArm || !markedVar(raw)) ? { as_of: raw.as_of, token: null } : raw;
   // a move within the section: the tier that runs carries on, and this page's cards are live
   if (app.live && sameSection(livePage, page)) { livePage = page; cards.forEach(c => { c.live = true; }); return; }
   if (app.live || !f) return;
@@ -677,7 +692,12 @@ async function startLive(seq) {
   // a rehearsal (rehearsal.js) reads the rehearsal object only: its launch facts from its own snapshot, never the launch
   // file, and never the real relay, whatever answers
   const rh = rehearsing();
-  const [relay, launchRaw] = await Promise.all([relayFor(() => relayUrls(undefined, rh)), f.token || rh ? null : loadLaunch()]);
+  const readLaunchFile = async () => {
+    if (publicPage && (!publicArm || !await loadPublicArm())) return null;
+    const raw = await loadLaunch();
+    return !publicPage || raw?.public_armed === true ? raw : null;
+  };
+  const [relay, launchRaw] = await Promise.all([relayFor(() => relayUrls(undefined, rh)), f.token || rh ? null : readLaunchFile()]);
   if (seq !== routing) return;
   if (rh && !relay) return;
   const launch = readLaunch(launchRaw);
@@ -699,15 +719,22 @@ async function startLive(seq) {
   const file = rh ? { as_of: f.as_of, token: null, treasury: (treasury || f).treasury, treasury_daily: (treasury || f).treasury_daily }
     : treasury && treasury.treasury ? { ...f, treasury: treasury.treasury, treasury_daily: treasury.treasury_daily } : f;
   const preview = previewed(page.state.file);
-  // a newer treasury base after a gap (the token's figures come whole from the relay's ledger)
-  const rereadBase = async () => { const t = await loadTreasury(); return t && t.treasury ? { treasury: t.treasury, treasury_daily: t.treasury_daily } : null; };
-  app.live = start({ file, relay, launch, redraw, status: drawAsOf, rereadLaunch: rh ? null : loadLaunch, rereadBase: rh ? null : rereadBase,
+  // Read the independent hourly Treasury base during live-source outages. A recorded preview only rereads its own
+  // configured base after a gap.
+  const rereadBase = async opts => { const t = await loadTreasury(opts); return t && t.treasury ? { treasury: t.treasury, treasury_daily: t.treasury_daily } : null; };
+  // The private relay follows the same real USDC treasury. The public numeric base only carries Treasury fields.
+  app.live = start({ file, relay, launch, redraw, status: drawAsOf, rereadLaunch: rh ? null : readLaunchFile, rereadBase, watchTreasury: !preview, strictTreasury: !preview,
+    requirePublicArm: publicPage, initialPublicArm: publicArm, confirmPublicArm: loadPublicArm, onPublicArm: armed => { publicArm = armed; },
     // a preview's market clock is its recording's (the local relay plays it)
     relayOpts: preview ? { market: true } : {},
     // the launch's stages: the page shows the file the engine keeps (the seed) and switches state
-    onStage: (stage, doc) => { pin(page.state.file, doc); if (livePage && sameSection(livePage, page)) restate(); } });
+    onStage: (stage, doc) => {
+      if (publicPage) doc.public_armed = publicArm;
+      pin(page.state.file, doc);
+      if (livePage && sameSection(livePage, page)) restate();
+    } });
   if (!app.live) { livePage = null; return; }
-  if (!f.token && app.live.stage !== 'before') pin(page.state.file, app.live.file);
+  if (app.live.stage !== 'before' && app.live.file !== f) pin(page.state.file, app.live.file);
 }
 /** The $VAR page changed state in place (the launch switched it on, a first base took over): its cards, rail and range
  *  are built again for the new state, without a reload; a change within a state redraws every card. */

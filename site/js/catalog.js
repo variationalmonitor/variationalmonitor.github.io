@@ -1125,7 +1125,7 @@ export const CATALOG = [
     progress: 'burn.share',
     // the owner (4 Dec 2026): "drop the for there too"
     rates: [{ path: 'treasury.today', unit: 'usd', whole: true, label: 'Buyback and burn today' }],
-    tape: { list: 'treasury.latest', n: 5, title: 'Latest inflows', field: 'usd', unit: 'usd', explorer: 'treasury.explorer' },
+    tape: { list: 'treasury.latest', receipts: true, n: 5, title: 'Latest inflows', field: 'usd', unit: 'usd', explorer: 'treasury.explorer' },
   },
   {
     // the same days as a table, its own card under the chart (the owner, 4 Dec 2026: "daily buyback table should belong
@@ -1140,7 +1140,7 @@ export const CATALOG = [
     // lines from the first hours on (`thin: false`): a launch's first day has fewer than 14 hours
     id: 'var.claimed', tab: 'token/var/genesis', span: 6, rows: 2, state: 'live', thin: false, title: 'Genesis Distribution, claimed and still held',
     info: "Tokens claimed from the Genesis Distribution and the part of them still held by their recipients (in their own address or a vesting contract they own), cumulative at the end of each hour, as shares of the distribution. The gap is what recipients moved on.",
-    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', shape: 'sub:hourly',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', shape: 'ledger:hourly',
     unit: 'pct', agg: 'last', mark: 'line',
     series: [S('claimed_share', 'Claimed', 'blue'), S('held_share', 'Still held', 'teal')],
     // the file's events marked on this chart (`fileEvents`: those whose `on` is claimed): claiming opened
@@ -1218,12 +1218,12 @@ export const CATALOG = [
     // less, as the net buy bars); the header prints the range's joined and left
     id: 'var.holders', tab: 'token/var/holders', span: 6, state: 'live', thin: false, title: 'Holders',
     info: 'Addresses holding more than a millionth of a token, other than the zero and burn addresses, at the end of each hour or day, from every transfer since deployment. Bars: addresses that joined (a balance from zero) and left (back to zero) in each hour or day.',
-    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', shape: 'sub:hourly',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', shape: 'ledger:hourly',
     // `pane`: the bars in their own band beneath the line on their own scale (a quiet day's fifty an hour stay visible
     // under eighteen thousand holders), as the volume under the price
     unit: 'count', agg: 'last', mark: 'line', unitLabel: false,
     pane: { series: ['joined', 'left'], label: 'Joined and left, per {per}' },
-    byRange: { '24h': {}, other: { shape: 'sub:daily' } }, hourlyWhileYoung: true,
+    byRange: { '24h': {}, other: { shape: 'ledger:daily' } }, hourlyWhileYoung: true,
     headline: { rule: 'sum', col: 'joined', label: 'Joined', also: [{ col: 'left', label: 'Left' }] },
     series: [S('holders', 'Holders', 'blue'), S('joined', 'Joined', 'up', { mark: 'bar', agg: 'sum' }), S('left', 'Left', 'down', { mark: 'bar', agg: 'sum', neg: true })],
   },

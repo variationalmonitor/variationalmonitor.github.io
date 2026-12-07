@@ -232,9 +232,11 @@ def check_launch(doc) -> list[str]:
     banned = sorted(_keys(doc, set()) & VALUATION_KEYS)
     if banned:
         errors.append("var_launch: carries a valuation (%s)" % ", ".join(banned))
-    unknown = sorted(set(doc) - {"at", "venues", "chain", "token", "distributor", "burn", "from_block", "from_time", "supply"})
+    unknown = sorted(set(doc) - {"at", "venues", "chain", "token", "distributor", "burn", "from_block", "from_time", "supply", "public_armed"})
     if unknown:
         errors.append("var_launch: unknown keys %s" % ", ".join(unknown))
+    if "public_armed" in doc and doc["public_armed"] is not True:
+        errors.append("var_launch: public_armed must be true when present")
     # the relay's rule (relay/worker.js factsOf; tests/fixtures/launch_facts.json): the time may be left out (the venues
     # open at once), and a venue is followed with a symbol of the relay's shape (_SYMBOL; Hyperliquid's index `@107`)
     if "at" in doc and (not isinstance(doc["at"], str) or not _LAUNCH_AT.fullmatch(doc["at"])):
@@ -279,6 +281,12 @@ def _close(a, b, tol):
 
 
 RELAY_STATE = "https://varmonitor.xyz/live/state.json"
+PUBLIC_ARM = "https://varmonitor.xyz/live/var-arm"
+
+
+def _relay_version(value) -> bool:
+    # The browser orders snapshots with this counter. Booleans and integers outside its exact range are unusable.
+    return type(value) is int and 0 <= value <= 2**53 - 1
 
 
 def fallback_from_state(state) -> dict | None:
@@ -297,6 +305,8 @@ def fallback_from_state(state) -> dict | None:
     # has none, and the file then names none, so the page reads it as it always has
     first = {"first": state["first"]} if "first" in state else {}
     epoch = {"epoch": state["epoch"]} if isinstance(state.get("epoch"), str) and state["epoch"] else {}
+    if epoch and _relay_version(state.get("ver")):
+        epoch["ver"] = state["ver"]
     return {"as_of": lg["ts"], "token": {"contract": launch["token"], "chain": launch.get("chain"), "distributor": launch.get("distributor")},
             "fallback": {"at": at_iso, **epoch, **{k: state.get(k) for k in ("lg", "lgl", "lgs", "tk", "market", "launch")}, **first}}
 
@@ -305,6 +315,16 @@ def is_relay_snapshot(state) -> bool:
     if not isinstance(state, dict):
         return False
     return ("launch" in state and "lg" in state) or (state.get("t") == "snap" and any(k in state for k in ("epoch", "launch", "first")))
+
+
+def public_armed(state, now) -> bool:
+    """Only a recent public relay observation can authorize a published token artifact."""
+    if not is_relay_snapshot(state):
+        return False
+    launch, src, at = state.get("launch"), state.get("src"), state.get("at")
+    if not isinstance(launch, dict) or launch.get("public_armed") is not True or not isinstance(src, dict) or src.get("role") != "live":
+        return False
+    return type(at) in (int, float) and -2 <= now.timestamp() - at / 1000 <= 60
 
 
 def _token_identity(facts, address):
@@ -341,10 +361,17 @@ def read_relay_state(url=RELAY_STATE, timeout=10):
     import json as _json
     import urllib.request as _u
     try:
-        with _u.urlopen(_u.Request(url, headers={"User-Agent": "variationalmonitor-publish/1.0"}), timeout=timeout) as r:
+        headers = {"User-Agent": "variationalmonitor-publish/1.0", "Cache-Control": "no-cache", "Pragma": "no-cache"}
+        with _u.urlopen(_u.Request(url, headers=headers), timeout=timeout) as r:
             return _json.loads(r.read().decode("utf-8"))
     except Exception:  # noqa: BLE001 - the relay never holds the build
         return None
+
+
+def read_public_arm(url=PUBLIC_ARM, timeout=3) -> bool:
+    """Check current operator authorization independently of the possibly cached relay snapshot."""
+    result = read_relay_state(url, timeout)
+    return isinstance(result, dict) and result.get("public_armed") is True
 
 
 def check_live(live: dict) -> list[str]:
@@ -359,6 +386,8 @@ def check_live(live: dict) -> list[str]:
             bad.append("var_live: the fallback names no token")
         if not isinstance(fb.get("lg"), dict):
             bad.append("var_live: the fallback carries no ledger figures")
+        if "ver" in fb and (not isinstance(fb.get("epoch"), str) or not fb["epoch"] or not _relay_version(fb["ver"])):
+            bad.append("var_live: invalid relay epoch or version")
         if sorted(_keys(live, set()) & VALUATION_KEYS):
             bad.append("var_live: a valuation key")
         return bad

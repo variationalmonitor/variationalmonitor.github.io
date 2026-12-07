@@ -51,6 +51,22 @@ class Fallback(unittest.TestCase):
         self.assertIn("first", var.fallback_from_state(s)["fallback"], "relay5 before the first trade: null, kept as null")
         self.assertIsNone(var.fallback_from_state(s)["fallback"]["first"])
 
+    def test_ordered_hourly_state_retains_its_epoch_and_exact_revision(self):
+        for value in (0, 9, 2**53 - 1):
+            fb = var.fallback_from_state({**STATE, "epoch": "market-a", "ver": value})
+            self.assertEqual((fb["fallback"]["epoch"], fb["fallback"]["ver"]), ("market-a", value))
+            self.assertEqual(var.check_live(fb), [])
+        for value in (True, -1, 1.5, 2**53, "9", None):
+            fb = var.fallback_from_state({**STATE, "epoch": "market-a", "ver": value})
+            self.assertNotIn("ver", fb["fallback"])
+            fb["fallback"]["ver"] = value
+            self.assertTrue(var.check_live(fb))
+        fb = var.fallback_from_state({**STATE, "epoch": None, "ver": 9})
+        self.assertNotIn("ver", fb["fallback"])
+        self.assertEqual(var.check_live(fb), [])
+        fb["fallback"]["ver"] = 9
+        self.assertTrue(var.check_live(fb))
+
     def test_nothing_without_a_token_or_ledger_figures(self):
         s = copy.deepcopy(STATE)
         s["launch"]["token"] = None

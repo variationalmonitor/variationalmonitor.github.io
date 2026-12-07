@@ -1,7 +1,7 @@
 // The generic card renderer. A card is: title, ⓘ, view controls, one headline figure,
 // plot, legend. Source and as-of time live in the ⓘ. Everything is driven by the catalog entry.
 
-import { load, loadScope, frame, windowOf, buckets, aggregate, barGran, barsOf, intervalsOf, INTERVALS, sumRange, lastAt, firstIndex, snapshotBlock, sumCols } from './data.js';
+import { load, loadScope, frame, windowOf, buckets, aggregate, barGran, barsOf, intervalsOf, INTERVALS, sumRange, lastAt, firstIndex, snapshotBlock, sumCols, treasuryReceiptTail } from './data.js';
 import { fmt, fmtDate, fmtDay, fmtPoint, fmtSpan, fmtMonth, fmtStamp, fmtTime, RANGE_LABEL, rangeDays, dayNum, isoDay } from './format.js';
 import { Chart, drawCharts, colorOf, ramp, rampAt, theme } from './chart.js';
 import { VENUE_COLOR, CLASSES, INTERVAL } from './catalog.js';
@@ -226,7 +226,11 @@ export function buildTime(cfg, file, st, app) {
   // `byRange`: settings of a range (net buy volume: per hour to 7D, per day beyond, no headline at 24H)
   if (cfg.byRange) cfg = { ...cfg, ...(cfg.byRange[app.G.range] || cfg.byRange.other || {}) };
   // `hourlyWhileYoung`: per hour at every range while the token has traded seven days or fewer (one day is not one bar)
-  if (cfg.hourlyWhileYoung && ((pick(file, 'daily.dates') || []).length <= 7)) cfg = { ...cfg, shape: 'sub:hourly', intradayBars: true };
+  if (cfg.hourlyWhileYoung) {
+    const ledger = cfg.shape?.startsWith('ledger:');
+    const days = ledger ? frame(file, 'ledger:daily')?.dates : pick(file, 'daily.dates');
+    if ((days?.length || 0) <= 7) cfg = { ...cfg, shape: ledger ? 'ledger:hourly' : 'sub:hourly', intradayBars: true };
+  }
   const fr = frame(file, cfg.shape);
   if (!fr || !fr.dates.length) return null;
   const range = app.G.range;
@@ -581,10 +585,14 @@ function buildPrice(cfg, file, st, app) {
   const C = file.candles || {}, end = Date.parse(file.live_at || file.as_of), range = app.G.range;
   const days = rangeDays(range, String(file.live_at || file.as_of).slice(0, 10));
   const from = Number.isFinite(days) ? end - days * 864e5 : -Infinity;
-  let b = null, idx = [];
-  for (const blk of ['m1', 'm5', 'h1'].map(k => C[k]).filter(x => x && Array.isArray(x.ts) && x.ts.length)) {
+  let b = null, candleBlock, idx = [];
+  for (const name of ['m1', 'm5', 'h1']) {
+    const blk = C[name];
+    if (!blk || !Array.isArray(blk.ts) || !blk.ts.length) continue;
     if (Date.parse(blk.ts[blk.ts.length - 1]) + 2 * blk.step * 6e4 < end) continue;   // stops before the as-of time
-    b = blk; idx = blk.ts.map((_, i) => i).filter(i => Date.parse(blk.ts[i]) >= from);
+    b = blk;
+    candleBlock = name;
+    idx = blk.ts.map((_, i) => i).filter(i => Date.parse(blk.ts[i]) >= from);
     if (idx.length <= PRICE_MAX) break;
   }
   if (!b || !idx.length) return null;
@@ -604,7 +612,7 @@ function buildPrice(cfg, file, st, app) {
   }).filter(Boolean);
   const candles = st.candles ? { o: at('o'), h: at('h'), l: at('l'), c: close } : null;
   return {
-    type: 'time', grain: 'i', unit: 'price', range, x, events, legend: [], stacked: false, total: null,
+    type: 'time', grain: 'i', candleBlock, unit: 'price', range, x, events, legend: [], stacked: false, total: null,
     series: [{ id: 'close', label: candles ? 'Close' : 'Price', color: 'blue', mark: 'line', lg: 'close', lgLabel: 'Price', values: close, draw: close, hidden: !!candles }],
     candles, pane: { values: vol, label: `Volume, USD per ${per}`, unit: 'usd' },
     tipExtra: (candles ? [['Open', 'o'], ['High', 'h'], ['Low', 'l']].map(([label, k]) => ({ label, unit: 'price', values: candles[k] })) : [])
@@ -620,17 +628,18 @@ function buildPrice(cfg, file, st, app) {
 // block, its keys, its axis), each bar's market buys less market sells, above zero in the up colour and below in the
 // down. No headline at 24H (the tile's), none in the token's first day; past them the range's total, signed, labelled
 // `Since launch` at All.
-function buildNet(cfg, file, st, app) {
+export function buildNet(cfg, file, st, app) {
   const p = buildPrice({ ...cfg, form: 'price' }, file, { ...st, candles: false }, app);
   if (!p) return null;
-  const C = file.candles || {}, keys = p.x.map(x => x.key);
-  const blk = ['m1', 'm5', 'h1'].map(k => C[k]).find(b => b && Array.isArray(b.n) && b.ts.includes(keys[0]));
-  if (!blk) return null;
-  const at = new Map(blk.ts.map((t, i) => [t, blk.n[i]])), vals = keys.map(k => (at.has(k) ? at.get(k) : null));
+  const blk = file.candles[p.candleBlock], keys = p.x.map(x => x.key);
+  if (!Array.isArray(blk.n)) return null;
+  const at = new Map(blk.ts.map((t, i) => [t, blk.n[i]]));
+  const vals = keys.map(key => Number.isFinite(at.get(key)) ? at.get(key) : null);
+  if (!vals.some(Number.isFinite)) return null;
   const first = file.market && Date.parse(file.market.first_trade), end = Date.parse(file.live_at || file.as_of);
   const young = !Number.isFinite(first) || end - first < 864e5, range = app.G.range;
-  const total = vals.reduce((a, v) => a + (v || 0), 0);
-  const headline = range === '24h' || young ? null : { value: total, unit: 'usd', signed: true, label: range === 'all' ? 'Since launch' : RANGE_LABEL[range], delta: null };
+  const total = vals.every(Number.isFinite) ? vals.reduce((a, v) => a + v, 0) : null;
+  const headline = range === '24h' || young || total === null ? null : { value: total, unit: 'usd', signed: true, label: range === 'all' ? 'Since launch' : RANGE_LABEL[range], delta: null };
   return { ...p, series: [{ id: 'net', label: 'Net buy volume', color: 'blue', mark: 'bar', lg: 'net', lgLabel: 'Net buy volume', values: vals, draw: vals, raw: vals, bySign: true }],
     candles: null, pane: null, tipExtra: [], events: [], unit: 'usd', headline,
     table: () => ({ cols: [{ label: 'Time, UTC' }, { label: 'Net buy volume, USD', num: true }], rows: [...keys].reverse().map((k, i) => [fmtPoint(k).replace(' UTC', ''), fmt(vals[keys.length - 1 - i], 'usd', { sign: true })]) }) };
@@ -1375,7 +1384,8 @@ export class Card {
     if (!this.tapeEl) {
       this.tapeParts = tapes.map(t => {
         const rows = h('ol', { class: 'tape-rows' });
-        return { t, rows, head: null, el: h('div', { class: 'tape' }, h('h3', { class: 'tape-t', text: t.title }), rows) };
+        const title = h('h3', { class: 'tape-t', text: t.title });
+        return { t, rows, title, head: null, el: h('div', { class: 'tape' }, title, rows) };
       });
       this.tapeEl = h('div', { class: 'tapes' }, this.tapeParts.map(x => x.el));
       this.el.classList.add('has-tape');
@@ -1385,7 +1395,10 @@ export class Card {
   }
 
   fillTape(file, part) {
-    const t = part.t, list = (pick(file, t.list) || []).slice(0, t.n || 5), field = t.field || 'tokens', unit = t.unit || 'tokens';
+    const t = part.t, receipts = t.receipts && treasuryReceiptTail(file?.treasury);
+    const list = (receipts?.latest ?? pick(file, t.list) ?? []).slice(0, t.n || 5), field = t.field || 'tokens', unit = t.unit || 'tokens';
+    part.title.textContent = receipts ? `${t.title} (as of ${fmtDay(receipts.as_of)}, ${fmtTime(receipts.as_of)})` : t.title;
+    part.title.title = receipts ? `Verified Arbitrum blocks ${receipts.from}–${receipts.to}` : '';
     const base = pick(file, t.explorer || 'token.explorer'), when = r => (typeof r.ts === 'string' ? `${fmtDay(r.ts)}, ${fmtTime(r.ts)}` : '—');
     const ok = typeof base === 'string' && EXPLORER.test(base) ? base : 'https://arbiscan.io';
     const key = r => `${r.tx || ''}${r.ts}`;

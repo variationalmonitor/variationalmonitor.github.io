@@ -159,3 +159,30 @@ test('since launch is drawn as soon as the engine starts on a based page', async
   assert.ok(drawn.includes('var.t_burn_all'), 'the tile is drawn again with it');
 });
 
+
+test('net buy chart follows the price interval and distinguishes an unknown amount from a measured zero', async () => {
+  const noop = () => {};
+  globalThis.document ??= { createElement: () => ({ getContext: () => ({ measureText: () => ({ width: 0 }) }) }), addEventListener: noop, documentElement: {} };
+  globalThis.window ??= { addEventListener: noop, matchMedia: () => ({ matches: false }) };
+  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} };
+  const { buildNet } = await import('../site/js/card.js');
+  const last = Date.parse('2026-03-31T17:00:00Z');
+  const block = (step, n) => {
+    const ts = n.map((_, i) => new Date(last - (n.length - i - 1) * step * 60000).toISOString());
+    const px = ts.map(() => 12);
+    return { ts, step, n, o: px, h: px, l: px, c: px, v: ts.map(() => 1000) };
+  };
+  const file = { as_of: new Date(last).toISOString(), market: { first_trade: '2026-03-01T00:00:00Z' }, candles: {} };
+  const draw = () => buildNet({}, file, {}, { G: { range: 'all' } });
+  file.candles.m1 = block(1, [null, null]);
+  assert.equal(draw(), null);
+  file.candles.m1.n = [null, 0];
+  assert.deepEqual(draw().series[0].values, [null, 0]);
+  assert.equal(draw().headline, null);
+  file.candles.m1.n = [10, -10];
+  assert.equal(draw().headline.value, 0);
+  file.candles.m1 = block(1, Array(405).fill(1));
+  file.candles.m5 = block(5, [0, -2, 8]);
+  assert.deepEqual(draw().series[0].values, [0, -2, 8]);
+  assert.equal(draw().headline.value, 6);
+});

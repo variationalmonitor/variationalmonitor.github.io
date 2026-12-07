@@ -62,7 +62,8 @@ const safeText = (e) => {
 // the very same width. Keep only the safe category and this distinction.
 const rangeRefusal = (error) => {
   const e = mark(new RangeRefused(safeRpc(error)));
-  e.temporary = /timed out|too many requests|rate[- ]limit/i.test(error.message || "");
+  e.throttled = /too many requests|rate[- ]limit/i.test(error.message || "");
+  e.temporary = e.throttled || /timed out/i.test(error.message || "");
   return e;
 };
 
@@ -165,6 +166,7 @@ export class Rpc {
     // an archive request (blocks from its head to the range's first block), `ok` the deepest served, `at` when refused
     this.reach = {};
     this.throttled = new Map();
+    this.codeLimits = Object.create(null);
   }
 
   /** What endpoint i's answers to eth_getLogs say about how far back it serves (item 10), from its head this poll. */
@@ -227,6 +229,7 @@ export class Rpc {
    *  by the endpoint throws RangeRefused at once (the caller narrows the range); anything else moves to the next.
    *  `tolerant: true` maps errors to null. */
   async batch(calls, { tolerant = false, deadline = null, only = null, share = false, first = null, retry429 = true } = {}) {
+    if (this.admit && !this.admit()) throw mark(new Error("public Treasury capacity is reserved"));
     let last = null, k = 0;
     // `only`: the endpoints to ask first (a reader's logs: those not known to refuse ranges this far back, item 10); the
     // others after them, last (round 3, defect 5: refusals come and go, and an endpoint never asked is never seen back)
@@ -244,12 +247,13 @@ export class Rpc {
       const wait = share && deadline !== null ? Math.min(this.timeoutMs, Math.max(Math.min(300, deadline - Date.now()), (deadline - Date.now()) / left)) : this.wait(deadline);
       if (wait <= 0) throw mark(new Error(`no endpoint answered within the time left${last ? `: ${safeText(last)}` : ""}`));
       const url = this.urls[i];
+      if (this.admit && !this.admit()) throw mark(new Error("public Treasury capacity is reserved"));
       this.stats.requests++; this.count(i, "request");
       try {
         const body = calls.map(([method, params], id) => ({ jsonrpc: "2.0", id, method, params }));
         const res = await this.fetchImpl(url, { method: "POST", headers: { "content-type": "application/json", "user-agent": this.ua },
           body: JSON.stringify(calls.length === 1 ? body[0] : body), signal: AbortSignal.timeout(Math.max(1, Math.floor(wait))) });
-        this.noteHttp(i, res);
+        this.noteHttp(i, res, calls);
         if (!res.ok) throw mark(new Error(`HTTP ${res.status}`));
         let out;
         try { out = await res.json(); } catch { throw mark(new Error("no JSON answer")); }
@@ -289,9 +293,30 @@ export class Rpc {
 
   // Share a provider's throttle across every duty using this RPC. One unadvertised 429 still gets the existing
   // short retry. Repeated 429s or an explicit Retry-After defer only that provider, never its independent peers.
-  paused(i) { return (this.throttled.get(sourceId(this, i))?.until || 0) > Date.now(); }
+  paused(i, now = Date.now()) { return (this.throttled.get(sourceId(this, i))?.until || 0) > now; }
 
-  noteHttp(i, res) {
+  explicitPauses(now) {
+    return Object.fromEntries([...this.throttled].filter(([, v]) => Number.isSafeInteger(v.explicitUntil) && v.explicitUntil > now)
+      .map(([host, v]) => [host, v.explicitUntil]));
+  }
+
+  restorePauses(saved, now = Date.now()) {
+    for (const host of new Set(this.urls.map((_, i) => sourceId(this, i)))) {
+      const until = saved[host], old = this.throttled.get(host);
+      if (Number.isSafeInteger(until) && until > now && until > (old?.explicitUntil || 0))
+        this.throttled.set(host, { strikes: old?.strikes || 1, at: now, until: Math.max(old?.until || 0, until), explicitUntil: until });
+    }
+  }
+
+  codeBatchLimit(i) { return this.codeLimits[sourceId(this, i)] ?? Infinity; }
+
+  rememberCodeLimit(i, max) {
+    if (!Number.isSafeInteger(max) || max <= 0 || max >= this.codeBatchLimit(i)) return;
+    this.codeLimits[sourceId(this, i)] = max;
+    this.onCodeLimit?.();
+  }
+
+  noteHttp(i, res, calls) {
     const host = sourceId(this, i), old = this.throttled.get(host), now = Date.now();
     if (res.ok) {
       // A request sent before the 429 can answer after it. Its success cannot lift a provider's explicit delay.
@@ -299,6 +324,7 @@ export class Rpc {
       return;
     }
     if (res.status !== 429) return;
+    this.onThrottle?.(host, now, calls);
     const raw = res.headers?.get("Retry-After");
     const hint = raw && (/^\d+$/.test(raw) ? Number(raw) * 1000 : Date.parse(raw) - now);
     const explicit = Number.isFinite(hint) && hint > 0;
@@ -307,6 +333,7 @@ export class Rpc {
       Math.min(30000, strikes > 1 ? this.retryWindowMs * 2 ** Math.min(5, strikes - 2) : 0);
     const explicitUntil = Math.max(old?.explicitUntil || 0, explicit ? now + hint : 0);
     this.throttled.set(host, { strikes, at: now, until: Math.max(old?.until || 0, now + delay), explicitUntil });
+    if (Number.isSafeInteger(explicitUntil) && explicitUntil > (old?.explicitUntil || 0)) this.onPause?.(explicitUntil);
   }
 
   /** The order endpoints are asked in: the last one that answered, then those that answered the last heads (the highest
@@ -328,18 +355,19 @@ export class Rpc {
   /** Calls to endpoint `i` alone, no fallback: results in order, null for a call it answered with an error (a range it
    *  refuses throws RangeRefused; no answer at all throws). With execution classification, null is a confirmed
    *  EVM revert and undefined is an unresolved member. */
-  async batchAt(i, calls, { deadline = null, again = true, execution = false, uniqueIds = false } = {}) {
+  async batchAt(i, calls, { deadline = null, again = true, execution = false, uniqueIds = false, optionalLast = false } = {}) {
+    if (this.admit && !this.admit()) throw mark(new Error("public Treasury capacity is reserved"));
     const url = this.urls[i], wait = this.wait(deadline);
     if (this.paused(i)) throw mark(new Error("HTTP 429"));
     if (wait <= 0) throw mark(new Error("no time left"));
     // an endpoint that answers HTTP 429 is asked once more after a short pause while time is left (item 10: with one
     // endpoint refusing older ranges, two must serve every poll, and arb1 refused 11% of its requests on 4 Dec 2026)
     if (again) {
-      try { return await this.batchAt(i, calls, { deadline, again: false, execution, uniqueIds }); } catch (e) {
+      try { return await this.batchAt(i, calls, { deadline, again: false, execution, uniqueIds, optionalLast }); } catch (e) {
         const left = this.wait(deadline), pause = Math.min(250, Math.floor(left / 4));
         if (this.paused(i) || !/HTTP 429/.test(String(e && e.message)) || pause < 5 || left - pause < 20) throw e;
         await new Promise((r) => setTimeout(r, pause));
-        return await this.batchAt(i, calls, { deadline, again: false, execution, uniqueIds });
+        return await this.batchAt(i, calls, { deadline, again: false, execution, uniqueIds, optionalLast });
       }
     }
     this.stats.requests++; this.count(i, "request");
@@ -348,14 +376,17 @@ export class Rpc {
       const signal = AbortSignal.timeout(Math.max(1, Math.floor(wait)));
       const res = await this.fetchImpl(url, { method: "POST", headers: { "content-type": "application/json", "user-agent": this.ua },
         body: JSON.stringify(calls.length === 1 ? body[0] : body), signal });
-      this.noteHttp(i, res);
+      this.noteHttp(i, res, calls);
       const headers = calls.every(([method]) => method === "eth_getBlockByNumber");
-      const codeOnly = execution && calls.length > 1 && calls.every(([method]) => method === "eth_getCode");
-      const codeRefusal = refusal => Object.assign(mark(new Error("eth_getCode batch width limit")), { max: refusal.max });
+      const classification = execution && calls.length > 1;
+      const refusedClassification = refusal => Object.assign(mark(new Error("classification batch width limit")), { max: refusal.max });
       if (!res.ok) {
-        const error = calls.length > 1 && res.status === 400 && (headers || codeOnly) ?
-          await headerBatchBadRequest(res, uniqueIds || codeOnly ? calls.length : null) : null;
-        throw error ? (codeOnly ? codeRefusal(error) : error) : mark(new Error(`HTTP ${res.status}`));
+        const error = calls.length > 1 && res.status === 400 && (headers || classification) ?
+          await headerBatchBadRequest(res, uniqueIds || classification ? calls.length : null) : null;
+        if (error) throw classification ? refusedClassification(error) : error;
+        const http = mark(new Error(`HTTP ${res.status}`));
+        if (res.status === 429 && this.throttled.get(sourceId(this, i))?.explicitUntil > Date.now()) http.throttled = true;
+        throw http;
       }
       let out;
       try { out = await res.json(); } catch (e) {
@@ -367,8 +398,8 @@ export class Rpc {
       if (execution) {
         const values = classificationReplies(calls, out);
         if (values.every(v => v === undefined)) {
-          const refusal = codeOnly ? strictHeaderWidthRefusal(out, calls.length) : null;
-          if (refusal) throw codeRefusal(refusal);
+          const refusal = classification ? strictHeaderWidthRefusal(out, calls.length) : null;
+          if (refusal) throw refusedClassification(refusal);
           throw mark(new Error("no classification calls answered"));
         }
         this.count(i, "ok");
@@ -390,6 +421,8 @@ export class Rpc {
       this.noteLogs(i, calls, calls.map((_, id) => byId.get(id)));
       const got = calls.map(([method], id) => {
         const r = byId.get(id);
+        if (optionalLast && id === calls.length - 1 && (!r || r.error != null || cappedLogs(r.result) ||
+            out.filter(reply => reply?.id === id).length !== 1)) return null;
         if (!r) throw mark(new Error("missing answer"));
         if (method === "eth_getLogs" && cappedLogs(r.result)) throw logCapRefusal();
         if (r.error && RANGE.test(r.error.message || "")) throw rangeRefusal(r.error);
@@ -416,12 +449,13 @@ export class Rpc {
    *  on the next poll rather than passed over. The page builder's treasury readers hold the same rule. `source`: the
    *  answer as {logs, i, toHash}, naming the endpoint whose list it is (B04: logs a confirmer supplied are its vote,
    *  never the first endpoint's), or null for an empty list confirmed. */
-  async askOthers(method, params, { deadline = null, source = false } = {}) {
+  async askOthers(method, params, { deadline = null, source = false, anchor = null } = {}) {
     const to = params[0].toBlock, n = parseInt(to, 16), from = parseInt(params[0].fromBlock, 16);
     // only endpoints whose head, read this poll, is at or past the range's end (a slow or down one is not waited for),
     // and that serve a range starting this far back (item 10: one that refuses it as an archive request is no vote)
     // (one known to refuse a range this far back is asked last, not never: round 3, defect 5)
-    const held = this.order().filter((i) => i !== this.at && (!this.headOf || (this.headOf.has(i) && this.headOf.get(i) >= n)));
+    const held = this.order().filter((i) => i !== this.at && (!anchor || sourceId(this, i) !== sourceId(this, anchor.i)) &&
+      (!this.headOf || (this.headOf.has(i) && this.headOf.get(i) >= n)));
     const others = [...held.filter((i) => this.servesSurely(i, from)), ...held.filter((i) => this.serves(i, from) && !this.servesSurely(i, from)), ...held.filter((i) => !this.serves(i, from))];
     let refused = null;
     for (const i of others) {
@@ -430,6 +464,7 @@ export class Rpc {
       try { got = await this.batchAt(i, [[method, params], ["eth_getBlockByNumber", [to, false]]], { deadline }); }
       catch (e) { if (e?.resultCap) refused = e; continue; }
       if (!got[1] || !blockHash(got[1].hash) || blockNumber(got[1].number) !== n || !Array.isArray(got[0])) continue;          // it does not hold the range yet: no vote
+      if (anchor && (blockHash(got[1].hash) !== anchor.hash || blockTime(got[1].timestamp) !== anchor.ts)) continue;
       if (got[0].length) { this.stats.recovered = (this.stats.recovered || 0) + 1; this.count(this.at, "empty"); return source ? { logs: got[0], i, toHash: got[1].hash, toTs: blockTime(got[1].timestamp) } : got[0]; }
       return source ? { logs: [], i: null, toHash: null } : [];                   // a second endpoint, holding the range, answered empty too
     }
@@ -450,7 +485,7 @@ export class Rpc {
    *  rarely at the same block (Arbitrum, 4 Dec 2026: the leader and the next apart by 1 block at the median, 4 at most,
    *  the same in 27 of 120 samples), so a reader that ends its ranges at one endpoint's head finds no second endpoint
    *  holding the range's last block (finding A); the readers end them at the second head instead. */
-  async heads({ deadline = null, margin = Infinity, need = null, ok = null } = {}) {
+  async heads({ deadline = null, margin = Infinity, need = null, ok = null, observations = null, headAfter = null } = {}) {
     // on as soon as two endpoints have answered within `margin` blocks of each other with the lower of them at `need` or
     // past it (a range can be read: a stuck one answering first does not hold the reader back), or all have answered, or
     // the deadline passed: one endpoint that times out does not hold the poll for its whole timeout (the review's third
@@ -462,8 +497,19 @@ export class Rpc {
       const end = () => { if (!over) { over = true; if (timer) clearTimeout(timer); resolve(); } };
       const timer = deadline !== null ? setTimeout(end, Math.max(0, deadline - Date.now())) : null;
       this.urls.forEach((_, i) => {
-        this.batchAt(i, [["eth_getBlockByNumber", ["latest", false]]], { deadline })
-          .then(([b]) => { if (!over && b && b.number) got.push({ i, n: parseInt(b.number, 16), ts: parseInt(b.timestamp, 16) }); })
+        const prior = observations?.get(i);
+        // The other reader's recent observation is a lower bound for this exact host. Apply this reader's own
+        // minimum height, range availability and time, and never carry a paused host into a new attempt.
+        const reuse = prior && Date.now() - prior.at <= 1500 && !this.paused(i) &&
+          (need === null || prior.head.n >= need) && (!ok || ok(i, prior.head.n)) && (headAfter === null || prior.head.ts >= headAfter);
+        const query = reuse ? Promise.resolve(prior.head) : this.batchAt(i, [["eth_getBlockByNumber", ["latest", false]]], { deadline }).then(([b]) => {
+          if (!b?.number) return null;
+          const head = { i, n: parseInt(b.number, 16), ts: parseInt(b.timestamp, 16) };
+          if (observations && Number.isInteger(blockNumber(b.number)) && blockTime(b.timestamp) !== null && blockHash(b.hash))
+            observations.set(i, { at: Date.now(), head });
+          return head;
+        });
+        query.then(head => { if (!over && head) got.push(head); })
           .catch(() => {})
           .finally(() => {
             done++;
@@ -540,15 +586,17 @@ export class LogReader {
    *  answer their heads, or no range could be read; it reads but reports `trouble` (counted the same way) when the second
    *  head trails the leader by more than `margin` with no two endpoints agreeing, or when the range's end has not moved
    *  for `stuckMs` while the leader's head has. */
-  async poll({ hand = null } = {}) {
+  async poll({ hand = null, headAfter = null, observations = null, headOnly = false, deferEmptyConfirmation = false } = {}) {
     const deadline = Date.now() + this.readMs, now = this.clock(), one = this.rpc.urls.length === 1;
     // the endpoints that serve a range starting at this reader's place (item 10): one that answers its head but refuses a
     // range starting this far back takes no part in choosing the range's end, nor in confirming it
     const from0 = this.next, serves = (i, n) => from0 === null || this.rpc.serves(i, from0, n);
     const cached = this.cachedHeads, backlog = from0 !== null && cached && Date.now() - cached.at < this.headReuseMs &&
+      (headAfter === null || cached.heads[one ? 0 : 1]?.ts >= headAfter) &&
       cached.heads.filter(h => serves(h.i, h.n) && h.n - this.confirm >= from0).length >= (one ? 1 : 2) &&
       from0 + Math.max(this.maxSpan, 2 * FIRST_SPAN) <= cached.safe;
-    const headRpc = await (backlog ? cached.heads : this.rpc.heads({ deadline: Math.min(deadline, Date.now() + this.headMs), margin: this.margin, need: this.next === null ? null : this.next + this.confirm, ok: one ? null : serves }));
+    const headRpc = await (backlog ? cached.heads : this.rpc.heads({ deadline: Math.min(deadline, Date.now() + this.headMs), margin: this.margin,
+      need: this.next === null ? null : this.next + this.confirm, ok: one ? null : serves, observations, headAfter }));
     let heads = headRpc.slice(), observedAt = Date.now(), headShortfall = false;
     if (!backlog && this.headReuseMs > 0) {
       const at = observedAt, recent = this.headObservations || (this.headObservations = new Map());
@@ -633,6 +681,7 @@ export class LogReader {
     const previousLimit = this.widthLimit;
     let ranges = 0, aimed = false, retried = false;
     this.ranges = [];
+    if (headOnly) return { head, logs, to: this.next - 1, processed: this.processed || null, trouble: this.trouble };
     // (round 13: this poll's ranges are as wide as the span learned, halved here for a range too slow for its share of the
     // poll and read again at once; the span itself is halved by a range slow on a fair share (a quarter of the poll's
     // bound or more) and grows back after a fast read of a whole span)
@@ -672,7 +721,7 @@ export class LogReader {
       try {
         // every await of a range (its logs, the confirmations of empty lists, its blocks' times), then its hand-over to
         // the caller (the hub's events): all of it, or the range is read again next poll
-        range = await this.readRange(from, to, deadline, mainBy);
+        range = await this.readRange(from, to, deadline, mainBy, deferEmptyConfirmation);
         if (hand) await hand(range);
       } catch (e) {
         // A hand-over is retried from the same cursor. Only the provider's reads supply evidence about range sizes.
@@ -745,7 +794,7 @@ export class LogReader {
   /** One range, read whole: its logs with the range's last block from one endpoint, each empty list confirmed by a second
    *  endpoint holding that block, each log's block time. {from, to, toHash, at (the endpoint), logs: [{kind, log, ts}]}
    *  sorted by block and log index. Throws if any of it fails; nothing is kept from a range that throws. */
-  async readRange(from, to, deadline, mainBy = deadline) {
+  async readRange(from, to, deadline, mainBy = deadline, deferEmptyConfirmation = false) {
     // Treasury totals are exposed directly, unlike token logs which the financial ledger independently votes on.
     // Read its incoming/outgoing lists as one agreed range: empty and partially indexed nonempty lists both matter.
     if (this.filters.length && this.filters.every(f => f.kind === "in" || f.kind === "out")) return this.readTreasuryRange(from, to, deadline, mainBy);
@@ -763,7 +812,7 @@ export class LogReader {
     // logs had taken the poll, and the range waited)
     const kT = Math.max(0, this.filters.findIndex((f) => f.kind === "transfer")), rest = params.map((_, j) => j).filter((j) => j !== kT && this.filters.length > 1);
     let conf = null;
-    if (rest.length && this.rpc.urls.length > 1) {
+    if (!deferEmptyConfirmation && rest.length && this.rpc.urls.length > 1) {
       // (one whose head this poll did not wait for is asked too: it answers block `to` null if it does not hold it)
       const held = (i) => !(this.rpc.headOf instanceof Map) || !this.rpc.headOf.has(i) || this.rpc.headOf.get(i) >= to;
       const cand = this.rpc.order().filter((i) => this.rpc.servesSurely(i, from) && held(i));
@@ -796,6 +845,7 @@ export class LogReader {
     // who supplied each list, with its block `to` (B04): the first endpoint, unless its list was empty and another sent
     // the logs, which are then that endpoint's (the ledger's agreement must not count them as the first one's vote)
     const src = got.map(() => ({ i: first, toHash: header.hash, toTs }));
+    const anchor = deferEmptyConfirmation ? { i: first, hash: blockHash(header.hash), ts: toTs } : null;
     // an empty list is kept only once a second endpoint holding the range answers empty too
     for (let j = 0; j < got.length; j++) {
       if (!Array.isArray(got[j]) || got[j].length || this.rpc.urls.length <= 1) continue;
@@ -806,7 +856,7 @@ export class LogReader {
         if (got[j].length) src[j] = { i: early.i, toHash: early.r[rest.length].hash, toTs: blockTime(early.r[rest.length].timestamp) };
         continue;
       }
-      const o = await this.rpc.askOthers("eth_getLogs", params[j], { deadline, source: true });
+      const o = await this.rpc.askOthers("eth_getLogs", params[j], { deadline, source: true, anchor });
       got[j] = o.logs;
       if (o.logs.length) src[j] = { i: o.i, toHash: o.toHash, toTs: o.toTs };
     }
@@ -854,6 +904,8 @@ export class LogReader {
         if (refused || votes.length > 1 || !votes.length) this.treasuryRead = null;
         if (refused) throw refused;
         if (votes.length === 1) throw Object.assign(new Unconfirmed(`Treasury lists and block ${to} await a second source`), { rangePending: true });
+        // An endpoint's transport cooldown says nothing about how many blocks fit once it can serve again.
+        if (errors.length && errors.every(e => e.throttled)) throw wait(short(errors[0]));
         if (Date.now() >= end - 5 && mainBy < deadline) throw new RangeSlow(`blocks ${from} to ${to} took longer than their share of the poll`);
         if (errors.length) throw errors[0];
         throw new Unconfirmed(`Treasury lists and block ${to} lack independent agreement`);
@@ -982,10 +1034,10 @@ export async function checkLedgerRange(rpc, { to, prev, probe = {} }, { deadline
 
 // A supplemental peer can confirm a positive native time carried by an original log voter.
 // Its vote is scoped to this pending range and must match the original exact height, hash and time.
-async function corroborateNativeTimes(rpc, blocks, times, native, voters, reader, source, deadline, validTime) {
+async function corroborateNativeTimes(rpc, blocks, times, native, voters, reader, source, deadline, validTime, widthLimit, oneGroup = false) {
   const retry = reader.corroborationRetry;
   if (retry?.skip > 0) { retry.skip--; return false; }
-  const width = retry?.width ?? 100;
+  const width = Math.min(widthLimit, retry?.width ?? 100);
   const eligible = blocks.filter(({ key, end }) => {
     const vote = native.get(key);
     return !end && !times.has(key) && vote && voters.has(sourceId(rpc, vote.source)) && validTime(vote.ts);
@@ -1027,7 +1079,7 @@ async function corroborateNativeTimes(rpc, blocks, times, native, voters, reader
       last = ts;
     }
     for (const [key, ts] of confirmed) times.set(key, ts);
-    if (retried) break;
+    if (retried || oneGroup) break;
   }
   return retried;
 }
@@ -1037,7 +1089,7 @@ async function corroborateNativeTimes(rpc, blocks, times, native, voters, reader
  *  An independent supplemental header may only corroborate the exact native time of an original voter. */
 export async function stampLedgerLogs(rpc, batch, {
   from, to, toHash, times, sources = null, reader = {}, headerSources = null, afterTs = null, financial = false, deadline = null,
-  native = null, corroborator = -1,
+  native = null, corroborator = -1, widthLimit = 100, parallelHistory = false,
 }) {
   const bad = (message, reorg = false) => { const e = new Error(message); e.stampInvalid = true; e.reorg = reorg; throw e; };
   const hash = blockHash, number = blockNumber;
@@ -1075,10 +1127,63 @@ export async function stampLedgerLogs(rpc, batch, {
     const voters = new Set(sources.map(i => sourceId(rpc, i)));
     if (voters.size === 2 && !voters.has(sourceId(rpc, corroborator))) {
       const blocks = order.map(block => ({ block, hash: expected.get(block), key: key(block, expected.get(block)), end: block === to }));
-      if (await corroborateNativeTimes(rpc, blocks, times, native, voters, reader, corroborator, deadline, validTime)) fallbackCalls = 1;
+      const supplementalWidth = parallelHistory ? Math.min(12, widthLimit) : widthLimit;
+      if (await corroborateNativeTimes(rpc, blocks, times, native, voters, reader, corroborator, deadline, validTime, supplementalWidth,
+          parallelHistory)) fallbackCalls = 1;
     }
   }
-  const need = order.filter(b => !times.has(key(b, expected.get(b))));
+  const check = (blocks, values) => blocks.map((b, j) => {
+    const v = values[j], ts = v && blockTime(v.timestamp);
+    if (!v || number(v.number) !== b || !hash(v.hash) || !validTime(ts)) bad("ledger timestamp header is incomplete or outside the verified time window");
+    if (hash(v.hash) !== expected.get(b)) bad("ledger timestamp block hash changed");
+    return ts;
+  });
+  const noteGood = (source, size) => {
+    if (!parallelHistory || source === null || reader.widths?.get(source) !== size || size >= 12) return;
+    const counts = reader.goodWidths ||= new Map(), successes = (counts.get(source) || 0) + 1;
+    if (successes < 2) { counts.set(source, successes); return; }
+    counts.delete(source);
+    reader.widths.set(source, Math.min(12, size + Math.max(1, Math.ceil(size / 2))));
+  };
+  let need = order.filter(b => !times.has(key(b, expected.get(b))));
+  const available = sources?.filter(i => !rpc.paused?.(i));
+  if (parallelHistory && fallbackCalls > 1 && need.length >= 24 && available?.length === 2 &&
+      sourceId(rpc, available[0]) !== sourceId(rpc, available[1]) && deadline - Date.now() >= 450) {
+    // Both original voters already agreed on every transfer. Let them date different blocks in one round, with
+    // one small group each, instead of queuing all old header lookups behind the same provider.
+    let next = 0;
+    const groups = available.map(source => {
+      const blocks = need.slice(next, next + Math.min(12, reader.widths?.get(source) ?? 12));
+      next += blocks.length;
+      return { source, blocks };
+    });
+    const votes = await Promise.allSettled(groups.map(({source, blocks}) => rpc.batchAt(source,
+      blocks.map(b => ["eth_getBlockByNumber", [hex(b), false]]), { deadline, again: false, uniqueIds: true })
+      .then(values => check(blocks, values))));
+    let error;
+    for (let j = 0; j < groups.length; j++) {
+      const { source, blocks } = groups[j], vote = votes[j];
+      if (vote.status === "rejected") {
+        error ||= vote.reason;
+        reader.goodWidths?.delete(source);
+        if (vote.reason.stampInvalid) throw vote.reason;
+        if (blocks.length > 1 && (vote.reason instanceof HeaderBatchRefused || /^HTTP (?:413|429)$/.test(vote.reason.message))) {
+          const widths = reader.widths ||= new Map();
+          widths.set(source, Math.min(Math.floor(blocks.length / 2), vote.reason.max || Infinity));
+        }
+        continue;
+      }
+      noteGood(source, blocks.length);
+      reader.usefulGroup = Math.max(reader.usefulGroup || 0, blocks.length);
+      blocks.forEach((b, k) => {
+        const id = key(b, expected.get(b));
+        times.set(id, vote.value[k]);
+        if (headerSources) headerSources.set(id, source);
+      });
+    }
+    if (error) throw error;
+    need = need.filter(b => !times.has(key(b, expected.get(b))));
+  }
   for (let i = 0; i < need.length;) {
     // Validate the whole response before keeping any part of this batch. A timeout retains earlier good batches;
     // a contradictory header invalidates the pending proof instead of mixing its old logs with new block times.
@@ -1091,7 +1196,7 @@ export async function stampLedgerLogs(rpc, batch, {
       const k = (start + j) % eligible.length; reader.next = (k + 1) % eligible.length;
       const source = eligible[k];
       if (source !== null && rpc.paused?.(source)) continue;
-      const blocksToRead = need.slice(i, i + (reader.widths?.get(source) ?? 100));
+      const blocksToRead = need.slice(i, i + Math.min(widthLimit, reader.widths?.get(source) ?? 100));
       const calls = blocksToRead.map((b) => ["eth_getBlockByNumber", [hex(b), false]]);
       fallbackCalls--;
       // A stalled voter may otherwise consume the whole feed even when its independent peer can return the
@@ -1103,14 +1208,12 @@ export async function stampLedgerLogs(rpc, batch, {
       const other = financial && source !== null && !fullWindow && fallbackCalls > 0 && left >= 900 &&
         ordered.slice(j + 1).some(i => !rpc.paused?.(i));
       const by = other ? deadline - Math.min(400, left - 650) : deadline;
+      const issuedWindow = by === null ? Infinity : by - Date.now();
       try {
         const blocks = source === null ? await rpc.batch(calls, { deadline }) : await rpc.batchAt(source, calls, { deadline: by, again: !financial });
-        got = blocksToRead.map((b, j) => {
-          const v = blocks[j], ts = v && blockTime(v.timestamp);
-          if (!v || number(v.number) !== b || !hash(v.hash) || !validTime(ts)) bad("ledger timestamp header is incomplete or outside the verified time window");
-          if (hash(v.hash) !== expected.get(b)) bad("ledger timestamp block hash changed");
-          return ts;
-        });
+        got = check(blocksToRead, blocks);
+        noteGood(source, blocksToRead.length);
+        reader.usefulGroup = Math.max(reader.usefulGroup || 0, blocksToRead.length);
         part = blocksToRead;
         provider = source ?? rpc.at;
         reader.next = k; break;
@@ -1118,7 +1221,9 @@ export async function stampLedgerLogs(rpc, batch, {
         error = e;
         if (other && e.name === "TimeoutError") reservedTimeout = source;
         if (e.stampInvalid) invalid ||= e;
-        const constrained = e instanceof HeaderBatchRefused || e.name === "TimeoutError" || /^(?:HTTP (?:413|429)|timeout|block header rate limit)$/.test(e.message);
+        if (parallelHistory) reader.goodWidths?.delete(source);
+        const constrained = e instanceof HeaderBatchRefused || /^(?:HTTP (?:413|429)|block header rate limit)$/.test(e.message) ||
+          ((e.name === "TimeoutError" || e.message === "timeout") && (!parallelHistory || issuedWindow >= 650));
         if (financial && constrained && blocksToRead.length > 1) {
           const limit = e instanceof HeaderBatchRefused && e.max > 0 ? e.max : Infinity;
           narrower.set(source, Math.min(limit, Math.floor(blocksToRead.length / 2)));
@@ -1167,9 +1272,9 @@ export const logsKey = (logs) => logs.filter((l) => !l.removed).map((l) => [pars
 // A provider is identified by its configured host. Two paths, API keys or repeated URLs on that host do not
 // provide independent evidence. Tests with a deliberate single source retain their single-source fixture behavior.
 const sourceId = (rpc, i) => { try { return new URL(rpc.urls[i]).hostname.replace(/\.$/, ""); } catch { return rpc.urls[i]; } };
-function sourceOrder(rpc, to, from, preferred = null) {
+function sourceOrder(rpc, to, from, preferred = null, direct = false) {
   const all = (rpc.order?.() || Array.from({ length: rpc.urls.length }, (_, i) => i))
-    .filter(i => from === null || !rpc.headOf?.has(i) || rpc.headOf.get(i) >= to);
+    .filter(i => direct || from === null || !rpc.headOf?.has(i) || rpc.headOf.get(i) >= to);
   const rank = i => from === null ? 0 : rpc.servesSurely?.(i, from) ? 0 : rpc.serves?.(i, from) ? 1 : 2;
   const seen = new Set();
   return all.sort((a, b) => rank(a) - rank(b) || Number(b === preferred) - Number(a === preferred)).filter(i => {
@@ -1183,7 +1288,7 @@ function sourceOrder(rpc, to, from, preferred = null) {
 // Keep one bounded set of votes for the exact request. Ask only as many sources as needed initially, adding a
 // fallback when a request fails, the answers split, or one request risks using the whole deadline. A range limit
 // or timeout from one provider is not evidence that its independent peers cannot agree.
-async function rangeQuorum(rpc, order, calls, read, { deadline = null, retained = [], again = true, match = (a, b) => a.key === b.key } = {}) {
+async function rangeQuorum(rpc, order, calls, read, { deadline = null, retained = [], again = true, match = (a, b) => a.key === b.key, optionalLast = false } = {}) {
   const need = rpc.urls.length === 1 ? 1 : 2, votes = [...retained], errors = [], used = new Set(votes.map(v => sourceId(rpc, v.i)));
   const queue = order.filter(i => !used.has(sourceId(rpc, i)) && !rpc.paused?.(i));
   return await new Promise(resolve => {
@@ -1198,7 +1303,7 @@ async function rangeQuorum(rpc, order, calls, read, { deadline = null, retained 
       if (done || !queue.length) return;
       const i = queue.shift();
       active++;
-      rpc.batchAt(i, calls, { deadline, again }).then(got => {
+      rpc.batchAt(i, calls, { deadline, again, optionalLast }).then(got => {
         if (done) return;
         const v = read(got, i);
         if (!v) return;
@@ -1236,8 +1341,13 @@ function canonicalLogs(list, from, to, endHash, filter) {
     const block = blockNumber(log.blockNumber), index = blockNumber(log.logIndex), hash = blockHash(log.blockHash);
     const id = `${block}:${index}`;
     if (!(block >= from && block <= to) || !Number.isSafeInteger(index) || !hash || (block === to && hash !== endHash) ||
-       (blocks.has(block) && blocks.get(block) !== hash) || ids.has(id) || !financialTransfer(log, filter.address) ||
-       filter.topics.some((value, j) => value !== null && lc(value) !== lc(log.topics[j]))) return null;
+       (blocks.has(block) && blocks.get(block) !== hash) || ids.has(id)) return null;
+    const valid = filter.kind === "claim" ? lc(log.address) === filter.address && matches(log.address, /^0x[0-9a-f]{40}$/i) &&
+      Array.isArray(log.topics) && log.topics.length <= 4 && log.topics.every(topic => matches(topic, word)) &&
+      matches(log.data, /^0x(?:[0-9a-f]{64})*$/i) && matches(log.transactionHash, word) &&
+      (!filter.topics[0] || filter.topics[0].includes(lc(log.topics[0]))) :
+      financialTransfer(log, filter.address) && !filter.topics.some((value, j) => value !== null && lc(value) !== lc(log.topics[j]));
+    if (!valid) return null;
     blocks.set(block, hash); ids.add(id);
     ordered.push({ ...log, blockHash: hash, address: lc(log.address), topics: log.topics.map(lc), data: lc(log.data),
       transactionHash: lc(log.transactionHash) });
@@ -1256,10 +1366,11 @@ function rangeVotes(progress, from, to, prev) {
 /** Two independent complete lists of transfers, bound to the same ending block. A reader's own list remains one
  *  source and can supply the first vote. The caller may retain incomplete work for this exact range; when proof
  *  spans feeds it must recheck the end and the committed predecessor independently before applying. */
-export async function agreedRange(rpc, filter, from, to, { prev = null, have = null, deadline = null, progress = null } = {}) {
+export async function agreedRange(rpc, filter, from, to, { prev = null, have = null, deadline = null, progress = null, claim = null, direct = false } = {}) {
   const params = { address: filter.address, topics: filter.topics, fromBlock: hex(from), toBlock: hex(to) };
   const calls = [["eth_getLogs", [params]], ["eth_getBlockByNumber", [hex(to), false]]];
   if (prev !== null) calls.push(["eth_getBlockByNumber", [hex(prev), false]]);
+  if (claim) calls.push(["eth_getLogs", [{ address: claim.address, topics: claim.topics, fromBlock: hex(from), toBlock: hex(to) }]]);
   const warmCapped = cappedLogs(have?.logs), cappedHost = warmCapped ? sourceId(rpc, have.i) : null;
   const retained = rpc.urls.length > 1 ? rangeVotes(progress, from, to, prev).filter(v => sourceId(rpc, v.i) !== cappedHost) : [];
   const toHash = blockHash(have?.toHash), own = toHash && !warmCapped ? canonicalLogs(have.logs, from, to, toHash, filter) : null;
@@ -1267,7 +1378,7 @@ export async function agreedRange(rpc, filter, from, to, { prev = null, have = n
     ? [{ i: have.i, key: logsKey(own), logs: own, toHash, toTs: have.toTs, own: true }, ...retained] : retained;
   const match = (a, b) => a.key === b.key && a.toHash === b.toHash && (prev === null || a.own || a.prevHash === b.prevHash) &&
     !(a.toTs > 0 && b.toTs > 0 && a.toTs !== b.toTs);
-  const eligible = sourceOrder(rpc, to, from, rpc.at).filter(i => sourceId(rpc, i) !== cappedHost);
+  const eligible = sourceOrder(rpc, to, from, rpc.at, direct).filter(i => sourceId(rpc, i) !== cappedHost);
   if (warmCapped && Number.isInteger(have.i) && rpc.urls[have.i]) rpc.count?.(have.i, "range");
   const { pair, votes, errors } = await rangeQuorum(rpc, eligible, calls, (got, i) => {
     const hash = blockHash(got[1]?.hash), prevHash = blockHash(got[2]?.hash);
@@ -1275,12 +1386,17 @@ export async function agreedRange(rpc, filter, from, to, { prev = null, have = n
         (prev !== null && (!prevHash || blockNumber(got[2]?.number) !== prev))) return null;
     const logs = canonicalLogs(got[0], from, to, hash, filter);
     if (!logs) return null;
-    return { i, key: logsKey(logs), logs, toHash: hash, toTs: blockTime(got[1].timestamp), prevHash };
-  }, { deadline, retained: seed, match });
+    const claims = claim ? canonicalLogs(got.at(-1), from, to, hash, claim) : [];
+    return { i, key: logsKey(logs), logs, toHash: hash, toTs: blockTime(got[1].timestamp), prevHash, claims };
+  }, { deadline, retained: seed, match, optionalLast: !!claim });
   if (progress) {
     progress.votes = pair || votes.length < 2 ? votes.filter(v => !v.own) : [];
     progress.split = votes.length >= 2;
     if (!votes.length && errors.some(e => !String(e.message).includes("HTTP 429"))) progress.overloaded = (progress.overloaded || 0) + 1;
+    // A pause is not a range refusal. Two independent throttles on the same wider attempt merely justify
+    // trying the historical working width on a future turn, after the providers' explicit cooldowns.
+    const declined = errors.filter(e => e.message === "HTTP 429").length;
+    progress.quotaMisses = !votes.length && declined >= 2 ? (progress.quotaMisses || 0) + 1 : 0;
   }
   if (!pair) {
     const refused = warmCapped ? logCapRefusal() : errors.find(e => e instanceof RangeRefused);
@@ -1300,8 +1416,35 @@ export async function agreedRange(rpc, filter, from, to, { prev = null, have = n
     }
     if (a.toTs > 0 && a.toTs === b.toTs) times.set(timeKey(to, v.toHash), v.toTs);
   } else if (v.toTs > 0) times.set(timeKey(to, v.toHash), v.toTs);
+  const claims = b && claim && Array.isArray(a.claims) && Array.isArray(b.claims) &&
+    logsKey(a.claims) === logsKey(b.claims) ? a.claims : null;
+  const claimTimes = new Map();
+  if (claims) {
+    const second = nativeTimes(b.claims);
+    for (const [key, stamp] of nativeTimes(claims)) if (stamp !== null && stamp === second.get(key)) claimTimes.set(key, stamp);
+  }
   return { logs: a.own ? a.logs : v.logs, toHash: v.toHash, toTs: v.toTs, prevHash: v.prevHash, endpoints: pair.map(x => x.i),
-    times, native, same: !!a.own, prevAgreed: !a.own, retained: !!(b && (retained.includes(a) || (a.own && have?.older))) };
+    times, native, claims, claimTimes, same: !!a.own, prevAgreed: !a.own, retained: !!(b && (retained.includes(a) || (a.own && have?.older))) };
+}
+
+/** Fetch the distributor events for an already booked transfer range when the shared batch did not
+ *  independently prove them. Older latest-head observations cannot disqualify an explicit exact end. */
+export async function agreedClaimRange(rpc, filter, { from, to, toHash, ts, afterTs = null }, deadline) {
+  const params = { address: filter.address, topics: filter.topics, fromBlock: hex(from), toBlock: hex(to) };
+  const calls = [["eth_getLogs", [params]], ["eth_getBlockByNumber", [hex(to), false]]];
+  const { pair } = await rangeQuorum(rpc, sourceOrder(rpc, to, from, rpc.at, true), calls, (rows, i) => {
+    const end = rows[1];
+    if (blockNumber(end?.number) !== to || blockHash(end.hash) !== toHash || blockTime(end.timestamp) !== ts) return null;
+    const logs = canonicalLogs(rows[0], from, to, toHash, filter);
+    return logs ? { i, key: logsKey(logs), logs } : null;
+  }, { deadline });
+  if (!pair || pair.length !== 2) throw new Error("no two endpoints confirm the distributor events");
+  const [first, second] = pair, times = new Map([[timeKey(to, toHash), ts]]);
+  const other = nativeTimes(second.logs);
+  for (const [key, time] of nativeTimes(first.logs)) if (time !== null && time === other.get(key)) times.set(key, time);
+  const batch = first.logs.map(log => ({ log, kind: "claim" }));
+  await stampLedgerLogs(rpc, batch, { from, to, toHash, times, sources: pair.map(v => v.i), afterTs, financial: true, deadline });
+  return batch;
 }
 
 /** Amount of a Transfer log in whole tokens, as the page computes it (Number(BigInt(data)) / 10^decimals). */

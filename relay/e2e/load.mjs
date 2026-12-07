@@ -136,7 +136,7 @@ cpSync(path.join(ROOT, "pipeline/config/exchange_addresses.json"), path.join(wor
 const launch = { venues: [{ venue: "bybit", symbol: "EDGEUSDT" }], chain: "ethereum", token: TOKEN, distributor: fx.inputs.distributor, decimals: 18, from_block: B0,
   token_block: B0, supply: 1e9, exclude: [], exchange: [], pools: [], vesting: {}, burn: [] };
 const vars = { VENUE_URLS: { bybit: `ws://127.0.0.1:${PORT}/bybit` }, CHAIN_RPC: { ethereum: [`http://source-a.localhost:${PORT}/rpc`, `http://source-b.localhost:${PORT}/rpc2`] },
-  DOCS_URL: `http://127.0.0.1:${PORT}/docs`, TREASURY: "off", LAUNCH: launch };
+  DOCS_URL: `http://127.0.0.1:${PORT}/docs`, TREASURY: "off", LAUNCH: launch, PUBLIC_VAR_AUTH_REQUIRED: "off" };
 const args = ["dev", "-c", "relay/wrangler.toml", "-c", "watch/wrangler.toml", "--port", String(RP), "--inspector-port", String(RP + 500), "--persist-to", path.join(work, "persist"),
   ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${typeof v === "string" ? v : JSON.stringify(v)}`])];
 const wr = spawn("wrangler", args, { cwd: work, env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" }, stdio: ["ignore", "pipe", "pipe"], detached: true });

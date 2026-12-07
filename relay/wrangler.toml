@@ -38,6 +38,8 @@ entrypoint = "Notify"
 # refuses connections from some countries). Set before the first deploy; then check `src.venues` in /live/state.json.
 [vars]
 LOCATION_HINT = "apac"
+# Only the literal Boolean public_armed in the public OPS launch record authorizes $VAR.
+PUBLIC_VAR_AUTH_REQUIRED = "on"
 # the ledger's rows written in a UTC day, as the runtime counts them: at it the ledger stops itself until 00:00 UTC
 # (status "stopped", its figures keep their time); one notice at 80%. The account is on the Workers Paid plan since
 # 5 Dec 2026 (50 million rows written a month included, then $1.00 a million: a day at this budget is $4.00 once the

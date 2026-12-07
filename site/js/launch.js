@@ -101,8 +101,8 @@ export function trade(doc, k, launch) {
   // the symbol the venues' market names give (none from an index such as Hyperliquid's `@107`: never the index itself)
   doc.token = { symbol: tokenSymbol(launch.venues) || baseOf(v.symbol), contract: null };
   doc.market.first_trade = iso(k.start);
-  // the money for buyback and burn since launch starts at zero with the first trade (spec 42; varlive.js sinceAt)
-  if (doc.treasury) doc.treasury.since_launch = 0;
+  // The Treasury may already carry a verified amount from this exact origin. Only Ledger.sinceAt may preserve or
+  // recalculate it from covered evidence; opening a tab after launch must not replace it with zero.
   doc.events = [{ ts: iso(k.start), label: 'First trade', on: 'price' }].concat((doc.events || []).filter(e => e.label !== 'First trade'));
   return doc;
 }

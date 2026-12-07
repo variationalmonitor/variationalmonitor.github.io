@@ -26,6 +26,54 @@ vt = _mod()
 T = lambda s: int(__import__("datetime").datetime.strptime(s, "%Y-%m-%dT%H:%M").replace(tzinfo=__import__("datetime").timezone.utc).timestamp())
 
 
+def hex_word(n):
+    return f"0x{n:064x}"
+
+
+def reader(start, one, two, fault):
+    def rpc(url, calls, deadline):
+        if url not in (one, two) or (fault == "one" and url == two):
+            raise OSError("throttled")
+        rows = [{"blockNumber": hex(n), "logIndex": "0x0", "transactionIndex": "0x4", "data": hex_word(usd),
+                 "blockHash": hex_word(n), "transactionHash": hex_word(n + 800), "blockTimestamp": "0x0",
+                 "address": vt.USDC, "topics": [vt.TRANSFER, hex_word(3), vt.PAD], "removed": False}
+                for n, usd in [(100, 1000001), (101, 2500000)]]
+        if fault == "both-empty" or (fault == "empty" and url == two):
+            rows = []
+        if url == two:
+            if fault == "partial":
+                rows.pop()
+            if fault == "reorder":
+                rows.reverse()
+            if fault == "wrong-tx":
+                rows[0]["transactionHash"] = "0x01"
+            if fault == "wrong-filter":
+                rows[0]["topics"][-1] = hex_word(8)
+            if fault == "duplicate":
+                rows.append(dict(rows[0]))
+            if fault == "removed":
+                rows[0]["removed"] = True
+            if fault == "other-block":
+                rows[0]["blockHash"] = hex_word(200)
+        out = []
+        for method, args in calls:
+            if method == "eth_getLogs":
+                self_filter = args[0]
+                assert self_filter["address"] == vt.USDC and self_filter["topics"] == [vt.TRANSFER, None, vt.PAD]
+                out.append(rows)
+            elif method == "eth_chainId":
+                out.append("0x1" if url == two and fault == "chain" else hex(vt.CHAIN))
+            else:
+                n = int(args[0], 16)
+                h = n + 1000 if url == two and ((n == 103 and fault == "end") or (n == 99 and fault == "prior")) else n
+                t = start + n - 100
+                if url == two and n == 101 and fault == "order":
+                    t = start - 1
+                out.append({"hash": hex_word(h), "number": hex(n), "timestamp": hex(t)})
+        return out
+    return rpc
+
+
 class TreasuryBase(unittest.TestCase):
     def test_hour_to_hour_the_page_carries_on_from_exactly_this(self):
         st = vt.empty_state(T("2026-12-03T00:00"))
@@ -100,137 +148,205 @@ class TreasuryBase(unittest.TestCase):
         vt.apply(old, [], 2, t + 4 * 86400, t + 3600)
         self.assertIsNone(vt.base_of(old, None)["treasury"]["since_launch"], "a legacy hour without coverage cannot certify the total")
 
-    def test_an_empty_answer_is_asked_again_of_every_endpoint(self):
-        # an endpoint that is throttled or behind answers [] where the chain holds transfers: the next one is asked
-        import io, json as _json
+    def test_complete_lists_require_two_independent_matching_anchors_and_canonical_dates(self):
         from unittest import mock
-        answers = iter([_json.dumps({"jsonrpc": "2.0", "id": 1, "result": []}), _json.dumps({"jsonrpc": "2.0", "id": 1, "result": [{"x": 1}]})])
-        with mock.patch.object(vt, "rpc", return_value=[]), mock.patch.object(vt.urllib.request, "urlopen", side_effect=lambda *a, **k: io.BytesIO(next(answers).encode())):
-            self.assertEqual(vt.logs({"fromBlock": "0x1", "toBlock": "0x2"}), [{"x": 1}])
-        with mock.patch.object(vt, "rpc", return_value=[]), mock.patch.object(vt.urllib.request, "urlopen", side_effect=lambda *a, **k: io.BytesIO(b'{"result": []}')):
-            self.assertEqual(vt.logs({"fromBlock": "0x1", "toBlock": "0x2"}), [], "kept empty only when no endpoint has any")
+        start = T("2026-12-04T00:00")
+        old = vt.Header(99, hex_word(99), start - 1)
+        one, two, *_ = vt.RPCS
 
-    def test_a_zero_log_time_is_read_from_the_block_never_1970(self):
-        # Arbitrum endpoints answer blockTimestamp "0x0" for their newest blocks (relay4's review): that payment is dated
-        # by its block, so it stays in the 24-hour and since-launch figures
+        for fault in ("one", "partial", "empty", "end", "prior", "chain", "order", "wrong-tx", "wrong-filter",
+                      "duplicate", "removed", "other-block"):
+            with self.subTest(fault=fault), mock.patch.object(vt, "request", side_effect=reader(start, one, two, fault)):
+                self.assertIsNone(vt.agreed_range(100, 103, float("inf"), start + 120, old, start))
+        with mock.patch.object(vt, "request", side_effect=reader(start, one, two, "reorder")):
+            got, end = vt.agreed_range(100, 103, float("inf"), start + 120, old, start)
+        self.assertEqual(end, vt.Header(103, hex_word(103), start + 3))
+        self.assertEqual(got, [(100, 0, start, 1.000001, hex_word(900)), (101, 0, start + 1, 2.5, hex_word(901))])
+        with mock.patch.object(vt, "request", side_effect=reader(start, one, two, "both-empty")):
+            self.assertEqual(vt.agreed_range(100, 103, float("inf"), start + 120, old, start), ([], end))
+        with mock.patch.object(vt, "RPCS", [one, one + "/another-path"]), \
+                mock.patch.object(vt, "request", side_effect=reader(start, one, two, "reorder")):
+            self.assertIsNone(vt.agreed_range(100, 103, float("inf"), start + 120, old, start))
+
+    def test_log_timestamps_come_from_one_canonical_header_per_block_and_provider(self):
         from unittest import mock
-        block_t = T("2026-12-04T14:56")
-        rows = [{"blockNumber": "0x10", "logIndex": "0x0", "data": hex(5000000), "transactionHash": "0xa", "blockTimestamp": "0x0"},
-                {"blockNumber": "0x11", "logIndex": "0x1", "data": hex(1000000), "transactionHash": "0xb"},
-                {"blockNumber": "0x12", "logIndex": "0x0", "data": hex(2000000), "transactionHash": "0xc", "blockTimestamp": hex(block_t + 9)}]
-        with mock.patch.object(vt, "logs", return_value=rows), mock.patch.object(vt, "block_ts", return_value=block_t):
-            out, _ = vt.inflows(0x10, 0x12)
-        self.assertEqual([r[2] for r in out], [block_t, block_t, block_t + 9])
-        self.assertTrue(all(r[2] > T("2020-01-01T00:00") for r in out))
+        start = T("2026-12-04T00:00")
+        old = vt.Header(99, hex_word(99), start - 1)
+        one, two, *_ = vt.RPCS
+        header_calls = []
+        canonical = reader(start, one, two, "reorder")
+        def several_transfers(url, calls, deadline):
+            result = canonical(url, calls, deadline)
+            for (method, params), answer in zip(calls, result):
+                if method == "eth_getBlockByNumber":
+                    header_calls.append((url, int(params[0], 16)))
+                if method == "eth_getLogs":
+                    same = next(r for r in answer if r["blockNumber"] == "0x64")
+                    answer.append(dict(same, logIndex="0x1", data=hex_word(500000), blockTimestamp="0x0"))
+            return result
+        with mock.patch.object(vt, "request", side_effect=several_transfers):
+            rows, _ = vt.agreed_range(100, 103, float("inf"), start + 120, old, start)
+        self.assertEqual([r[2] for r in rows], [start, start, start + 1])
+        self.assertEqual(len(header_calls), len(set(header_calls)))
+        self.assertEqual({n for _, n in header_calls}, {99, 100, 101, 103})
+        with mock.patch.object(vt, "request", side_effect=canonical), mock.patch.object(vt, "ROWS_CAP", 2), \
+                self.assertRaises(vt.TreasuryRangeLimit):
+            vt.agreed_range(100, 103, float("inf"), start + 120, old, start)
 
-    def test_the_hour_reads_within_its_budget_and_carries_on_from_there(self):
-        # a slow endpoint never holds the publish job: the read stops at its budget, the state is behind and catching up,
-        # and the next hour reads on from the last block read whole
+    def test_a_narrower_proved_range_is_reused_and_retry_after_prevents_repeat_requests(self):
+        import io
+        from unittest import mock
+        start = T("2026-12-04T00:00")
+        a = vt.Header(99, hex_word(99), start - 1)
+        end = vt.Header(105, hex_word(105), start + 5)
+        visited = []
+        def narrow(lo, hi, deadline, now, prior, origin):
+            visited.append((lo, hi))
+            if hi - lo + 1 > 2:
+                raise vt.TreasuryRangeLimit("explicit provider range limit")
+            return [(lo, 0, start, 1, hex_word(lo))], vt.Header(hi, hex_word(hi), start + hi - 100)
+        with mock.patch.object(vt, "CHUNK", 4), \
+                mock.patch.object(vt, "agreed_range", side_effect=narrow), mock.patch.object(vt.time, "monotonic", return_value=0):
+            rows, got = vt.inflows(100, end, 100, start + 120, a, start)
+        self.assertEqual(visited, [(100, 103), (100, 101), (102, 103), (104, 105)])
+        self.assertEqual([r[0] for r in rows], [100, 102, 104])
+        self.assertEqual(got, end)
+        u = vt.RPCS[0]
+        calls = [("eth_chainId", [])]
+        retry = vt.urllib.error.HTTPError(u, 429, "throttled", {"Retry-After": "30"}, io.BytesIO())
+        with mock.patch.object(vt, "_paused_until", {}), mock.patch.object(vt.urllib.request, "urlopen",
+                side_effect=[retry, io.BytesIO(b'{"id":0,"jsonrpc":"2.0","result":"0xa4b1"}')]) as opened:
+            with mock.patch.object(vt.time, "monotonic", return_value=100):
+                with self.assertRaises(vt.urllib.error.HTTPError):
+                    vt.request(u, calls, 200)
+                with self.assertRaises(TimeoutError):
+                    vt.request(u, calls, 200)
+            self.assertEqual(opened.call_count, 1)
+            with mock.patch.object(vt.time, "monotonic", return_value=131):
+                self.assertEqual(vt.request(u, calls, 200), ["0xa4b1"])
+            self.assertEqual(opened.call_count, 2)
+
+    def test_capped_short_range_resumes_at_the_first_unverified_block(self):
+        from unittest import mock
+        start = T("2026-12-04T00:00")
+        old = vt.Header(99, hex_word(99), start - 1)
+        end = vt.Header(200, hex_word(200), start + 100)
+        visited = []
+        data = [{"blockNumber": hex(block), "logIndex": hex(i), "transactionIndex": "0x0", "data": hex_word(1),
+                 "blockHash": hex_word(block), "transactionHash": hex_word(block + 800),
+                 "address": vt.USDC, "topics": [vt.TRANSFER, hex_word(3), vt.PAD], "removed": False}
+                for block, count in ((149, 5000), (150, 5001)) for i in range(count)]
+
+        def scan(url, calls, deadline):
+            answers = []
+            for method, args in calls:
+                if method == "eth_getLogs":
+                    lo, hi = int(args[0]["fromBlock"], 16), int(args[0]["toBlock"], 16)
+                    visited.append((url, lo, hi))
+                    if lo == 150 and (hi != lo or not available):
+                        raise vt.TreasuryRangeLimit("provider width refusal")
+                    answers.append([row for row in data if lo <= int(row["blockNumber"], 16) <= hi][:vt.ROWS_CAP])
+                elif method == "eth_chainId":
+                    answers.append(hex(vt.CHAIN))
+                else:
+                    h = int(args[0], 16)
+                    answers.append({"hash": hex_word(h), "number": hex(h), "timestamp": hex(start + h - 100)})
+            return answers
+
+        with mock.patch.object(vt, "RPCS", vt.RPCS[:2]), mock.patch.object(vt, "request", side_effect=scan):
+            available = False
+            first, checkpoint = vt.inflows(100, end, float("inf"), start + 120, old, start)
+            self.assertEqual((checkpoint.block, len(first)), (149, 5000))
+            self.assertEqual({lo for _, lo, _ in visited}, {100, 150})
+            self.assertEqual({(lo, hi) for _, lo, hi in visited if lo == 100}, {(100, 200), (100, 149)})
+            self.assertEqual(len([1 for _, lo, hi in visited if lo == hi == 150]), 2)
+            visited.clear()
+            available = True
+            remaining, got = vt.inflows(checkpoint.block + 1, end, float("inf"), start + 120, checkpoint, start)
+        self.assertEqual(min(lo for _, lo, _ in visited), 150)
+        self.assertEqual(got, end)
+        self.assertEqual(len(remaining), 5001)
+        self.assertEqual(len({(row[0], row[1]) for row in first + remaining}), 10001)
+
+    def test_only_explicit_log_width_refusal_asks_for_a_smaller_range(self):
+        import io
+        import json
+        from unittest import mock
+        calls = [("eth_getLogs", [{"fromBlock": "0x64", "toBlock": "0xc8"}])]
+        for message, kind in (("maximum block range is 100", vt.TreasuryRangeLimit), ("rate limited", ValueError)):
+            payload = {"jsonrpc": "2.0", "id": 0, "error": {"code": -32005, "message": message}}
+            with self.subTest(message=message), mock.patch.object(vt.urllib.request, "urlopen",
+                    return_value=io.BytesIO(json.dumps(payload).encode())), self.assertRaises(kind) as rejected:
+                vt.request(vt.RPCS[0], calls, float("inf"))
+            self.assertIs(type(rejected.exception), kind)
+
+        start = T("2026-12-04T00:00")
+        old = vt.Header(99, hex_word(99), start - 1)
+        end = vt.Header(800, hex_word(800), start + 700)
+        with mock.patch.object(vt, "request", side_effect=TimeoutError("provider unavailable")) as rpc:
+            self.assertEqual(vt.inflows(100, end, float("inf"), start + 700, old, start), ([], old))
+        self.assertEqual(rpc.call_count, len(vt.RPCS))
+
+    def test_the_budget_commits_only_the_last_complete_range_and_resumes(self):
+        from unittest import mock
+        start = T("2026-12-04T00:00")
+        a = vt.Header(99, hex_word(99), start - 1)
+        end = vt.Header(103, hex_word(103), start + 3)
+        requested = []
+        def agreed(lo, hi, deadline, now, prior, origin):
+            requested.append((lo, hi, prior))
+            return [(lo, 0, start, 1, hex_word(900))], vt.Header(hi, hex_word(hi), start + hi - 100)
+        with mock.patch.object(vt, "CHUNK", 2), mock.patch.object(vt, "agreed_range", side_effect=agreed), \
+                mock.patch.object(vt.time, "monotonic", side_effect=[0, 200]):
+            seen, prior = vt.inflows(100, end, 100, start + 120, a, start)
+        self.assertEqual((len(seen), prior.block), (1, 101))
+        with mock.patch.object(vt, "CHUNK", 2), mock.patch.object(vt, "agreed_range", side_effect=agreed), \
+                mock.patch.object(vt.time, "monotonic", return_value=0):
+            more, stop = vt.inflows(prior.block + 1, end, 100, start + 120, prior, start)
+        self.assertEqual((len(more), stop), (1, end))
+        self.assertEqual([(r[0], r[1]) for r in seen + more], [(100, 0), (102, 0)])
+        self.assertEqual(requested, [(100, 101, a), (102, 103, prior)])
+
+    def test_bootstrap_keeps_legacy_dated_figures_until_48_hours_are_independently_verified(self):
+        import json
         import tempfile
         from pathlib import Path
         from unittest import mock
-        calls = []
-        def fake_rpc(method, params, tries=3):
-            if method == "eth_getBlockByNumber":
-                n = 10 ** 6 if params[0] == "latest" else int(params[0], 16)
-                return {"number": hex(n), "timestamp": hex(T("2026-12-04T00:00") + (n - 10 ** 6) // 4)}
-            calls.append(params[0]["fromBlock"])
-            return [{"blockNumber": params[0]["fromBlock"], "logIndex": "0x0", "data": hex(1000000), "transactionHash": "0x%d" % len(calls)}]
-        clock = iter(range(0, 10000, 100))
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(vt, "rpc", side_effect=fake_rpc), mock.patch.object(vt.time, "time", side_effect=lambda: next(clock)):
-            (Path(d) / "var").mkdir()
-            (Path(d) / "var" / "treasury_state.json").write_text(__import__("json").dumps(dict(vt.empty_state(T("2026-12-02T00:00")), block=10 ** 6 - 10 * vt.CHUNK)))
-            vt.build(Path(d), None, False)
-            st = __import__("json").loads((Path(d) / "var" / "treasury_state.json").read_text())
-            self.assertTrue(st["catching_up"])
-            self.assertLess(st["block"], 10 ** 6)
-            self.assertEqual(st["block"] + 1 - (10 ** 6 - 10 * vt.CHUNK + 1), len(calls) * vt.CHUNK, "the state stands at the last block read whole")
+        day = T("2026-12-06T00:00")
+        first = day - 2 * 86400
+        old = vt.apply(vt.empty_state(first), [(100, 0, day + 60, 70.0, hex_word(42))], 150, day + 100)
+        head = vt.Header(180, hex_word(180), day + 180)
+        midway = vt.Header(130, hex_word(130), day - 20)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "var" / "treasury_state.json"
+            vt.write_json(path, old)
+            with mock.patch.object(vt, "advisory_header", return_value=head), mock.patch.object(vt, "block_at", return_value=80), \
+                    mock.patch.object(vt, "inflows", return_value=([], midway)):
+                shown = vt.build(root, None, False, now=day + 181)["treasury"]
+            self.assertEqual((shown["block"], shown["today"], shown["coverage"]), (150, 70, None))
+            pending = json.loads(path.read_text())
+            self.assertEqual(pending["verified_scan"]["head_hash"], midway.hash)
+            self.assertEqual(vt.build(root, None, True)["treasury"], shown)
+            with mock.patch.object(vt, "advisory_header", return_value=head), \
+                    mock.patch.object(vt, "inflows", return_value=([(160, 0, day + 120, 80, hex_word(43))], head)) as fn:
+                shown = vt.build(root, None, False, now=day + 181)["treasury"]
+                self.assertEqual(fn.call_args.args[0], 131)
+                self.assertEqual(fn.call_args.args[4], midway)
+            self.assertEqual((shown["block"], shown["today"], shown["coverage"]), (180, 80, {"from": first, "hash": head.hash}))
+            self.assertNotIn("verified_scan", json.loads(path.read_text()))
 
-    def test_a_block_s_time_is_asked_for_once_however_many_transfers_it_holds(self):
-        # arb1.arbitrum.io answered blockTimestamp "0x0" on every log (4 Dec 2026: an hour's 8,734 transfers in 121 blocks),
-        # and the reader asked for the block once a transfer: one request a block, and none where a log of it has a time
+    def test_an_unproven_range_cannot_move_a_seed_or_write_a_new_base(self):
+        from pathlib import Path
+        import tempfile
         from unittest import mock
-        block_t = T("2026-12-04T21:00")
-        rows = [{"blockNumber": hex(100 + i // 70), "logIndex": hex(i % 70), "data": hex(1000000), "transactionHash": "0x%x" % (i // 70),
-                 "blockTimestamp": "0x0"} for i in range(700)]
-        rows[-1]["blockTimestamp"] = hex(block_t + 109)          # block 109: one of its logs carries the time
-        rows = rows[-70:] + rows[:-70]                             # in any order the endpoint likes
-        asked = []
-        with mock.patch.object(vt, "logs", return_value=rows), mock.patch.object(vt, "block_ts", side_effect=lambda n: asked.append(n) or block_t + n):
-            out, upto = vt.inflows(100, 109)
-        self.assertEqual((len(out), upto), (700, 109))
-        self.assertEqual(len(asked), len(set(asked)), "never twice for one block")
-        self.assertLessEqual(set(asked), set(range(100, 110)))
-        self.assertGreaterEqual(len(asked), 9)
-        self.assertEqual({r[2] - r[0] for r in out}, {block_t}, "every transfer carries its own block's time")
-        self.assertEqual(out, sorted(out))
-
-    def test_the_budget_holds_inside_a_range_and_no_transfer_is_lost_or_read_twice(self):
-        # the budget runs out while block times are being read: the blocks read whole are kept, the place stands at the
-        # last of them, and the next hour reads on from the block after it
-        from unittest import mock
-        block_t = T("2026-12-04T21:00")
-        rows = [{"blockNumber": hex(100 + i // 3), "logIndex": hex(i % 3), "data": hex((i + 1) * 1000000), "transactionHash": "0x%x" % i,
-                 "blockTimestamp": "0x0"} for i in range(30)]     # ten blocks, three transfers each
-        def logs(p):
-            a, b = int(p["fromBlock"], 16), int(p["toBlock"], 16)
-            return [r for r in rows if a <= int(r["blockNumber"], 16) <= b]
-        clock = iter([0, 0, 0, 0] + [200] * 60)                   # past the budget once four blocks' times were read
-        with mock.patch.object(vt, "logs", side_effect=logs), mock.patch.object(vt, "block_ts", side_effect=lambda n: block_t + n), \
-                mock.patch.object(vt.time, "time", side_effect=lambda: next(clock)):
-            first, upto = vt.inflows(100, 109, deadline=100)
-        self.assertEqual((upto, len(first)), (103, 12), "four blocks read whole")
-        self.assertTrue(all(r[0] <= upto for r in first))
-        with mock.patch.object(vt, "logs", side_effect=logs), mock.patch.object(vt, "block_ts", side_effect=lambda n: block_t + n):
-            rest, end = vt.inflows(upto + 1, 109)
-        self.assertEqual(end, 109)
-        both = first + rest
-        self.assertEqual(len(both), 30)
-        self.assertEqual(len({(r[0], r[1]) for r in both}), 30, "no transfer twice")
-        self.assertAlmostEqual(sum(r[3] for r in both), sum(range(1, 31)))
-        # the budget spent as soon as the range is read: the first block that needs its time is still read, so the place
-        # moves on by a block at least and a slow hour never leaves the reader where it was
-        late = iter([0] + [200] * 60)
-        with mock.patch.object(vt, "logs", side_effect=logs), mock.patch.object(vt, "block_ts", side_effect=lambda n: block_t + n), \
-                mock.patch.object(vt.time, "time", side_effect=lambda: next(late)):
-            one, at = vt.inflows(100, 109, deadline=100)
-        self.assertEqual((len(one), at), (3, 100))
-
-    def test_a_refusing_endpoint_costs_one_request_and_the_one_that_answered_is_asked_first(self):
-        # 4 Dec 2026: the first endpoint answered HTTP 429 and every call tried it three times with pauses before the
-        # next one, about seven seconds a call. A refusal goes to the next endpoint at once, without a pause, and the
-        # endpoint that answered is asked first from then on. A null result (a block not held yet) is a refusal too.
-        import io, json as _json
-        from unittest import mock
-        asked, slept = [], []
-        def urlopen(req, timeout=None):
-            host = req.full_url.split("/")[2]
-            asked.append(host)
-            self.assertEqual(timeout, vt.TIMEOUT_S)
-            if host == vt.RPCS[0].split("/")[2]:
-                raise OSError("HTTP Error 429: Too Many Requests")
-            if host == vt.RPCS[1].split("/")[2] and _json.loads(req.data)["method"] == "eth_getBlockByNumber":
-                return io.BytesIO(b'{"jsonrpc":"2.0","id":1,"result":null}')
-            return io.BytesIO(b'{"jsonrpc":"2.0","id":1,"result":{"timestamp":"0x10"}}')
-        hosts = [u.split("/")[2] for u in vt.RPCS]
-        with mock.patch.object(vt, "_answered", 0), mock.patch.object(vt.urllib.request, "urlopen", side_effect=urlopen), \
-                mock.patch.object(vt.time, "sleep", side_effect=slept.append):
-            self.assertEqual(vt.rpc("eth_blockNumber", []), {"timestamp": "0x10"})
-            self.assertEqual(asked, hosts[:2], "the refusal, then the next endpoint")
-            del asked[:]
-            self.assertEqual(vt.rpc("eth_blockNumber", []), {"timestamp": "0x10"})
-            self.assertEqual(asked, hosts[1:2], "the one that answered is asked first")
-            del asked[:]
-            self.assertEqual(vt.block_ts(5), 16)
-            self.assertEqual(asked, hosts[1:3], "a null result is a refusal: the next endpoint has the block")
-        self.assertEqual(slept, [], "no pause while another endpoint is still to be asked")
-        # every endpoint refusing: each is asked `tries` times, a pause between the rounds, then the error names the call
-        with mock.patch.object(vt, "_answered", 0), mock.patch.object(vt.urllib.request, "urlopen", side_effect=OSError("down")), \
-                mock.patch.object(vt.time, "sleep", side_effect=slept.append):
-            with self.assertRaises(RuntimeError) as err:
-                vt.rpc("eth_blockNumber", [])
-        self.assertIn("eth_blockNumber", str(err.exception))
-        self.assertEqual(slept, [1, 2, 3])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            head = vt.Header(103, hex_word(103), T("2026-12-06T01:00"))
+            with mock.patch.object(vt, "advisory_header", return_value=head), mock.patch.object(vt, "block_at", return_value=100), \
+                    mock.patch.object(vt, "agreed_range", return_value=None):
+                self.assertEqual(vt.build(root, None, False, now=head.ts), {})
+            self.assertFalse((root / "var" / "treasury_state.json").exists())
 
     def test_a_partial_first_day_is_not_kept_as_a_day(self):
         st = vt.empty_state(T("2026-12-03T06:00"))

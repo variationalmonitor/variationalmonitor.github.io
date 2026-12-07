@@ -71,6 +71,119 @@ test("code width recovery survives a delayed body, a clean RPC width refusal, an
   }
 });
 
+test("successful narrow code slots recover throughput without adding requests or exceeding a declared limit", async t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  for (const declared of [false, true]) {
+    const widths = [], memo = kindsMemo(), fixed = Array.from({ length: 8 }, (_, i) => A(80 + i));
+    const rpc = new Rpc(["https://code.example"], { fetchImpl: async (_, init) => {
+      const calls = [].concat(JSON.parse(init.body)); widths.push(calls.length);
+      if (widths.length === 1) return declared ? Response.json({ jsonrpc: "2.0", id: null,
+        error: { code: -32600, message: "too many batch requests, max is 4" } }) : new Response(null, { status: 429 });
+      return Response.json(calls.map(({ id }) => ({ jsonrpc: "2.0", id, result: "0x" })));
+    } });
+    await assert.rejects(kindsOf(rpc, TOKEN, fixed, 100, { memo }));
+    await assert.rejects(kindsOf(rpc, TOKEN, fixed, 100, { memo }));
+    assert.equal(Object.keys(await kindsOf(rpc, TOKEN, fixed, 100, { memo })).length, 8);
+    const added = Array.from({ length: 8 }, (_, i) => A(100 + i));
+    await assert.rejects(kindsOf(rpc, TOKEN, added, 100, { memo }));
+    assert.deepEqual(widths, [8, 4, 4, declared ? 4 : 6]);
+    now += 60001;
+    const fresh = Array.from({ length: 8 }, (_, i) => A(120 + i));
+    if (declared) await assert.rejects(kindsOf(rpc, TOKEN, fresh, 100, { memo }));
+    else await kindsOf(rpc, TOKEN, fresh, 100, { memo });
+    assert.equal(widths.at(-1), declared ? 4 : 8, "soft width expiry retains an explicit upper bound");
+  }
+});
+
+test("an advertised code batch cap survives a relay wake and a wide range without soft adaptation", async t => {
+  let now = Date.now(), host;
+  t.mock.method(Date, "now", () => now);
+  const w = chain([]);
+  const calls = [];
+  w.rpc = () => new Rpc([host], { fetchImpl: async (_, init) => {
+    const body = [].concat(JSON.parse(init.body));
+    calls.push(body.length);
+    if (body.length > 2) return Response.json({ jsonrpc: "2.0", id: null,
+      error: { code: -32600, message: "too many batch requests, max is 2" } });
+    return Response.json(body.map(({ id }) => ({ jsonrpc: "2.0", id, result: "0x" })));
+  } });
+  const o = object(w);
+  t.after(() => o.st.db.close());
+  host = o.r.cfg.chains.arbitrum.rpc[0];
+  const first = await o.start();
+  const addresses = [A(81), A(82), A(83), A(84)];
+  await assert.rejects(kindsOf(first.token.rpc, TOKEN, addresses, 100, { adaptCode: false }));
+  assert.equal(first.saveDue, true);
+  await first.save(now);
+  now += 120000;
+  const next = await o.again().start(), memo = kindsMemo();
+  await assert.rejects(kindsOf(next.token.rpc, TOKEN, addresses, 100, { adaptCode: false, memo }));
+  assert.equal(Object.keys(await kindsOf(next.token.rpc, TOKEN, addresses, 100, { adaptCode: false, memo })).length, 4);
+  assert.deepEqual(calls, [4, 2, 2]);
+});
+
+test("large parallel lookups pace shared sources that asked for a retry delay", async t => {
+  let now = 1000;
+  t.mock.method(Date, "now", () => now);
+  const memo = kindsMemo(), attempts = [], addresses = Array.from({ length: 60 }, (_, i) => A(100 + i));
+  let throttled = true;
+  const rpc = new Rpc(["https://a.example/first", "https://a.example/alias", "https://b.example"], { fetchImpl: async (url, init) => {
+    const calls = [].concat(JSON.parse(init.body));
+    attempts.push({ source: new URL(url).hostname, width: calls.length });
+    assert.ok(calls.every(c => c.method === "eth_getCode" && c.params[1] === "latest"));
+    if (throttled) return new Response(null, { status: 429, headers: { "Retry-After": "2" } });
+    return Response.json(calls.map(({ id, params }) => ({ id, result: params[0] === addresses[0] ? CODE[A(2)].code : "0x" })));
+  } });
+  rpc.alive = [0, 2, 1];
+  const run = () => kindsOf(rpc, TOKEN, addresses, 24, { deadline: Date.now() + 1000, memo, par: 2 });
+  await assert.rejects(run(), /HTTP 429/);
+  assert.deepEqual(attempts, [{ source: "a.example", width: 24 }, { source: "b.example", width: 24 }]);
+  assert.equal(memo.kind.size, 0);
+  attempts.length = 0;
+  now += 2001;
+  throttled = false;
+  // Both lanes now want the same provider because the first lane is retrying there.
+  memo.retry.clear();
+  for (const a of addresses.slice(0, 30)) memo.retry.set(a, { peers: [2, 0] });
+
+  await assert.rejects(run(), /classification calls remain unresolved/);
+  assert.deepEqual(attempts, [{ source: "b.example", width: 5 }], "two parallel lanes picked the same source");
+  assert.equal(memo.kind.size, 5);
+  assert.deepEqual(memo.kind.get(addresses[0]), { kind: "wallet" }, "delegation code remains wallet evidence");
+  for (let i = 0; i < 12 && memo.kind.size < addresses.length; i++) {
+    await run().catch(error => assert.match(error.message, /classification calls remain unresolved/));
+  }
+  const all = await run();
+  assert.equal(Object.keys(all).length, addresses.length);
+  assert.ok(Object.values(all).every(({ kind }) => kind === "wallet"));
+});
+
+test("dependent code and selector batches narrow in whole canonical address bundles", async t => {
+  let now = Date.now(), height = 1;
+  t.mock.method(Date, "now", () => now);
+  const attempts = [], memo = kindsMemo(), addresses = [A(3), A(4), A(6)];
+  const rpc = new Rpc(["https://code.example"], { fetchImpl: (url, init) => {
+    const calls = [].concat(JSON.parse(init.body));
+    if (calls.some(c => c.method === "eth_call")) {
+      attempts.push(calls.length);
+      assert.ok(calls.every(c => c.params[1].blockHash === w(height) && c.params[1].requireCanonical));
+      if (calls.length > 7) return new Response(null, { status: 429, headers: { "Retry-After": "120" } });
+    }
+    return recordedChain({ logs: [], head: height, headTs: height, code: CODE })(url, init);
+  } });
+  const run = () => kindsOf(rpc, TOKEN, addresses, 100, { memo });
+  await assert.rejects(run(), /HTTP 429/);
+  await assert.rejects(run(), /classification/);
+  assert.equal(memo.kind.size, 0);
+  assert.deepEqual(attempts, [21], "a provider cooldown stops further reads from that host");
+  now += 120001;
+  for (height = 2; height < 4; height++) await assert.rejects(run(), /classification/);
+  assert.deepEqual(await run(), { [A(3)]: { kind: "pool" }, [A(4)]: { kind: "vesting", until: 1806436000, owner: A(44) },
+    [A(6)]: { kind: "contract" } });
+  assert.deepEqual(attempts, [21, 7, 7, 7]);
+});
+
 test("the published exchange addresses: the reader's, for the token's chain", () => {
   const fx = JSON.parse(gunzipSync(readFileSync(new URL("../relay/fixtures/ledger/edge.json.gz", import.meta.url))).toString());
   const short = (a) => "0x" + a.slice(2, 8) + "0".repeat(28) + a.slice(-6);

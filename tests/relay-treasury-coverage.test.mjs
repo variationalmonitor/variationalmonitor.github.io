@@ -41,6 +41,54 @@ test('handover or source failure cannot advance the Treasury watermark', async t
   assert.deepEqual(r.hub.heads.treasury, held); assert.equal(r.treasury.reader.next, cursor);
 });
 
+test('Treasury keeps its working range width during transport cooldown', async t => {
+  let now = Date.now(), throttle = true;
+  t.mock.method(Date, 'now', () => now);
+  const widths = [], source = recordedChain({ head: 199, headTs: midnight + 80, logs: [], hashes: {} });
+  const rpc = new Rpc(['https://a.example', 'https://b.example'], { timeoutMs: 100, fetchImpl: (url, init) => {
+    const f = [].concat(JSON.parse(init.body)).find(c => c.method === 'eth_getLogs')?.params[0];
+    if (f) {
+      widths.push(Number(f.toBlock) - Number(f.fromBlock) + 1);
+      if (throttle) return new Response(null, { status: 429, headers: { 'Retry-After': '20' } });
+    }
+    return source(url, init);
+  } });
+  const reader = new LogReader({ rpc, filters: treasuryFilters(), from: 100, span: 100, maxRanges: 1 });
+  await assert.rejects(reader.poll(), /HTTP 429/);
+  assert.deepEqual(widths, [100, 100]);
+  assert.equal(reader.next, 100);
+  assert.equal(reader.span, 100);
+  now += 20001;
+  throttle = false;
+  await reader.poll();
+  assert.deepEqual(widths, [100, 100, 100, 100]);
+  assert.equal(reader.next, 200, 'both sources can prove the full empty range once available');
+});
+
+test('an advertised pause survives a relay checkpoint and expiry permits the provider again', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const urls = ['https://a.example/first', 'https://b.example', 'https://c.example'];
+  const w = chain([], { head: 100, urls: urls.map(url => new URL(url).origin) });
+  w.rpc = () => new Rpc(urls, { fetchImpl: w.fetchImpl });
+  const o = object(w, { env: { TREASURY: 'on', CHAIN_RPC: JSON.stringify({ arbitrum: urls }) } });
+  t.after(() => o.st.db.close());
+  const first = await o.start();
+  first.treasury.rpc.noteHttp(0, new Response(null, { status: 429, headers: { 'Retry-After': '120' } }));
+  assert.equal(first.saveDue, true);
+  await first.save(now);
+  const resumed = await o.again().start(), rpc = resumed.treasury.rpc;
+  assert.equal(rpc.paused(0), true);
+  w.calls.length = 0;
+  assert.deepEqual((await rpc.heads()).map(h => h.i).sort(), [1, 2]);
+  assert.deepEqual(w.calls.sort(), [1, 2]);
+  now += 120001;
+  assert.equal(rpc.paused(0), false);
+  w.calls.length = 0;
+  await rpc.heads();
+  assert.ok(w.calls.includes(0));
+});
+
 test('restart discards a legacy provider-tip clock before serving state, retaining a certified cursor', async t => {
   const { o, r } = await rig(t);
   await r.pollTreasury(); await r.save(Date.now());

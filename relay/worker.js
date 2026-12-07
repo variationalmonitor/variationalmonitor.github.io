@@ -38,11 +38,13 @@ import { Hub } from "./hub.js";
 import { login as rehearsalLogin, readSession } from "./rehearsal.js";
 import { Opening } from "./opening.js";
 import { Market, VenueLink, ADAPTERS, own, SYMBOL, plausibleMarketTime } from "./venues.js";
-import { CHAINS, TREASURY, Rpc, LogReader, tokenFilters, tokenEvents, treasuryFilters, treasuryEvents, erc20, ledgerTransfers, agreedRange, checkLedgerRange, stampLedgerLogs, RangeRefused, pad } from "./chain.js";
+import { CHAINS, TREASURY, TRANSFER, Rpc, burnSet, amountOf, LogReader, tokenFilters, tokenEvents, treasuryFilters, treasuryEvents, erc20, ledgerTransfers, agreedRange, agreedClaimRange, checkLedgerRange, stampLedgerLogs, RangeRefused, pad } from "./chain.js";
 import { Ledger, Replay, abandonBuild, dropGarbage, factsDigest, genRecord } from "./ledger.js";
 import { kindsOf, kindsMemo, publishedOn, POOL_MANAGER } from "./classify.js";
 import EXCHANGES from "../pipeline/config/exchange_addresses.json" with { type: "json" };
 import { DOCS_URL, SECTIONS, sectionOf, candidates, order, isVar, decide } from "./docs.js";
+import { TREASURY_MIRROR_PATH, treasurySlice, validateTreasurySlice } from "./treasury-mirror.js";
+import { RehearsalAdmission } from "./rehearsal-admission.js";
 
 const UA = "variational-monitor-relay (+https://varmonitor.xyz)";
 const DEFAULTS = { TICK_MS: 5000, IDLE_TICK_MS: 20000, CHAIN_MS: 5000, TREASURY_MS: 20000, DOCS_MS: 60000, DOCS_SLOW_MS: 600000,
@@ -123,9 +125,8 @@ export function settings(env = {}) {
   s.venueRest = parse(env.VENUE_REST) || {};
   s.docsUrl = env.DOCS_URL || DOCS_URL;
   s.treasury = env.TREASURY === "off" ? null : TREASURY;
-  // PublicNode may serve the head but refuse historical logs. Keep an independent public archive peer available
-  // to Treasury without changing the token reader's providers or the endpoints of a configured test fixture.
   s.treasuryArchive = s.treasury && !rpc[TREASURY.chain] ? "https://arb-one.api.pocket.network" : null;
+  s.publicArmRequired = env.PUBLIC_VAR_AUTH_REQUIRED === "on";
   s.launchVar = parse(env.LAUNCH);
   return s;
 }
@@ -194,11 +195,12 @@ export function launchProblems(op, raw) {
   const addr = (part, v) => { if (!isAddr(v)) add(part, v, `${show(v)} is not an address (0x and 40 hex)`); };
   const whole = (part, v) => { if (!(Number.isInteger(v) && v >= 0)) add(part, v, `${show(v)} is not a whole number`); };
   const list = (part, v) => { if (!Array.isArray(v)) { add(part, show(v), "not a list"); return false; } return true; };
-  const KNOWN = ["at", "venues", "chain", "token", "distributor", "burn", "decimals", "from_block", "claim_topics", "token_block", "supply", "names", "exclude", "exchange", "pools", "vesting"];
+  const KNOWN = ["at", "venues", "chain", "token", "distributor", "burn", "decimals", "from_block", "claim_topics", "token_block", "supply", "names", "exclude", "exchange", "pools", "vesting", "public_armed"];
   for (const [k, v] of Object.entries(op)) {
     if (!KNOWN.includes(k)) { add(k, show(v), `not a fact the relay reads${near(k, KNOWN)}`); continue; }
     if (v === null || v === undefined) continue;
-    if (k === "at") { if (!(typeof v === "string" && Number.isFinite(Date.parse(v)))) add(k, v, `${show(v)} is not a time (ISO 8601, e.g. 2026-12-10T13:00:00Z)`); }
+    if (k === "public_armed") { if (typeof v !== "boolean") add(k, v, "must be a Boolean"); }
+    else if (k === "at") { if (!(typeof v === "string" && Number.isFinite(Date.parse(v)))) add(k, v, `${show(v)} is not a time (ISO 8601, e.g. 2026-12-10T13:00:00Z)`); }
     else if (k === "chain") { if (!own(CHAINS, v)) add(k, v, `${show(v)} is not one of the relay's chains (${Object.keys(CHAINS).join(", ")})${near(v, Object.keys(CHAINS))}`); }
     else if (k === "token" || k === "distributor") addr(k, v);
     else if (k === "decimals" || k === "from_block" || k === "token_block") whole(k, v);
@@ -277,6 +279,7 @@ export class Relay {
   // ---------- storage ----------
   async load() {
     const saved = (await this.ctx.storage.get("state")) || null;
+    if (!this.role && own(ROLES, saved?.role)) this.role = saved.role;
     // the epoch goes on across a restart (a deploy, an eviction): readers that were live resume (round 2 of the review);
     // a state not saved after every event has its seqs and versions skipped past (relay/hub.js)
     this.hub = Hub.restore(saved && saved.hub, {}, true, { skip: !(saved && saved.clean) });
@@ -298,7 +301,6 @@ export class Relay {
       // the docs' last read, so src.docs carries its time and status across a wake (it read null after each hibernation)
       if (saved.docs) this.docs = saved.docs;
       this.resetDone = saved.reset || null; this.resetAt = saved.reset_at || null;
-      if (!this.role && own(ROLES, saved.role)) this.role = saved.role;
       if (saved.alerts) this.alerts = saved.alerts;
       if (saved.ledger) this.lgc = { ...this.lgc, ...saved.ledger };
       // the operator's keys in force from the first tick, from what was saved, not from the next read of the keys (round
@@ -307,19 +309,45 @@ export class Relay {
       if (this.lgc.seen) this.lgSwitch = this.lgc.switch ?? null;
       if (this.lgc.rows_ops !== undefined) this.rowsDayOps = this.lgc.rows_ops;
       // the endpoints' counters, kept across wakes (they used to start again at every alarm)
-      if (saved.endpoints) { this.endpointsSince = saved.endpoints.since; this.savedBy = saved.endpoints.by || {}; }
+      if (saved.endpoints) {
+        this.endpointsSince = saved.endpoints.since;
+        this.savedBy = saved.endpoints.by || {};
+        const now = Date.now(), held = saved.endpoints.pauses || {};
+        const codeLimits = saved.endpoints.code_limits || {};
+        this.savedCodeLimits = {};
+        this.savedPauses = Object.fromEntries(Object.entries(this.cfg.chains).flatMap(([chain, cfg]) => {
+          const hosts = cfg.rpc.flatMap(url => { try { return [new URL(url).hostname.replace(/\.$/, "")]; } catch { return []; } });
+          if (chain === this.cfg.treasury?.chain && this.cfg.treasuryArchive && this.keys === ROLES.live)
+            hosts.push(new URL(this.cfg.treasuryArchive).hostname);
+          const codes = Object.fromEntries(Object.entries(codeLimits[chain] || {}).filter(([host, max]) =>
+            hosts.includes(host) && Number.isSafeInteger(max) && max > 0));
+          if (Object.keys(codes).length) this.savedCodeLimits[chain] = codes;
+          const pauses = Object.fromEntries(Object.entries(held[chain] || {}).filter(([host, until]) =>
+            hosts.includes(host) && Number.isSafeInteger(until) && until > now));
+          return Object.keys(pauses).length ? [[chain, pauses]] : [];
+        }));
+      }
       this.dormant = !!saved.dormant;
       this.secretGen = saved.secret_gen || null;
       // when it last read its secret, kept across a hibernation (round 4: in memory only, an object asleep between alarms
       // never reached a minute unread and never slept on an unreadable secret)
       this.secretOkAt = saved.secret_ok_at || null;
+      this.savedAdmission = saved.rehearsal_admission || null;
     } else this.cursors = {};
     const treasuryHead = this.hub.heads.treasury, treasuryNext = this.cursors.treasury?.next;
     if (treasuryHead && (!treasuryHead.processed || treasuryHead.n !== treasuryNext - 1)) {
       this.hub.set("heads", { ...this.hub.heads, treasury: null });
     }
-    const launch = factsOf(this.operator, this.found);
-    if (!saved && !this.operator && this.opening.s.at) launch.at = this.opening.s.at;
+    if (this.requiresPublicArm()) {
+      this.publicArmed = false;
+      try {
+        const raw = await within(this.env.OPS.get(ROLES.live.launch), this.cfg.OPS_WAIT_MS, "public launch authorization");
+        this.operator = parse(raw);
+        this.publicArmed = this.operator?.public_armed === true;
+      } catch { this.next.ops = 0; }
+    }
+    const launch = this.effectiveFacts();
+    if (!this.publicVarHeld() && !saved && !this.operator && this.opening.s.at) launch.at = this.opening.s.at;
     this.publishLaunch(launch);
     this.reconcileFirst([], Date.now());
     await this.firstSaved;
@@ -328,6 +356,10 @@ export class Relay {
 
   /** The OPS keys and the tag of this object (`live` when nothing says otherwise: the object deployed first). */
   get keys() { return own(ROLES, this.role) || ROLES.live; }
+
+  requiresPublicArm() { return this.cfg.publicArmRequired && this.keys === ROLES.live; }
+  publicVarHeld() { return this.requiresPublicArm() && this.publicArmed !== true; }
+  effectiveFacts(extra = {}) { return this.publicVarHeld() ? factsOf(null, null) : factsOf(this.operator, this.found, extra); }
 
   /** A save at once for an operator's key that changed (round 11: in force after an eviction), and the tick's own save
    *  still made at its end (the tick may change more after the keys are read). */
@@ -350,7 +382,11 @@ export class Relay {
       facts: { operator: this.cfg.launchVar ? null : this.operator, found: this.found, conflicts: this.conflicts, seen: this.seen.slice(-20), notified: this.notified },
       next: this.next, ticks: this.ticks, docsMeta: this.docsMeta, docs: this.docs, reset: this.resetDone, reset_at: this.resetAt,
       role: this.role, alerts: this.alerts, dormant: this.dormant, ledger: this.lgc, secret_gen: this.secretGen || null, secret_ok_at: this.secretOkAt || null,
-      endpoints: { since: this.endpointsSince || iso(now), by: Object.fromEntries([...this.rpcs].map(([k, r]) => [k, r.stats.by])) },
+      ...(this.keys === ROLES.rehearsal ? { rehearsal_admission: this.rehearsalUpstream().snapshot() } : {}),
+      endpoints: { since: this.endpointsSince || iso(now), by: Object.fromEntries([...this.rpcs].map(([k, r]) => [k, r.stats.by])),
+        pauses: { ...this.savedPauses, ...Object.fromEntries([...this.rpcs].map(([k, r]) => [k, r.explicitPauses?.(now) || {}])) },
+        code_limits: { ...this.savedCodeLimits, ...Object.fromEntries([...this.rpcs].filter(([, r]) => r.codeLimits &&
+          Object.keys(r.codeLimits).length).map(([k, r]) => [k, r.codeLimits])) } },
       checked: Object.fromEntries(Object.entries(this.checked).filter(([, v]) => v.var || v.done || now - v.at < 3600e3).slice(-50)),
     });
     this.lastSave = now;
@@ -359,6 +395,15 @@ export class Relay {
   // ---------- requests ----------
   async fetch(request) {
     const url = new URL(request.url);
+    // Only a role binding can reach this fixed route. The public Worker does not forward this path.
+    if (url.pathname === TREASURY_MIRROR_PATH) {
+      if (request.method !== "GET" || this.keys !== ROLES.live) return notFound();
+      const after = url.searchParams.get("after"), body = treasurySlice(this.hub,
+        this.treasury ? this.treasuryCursor() : this.cursors.treasury, this.cfg.treasury,
+        this.treasury?.ok ?? this.hub.src?.treasury?.up, url.searchParams.get("epoch"), after === null ? null : Number(after),
+        url.searchParams.get("hash"), this.next.treasury);
+      return body ? Response.json(body) : new Response(null, { status: 503 });
+    }
     // the Worker names the object it asks; a rehearsal object woken by a request starts its clock again
     const said = request.headers.get("X-Relay-Role");
     if (!this.role && own(ROLES, said)) { this.role = said; await this.save(Date.now()); }
@@ -381,6 +426,11 @@ export class Relay {
     }
     // any request brings a stopped clock back (item 3a: before the venues open there is no venue timer)
     await this.ensureClock(Date.now(), waking);
+    if (this.publicVarHeld()) this.publishLaunch(this.effectiveFacts());
+    if (url.pathname === "/var-arm" && request.method === "GET" && !privateRead)
+      return Response.json({ public_armed: this.requiresPublicArm() && !this.publicVarHeld() }, {
+        headers: { "Cache-Control": "no-store", "Cloudflare-CDN-Cache-Control": "no-store" },
+      });
     // (and what a reader is about to be sent says what is so: a wake before its first tick held the saved "live"; round 10)
     this.refreshLg();
     if (privateRead) {
@@ -407,6 +457,7 @@ export class Relay {
     }
     const w = url.pathname.match(/^\/wallet\/(0x[0-9a-f]{40})$/);
     if (w) {
+      if (this.publicVarHeld()) return notFound();
       const sec = Math.floor(Date.now() / 1000);
       if (!this.walletSec || this.walletSec.at !== sec) this.walletSec = { at: sec, n: 0 };
       if (++this.walletSec.n > this.cfg.WALLET_RPS) return new Response("Too many lookups", { status: 429, headers: { "Retry-After": "2" } });
@@ -488,12 +539,17 @@ export class Relay {
   // ---------- the clock ----------
   async alarm() {
     const now = Date.now();
-    const armed = await this.arm(now + this.period());          // first, so a failed tick never stops the clock
+    const next = now + this.period();
+    let armed = await this.arm(next);                          // first, so a failed tick never stops the clock
     try {
       await this.tick(now);
     } catch (e) {
       console.log(`tick failed: ${short(e)}`);
     }
+    // A Treasury retry may come before an idle relay's normal alarm. Keep the already armed alarm as fallback.
+    const retry = this.treasury?.retryAt;
+    if (!this.dormant && retry > Date.now() && retry < next && !this.treasury.rpc.urls.some((_, i) => this.treasury.rpc.paused(i, retry)))
+      armed = await this.arm(retry, { optional: armed }) || armed;
     // the next alarm could not be set: thrown, so the runtime runs the alarm again (after 2 s, then 4, 8 ... six times),
     // and with it the arming, with or without venue sockets (item 3a); the in-memory retry below and any request carry on
     if (!armed && !this.dormant) throw new Error(`the next alarm could not be set (${this.clockErr ? this.clockErr.error : "?"}); the runtime retries`);
@@ -503,12 +559,13 @@ export class Relay {
    *  daily rows spent, or a lasting storage error) it throws, and an alarm handler that throws is retried by the runtime
    *  the same way, so nothing would set the clock again. Here a refusal is caught: the venues' timer (`watchClock`)
    *  tries again while the object is awake, and the owner is told once (an in-memory limit: storage cannot keep it). */
-  async arm(at) {
+  async arm(at, { optional = false } = {}) {
     try {
       await this.ctx.storage.setAlarm(at);
       if (this.clockErr) { console.log("clock: the alarm is set again"); this.clockErr = null; }
       return true;
     } catch (e) {
+      if (optional) { console.log(`clock: the earlier Treasury retry was not armed: ${short(e)}`); return false; }
       const first = !this.clockErr;
       this.clockErr = { at: Date.now(), error: short(e) };
       console.log(`clock: the alarm could not be set: ${short(e)}`);
@@ -588,7 +645,8 @@ export class Relay {
     // (on the wall clock: `now` is the tick's own time, which a test may set)
     const p = this.period();
     this.tickEnd = Date.now() + p - this.spare(p); this.sendStuck = false;
-    try { await this.tickSteps(now); } finally { this.tickEnd = undefined; this.sendStuck = false; }
+    this.tickHeads = new Map();
+    try { await this.tickSteps(now); } finally { this.tickEnd = undefined; this.sendStuck = false; this.tickHeads = null; }
   }
 
   /** What a tick leaves of its period: TICK_SPARE_MS, or 30% of a short period (round 4: at a preview's 1 s cadence a
@@ -608,14 +666,28 @@ export class Relay {
     const readerWindow = Math.min(this.cfg.READ_MS, Math.round(B * 0.4));
     const treasuryWindow = Math.min(this.treasuryReadMs(), Math.round(B * 0.4));
     const ledgerWindow = Math.min(Math.max(this.cfg.LEDGER_MS, this.cfg.LEDGER_MS_BEHIND), Math.round(B * 0.4));
+    const allowed = this.tokenAdmission();
+    const usingSegments = this.useColdSegments(now);
+    const chain = { name: "chain", ready: !!this.token && allowed && (!this.sharedColdRange() || this.token.rawClaims?.length) && this.isDue("chain", now), min: readerWindow,
+      run: () => { this.mark("chain", this.cfg.CHAIN_MS, now); return this.pollChain({ feed: false }); } };
+    const ledger = { name: "ledger", ready: this.ledgerDue(now), min: ledgerWindow, run: () => this.serviceLedger() };
+    // A raw reader already well ahead of the financial cursor has yielded candidate ranges. Give the ledger
+    // the next turn before extending the backlog, while leaving Treasury and starved duties in front.
+    const t = this.token, rawEnd = t?.reader.next - 1, cursor = this.ledger?.cursor ?? this.ledger?.start - 1;
+    const figureAge = now / 1000 - this.ledger?.log.ts;
+    const nearExpiry = this.ledger?.log.ts > 0 && figureAge >= this.cfg.LEDGER_LAG_S - this.period() / 1000 - readerWindow / 1000;
+    const knownTarget = nearExpiry && t ? this.ledgerTarget(t, true) : null;
+    const ledgerFirst = ledger.ready && ((rawEnd - cursor) * t?.slot > this.cfg.LEDGER_LAG_S ||
+      (knownTarget !== null && knownTarget > cursor));
+    const optional = lgOn && allowed && !(usingSegments && this.hasProtectedToken() && nearExpiry && this.rehearsalUpstream().pressured(now));
     return [
       { name: "venues", ready: this.links.size > 0, min: 0, run: () => this.serveVenues() },
-      { name: "treasury", ready: !!this.treasury && this.isDue("treasury", now), min: treasuryWindow, run: () => { this.mark("treasury", this.cfg.TREASURY_MS, now); return this.pollTreasury(); } },
-      { name: "chain", ready: !!this.token && this.isDue("chain", now), min: readerWindow, run: () => { this.mark("chain", this.cfg.CHAIN_MS, now); return this.pollChain({ feed: false }); } },
-      { name: "ledger", ready: this.ledgerDue(now), min: ledgerWindow, run: () => this.serviceLedger() },
+      { name: "treasury", ready: !!this.treasury && (this.keys !== ROLES.rehearsal || this.mirrorUrgent(now)) && this.isDue("treasury", now),
+        min: this.keys === ROLES.rehearsal ? Math.min(500, readerWindow) : treasuryWindow, run: () => this.serviceTreasury(now) },
+      ...(ledgerFirst ? [ledger, chain] : [chain, ledger]),
       { name: "docs", ready: now - this.docsMeta.read_at >= this.docsEvery(now, factsOf(this.operator, this.found)) - 1000, min: Math.min(1500, B / 2), run: () => this.watchDocs(now) },
-      { name: "code", ready: lgOn && this.isDue("code", now), min: Math.min(300, B / 4), run: () => this.recheckWallets(now) },
-      { name: "audit", ready: lgOn && this.isDue("audit", now), min: Math.min(300, B / 4), run: () => { this.mark("audit", this.cfg.AUDIT_MS, now); return this.auditLedger(now); } },
+      { name: "code", ready: optional && this.isDue("code", now), min: Math.min(300, B / 4), run: () => this.recheckWallets(now) },
+      { name: "audit", ready: optional && this.isDue("audit", now), min: Math.min(300, B / 4), run: () => { if (!this.isDue("audit", now)) return; delete this.next.auditDeferred; this.mark("audit", this.cfg.AUDIT_MS, now); return this.auditLedger(now); } },
     ];
   }
 
@@ -626,24 +698,183 @@ export class Relay {
     if (this.replay || c.status === "off") return true;
     if (c.status === "stopped") return now >= c.retry_at || !c.told;
     if (this.lgGarbage || (l.cursor !== null && l.s.cursor !== l.cursor)) return true;
+    if (!this.tokenAdmission()) return false;
     const next = l.cursor === null ? l.start : l.cursor + 1, target = this.ledgerTarget(this.token, true);
     return this.lgQueue.length > 0 || (Number.isInteger(next) && target !== null && next <= target);
   }
 
   async serviceLedger() {
-    const wasLive = this.hub.lg?.status === "live";
-    await this.feedLedger(Date.now(), { scanHead: true });
+    const priorBlock = this.hub.lg?.block, priorTime = Date.parse(this.hub.lg?.ts), wasLive = this.hub.lg?.status === "live";
+    const urgent = wasLive && Date.now() - priorTime >= this.cfg.LEDGER_LAG_S * 1000 - 2 * this.period();
+    await this.feedLedger(Date.now(), { scanHead: true, urgent });
     this.refreshLg();
-    // A historical audit may have completed during catch-up. Verify the first current generation promptly.
-    if (!wasLive && this.hub.lg?.status === "live") this.next.audit = 0;
+    // A historical audit may have completed during catch-up. Verify the first current generation promptly,
+    // giving an aging initial financial reading one scheduled turn to keep catching up first.
+    if (!wasLive && this.hub.lg?.status === "live") {
+      const expires = Date.parse(this.hub.lg.ts) + this.cfg.LEDGER_LAG_S * 1000;
+      if (!this.next.auditDeferred && expires - Date.now() <= 2 * this.period()) {
+        this.next.auditDeferred = true;
+        this.next.audit = Date.now() + this.period();
+        this.saveDue = true;
+      } else if (!this.next.auditDeferred) this.next.audit = 0;
+    }
+    // Readers holding an aging verified figure need its replacement as soon as the financial duty commits it.
+    // Keep the normal batching cadence when the previous figure has ample time left.
+    if (wasLive && this.hub.lg?.status === "live" && this.hub.lg.block > priorBlock &&
+        Date.now() - priorTime >= this.cfg.LEDGER_LAG_S * 1000 - 1.5 * this.period() &&
+        this.ctx.getWebSockets().length) this.flush();
   }
 
-  // An observed safe head bounds which blocks may be tried. Only two matching range votes may advance the ledger,
-  // so a stalled token event reader (e.g. waiting on a distributor list) does not block independent financial reads.
+  // Prefer the raw reader's retained ranges while they are ahead. Once the ledger has reached that frontier, a
+  // successful historical poll must not pin it there. The observed safe head bounds an independent attempt,
+  // and only matching range votes can advance the ledger.
   ledgerTarget(t, scanHead) {
     const end = Number.isInteger(t.reader.next) ? t.reader.next - 1 : null;
-    if (!scanHead || t.ok !== false || !Number.isInteger(t.reader.safe)) return end;
-    return Math.max(end ?? -1, t.reader.safe);
+    if (!scanHead) return end;
+    const treasury = this.treasuryBound(), observed = t.reader.safe, cursor = this.ledger?.cursor;
+    if (this.sharedColdRange() || (treasury && (end === null || (Number.isInteger(cursor) && cursor >= end))))
+      return Math.max(treasury?.n ?? -1, Number.isSafeInteger(observed) ? observed : -1);
+    if (!Number.isInteger(observed)) return end;
+    if (t.ok !== false && !(Number.isInteger(cursor) && (end === null || cursor >= end))) return end;
+    return Math.max(end ?? -1, observed);
+  }
+
+  segmentPressure(host, now, calls = []) {
+    const token = this.token;
+    if (!token || !this.hasProtectedToken() || token.segmentsFinished || calls.length > 8) return;
+    const history = calls.some(([method, args]) => method === "eth_getBlockByNumber" && args[0] !== "latest" ||
+      method === "eth_getLogs" && Number(args[0]?.toBlock) - Number(args[0]?.fromBlock) < 1000);
+    if (!history) return;
+    const pressure = token.segmentPressure ||= [];
+    pressure.push({ host, at: now, turn: this.ticks.n });
+    if (pressure.length > 24) pressure.shift();
+  }
+
+  useColdSegments(now, t = this.token, ledger = this.ledger) {
+    if (!t || !ledger || !this.hasProtectedToken() || t.segmentsFinished || this.replay) return false;
+    const age = (now / 1000) - ledger.log.ts;
+    const current = ledger.log.ts > 0 && age <= 1.5 * this.cfg.LEDGER_LAG_S;
+    if (!t.segments && current) { t.segmentsFinished = true; return false; }
+    if (t.segments) {
+      const last = t.reader.processed?.ts, healthyRaw = last > 0 && now / 1000 - last <= 1.5 * this.cfg.LEDGER_LAG_S &&
+        !t.rawClaims?.length && (t.segmentPressure?.at(-1)?.at ?? 0) <= now - this.cfg.TREASURY_MS;
+      if (current && healthyRaw) {
+        t.segments.currentSince ??= now;
+        if (now - t.segments.currentSince >= this.cfg.TREASURY_MS) {
+          t.segmentsFinished = true;
+          return false;
+        }
+      } else t.segments.currentSince = null;
+    }
+    if (!t.segments) {
+      const pressure = t.segmentPressure?.filter(x => now - x.at < 30000);
+      if (pressure && new Set(pressure.map(x => x.host)).size >= 2 && new Set(pressure.map(x => x.turn)).size >= 3)
+        t.segments = { width: 64 };
+    }
+    return !!t.segments;
+  }
+
+  learnSegmentWidth(token, pending) {
+    const mode = token.segments, width = pending.to - pending.from + 1;
+    const dated = new Set(pending.batch.map(x => Number(x.log.blockNumber))).size;
+    const group = Math.max(3, Math.min(24, pending.reader.usefulGroup || 3));
+    // Target four successfully dated groups at the previous segment's density, preserving safe chain bounds.
+    mode.width = Math.max(24, Math.min(512, Math.floor(4 * group * width / Math.max(1, dated))));
+  }
+
+  reservePublicTurn(now) {
+    const t = this.token, treasury = this.treasury, at = treasury?.publicCheckDue;
+    if (!t?.segments || t.segmentsFinished || now / 1000 - this.ledger?.log.ts <= 2 * this.cfg.LEDGER_LAG_S ||
+        treasury?.ok !== true || !Number.isSafeInteger(at)) return false;
+    const pressure = t.segmentPressure?.filter(x => now - x.at < 10000);
+    return at >= now - 1500 && at - now <= 3500 && pressure?.length >= 2 &&
+      new Set(pressure.map(x => x.host)).size >= 2;
+  }
+
+  treasuryBound() {
+    const treasury = this.treasury, head = treasury?.reader.processed;
+    return (this.token?.segments || this.token?.sharedHistory) && this.hasProtectedToken() && treasury?.ok === true && head?.n >= 0 &&
+      Date.now() / 1000 - head.ts <= this.cfg.LEDGER_LAG_S ? head : null;
+  }
+
+  sharedColdRange() {
+    const t = this.token, l = this.ledger, treasury = this.treasury;
+    if (!t || !l || (!t.sharedHistory && !this.useColdSegments(Date.now(), t, l)) || !this.hasProtectedToken() || this.lgSwitch === "off" || this.lgc.status === "stopped" ||
+        this.replay || treasury?.ok !== true || (!t.sharedHistory && Date.now() / 1000 - l.log.ts <= 2 * this.cfg.LEDGER_LAG_S)) return null;
+    const next = l.cursor === null ? l.start : l.cursor + 1;
+    const raw = t.rawClaims?.length ? t.rawClaims.at(-1).to + 1 : t.reader.next;
+    const head = treasury.reader.processed;
+    return Number.isSafeInteger(next) && raw === next && head?.n >= next ? head : null;
+  }
+
+  deliverSharedRaw(t, work, range, afterTs) {
+    if (!t.sharedHistory) return;
+    const queue = t.rawClaims ||= [];
+    const scope = JSON.stringify(t.reader.filters);
+    const from = range.from, to = range.to, next = queue.length ? queue.at(-1).to + 1 : t.reader.next;
+    if (next !== from || (queue.length && queue[0].scope !== scope)) return;
+    const inside = ({ log }) => Number(log.blockNumber) >= from && Number(log.blockNumber) <= to;
+    const token = t.key.split(":")[1];
+    let raw = work?.filters === scope ? work.raw : null;
+    if (!raw && work?.filters === scope && work.batch && work.claims) raw = stagedRawRows(work, range, token);
+    const rows = raw?.filter(inside);
+    if (!queue.length && rows && rawClaimsFit(rows, token, afterTs)) {
+      const events = tokenEvents(rows, { token, decimals: t.decimals,
+        burn: this.burnsTo(t), claim: t.reader.filters[1], range });
+      this.publishRawRange(t, events, to, range.ts);
+      return;
+    }
+    if (queue.length >= 6 || queue.reduce((sum, part) => sum + part.transfers.length, 0) + range.transfers.length > 2 * this.cfg.LEDGER_CAP)
+      return;
+    // Keep only a short gap's already booked transfers. A claim read can fill this range without downloading its
+    // ERC-20 data a second time. It still has to match the exact financial endpoint and source time.
+    queue.push({ from, to, toHash: range.toHash, ts: range.ts, afterTs, scope, transfers: range.transfers, misses: 0 });
+  }
+
+  publishRawRange(t, events, to, ts) {
+    this.hub.begin("chain", t.reader.start);
+    this.hub.events(events);
+    t.reader.next = to + 1;
+    t.reader.processed = { n: to, ts };
+  }
+
+  async recoverRawClaims(t) {
+    const queue = t.rawClaims, part = queue?.[0];
+    if (!part) return false;
+    if (part.from !== t.reader.next || part.scope !== JSON.stringify(t.reader.filters)) { queue.length = 0; return false; }
+    const ledger = this.ledger, claim = t.reader.filters[1], token = t.key.split(":")[1], burn = this.burnsTo(t);
+    const stillCurrent = () => this.token === t && this.ledger === ledger && queue[0] === part &&
+      t.reader.next === part.from && part.scope === JSON.stringify(t.reader.filters);
+    let claims = [];
+    if (claim) {
+      const deadline = Date.now() + t.reader.readMs;
+      const afterTs = Math.max(part.afterTs || 0, t.reader.processed?.ts || 0) || null;
+      let batch;
+      try { batch = await agreedClaimRange(t.rpc, claim, { ...part, afterTs }, deadline); }
+      catch (e) {
+        if (!stillCurrent()) return true;
+        if (++part.misses < 2) throw e;
+        // A short retry protects useful voted work without fencing the ordinary raw reader forever after a fork
+        // or provider outage. Its actual cursor has not moved; it can reopen the exact gap on its normal path.
+        queue.length = 0;
+        return false;
+      }
+      if (!stillCurrent()) return true;
+      if (!claimsFitTransfers(batch, part.transfers, token, afterTs)) {
+        queue.length = 0;
+        throw new Error("the distributor events conflict with the booked transfer history");
+      }
+      claims = tokenEvents(batch, { token, decimals: t.decimals, burn, claim, range: part });
+    }
+    const ashes = burnSet(burn);
+    const transfers = part.transfers.map(({ block, index, ts, from, to, tx, amount }) => ["transfer", {
+      block, index, ts: iso(ts * 1000).replace(".000Z", "Z"), from, to, tx, tokens: amountOf(amount, t.decimals),
+      ...(ashes.has(to) ? { burn: true } : {})
+    }]);
+    this.publishRawRange(t, [...transfers, ...claims].sort((a, b) => a[1].block - b[1].block || a[1].index - b[1].index), part.to, part.ts);
+    queue.shift();
+    t.reader.trouble = null;
+    return true;
   }
 
   /** Whether a duty with its own cadence is due (nothing marked: a duty that does not get its turn stays due). */
@@ -661,7 +892,24 @@ export class Relay {
       if (read !== false) this.mark("ops", this.keys === ROLES.rehearsal ? Math.min(30e3, this.cfg.OPS_MS) : this.cfg.OPS_MS, now);
     }
     if (this.dormant) { await this.sleep(now); return; }
-    const facts = factsOf(this.operator, this.found, { conflicts: this.conflicts.slice(-10), seen: this.seen.slice(-10) });
+    const facts = this.effectiveFacts({ conflicts: this.conflicts.slice(-10), seen: this.seen.slice(-10) });
+    if (this.keys === ROLES.rehearsal) {
+      this.arrangeTreasury();
+      // Collect the public recovery evidence before assembling the upstream duties. This also lets a cold token
+      // without known decimals use the same bounded recovery turn instead of losing it to the idle cadence.
+      if (this.treasury && (!facts.chain || facts.chain === this.cfg.treasury.chain) && this.left() >= 100) {
+        const policy = this.rehearsalUpstream(), current = Date.now(), due = this.isDue("treasury", now);
+        const age = current / 1000 - this.ledger?.log.ts;
+        const nearExpiry = age >= this.cfg.LEDGER_LAG_S - this.period() / 1000 && age <= 2 * this.cfg.LEDGER_LAG_S;
+        if (policy.refreshFirst(current, this.ticks.n)) {
+          if (due) await this.serviceTreasury(now);
+          else if (this.token?.sharedHistory && nearExpiry && policy.mode === "open" && current - (this.treasury.lastMirrorRead || 0) >= this.period() / 2)
+            // A missed check can age a valid socket figure while the public role already recovered.
+            // Recheck the internal mirror once without moving either role's scheduled source poll.
+            await this.pollTreasuryMirror();
+        }
+      }
+    }
     this.publishLaunch(facts);
     await this.arrange(facts, now);
     if (this.lgc.rebuild) await this.rebuildLedger(facts, now);
@@ -677,7 +925,17 @@ export class Relay {
     for (let i = 0; i < queue.length; i++) {
       const d = queue[i];
       if (this.left() < d.min) { starved[d.name] = since[d.name] ?? this.ticks.n; continue; }
-      this.dutyEnd = Date.now() + Math.max(d.min, this.left() / (queue.length - i));
+      const left = this.left();
+      let share = Math.max(d.min, left / (queue.length - i));
+      const figureAge = now / 1000 - this.ledger?.log.ts;
+      if (d.name === "ledger" && figureAge > this.cfg.LEDGER_LAG_S &&
+          (figureAge <= 2 * this.cfg.LEDGER_LAG_S || this.sharedColdRange())) {
+        // Near first current coverage, use the time left after preserving every other ready duty's minimum.
+        // Treasury, raw-chain and starved duties still keep their priority and their reserved turn.
+        const reserved = queue.slice(i + 1).reduce((total, next) => total + next.min, 0);
+        share = Math.max(share, left - reserved);
+      }
+      this.dutyEnd = Date.now() + share;
       this.turns[d.name] = (this.turns[d.name] || 0) + 1;
       try { await d.run(); } catch (e) { console.log(`${d.name}: ${short(e)}`); } finally { this.dutyEnd = undefined; }
     }
@@ -686,15 +944,18 @@ export class Relay {
       this.turns.ledger = (this.turns.ledger || 0) + 1;
       try { await this.serviceLedger(); } catch (e) { console.log(`ledger: ${short(e)}`); }
     }
+    if (this.keys === ROLES.rehearsal && this.treasury && this.isDue("treasury", now) && this.left() >= 100)
+      await this.serviceTreasury(now);
     this.starved = starved;
     // the docs may have found the token in this tick: the facts again, and the token followed at once
-    const found = factsOf(this.operator, this.found, { conflicts: this.conflicts.slice(-10), seen: this.seen.slice(-10) });
+    const found = this.effectiveFacts({ conflicts: this.conflicts.slice(-10), seen: this.seen.slice(-10) });
     this.publishLaunch(found);
     if (found.token !== facts.token || found.chain !== facts.chain) { await this.arrange(found, now); await this.ledgerFacts(found, now); }
     await this.checkAlerts(now);
     this.readers = this.ctx.getWebSockets().length;
     const ms = Date.now() - now, t = this.ticks;
     t.n++; t.last_ms = ms; t.max_ms = Math.max(t.max_ms, ms); t.total_ms += ms; t.last_at = now;
+    if (this.rehearsalAdmission) this.refreshLg();
     this.toHub(Date.now(), true);
     const clean = this.links.size === 0;
     // each tick while nothing is followed (a 20 s tick); with a token, every SAVE_MS: at a 5 s tick, a save each tick was
@@ -753,6 +1014,7 @@ export class Relay {
    *  window; only the selected five-minute bucket is pinned separately. No ticker or later bucket fills a missing
    *  launch close. The unchanged public shape is sent as a correction (including null) to existing and new readers. */
   reconcileFirst(bars = [], now = Date.now()) {
+    if (this.publicVarHeld()) { this.hub.set("first", null); return false; }
     const at = this.hub.launch && this.hub.launch.at;
     const from = this.opening.from(at);
     if (this.firstChecked && !bars.length && this.firstCheckedAt === at && this.firstCheckedFrom === from) return false;
@@ -827,13 +1089,30 @@ export class Relay {
       rows_written: this.ledger.stats.rows_written, rows_read: this.ledger.stats.rows_read, audit: this.lgAudit || null, error: this.ledgerErr || null };
     // a token followed whose ledger has not opened (B09): said, with the error
     const unopened = !lg && this.token && this.ctx.storage.sql ? { status: this.lgSwitch === "off" ? "off" : "unopened", error: this.ledgerErr || null } : null;
-    return { venues, chain: rs(this.token), treasury: rs(this.treasury), ledger: lg || unopened, launch_problems: this.launchProblems || [], docs: this.docs, reset: this.resetAt ? { at: this.resetAt } : null,
+    const policy = this.keys === ROLES.rehearsal && this.cfg.treasury ? this.rehearsalUpstream() : null;
+    const admission = policy?.mode === "open" && policy.softYield(now) ? "yielding" : policy?.mode;
+    return this.publicSourceStatus({ venues, chain: rs(this.token), treasury: rs(this.treasury), ledger: lg || unopened,
+      launch_problems: this.launchProblems || [], docs: this.docs, reset: this.resetAt ? { at: this.resetAt } : null,
+      ...(admission ? { arbitrum_admission: admission } : {}),
       readers: { connected: this.readerCount(), frame_ms: this.frameMs(), refused: this.refused || 0, send_ms: this.sendMs || 0, send_max_ms: this.sendMax || 0 }, keyed: this.cfg.keyed,
       endpoints: { since: this.endpointsSince || null, by: Object.fromEntries([...this.rpcs].map(([k, r]) => [k, r.stats.by])) },
       role: this.keys === ROLES.rehearsal ? "rehearsal" : "live",
       alerts: { open: Object.keys(this.alerts.open).filter((k) => this.alerts.open[k].told), last_hour: this.alerts.win.n, recent: this.alerts.recent || [] },
       ticks: { n: this.ticks.n, last_ms: this.ticks.last_ms, max_ms: this.ticks.max_ms, mean_ms: this.ticks.n ? Math.round(this.ticks.total_ms / this.ticks.n) : null,
-        last_at: this.ticks.last_at ? iso(this.ticks.last_at) : null } };
+        last_at: this.ticks.last_at ? iso(this.ticks.last_at) : null } });
+  }
+
+  /** A held public snapshot still reports Treasury and relay health. Operator, docs and token diagnostics stay private,
+   * including saved and newly sent notifications that can quote an invalid launch field. */
+  publicSourceStatus(src) {
+    if (!src || !this.publicVarHeld()) return src;
+    const chain = this.cfg.treasury?.chain, by = src.endpoints?.by;
+    return { venues: {}, chain: null, treasury: src.treasury ?? null, ledger: null, launch_problems: [], docs: null,
+      reset: src.reset ?? null, readers: src.readers ?? null, keyed: (src.keyed || []).filter(name => name === chain),
+      endpoints: { since: src.endpoints?.since ?? null, by: chain && by?.[chain] ? { [chain]: by[chain] } : {} },
+      role: "live", alerts: { open: (src.alerts?.open || []).filter(key => key === "treasury"),
+        last_hour: src.alerts?.last_hour || 0, recent: (src.alerts?.recent || []).filter(entry => entry.kind === "treasury") },
+      ticks: src.ticks ?? null };
   }
 
   // ---------- facts ----------
@@ -867,18 +1146,19 @@ export class Relay {
   }
 
   async readOperator(now = Date.now()) {
-    if (!this.env.OPS) return;
+    if (!this.env.OPS) { if (this.requiresPublicArm()) this.publicArmed = false; return; }
     const k = this.keys;
     const order = k.secret ? this.nextKeyRead() : 0;
     // every key this object reads, at once, waited for at most OPS_WAIT_MS (round 2, item 4: five reads one after another
     // could each hang); a key not answered in time reads as failed, and what was read before stands
-    const names = [k.secret, k.reset, k.ledger, k.rows, this.cfg.launchVar ? null : k.launch].filter(Boolean);
+    const names = [k.secret, k.reset, k.ledger, k.rows, this.cfg.launchVar && !this.requiresPublicArm() ? null : k.launch].filter(Boolean);
     let got;
     let cut = false;
     try { got = await within(Promise.allSettled(names.map((n) => this.env.OPS.get(n))), this.waitFor(this.cfg.OPS_WAIT_MS), "the OPS keys"); }
     catch (e) { got = names.map(() => ({ status: "rejected", reason: e })); cut = true; }
     // cut by the tick's bound: nothing read, nothing changed, and the keys are due again next tick (round 4)
     if (cut) {
+      if (this.requiresPublicArm()) this.publicArmed = false;
       if (k.secret) await this.expireRehearsalKey(now, order);
       console.log("the OPS keys took longer than their share of the tick: read again next tick");
       return false;
@@ -934,10 +1214,11 @@ export class Relay {
     } catch (e) {
       console.log(`the ledger's day budget could not be read: ${short(e)}`);
     }
-    if (this.cfg.launchVar) return;
+    if (this.cfg.launchVar && !this.requiresPublicArm()) return;
     try {
       const v = await ops.get(k.launch);
       const op = parse(v);
+      if (this.requiresPublicArm()) this.publicArmed = op?.public_armed === true;
       // every part the relay drops or cannot use, said once and listed in src.launch_problems (round 12)
       await this.noteLaunch(v === null ? null : op, v, now);
       if (v !== null && !op) { console.log("operator facts: the KV value `launch` is not JSON; ignored"); return; }
@@ -947,6 +1228,7 @@ export class Relay {
       // kept at once, so they are in force after an eviction (round 11)
       if (changed) await this.saveKeys(now);
     } catch (e) {
+      if (this.requiresPublicArm()) this.publicArmed = false;
       console.log(`operator facts could not be read: ${short(e)}`);
     }
   }
@@ -1009,19 +1291,57 @@ export class Relay {
       if (this.savedBy && this.savedBy[chain]) r.stats.by = this.savedBy[chain];
       this.rpcs.set(chain, r);
     }
-    return this.rpcs.get(chain);
+    const r = this.rpcs.get(chain);
+    if (this.keys === ROLES.rehearsal && chain === this.cfg.treasury?.chain) {
+      r.admit = () => {
+        const now = Date.now();
+        return !this.reservePublicTurn(now) && this.rehearsalUpstream().allowed(now, this.ticks.n, true);
+      };
+      r.onThrottle = (host, now, calls) => {
+        this.rehearsalUpstream().throttle(host, now);
+        this.segmentPressure(host, now, calls);
+      };
+    }
+    r.onPause = (until) => {
+      // A short cooldown expires by the next turn. Persist longer advertised pauses through the usual
+      // coalesced tick save so a replacement object cannot immediately ask the same host again.
+      if (until > Date.now() + this.period()) this.saveDue = true;
+    };
+    r.onCodeLimit = () => { this.saveDue = true; };
+    if (this.savedCodeLimits?.[chain]) {
+      Object.assign(r.codeLimits, this.savedCodeLimits[chain]);
+      delete this.savedCodeLimits[chain];
+    }
+    if (this.savedPauses?.[chain]) {
+      r.restorePauses?.(this.savedPauses[chain]);
+      delete this.savedPauses[chain];
+    }
+    return r;
   }
 
-  rpcForTreasury(chain) {
+  rpcForTreasury(chain, sharedWork) {
     const shared = this.rpcFor(chain);
-    if (!this.cfg.treasuryArchive || this.keys !== ROLES.live || shared.urls !== this.cfg.chains[chain].rpc) return shared;
+    if (sharedWork || !this.cfg.treasuryArchive || this.keys !== ROLES.live || shared.urls !== this.cfg.chains[chain].rpc) return shared;
     if (!this.treasuryRpc) {
       const rpc = new Rpc([...shared.urls, this.cfg.treasuryArchive], { ua: shared.ua, retryWindowMs: shared.retryWindowMs });
       rpc.stats.by = shared.stats.by;
       rpc.throttled = shared.throttled;
+      rpc.onPause = shared.onPause;
       this.treasuryRpc = rpc;
     }
     return this.treasuryRpc;
+  }
+
+  rehearsalUpstream() {
+    return this.rehearsalAdmission ||= new RehearsalAdmission(this.savedAdmission, () => { this.saveDue = true; });
+  }
+
+  tokenAdmission() {
+    return !this.hasProtectedToken() || this.rehearsalUpstream().allowed(Date.now(), this.ticks.n);
+  }
+
+  hasProtectedToken() {
+    return this.keys === ROLES.rehearsal && !!this.cfg.treasury && this.token?.key?.split(":")[0] === this.cfg.treasury.chain;
   }
 
   /** How often the docs are read: every DOCS_SLOW_MS (ten minutes); every DOCS_MS (a minute) from DOCS_LEAD_MS (24 hours)
@@ -1217,7 +1537,11 @@ export class Relay {
     const sight = this.launchInSight(now);
     if (this.treasury && sight) {
       const t = this.treasury;
-      await this.trouble("treasury", (t.fails || 0) >= c.ALERT_TREASURY_FAILS, now, 0,
+      // The live object's Treasury reader owns its upstream alerts. A private bridge outage has the old elapsed
+      // alert threshold even though its same-service requests run more often than chain polls.
+      const bad = this.keys === ROLES.rehearsal ? t.mirrorFailureSince > 0 && now - t.mirrorFailureSince >= c.TREASURY_MS * c.ALERT_TREASURY_FAILS :
+        (t.fails || 0) >= c.ALERT_TREASURY_FAILS;
+      await this.trouble("treasury", bad, now, 0,
         () => `The Protocol Treasury reader has not read cleanly ${t.fails} times in a row: ${t.err || "no answer"}. Buyback and burn figures lag or pause until it does.`,
         () => "The Protocol Treasury reader is reading again.");
     }
@@ -1276,19 +1600,44 @@ export class Relay {
   // ---------- sources ----------
   publishLaunch(facts) {
     // The current wire draws claims only from the verified ledger, including while SQLite is unavailable.
+    if (this.publicVarHeld()) {
+      if (this.hub.retireToken()) {
+        this.market = new Market();
+        this.saveDue = true;
+        for (const ws of this.ctx.getWebSockets()) this.retireReader(ws, 1012, "Public launch authorization withdrawn");
+      }
+      if (this.hub.src) this.hub.set("src", this.publicSourceStatus(this.hub.src));
+      facts = factsOf(null, null);
+    }
+    if (this.requiresPublicArm()) facts = { ...facts, public_armed: !this.publicVarHeld() };
     this.hub.set("launch", { ...facts, claims_source: "ledger" });
   }
 
-  async arrange(facts, now) {
-    // Facts may have been saved just before an eviction; repair a previously invalid opening before another snapshot.
-    this.publishLaunch(facts);
-    this.reconcileFirst([], now);
-    // the treasury: always (it is the live part before the launch)
-    if (this.cfg.treasury && !this.treasury) {
+  arrangeTreasury(sharedWork = false) {
+    if (this.cfg.treasury) {
       const t = this.cfg.treasury, c = this.cfg.chains[t.chain];
+      const rpc = this.rpcForTreasury(t.chain, sharedWork);
+      if (this.treasury) {
+        if (this.treasury.rpc !== rpc) {
+          const reader = this.treasury.reader;
+          this.treasury.rpc = reader.rpc = rpc;
+          reader.cachedHeads = reader.headObservations = reader.treasuryRead = null;
+        }
+        return;
+      }
       const from = this.cursors.treasury && Number.isFinite(this.cursors.treasury.next) ? this.cursors.treasury.next : null;
-      const rpc = this.rpcForTreasury(t.chain);
-      this.treasury = { rpc, ok: null, reader: new LogReader({ rpc, filters: treasuryFilters(t), from, confirm: c.confirm, span: c.span, lookback: 0, ...this.readTimes(c) }) };
+      this.treasury = { rpc, ok: null, sourceEpoch: this.cursors.treasury?.sourceEpoch || null,
+        anchors: Array.isArray(this.cursors.treasury?.anchors) ? this.cursors.treasury.anchors : [],
+        mirrorFloor: this.cursors.treasury?.mirrorFloor ?? null,
+        reader: new LogReader({ rpc, filters: treasuryFilters(t), from, confirm: c.confirm, span: c.span, lookback: 0, ...this.readTimes(c) }) };
+      const health = this.cursors.treasury?.health;
+      if (Number.isSafeInteger(health?.at) && Number.isSafeInteger(health.fails) && health.fails >= 0 &&
+          health.up === (health.fails === 0)) {
+        this.treasury.health = health;
+        if (this.keys === ROLES.live) this.treasury.fails = health.fails;
+      }
+      if (this.treasury.sourceEpoch && Number.isSafeInteger(this.treasury.mirrorFloor))
+        this.treasury.refill = this.hub.cover.treasury > this.treasury.mirrorFloor;
       // Older versions saved the provider tip here. It is reusable only when it is the saved completed cursor.
       const held = this.hub.heads.treasury;
       const anchor = this.cursors.treasury?.anchor;
@@ -1296,6 +1645,14 @@ export class Relay {
       if (held && held.processed && from !== null && held.n === from - 1 && Number.isFinite(held.ts)) this.treasury.reader.processed = { n: held.n, ts: held.ts };
       else if (held) this.hub.set("heads", { ...this.hub.heads, treasury: null });
     }
+  }
+
+  async arrange(facts, now) {
+    if (this.publicVarHeld()) facts = factsOf(null, null);
+    // Facts may have been saved just before an eviction; repair a previously invalid opening before another snapshot.
+    this.publishLaunch(facts);
+    this.reconcileFirst([], now);
+    this.arrangeTreasury(!!facts.token || facts.venues.length > 0);
     // the token: once it and its chain are known
     const key = facts.token && facts.chain && own(this.cfg.chains, facts.chain) ? `${facts.chain}:${facts.token}:${facts.distributor || ""}` : null;
     // Public launch facts normalize malformed values to null. The raw operator value
@@ -1427,22 +1784,37 @@ export class Relay {
 
   treasuryCursor() {
     const { next, anchor } = this.treasury.reader;
-    return anchor ? { next, anchor } : { next };
+    const { sourceEpoch, anchors, mirrorFloor, health } = this.treasury;
+    return { next, ...(anchor ? { anchor } : {}), ...(sourceEpoch ? { sourceEpoch, mirrorFloor } : {}),
+      ...(anchors?.length ? { anchors } : {}), ...(health ? { health } : {}) };
   }
 
-  treasuryReadMs() {
-    // The public archive peer is slower on long ranges. Use the idle relay's slack while markets and token work are absent.
-    return this.treasuryRpc && this.treasury?.rpc === this.treasuryRpc && this.keys === ROLES.live && !this.token && !this.links.size
-      ? Math.max(this.cfg.READ_MS, 6000) : this.cfg.READ_MS;
+  mirrorUrgent(now) {
+    const ts = this.treasury.reader.processed?.ts;
+    return !(ts > 0) || now - ts * 1000 >= 25e3;
+  }
+
+  async serviceTreasury(now) {
+    const cadence = this.keys !== ROLES.rehearsal ? this.cfg.TREASURY_MS : this.mirrorUrgent(now) ? 5000 : 10000;
+    this.mark("treasury", cadence, now);
+    return this.pollTreasury();
   }
 
   async pollTreasury() {
+    if (this.keys === ROLES.rehearsal) return this.pollTreasuryMirror();
     const t = this.treasury;
     // its READ_MS out of what is left of the tick; too little left, and it is polled next tick instead (round 2, item 4)
     if (!this.pollTime(t.reader, "treasury", this.treasuryReadMs())) return;
+    const wasHealthy = t.ok === true;
+    t.retryAt = null;
     try {
       // each range handed over whole before the reader's place moves past it (relay/chain.js LogReader.poll)
-      const { processed } = await t.reader.poll({ hand: (g) => { this.hub.begin("treasury", t.reader.start); this.hub.events(treasuryEvents(g.logs, this.cfg.treasury)); } });
+      const { processed } = await t.reader.poll({ observations: this.headPoll(t.rpc), hand: (g) => {
+        this.hub.begin("treasury", t.reader.start);
+        this.hub.events(treasuryEvents(g.logs, this.cfg.treasury));
+        (t.anchors ||= []).push([g.to, g.toHash]);
+        if (t.anchors.length > 128) t.anchors.shift();
+      } });
       this.hub.begin("treasury", t.reader.start);
       if (processed) this.hub.set("heads", { ...this.hub.heads, treasury: { chain: this.cfg.treasury.chain, ...processed, processed: true } });
       this.readOk(t, "treasury");
@@ -1450,22 +1822,136 @@ export class Relay {
       t.ok = false; t.fails = (t.fails || 0) + 1; t.err = short(e);
       console.log(`treasury: ${short(e)}`);
     }
+    const health = { at: Date.now(), up: t.ok === true, fails: t.fails || 0 };
+    if (t.health?.up !== health.up || (!health.up && health.fails <= 2)) this.saveDue = true;
+    t.health = health;
+    if (this.tickEnd && wasHealthy && t.ok === false && t.reader.processed) {
+      // One short retry after an otherwise healthy poll missed. Sustained failures resume the normal cadence,
+      // and Rpc still honors each endpoint's own cooldown.
+      const retryAt = Date.now() + Math.min(7000, this.cfg.TREASURY_MS / 2);
+      if (retryAt < this.next.treasury && !t.rpc.urls.some((_, i) => t.rpc.paused(i, retryAt)))
+        this.next.treasury = t.retryAt = retryAt;
+    }
+  }
+
+  async pollTreasuryMirror() {
+    const t = this.treasury, hub = this.hub, epoch = hub.epoch, generation = this.secretGen;
+    t.lastMirrorRead = Date.now();
+    const read = t.mirrorRead = (t.mirrorRead || 0) + 1;
+    const stillCurrent = () => t === this.treasury && t.mirrorRead === read && hub === this.hub && hub.epoch === epoch &&
+      generation === this.secretGen && !this.dormant;
+    const url = new URL(TREASURY_MIRROR_PATH, "https://varmonitor.xyz");
+    if (t.sourceEpoch && !t.refill && Number.isSafeInteger(hub.cover.treasury) && Number.isSafeInteger(t.reader.next) && t.reader.anchor?.hash) {
+      url.searchParams.set("epoch", t.sourceEpoch);
+      url.searchParams.set("after", String(t.reader.next - 1));
+      url.searchParams.set("hash", t.reader.anchor.hash);
+    }
+    let packet;
+    try {
+      if (!this.env.RELAY || this.dormant) throw new Error("the public Treasury is unavailable");
+      const get = async () => {
+        const reply = await relayOf(this.env).fetch(new Request(url));
+        return reply.ok ? reply.json() : null;
+      };
+      packet = await within(get(), this.waitFor(700), "the public Treasury read");
+      if (!stillCurrent()) return;
+      if (!validateTreasurySlice(packet, this.cfg.treasury, Date.now())) throw new Error("no complete public Treasury range");
+      const same = t.sourceEpoch === packet.epoch, next = t.reader.next, head = packet.head;
+      const check = packet.check;
+      if (same && t.health && (!check || check.at < t.health.at || (check.at === t.health.at &&
+          (check.up !== t.health.up || check.fails !== t.health.fails))))
+        throw new Error("the public Treasury health check regressed");
+      const retained = hub.heads.treasury;
+      if (same && retained && (head.n < retained.n || head.ts < retained.ts))
+        throw new Error("the public Treasury cursor regressed");
+      const previous = packet.previous;
+      const joined = same && previous && previous.block === next - 1 && previous.hash === t.reader.anchor?.hash &&
+        (head.n !== previous.block || (head.ts === retained?.ts && packet.hash === previous.hash));
+      if (previous && !joined) throw new Error("the public Treasury predecessor changed");
+      if (packet.from !== (joined ? Math.max(next, packet.floor) : packet.floor))
+        throw new Error("the public Treasury receipt range has a gap");
+      const replace = !joined || packet.floor > next;
+      if (replace && Number.isSafeInteger(hub.cover.treasury)) {
+        // The source changed or its ring no longer bridges this reader's cursor. Preserve the token and market
+        // state; a fresh private epoch makes existing clients discard the superseded Treasury history as well.
+        hub.retireTreasury();
+        this.saveDue = true;
+        for (const ws of this.ctx.getWebSockets()) this.retireReader(ws, 1012, "Treasury coverage replaced");
+      }
+      this.hub.begin("treasury", packet.from);
+      this.hub.events(packet.rows);
+      this.hub.set("heads", { ...this.hub.heads, treasury: head });
+      t.reader.next = head.n + 1;
+      t.reader.start = this.hub.cover.treasury;
+      t.reader.anchor = { block: head.n, hash: packet.hash };
+      t.reader.head = t.reader.processed = { n: head.n, ts: head.ts };
+      t.reader.safe = head.n;
+      const admission = this.rehearsalUpstream();
+      if (!same) admission.resetCheck();
+      if (replace && retained && (!t.refill || !same)) admission.hold();
+      t.sourceEpoch = packet.epoch;
+      if (replace || t.mirrorFloor === null) t.mirrorFloor = packet.from;
+      t.refill = false;
+      t.mirrorFailureSince = null;
+      if (t.health?.up !== check?.up || t.health?.fails !== check?.fails) this.saveDue = true;
+      t.health = check || null;
+      const wall = Date.now(), due = packet.nextCheck;
+      t.publicCheckDue = Number.isSafeInteger(due) && due >= wall - this.period() && due <= wall + 60000 ? due : null;
+      admission.observe(wall, head, packet.healthy, check);
+      t.reader.trouble = packet.healthy ? null : "the public Treasury is serving dated coverage";
+      this.readOk(t, "treasury");
+    } catch (e) {
+      if (!stillCurrent()) return;
+      t.ok = false; t.fails = (t.fails || 0) + 1; t.err = short(e);
+      t.mirrorFailureSince ||= Date.now();
+      this.rehearsalUpstream().observe(Date.now());
+      console.log(`treasury: ${t.err}`);
+    }
   }
 
   async pollChain({ feed = true } = {}) {
     const t = this.token;
+    if (!this.tokenAdmission()) { this.refreshLg(); return; }
     if (!this.pollTime(t.reader, "chain")) { this.refreshLg(); return; }
     try {
+      const recovering = !!t.rawClaims?.length;
+      if (await this.recoverRawClaims(t)) {
+        this.readOk(t, "chain");
+        if (feed && this.ledger) await this.feedLedger();
+        this.refreshLg();
+        return;
+      }
+      if (recovering && !this.pollTime(t.reader, "chain")) return;
       const from0 = t.reader.next;
+      // A historical raw poll can reuse an older head, but the ledger at that frontier needs time left for
+      // another vote before the clock expires. Keep the ordinary reuse interval throughout cold catch-up.
+      const cursor = this.ledger?.cursor;
+      const headAfter = Number.isInteger(cursor) && cursor >= Math.max((from0 ?? Infinity) - 1, t.reader.safe ?? Infinity) && this.lgSwitch !== "off" ?
+        Date.now() / 1000 - this.cfg.LEDGER_LAG_S / 2 : null;
+      // Leave upstream room to confirm financial history already queued. A head-only turn keeps the independent
+      // ceiling current and writes no event cursor; at most two such turns may precede another actual raw read.
+      const unused = Number.isInteger(cursor) && this.lgQueue.filter(g => g.to > cursor).length;
+      const last = this.lgStep;
+      const waitingForSources = last?.ranges === 0 && last.share > 0 && last.read_ms + last.stamp_ms >= last.share * 0.75;
+      const headOnly = t.ok === true && this.lgSwitch !== "off" && this.lgc.status !== "stopped" &&
+        waitingForSources && (from0 - 1 - cursor) * t.slot > 4 * this.cfg.LEDGER_LAG_S && unused >= 2 * this.cfg.LEDGER_READS && (t.headOnlyTurns || 0) < 2;
+      t.headOnlyTurns = headOnly ? (t.headOnlyTurns || 0) + 1 : 0;
       // each range handed over whole before the reader's place moves past it (relay/chain.js LogReader.poll)
-      const { head, logs, to } = await t.reader.poll({ hand: (g) => {
+      // A nonempty claim list needs no eager empty-list check. On the shared public relay this avoids competing
+      // with Treasury and the financial vote for the same endpoints on every active distributor range.
+      const deferEmptyConfirmation = this.keys === ROLES.live && this.treasury?.rpc === t.rpc;
+      const { head, logs, to } = await t.reader.poll({ headAfter, observations: this.headPoll(t.rpc), headOnly, deferEmptyConfirmation, hand: (g) => {
+        const token = t.key.split(":")[1];
+        if (t.sharedHistory && (this.token !== t || !this.hasProtectedToken() ||
+            !rawClaimsFit(g.logs, token, t.reader.processed?.ts)))
+          throw new Error("the private transfer and distributor history could not be joined");
         this.hub.begin("chain", t.reader.start);
         const claim = t.reader.filters.find(f => f.kind === "claim");
-        this.hub.events(tokenEvents(g.logs, { token: t.key.split(":")[1], decimals: t.decimals, burn: this.burnsTo(t), claim, range: g }));
+        this.hub.events(tokenEvents(g.logs, { token, decimals: t.decimals, burn: this.burnsTo(t), claim, range: g }));
       } });
       this.hub.begin("chain", t.reader.start);
       this.hub.set("heads", { ...this.hub.heads, chain: { chain: t.key.split(":")[0], n: head.n, ts: head.ts } });
-      this.readOk(t, "chain");
+      if (!headOnly || t.reader.trouble) this.readOk(t, "chain");
       // a new range for the ledger's queue; with none (the reader at the head), the ledger still catches up on its own
       if (this.ledger && to >= (from0 ?? t.reader.start)) await this.toLedger(from0 ?? t.reader.start, to, head, logs, { feed: false });
     } catch (e) {
@@ -1480,8 +1966,19 @@ export class Relay {
    *  the facts named stays until a rebuild, as in the ledger), else the facts' as they stand now. */
   burnsTo(t) { return this.ledger && this.ledger.burnTo ? [...this.ledger.burnTo] : this.factsBurn || t.burn; }
 
-  /** A reader's bounds for this poll from what is left of the tick: its own read bound and HEAD_MS at most; false (and due again
+  headPoll(rpc) {
+    if (!this.tickHeads) return null;
+    if (!this.tickHeads.has(rpc)) this.tickHeads.set(rpc, new Map());
+    return this.tickHeads.get(rpc);
+  }
+
+  /** A reader's bounds for this poll from what is left of the tick: READ_MS and HEAD_MS at most; false (and due again
    *  next tick) when less than 300 ms is left. */
+  treasuryReadMs() {
+    return this.treasuryRpc && this.treasury?.rpc === this.treasuryRpc && this.keys === ROLES.live && !this.token && !this.links.size
+      ? Math.max(this.cfg.READ_MS, 6000) : this.cfg.READ_MS;
+  }
+
   pollTime(reader, name, readMs = this.cfg.READ_MS) {
     const ms = this.left(), B = Math.max(1, this.period() - this.spare(this.period()));
     if (ms < Math.min(300, B / 4)) { this.next[name] = 0; return false; }
@@ -1731,22 +2228,35 @@ export class Relay {
    *    good block (the transaction rolled back), tried again every LEDGER_RETRY_MS or at once on a new value of the
    *    operator's OPS key `ledger` ("off" pauses it). Readers see `lg.status` and the figures' own time `lg.ts`; the
    *    owner is told once when it stops and once when it is back. */
-  async feedLedger(now = Date.now(), { scanHead = false } = {}) {
+  async feedLedger(now = Date.now(), { scanHead = false, urgent = false } = {}) {
     const l = this.ledger, c = this.lgc;
     if (!l) return;
     if (this.lgSwitch === "off") { this.lgState("off", now, "turned off by the operator"); this.toHubLedger(l); return; }
     if (c.status === "off") this.lgState("live", now);
+    if (!this.tokenAdmission()) { this.fromLog(now); this.refreshLg(); return; }
     // stopped: live applying waits; a replay still runs (round 7); the stop's line tried again if it did not go (round 12)
     if (c.status === "stopped" && now < c.retry_at) { this.fromLog(now); await this.tellStop(now); this.toHubLedger(this.ledger || l); return; }
     const t = this.token, filter = tokenFilters({ token: t.key.split(":")[1] })[0], q = this.lgQueue;
-    const target = this.ledgerTarget(t, scanHead);
+    let target = this.ledgerTarget(t, scanHead);
+    // Shorter timestamp groups reduce the peak request cost when the already delivered reading is aging.
+    // Historical catch-up keeps the full permitted group and every time still needs its original proof.
+    const widthLimit = urgent ? 32 : 100;
+    const segmented = scanHead && this.useColdSegments(now, t, l);
+    const parallelHistory = segmented;
+    const deliverPrefix = urgent && this.ctx.getWebSockets().length > 0;
     let budget = this.cfg.LEDGER_CAP, reads = this.cfg.LEDGER_READS, err = null, stopped = false;
     // its share: LEDGER_MS at most, never past the tick's end (round 2, item 4)
     // its share: LEDGER_MS, or LEDGER_MS_BEHIND while the ledger is behind the reader (round 13: catching up took the
     // whole share every tick), never past the tick's end
     const cursor = l.cursor ?? (Number.isInteger(l.start) ? l.start - 1 : null);
     const behindNow = cursor !== null && target !== null && target - cursor > Math.max(1, (t.slot > 0 ? this.cfg.LEDGER_LAG_S / t.slot : 4));
-    const share = this.waitFor(behindNow ? Math.max(this.cfg.LEDGER_MS, this.cfg.LEDGER_MS_BEHIND || 0) : this.cfg.LEDGER_MS), began = Date.now(), deadline = began + share;
+    const normal = behindNow ? Math.max(this.cfg.LEDGER_MS, this.cfg.LEDGER_MS_BEHIND || 0) : this.cfg.LEDGER_MS;
+    const age = l.s.ts > 0 ? now / 1000 - l.s.ts : Infinity;
+    // The scheduled duty can use time its own turn already has. Keep the same tick reserve, other duties' turns,
+    // range and row limits. A steady current ledger and direct callers keep their usual shorter allowance.
+    const needsTime = scanHead && cursor !== null && target !== null && target > cursor && (behindNow || age >= this.cfg.LEDGER_LAG_S / 2);
+    const allowance = needsTime ? Math.max(normal, Math.min(behindNow ? 3100 : 2700, this.period() * 0.62)) : normal;
+    const share = this.waitFor(allowance), began = Date.now(), deadline = began + share;
     // what the share goes on (round 13: src.ledger.step for the next rehearsal): the agreement's reads, the blocks'
     // times, the lookups of new addresses (how many, in how many requests), applying, and the transfers applied
     const step = { ms: 0, share, ranges: 0, transfers: 0, read_ms: 0, read_req: 0, stamp_ms: 0, lookup_ms: 0, lookup_req: 0, addresses: 0, apply_ms: 0, behind: behindNow };
@@ -1807,7 +2317,7 @@ export class Relay {
         const reserve = Math.ceil(t.slot > 0 ? this.cfg.LEDGER_LAG_S / t.slot : 4);
         const wideTo = prior?.wide && prior.to <= target ? prior.to :
           !prior && !pending && r && !r.agreed && !fallback && next !== null && target !== null ?
-            queuedPrefixEnd(q, next, Math.min(target - reserve, next + this.lgSpan - 1)) : null;
+            queuedPrefixEnd(q, next, Math.min(target - reserve, next + (segmented ? t.segments.width : this.lgSpan) - 1)) : null;
         if (wideTo !== null) r = null;
         if (!pending && r && r.agreed) {
           pending = this.keepStamp(work, r.from, r.to, { logs: [], toHash: r.toHash }, r);
@@ -1849,7 +2359,12 @@ export class Relay {
         if (!pending && !r) {
           if (next === null || target === null || next > target || reads-- <= 0) break;
           ownRange = true;
-          const from = next, to = wideTo ?? Math.min(target, from + this.lgSpan - 1,
+          const shared = !!this.sharedColdRange();
+          if (shared) t.sharedHistory = true;
+          const widthLimit = segmented ? Math.min(this.lgSpan, t.reader.maxSpan, t.segments.width) : this.lgSpan;
+          // A moving head does not let an incomplete exact vote change its terminal block between turns.
+          const retainedEnd = segmented && prior && !prior.queued && prior.to <= target ? prior.to : null;
+          const from = next, to = wideTo ?? retainedEnd ?? Math.min(target, from + widthLimit - 1,
             q.length ? (overlap ? q[0].to : q[0].from - 1) : Infinity);
           const context = this.stampContext(l, t);
           const progress = this.agreementProgress(context, from, to);
@@ -1857,8 +2372,11 @@ export class Relay {
             progress.wide = true;
             progress.wideAttempts = (progress.wideAttempts || 0) + 1;
           }
+          const direct = this.treasuryBound()?.n >= to;
+          const claim = shared ? t.reader.filters[1] : null;
+          const filters = shared ? JSON.stringify(t.reader.filters) : null;
           let g;
-          try { g = await timed("read_ms", "read_req", () => agreedRange(t.rpc, filter, from, to, { prev: this.hashPrev(l), deadline, progress })); } catch (e) {
+          try { g = await timed("read_ms", "read_req", () => agreedRange(t.rpc, filter, from, to, { prev: this.hashPrev(l), deadline, progress, claim, direct })); } catch (e) {
             if (!this.sameStamp(progress, l, t)) return;
             if (progress.wide) { this.fallbackWide(progress); throw e; }
             if (e instanceof RangeRefused && to > from) { this.lgProof = null; this.lgSpan = Math.max(1, Math.floor((to - from + 1) / 2)); continue; }
@@ -1871,38 +2389,78 @@ export class Relay {
               err = `no two endpoints agree on blocks ${from} to ${to}; read again`;
               break;
             }
+            const width = to - from + 1, previous = t.lgVotedWidth || Math.min(1000, t.reader.maxSpan);
+            if (segmented && progress.quotaMisses >= 2 && width > previous) {
+              // Do not keep repeating a newly expanded range that floods two hosts, or narrow a width that
+              // has already worked merely because the shared service is momentarily busy.
+              this.lgProof = null;
+              this.lgSpan = Math.max(previous, Math.floor(width / 2));
+              break;
+            }
             if (to > from && (progress.split || progress.overloaded >= 2)) {
-              this.lgProof = null; this.lgSpan = Math.max(1, Math.floor((to - from + 1) / 2)); continue;
+              this.lgProof = null; this.lgSpan = Math.max(1, Math.floor(width / 2)); continue;
             }
             err = `no two endpoints agree on blocks ${from} to ${to}; read again`;
             break;
           }
           this.lgProof = null;
           if (!g.retained) this.checkHash(l, g.prevHash);
+          if (wideTo === null) t.lgVotedWidth = to - from + 1;
           pending = this.keepStamp(context, from, to, g);
+          pending.segment = segmented && to - from + 1 <= t.segments.width;
+          pending.shared = shared;
+          pending.filters = filters;
+          pending.claims = claim ? g.claims : [];
+          pending.claimTimes = g.claimTimes;
           pending.wide = wideTo !== null;
           pending.detached = pending.wide || overlap;
           if (!g.retained) pending.step = step;
         }
+        let earlyPrefix = false;
         if (pending) {
           pendingWork = pending;
           r = pending.range || pending.queued;
-          if (!pending.ready) {
+          const skipPrefix = pending.skipPrefix;
+          pending.skipPrefix = false;
+          if (segmented && !pending.segment && !skipPrefix && !pending.ready && scanHead && pending.stampWaits >= 2 && pending.prefixStep !== step) {
+            const prefix = datedLedgerPrefix(pending, 1);
+            if (prefix && pending.sources.length >= 2) {
+              r = prefix;
+              earlyPrefix = true;
+              pending.prefixStep = step;
+            }
+          }
+          if (!pending.ready && !earlyPrefix) {
             const stamped = pending.times.size;
             let ts;
             try {
-              ts = await timed("stamp_ms", "read_req", () => stampLedgerLogs(t.rpc, pending.batch, { ...pending, financial: true, deadline }));
+              ts = await timed("stamp_ms", "read_req", () => stampLedgerLogs(t.rpc, pending.batch, { ...pending, financial: true, deadline, widthLimit, parallelHistory }));
             } catch (e) {
               if (!e?.stampInvalid && !e?.reorg) {
+                pending.stampWaits = (pending.stampWaits || 0) + 1;
                 // Let a recovering supplemental source reach its first narrower attempt even when its two
                 // intervening cooldown feeds cannot reach the original header sources.
                 const maxWait = pending.reader.corroborationRetry && !pending.reader.corroborationFailed ? 4 : 2;
                 this.stalledWide(pending, maxWait, pending.times.size > stamped);
+                // If the historical header source has yielded early, spend only that unused share on
+                // classifications from the same two-voted list. This is a memo, never financial coverage.
+                if (parallelHistory && pending.stampWaits >= 2 && deadline - Date.now() >= 450 &&
+                    this.lgStamp === pending && this.sameStamp(pending, l, t)) {
+                  const memo = this.ledgerKinds(l), max = Math.min(this.cfg.LEDGER_KINDS, 2 * this.cfg.LEDGER_KINDS_BATCH);
+                  const ahead = ledgerTransfers(pending.batch.slice(0, max));
+                  const addresses = l.needKinds(ahead).filter(a => !memo.kind.has(a));
+                  try {
+                    await timed("lookup_ms", "lookup_req", () => kindsOf(t.rpc, t.key.split(":")[1], addresses, this.cfg.LEDGER_KINDS_BATCH,
+                      { deadline, memo, par: this.cfg.LEDGER_LOOKUP_PAR, adaptCode: !pending.wide }));
+                  } catch { /* successfully answered address types stay in this ledger's memo */ }
+                }
               }
               throw e;
             }
             if (!this.sameStamp(pending, l, t)) { this.discardStamp(pending); return; }
             const transfers = ledgerTransfers(pending.batch);
+            if (pending.segment) this.learnSegmentWidth(t, pending);
+            if (pending.shared && pending.claims) pending.raw = stagedRawRows(pending, { from: pending.from, to: pending.to, ts }, t.key.split(":")[1]);
             r = pending.queued || { from: pending.from, to: pending.to };
             Object.assign(r, { ts, transfers, agreed: true, toHash: pending.toHash, raw: null });
             if (pending.detached) pending.range = r;
@@ -1915,11 +2473,10 @@ export class Relay {
             evidenceAdvanced = true;
           }
         }
-        if (ownRange && r.transfers.length < 1000) this.lgSpan = Math.min(spanMax, this.lgSpan * 2);
+        if (ownRange && !earlyPrefix && r.transfers.length < 1000) this.lgSpan = Math.min(spanMax, this.lgSpan * 2);
         // what was looked up in an earlier feed and not applied yet (finding B): kept, so a lookup cut short by the
         // ledger's share of the tick is not asked again
-        const memo = this.lgKinds && this.lgKinds.l === l && this.lgKinds.m.kind.size < 10 * this.cfg.LEDGER_KINDS ? this.lgKinds.m : kindsMemo();
-        this.lgKinds = { l, m: memo };
+        const memo = this.ledgerKinds(l);
         // (no more transfers than fit in what is left of its share at about 0.3 ms each: applying a part is one synchronous
         // step that cannot be cut short; 3,000 took 0.73 s on workerd; round 2, item 4)
         const fit = Math.max(1, Math.floor((deadline - Date.now()) / 0.3));
@@ -1931,7 +2488,7 @@ export class Relay {
           // the first answer narrowed to the smaller part's destinations (no second read of the same rows)
           part = smaller; need = kindsIn(part, need);
         }
-        if (pendingWork && pendingWork.step !== step) {
+        if (pendingWork && !pendingWork.segment && pendingWork.step !== step) {
           const ready = knownPart(part, new Set(need.filter((a) => !memo.kind.has(a))));
           // Spend this feed on the completed prefix before another suffix lookup can consume the recheck's time.
           if (ready && ready !== part) { part = ready; need = kindsIn(part, need); }
@@ -1944,12 +2501,23 @@ export class Relay {
             const recent = t.reader.ranges?.at(-1), age = Date.now() / 1000 - recent?.toTs;
             const blockHash = age >= 0 && age <= this.cfg.LEDGER_LAG_S ? recent.toHash : null;
             // Speculative wider work already has the original queue as its bounded fallback.
-            await timed("lookup_ms", "lookup_req", () => kindsOf(t.rpc, t.key.split(":")[1], need, this.cfg.LEDGER_KINDS_BATCH,
-              { deadline, memo, par: this.cfg.LEDGER_LOOKUP_PAR, blockHash, adaptCode: !pendingWork?.wide }));
+            const classify = () => kindsOf(t.rpc, t.key.split(":")[1], need, this.cfg.LEDGER_KINDS_BATCH,
+              { deadline, memo, par: this.cfg.LEDGER_LOOKUP_PAR, blockHash, adaptCode: !pendingWork?.wide });
+            await timed("lookup_ms", "lookup_req", async () => {
+              try { await classify(); }
+              catch (e) {
+                // A proven public burst block may take several small code batches. If the first pass found
+                // additional evidence but no complete block, spend the remaining financial turn on one more pass.
+                if (this.keys !== ROLES.live || this.treasury?.rpc !== t.rpc || pendingWork?.wide ||
+                    !this.sameStamp(work, l, t) || deadline - Date.now() < 300 || memo.kind.size + memo.code.size <= knownBefore ||
+                    knownPart(part, new Set(need.filter(a => !memo.kind.has(a))))) throw e;
+                await classify();
+              }
+            });
           } catch (e) {
             // Keep complete blocks and the lookups made. A prefix can be applied only if its recheck still fits.
             const unknown = new Set(need.filter((a) => !memo.kind.has(a)));
-            const known = knownPart(part, unknown);
+            const known = pendingWork?.segment ? null : knownPart(part, unknown);
             if (this.ledger !== l) return;
             if (!known) {
               this.stalledWide(pendingWork, 2, evidenceAdvanced || memo.kind.size + memo.code.size > knownBefore);
@@ -1968,37 +2536,59 @@ export class Relay {
         // Timestamp and classification work may span ticks. It is provisional until a CURRENT two-source vote
         // confirms both boundaries. Checking only after that work is complete avoids starving every tick on two
         // serial network round trips. The same guard covers an already-stamped suffix left by the transfer cap.
-        if (pendingWork && pendingWork.step !== step) {
+        if (pendingWork && (earlyPrefix || pendingWork.step !== step)) {
+          const checking = earlyPrefix ? { to: part.to, prev: pendingWork.prev, probe: pendingWork.prefixProbe ||= {},
+            toHash: part.toHash, endTime: part.ts } : pendingWork;
           let current;
-          try { current = await timed("read_ms", "read_req", () => checkLedgerRange(t.rpc, pendingWork, { deadline })); }
-          catch (e) { this.stalledWide(pendingWork, 2, evidenceAdvanced); throw e; }
+          try { current = await timed("read_ms", "read_req", () => checkLedgerRange(t.rpc, checking, { deadline })); }
+          catch (e) {
+            if (earlyPrefix) pendingWork.skipPrefix = true;
+            this.stalledWide(pendingWork, 2, evidenceAdvanced);
+            throw e;
+          }
           if (!this.sameStamp(pendingWork, l, t)) { this.discardStamp(pendingWork); return; }
           this.checkHash(l, current.prevHash);
-          if (current.hash !== pendingWork.toHash || (current.ts !== null && pendingWork.endTime !== null && current.ts !== pendingWork.endTime)) {
-            const e = new Error(current.hash !== pendingWork.toHash ? "the pending ledger range changed before it was applied" :
+          if (current.hash !== checking.toHash || (earlyPrefix ? current.ts !== checking.endTime :
+              current.ts !== null && checking.endTime !== null && current.ts !== checking.endTime)) {
+            const e = new Error(current.hash !== checking.toHash ? "the pending ledger range changed before it was applied" :
               "the timestamp changed for the same block hash"); e.stampInvalid = true; throw e;
           }
-          pendingWork.sources = current.endpoints; pendingWork.step = step;
+          if (!earlyPrefix) { pendingWork.sources = current.endpoints; pendingWork.step = step; }
         }
         if (Date.now() >= deadline) { this.stalledWide(pendingWork, 2, evidenceAdvanced); break; }
         const fitting = cut(part, Math.max(1, Math.floor((deadline - Date.now()) / 0.3)));
-        if (fitting !== part) { part = fitting; need = kindsIn(part, need); }
+        if (fitting !== part) {
+          if (earlyPrefix) break;
+          part = fitting; need = kindsIn(part, need);
+        }
         const kinds = need.length ? Object.fromEntries(need.map((a) => [a, memo.kind.get(a)])) : null;
+        const afterTs = l.log.ts;
         try {
           // the hash of the part's last block goes in with its cursor, in the same transaction (B03): a restart verifies
           // the next range against it, and a part cut short of its range carries its own last transfer's block hash
           // (logged only while a replay derives the other generation: the live figures stay frozen, round 5)
           const a0 = Date.now();
           l.apply({ ...part, kinds, hash: part.toHash || null, derive: !this.replay });
+          if (segmented) t.lastSegmentBlock = l.cursor;
+          if (this.hasProtectedToken()) this.rehearsalUpstream().verified();
           step.apply_ms += Date.now() - a0; step.ranges++; step.transfers += part.transfers.length;
         } catch (e) {
           await this.stopLedger(now, `applying blocks ${part.from} to ${part.to} failed: ${short(e)}`);
           stopped = true;
           break;
         }
+        this.deliverSharedRaw(t, pendingWork, part, afterTs);
         for (const a of need) memo.kind.delete(a), memo.code.delete(a);
         budget -= Math.max(1, part.transfers.length);
-        if (part.to === r.to) {
+        if (earlyPrefix) {
+          // The original two log lists still cover the suffix, but its own boundary must be rechecked
+          // against the newly committed predecessor before any of it can be applied.
+          const rest = pendingWork.batch.filter(x => Number(x.log.blockNumber) > part.to);
+          for (const key of pendingWork.times.keys()) if (Number(key.slice(0, key.indexOf(":"))) <= part.to) pendingWork.times.delete(key);
+          for (const key of pendingWork.native?.keys() || []) if (Number(key.slice(0, key.indexOf(":"))) <= part.to) pendingWork.native.delete(key);
+          Object.assign(pendingWork, this.stampContext(l, t), { from: part.to + 1, prev: { ...l.log.hash }, afterTs: part.ts,
+            batch: rest, queued: null, detached: true, step: null, wideStalls: 0 });
+        } else if (part.to === r.to) {
           if (!pendingWork?.detached) q.shift();
           if (this.lgStamp === pendingWork) this.lgStamp = null;
         }
@@ -2006,6 +2596,19 @@ export class Relay {
           r.from = part.to + 1; r.transfers = r.transfers.slice(part.transfers.length);
           if (pendingWork && this.lgStamp === pendingWork) Object.assign(pendingWork, this.stampContext(l, t),
             { from: r.from, prev: l.log.hash ? { ...l.log.hash } : null, wideStalls: 0 });
+        }
+        // A committed whole block can bring the ledger to the raw frontier. Use any remaining slice to try the
+        // independently observed head instead of sending an almost-expired reading and waiting another tick.
+        target = this.ledgerTarget(t, scanHead);
+        // When the current socket reading is about to expire, publish an already applied current prefix
+        // before spending another round trip. The same feed may still apply its remaining verified suffix.
+        if (deliverPrefix) {
+          const sentAt = Date.parse(this.hub.lg?.ts);
+          const expires = sentAt + this.cfg.LEDGER_LAG_S * 1000;
+          if (l.s.ts * 1000 > sentAt && expires - Date.now() <= this.period() && this.lgStatus(l).status === "live") {
+            this.toHubLedger(l);
+            this.flush();
+          }
         }
         // A whole-block prefix was safe to commit. Retry its still-unknown suffix on the next feed.
         if (lookupIncomplete) break;
@@ -2050,6 +2653,14 @@ export class Relay {
     await this.backLines(now);
     await this.tellOverpaid(now);
     if (this.ledger === l) this.toHubLedger(l);
+  }
+
+  ledgerKinds(ledger) {
+    const current = this.lgKinds;
+    if (current?.l === ledger && current.m.kind.size < 10 * this.cfg.LEDGER_KINDS) return current.m;
+    const memo = kindsMemo();
+    this.lgKinds = { l: ledger, m: memo };
+    return memo;
   }
 
   agreementProgress(context, from, to, queued = null) {
@@ -2242,7 +2853,7 @@ export class Relay {
     const memo = this.codeMemo && this.codeMemo.l === l ? this.codeMemo : (this.codeMemo = { l, m: kindsMemo(), cand: l.walletTop(true) });
     try {
       const kinds = await kindsOf(this.token.rpc, token, memo.cand, 100, {
-        deadline: Date.now() + this.waitFor(this.cfg.CODE_WAIT_MS), memo: memo.m, pinInitialCode: true
+        deadline: Date.now() + this.waitFor(this.cfg.CODE_WAIT_MS), memo: memo.m, pinInitialCode: true, adaptCode: true
       }), changed = {};
       for (const [a, k] of Object.entries(kinds)) if (k && k.kind !== "wallet") changed[a] = k;
       if (Object.keys(changed).length && this.ledger === l) {
@@ -2255,7 +2866,9 @@ export class Relay {
       this.codeMemo = null;
       this.mark("code", this.cfg.CODE_MS, now);
     } catch (e) {
-      console.log(`ledger: the largest wallets' code could not be read whole (${memo.m.kind.size} of ${memo.cand.length} kept, the rest next tick): ${short(e)}`);
+      if (this.token?.segments && !this.token?.segmentsFinished && now / 1000 - l.log.ts > 2 * this.cfg.LEDGER_LAG_S && /HTTP 429/.test(String(e?.message)))
+        this.mark("code", this.cfg.TREASURY_MS, now);
+      console.log(`ledger: the largest wallets' code could not be read whole (${memo.m.kind.size} of ${memo.cand.length} kept): ${short(e)}`);
     }
   }
 
@@ -2270,12 +2883,19 @@ export class Relay {
     if (c.status === "stopped") return { status: "stopped", note: c.reason };
     if (!l) return { status: "unopened", note: this.ledgerErr || (this.token ? null : "no token is followed yet") };
     const status = this.settledState(l);
-    const headTime = t?.reader.head?.ts, figureTime = l.s.ts;
+    if (status === "live" && this.hasProtectedToken()) {
+      const policy = this.rehearsalUpstream();
+      policy.update(Date.now());
+      if (policy.awaitingBlock) return { status: "behind", note: "the rehearsal ledger is waiting for a new verified block" };
+    }
+    const mirrorTime = t?.sharedHistory && this.treasury?.ok === true ? this.treasury.reader.processed?.ts : null;
+    const headTime = Math.max(t?.reader.head?.ts || 0, mirrorTime || 0) || null, figureTime = l.s.ts;
     if (status === "live" && (this.tickEnd || this.ticks.last_at) &&
         (!(figureTime > 0) || Date.now() / 1000 - Math.min(Number.isFinite(headTime) ? headTime : figureTime, figureTime) > this.cfg.LEDGER_LAG_S))
       return { status: "behind", note: "the verified ledger coverage is older than the live window" };
     // (behind or caught up, a reader past its failures' threshold is the reason readers are given)
-    if ((status === "live" || status === "behind") && t && (t.fails || 0) >= this.cfg.ALERT_CHAIN_FAILS)
+    const independentlyCurrent = status === "live" && this.treasuryBound() && t?.lastSegmentBlock === l.s.cursor;
+    if (!independentlyCurrent && (status === "live" || status === "behind") && t && (t.fails || 0) >= this.cfg.ALERT_CHAIN_FAILS)
       return { status: "behind", note: `the chain reader has not read cleanly ${t.fails} times in a row (${t.err || "no answer"}): these figures are as of their own time` };
     const rd = t && Number.isFinite(t.reader.safe) && t.reader.next !== null ? t.reader.safe - (t.reader.next - 1) : 0;
     const behindNote = rd > 0 && t.slot > 0 && rd * t.slot > this.cfg.LEDGER_LAG_S ? `the chain reader is reading up to the chain's head (block ${t.reader.next - 1} of ${t.reader.safe})` : (c.status === "behind" && c.reason) || "catching up";
@@ -2300,6 +2920,76 @@ export class Relay {
 
 /** The part of a range the ledger applies this tick: at most `budget` transfers, cut at a block boundary (a block
  *  alone larger than the budget is taken whole). */
+function claimsFitTransfers(claims, transfers, token, afterTs) {
+  const blocks = new Map(), transferSlots = new Map(), claimSlots = new Set();
+  const fitsBlock = (block, hash, ts) => {
+    if (!Number.isSafeInteger(block) || !Number.isSafeInteger(ts) || ts <= 0 || !hash) return false;
+    const known = blocks.get(block);
+    if (known && (known.hash !== hash || known.ts !== ts)) return false;
+    if (!known) blocks.set(block, { hash, ts });
+    return true;
+  };
+  for (const original of transfers) {
+    const { block, index, hash, ts } = original, slot = `${block}:${index}`;
+    if (transferSlots.has(slot) || !fitsBlock(block, hash, ts)) return false;
+    transferSlots.set(slot, original);
+  }
+  for (const { log, ts } of claims) {
+    const block = Number(log.blockNumber), slot = `${block}:${Number(log.logIndex)}`;
+    if (claimSlots.has(slot) || !fitsBlock(block, log.blockHash, ts)) return false;
+    claimSlots.add(slot);
+    const original = transferSlots.get(slot);
+    if (original && !(log.address === token && log.transactionHash === original.tx && log.topics.length === 3 &&
+        log.topics[0] === TRANSFER && log.topics[1] === pad(original.from) && log.topics[2] === pad(original.to) &&
+        BigInt(log.data) === original.amount)) return false;
+  }
+  let time = afterTs || 0;
+  for (const [, { ts }] of [...blocks].sort((a, b) => a[0] - b[0])) {
+    if (ts < time) return false;
+    time = ts;
+  }
+  return true;
+}
+
+function rawClaimsFit(batch, token, afterTs) {
+  return claimsFitTransfers(batch.filter(row => row.kind === "claim"), ledgerTransfers(batch), token, afterTs);
+}
+
+function stagedRawRows(work, range, token) {
+  const within = log => { const b = Number(log.blockNumber); return b >= range.from && b <= range.to; };
+  const transfers = work.batch.filter(({ log }) => within(log));
+  const claims = [];
+  for (const log of work.claims) {
+    if (!within(log)) continue;
+    const key = `${Number(log.blockNumber)}:${log.blockHash}`;
+    const ts = work.times.get(key) ?? work.claimTimes.get(key);
+    if (!Number.isSafeInteger(ts) || ts <= 0 || ts < (work.afterTs || 0) || ts > range.ts) return null;
+    claims.push({ kind: "claim", log, ts });
+  }
+  for (const entry of transfers) entry.ts = work.times.get(`${Number(entry.log.blockNumber)}:${entry.log.blockHash}`);
+  const rows = [...transfers, ...claims];
+  if (!rawClaimsFit(rows, token, work.afterTs)) return null;
+  return rows.sort((a, b) => Number(a.log.blockNumber) - Number(b.log.blockNumber) || Number(a.log.logIndex) - Number(b.log.logIndex));
+}
+
+function datedLedgerPrefix(work, minimum) {
+  const marked = [];
+  const endTime = work.times.get(`${work.to}:${work.toHash}`);
+  let ts = work.afterTs ?? 0, to = null, toHash = null, blocks = 0;
+  for (const entry of work.batch) {
+    const block = Number(entry.log.blockNumber), hash = entry.log.blockHash;
+    const stamp = work.times.get(`${block}:${hash}`);
+    if (stamp === undefined) break;
+    if (!Number.isSafeInteger(stamp) || stamp <= 0 || stamp < ts || stamp * 1000 > Date.now() ||
+        (endTime > 0 && stamp > endTime)) return null;
+    marked.push({ ...entry, ts: stamp });
+    if (to !== block) blocks++;
+    to = block; toHash = hash; ts = stamp;
+  }
+  if (blocks < minimum || to >= work.to || marked.length === work.batch.length) return null;
+  return { from: work.from, to, toHash, ts, transfers: ledgerTransfers(marked) };
+}
+
 function queuedPrefixEnd(queue, next, limit) {
   let to = next - 1, count = 0;
   for (const range of queue) {
@@ -2453,8 +3143,10 @@ export default {
       if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected a WebSocket", { status: 426 });
       return relayOf(env).fetch(asked(request, "/live/stream", "live"));
     }
+    if (url.pathname === "/live/var-arm" && request.method === "GET")
+      return relayOf(env).fetch(asked(request, "/var-arm", "live"));
     if (url.pathname === "/live/state.json" && (request.method === "GET" || request.method === "HEAD")) {
-      const key = new Request(`${url.origin}/live/state.json`);
+      const key = new Request(`${url.origin}/live/state.json${env.PUBLIC_VAR_AUTH_REQUIRED === "on" ? "?arm-contract=1" : ""}`);
       const cache = typeof caches !== "undefined" ? caches.default : null;
       const hit = cache && (await cache.match(key));
       if (hit) return hit;
@@ -2468,7 +3160,7 @@ export default {
     if (wm) {
       if (request.method !== "GET" && request.method !== "HEAD") return notFound();
       const a = wm[1].toLowerCase(), key = new Request(`${url.origin}/live/wallet/${a}`);
-      const cache = typeof caches !== "undefined" ? caches.default : null;
+      const cache = env.PUBLIC_VAR_AUTH_REQUIRED !== "on" && typeof caches !== "undefined" ? caches.default : null;
       const hit = cache && (await cache.match(key));
       if (hit) return hit;
       const wait = walletLimit(request.headers.get("CF-Connecting-IP") || "unknown");
@@ -2478,7 +3170,7 @@ export default {
       if (!res || (res.status !== 200 && res.status !== 404)) return unavailable(res && res.headers.get("Retry-After"));
       const ok = res.status === 200;
       const out = new Response(ok ? res.body : "Not found", { status: ok ? 200 : 404, headers: { "Content-Type": ok ? "application/json; charset=utf-8" : "text/plain; charset=utf-8",
-        "Cache-Control": `public, max-age=${ok ? 10 : 60}` } });
+        "Cache-Control": env.PUBLIC_VAR_AUTH_REQUIRED === "on" ? "no-store" : `public, max-age=${ok ? 10 : 60}` } });
       if (cache && (ok || res.status === 404)) ctx.waitUntil(cache.put(key, out.clone()));
       return out;
     }

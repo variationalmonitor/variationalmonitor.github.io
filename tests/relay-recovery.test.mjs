@@ -84,6 +84,132 @@ test("the 36 second freshness check uses the actual ledger block even while the 
   assert.equal(relay.lgStatus().status, "live");
 });
 
+test("a successful historical reader poll does not strand an independently caught-up ledger", async t => {
+  let now = (TS0 + 100 * 12) * 1000;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(console, "log", () => {});
+  let deny = true;
+  const w = chain([tr(101, 0, DIST, A(0x99), 23)], { head: 101, lie: (i, method, [f], value) => {
+    if (method === "eth_getLogs" && Number(f.fromBlock) >= 101 && (deny || i === 2)) {
+      if (i !== 0) return { error: { code: -32602, message: "Archive requests require a personal token" } };
+    }
+    return value;
+  } });
+  const obj = object(w, { launch: { token_block: 10, from_block: 10 }, env: { LEDGER_LAG_S: "36", CHAIN_MS: "5000" } });
+  t.after(() => obj.st.db.close());
+  const relay = await obj.start();
+  relay.next.ops = now + 60000;
+  relay.docsMeta.read_at = now;
+  relay.ledger.apply({ from: 10, to: 100, ts: TS0 + 100 * 12, hash: hashOf(100), transfers: [
+    { block: 10, index: 0, ts: TS0 + 120, hash: hashOf(10), tx: hashOf(10000), from: ZERO, to: DIST, amount: 200n * 10n ** 18n }
+  ] });
+  relay.token.reader.span = 5;
+  relay.token.reader.maxRanges = 1;
+  relay.token.ok = false;
+  now += 12000;
+  await relay.tick(now);
+  assert.equal(relay.token.ok, true, 'the raw reader succeeds at an older range');
+  assert.equal(relay.token.reader.next, 15);
+  assert.equal(relay.token.reader.safe, 101);
+  assert.equal(relay.ledger.cursor, 100, 'one fresh financial source cannot move the cursor');
+  deny = false;
+  now += 5000;
+  await relay.tick(now);
+  assert.equal(relay.token.ok, true);
+  assert.ok(relay.token.reader.next < 100);
+  assert.equal(relay.ledger.cursor, 101, 'two votes at the observed safe head advance the ledger');
+  assert.equal(relay.ledger.exact().transfers, 2);
+  assert.equal(relay.ledger.log.hash.hash, hashOf(101));
+  assert.equal(relay.hub.lg.genesis.claimed, 23);
+  assert.equal(relay.hub.lg.status, 'live');
+});
+
+test("an independently caught-up ledger refreshes the raw reader's old head cache", async t => {
+  const at = (TS0 + 10000 * 12) * 1000;
+  let now = at;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(console, "log", () => {});
+  const w = chain([], { head: 10000 });
+  const obj = object(w, { launch: { token_block: 10, from_block: 10 }, env: { LEDGER_LAG_S: "36", CHAIN_MS: "5000" } });
+  t.after(() => obj.st.db.close());
+  const r = await obj.start();
+  r.next.ops = now + 60000;
+  r.docsMeta.read_at = now;
+  r.ledger.apply({ from: 10, to: 10000, ts: at / 1000, hash: hashOf(10000), transfers: [] });
+  r.token.reader.span = 5;
+  r.token.reader.maxRanges = 1;
+  await r.tick(now);
+  assert.equal(r.token.reader.safe, 10000);
+  now += 24000;
+  w.head = 10002;
+  await r.tick(now);
+  assert.ok(r.token.reader.next < 32, "the raw events are still being read, from their old cursor");
+  assert.equal(r.token.reader.safe, 10002, "30-second cache retention would leave the financial read at block 10000");
+  assert.equal(r.ledger.cursor, 10002);
+  assert.equal(r.ledger.log.ts, at / 1000 + 24);
+});
+
+test("one tick can reuse only sufficiently recent, eligible independent head observations", async t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const w = chain([], { head: 100 });
+  const rpc = w.rpc(), observations = new Map();
+  await rpc.heads({ observations });
+  assert.equal(w.calls.length, 3);
+  assert.equal(observations.size, 3);
+  now += 800;
+  await rpc.heads({ observations, need: 100 });
+  assert.equal(w.calls.length, 3, "another range can use the same physical observations");
+  w.head = 101;
+  rpc.noteHttp(0, new Response(null, { status: 429, headers: { "Retry-After": "2" } }));
+  assert.deepEqual((await rpc.heads({ observations, need: 101 })).map(h => h.i).sort(), [1, 2]);
+  assert.deepEqual(w.calls.slice(3).sort(), [1, 2], "neither the lower height nor a paused host satisfies the replacement read");
+  now += 2100;
+  w.head = 102;
+  assert.equal((await rpc.heads({ observations, need: 102 }))[0].n, 102);
+  assert.equal(w.calls.length, 8);
+});
+
+test("queued raw history leaves head-only turns, with the next actual range preserved", async t => {
+  t.mock.method(console, "log", () => {});
+  const w = chain([], { head: 1002 });
+  const obj = object(w, { launch: { token_block: 10, from_block: 1001 }, env: { LEDGER_LAG_S: "36" } });
+  t.after(() => obj.st.db.close());
+  const r = await obj.start();
+  r.ledger.apply({ from: 10, to: 10, ts: TS0 + 120, hash: hashOf(10), transfers: [] });
+  r.token.ok = true;
+  r.lgQueue = Array.from({ length: 16 }, (_, i) => ({ from: i * 60 + 11, to: (i + 1) * 60 + 10 }));
+  r.lgStep = { ranges: 0, share: 1500, read_ms: 1300, stamp_ms: 0 };
+  for (let i = 0; i < 2; i++) {
+    await r.pollChain({ feed: false });
+    assert.equal(r.token.reader.safe, 1002);
+    assert.equal(r.token.reader.next, 1001, "the historical raw event range is still owed");
+    assert.equal(r.hub.cover.chain?.through, undefined);
+  }
+  await r.pollChain({ feed: false });
+  assert.equal(r.token.reader.next, 1003, 'every third turn reads the next actual range');
+  assert.equal(r.ledger.cursor, 10, 'head-only and raw reads never count as ledger votes on their own');
+});
+
+test("the scheduled ledger can use its assigned idle time without taking other duties' time", async t => {
+  t.mock.method(console, "log", () => {});
+  const w = chain([], { head: 2000 });
+  const obj = object(w, { launch: { token_block: 10, from_block: 10 }, env: { LEDGER_LAG_S: "36" } });
+  t.after(() => obj.st.db.close());
+  const r = await obj.start();
+  const at = Date.now();
+  t.mock.method(Date, "now", () => at);
+  r.token.reader.next = 2001;
+  r.token.reader.safe = 2000;
+  r.tickEnd = at + 3500;
+  r.dutyEnd = at + 2200;
+  await r.serviceLedger();
+  assert.equal(r.ledger.cursor, 2000);
+  assert.equal(r.lgStep.share, 2200, "an idle part of the finance duty is available during a catch-up");
+  await r.serviceLedger();
+  assert.equal(r.lgStep.share, 1500, "an up-to-date ledger retains the ordinary allowance");
+});
+
 test("range quorum outvotes a range refusal and never counts two URLs on the same provider host", async () => {
   const { make, w, calls } = rpcWorld();
   w.down = (i, l) => i === 0 && l.length;

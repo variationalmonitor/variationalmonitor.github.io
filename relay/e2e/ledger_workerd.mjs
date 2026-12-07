@@ -70,7 +70,7 @@ cpSync(path.join(ROOT, "relay"), path.join(work, "relay"), { recursive: true });
 cpSync(path.join(ROOT, "watch"), path.join(work, "watch"), { recursive: true });
 cpSync(path.join(ROOT, "pipeline/config/exchange_addresses.json"), path.join(work, "pipeline/config/exchange_addresses.json"));
 const vars = { CHAIN_RPC: { ethereum: [`http://source-a.localhost:${PORT}/a`, `http://source-b.localhost:${PORT}/b`] }, DOCS_URL: `http://127.0.0.1:${PORT}/docs`, TREASURY: "off",
-  LAUNCH: facts, LEDGER_DEBUG: "on" };
+  LAUNCH: facts, LEDGER_DEBUG: "on", PUBLIC_VAR_AUTH_REQUIRED: "off" };
 const args = ["dev", "-c", "relay/wrangler.toml", "-c", "watch/wrangler.toml", "--port", String(RP), "--inspector-port", String(RP + 500), "--persist-to", path.join(work, "persist"),
   ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${typeof v === "string" ? v : JSON.stringify(v)}`])];
 const wr = spawn("wrangler", args, { cwd: work, env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" }, stdio: ["ignore", "pipe", "pipe"], detached: true });

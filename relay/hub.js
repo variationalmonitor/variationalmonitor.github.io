@@ -104,6 +104,53 @@ export class Hub {
   /** The events held from position i (0: the oldest) on. */
   ringFrom(i) { return this.buf.slice(this.head + Math.max(0, i)); }
 
+  treasuryTail(from, to, limit) {
+    const rows = [];
+    for (let i = this.buf.length - 1; i >= this.head; i--) {
+      const row = this.buf[i];
+      if (!TREASURY_KINDS.has(row.kind) || row.block > to) continue;
+      if (row.block < from) break;
+      if (rows.length === limit) return { from: row.block + 1, rows: rows.filter(x => x.block > row.block).reverse() };
+      rows.push(row);
+    }
+    return { from, rows: rows.reverse() };
+  }
+
+  /** Retire one Treasury history and its readers without re-serializing the token and market ring. */
+  retireTreasury() {
+    this.buf = this.ring.filter(r => !TREASURY_KINDS.has(r.kind));
+    this.head = 0;
+    this.bytes = this.buf.reduce((n, r) => n + r.s.length, 0);
+    this.cover.treasury = null;
+    this.epoch = newEpoch();
+    this.gaps = [];
+    this.pending = [];
+    this.stateCache = this.allState = this.sinceMemo = null;
+    this.memo.clear();
+    this.set("heads", { ...this.heads, treasury: null });
+  }
+
+  /** Withdraw previously armed token data while preserving the Treasury cursor and receipt history. */
+  retireToken() {
+    const fields = ["tk", "bar", "market", "first", "lg", "lgl", "lgs"];
+    if (!this.launch?.public_armed && !this.launch?.token && !this.launch?.venues?.length && !this.heads.chain &&
+        this.cover.chain === null && !this.bars.length && fields.every(f => this[f] == null) &&
+        this.ring.every(r => TREASURY_KINDS.has(r.kind))) return false;
+    this.buf = this.ring.filter(r => TREASURY_KINDS.has(r.kind));
+    this.head = 0;
+    this.bytes = this.buf.reduce((n, r) => n + r.s.length, 0);
+    this.cover.chain = null;
+    this.bars = [];
+    this.epoch = newEpoch();
+    this.gaps = [];
+    this.pending = [];
+    this.stateCache = this.allState = this.sinceMemo = null;
+    this.memo.clear();
+    for (const f of fields) this.set(f, null);
+    this.set("heads", { ...this.heads, chain: null });
+    return true;
+  }
+
   /** State: kept, and sent with the next frame when it changed. */
   set(field, value) {
     if (PARTS.has(field) && value && this[field] && typeof value === "object" && typeof this[field] === "object") return this.setParts(field, value);

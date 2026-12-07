@@ -72,15 +72,17 @@ def write_optional(name: str, doc, empty, check):
     return doc
 
 
-def write_var_live(offline: bool, now, *, with_opening=False):
+def write_var_live(offline: bool, now, *, with_opening=False, with_authority=False):
     """Keep the hourly relay figures as of their own time through an outage. A current snapshot can retract them."""
     empty = {"as_of": var.iso_z(now), "token": None}
     state = None
+    armed = False
     try:
         saved = STORE / "var" / "live_fallback.json"
         state = None if offline else var.read_relay_state()
+        armed = var.public_armed(state, utc_now()) and var.read_public_arm()
         try:
-            fb = var.fallback_from_state(state)
+            fb = var.fallback_from_state(state) if armed else None
             if fb and (not _strict(fb) or var.check_live(fb)):
                 raise ValueError("the relay's figures do not satisfy the JSON contract")
         except (TypeError, ValueError, OverflowError, OSError) as exc:
@@ -92,17 +94,20 @@ def write_var_live(offline: bool, now, *, with_opening=False):
             say("VarLive the relay's figures as of %s saved" % fb["as_of"])
         else:
             last = read_json_or_none(saved)
-            if var.reusable_fallback(last, state) and _strict(last) and not var.check_live(last):
+            if armed and (last or {}).get("fallback", {}).get("launch", {}).get("public_armed") is True and var.reusable_fallback(last, state) and _strict(last) and not var.check_live(last):
                 live = last
             else:
                 live = empty
-                if var.is_relay_snapshot(state):
+                if armed and var.is_relay_snapshot(state):
                     saved.unlink(missing_ok=True)   # the next offline build must respect this retraction too
     except Exception as exc:  # noqa: BLE001 - never holds the build
         say("VarLive could not be built (%s); written in its pre-launch state" % str(exc)[:160])
         live = empty
     live = write_optional("var_live", live, empty, var.check_live)
-    return (live, treasury_opening(live, state)) if with_opening else live
+    opening = treasury_opening(live, state) if armed else None
+    if with_authority:
+        return live, opening, armed
+    return (live, opening) if with_opening else live
 
 
 def treasury_opening(live, state):
@@ -264,10 +269,12 @@ def build(args) -> int:
     # 3c. the $VAR live page's three files (specs 33 and 36). None of them can hold the build: a file that cannot be
     # made is written in its empty state and the reason said (the page then keeps its pre-launch state, takes the launch
     # facts from the relay, or shows no treasury figure)
-    live, launch_at = write_var_live(args.offline, now, with_opening=True)
+    live, launch_at, public_armed = write_var_live(args.offline, now, with_authority=True)
     try:
         # the launch file the page switches itself on from (spec 33): the config the launch watcher or a person fills
-        launch = var.build_launch(read_json_or_none(CONFIG / "var_launch.json"))
+        launch = var.build_launch(read_json_or_none(CONFIG / "var_launch.json")) if public_armed else {}
+        if launch:
+            launch["public_armed"] = True
         errors = var.check_launch(launch)
         if errors:
             raise ValueError("; ".join(errors))

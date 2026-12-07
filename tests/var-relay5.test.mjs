@@ -162,11 +162,11 @@ test('the hourly file never replaces figures newer than its own: lg\'s block, th
 });
 
 test('the treasury\'s own clock and reader state reach the page (B08, entry 11)', async () => {
-  const { s } = open({ as_of: '2026-03-31T11:58:00Z', token: null, treasury: { as_of: '2026-03-31T12:00:00Z', day: '2026-03-31', minutes: [], latest: [], today: 0, inflow_24h: 0 }, treasury_daily: { dates: ['2026-03-31'], inflow: [0] } });
+  const { s } = open({ as_of: '2026-03-31T11:58:00Z', token: null, treasury: { block: 4, as_of: '2026-03-31T12:00:00Z', day: '2026-03-31', minutes: [], latest: [], today: 0, inflow_24h: 0 }, treasury_daily: { dates: ['2026-03-31'], inflow: [0] } });
   try {
     await sleep(5);
     const ws = FakeWS.last();
-    ws.push(snap({ heads: { treasury: { chain: 'arbitrum', n: 5, ts: T('12:30') / 1000 } }, src: { treasury: { up: true } } }));
+    ws.push(snap({ cover: { treasury: 5 }, heads: { treasury: { chain: 'arbitrum', n: 5, ts: T('12:30') / 1000, processed: true } }, src: { treasury: { up: true } } }));
     await sleep(5);
     assert.equal(s.treasuryTs, T('12:30'));
     assert.equal(s.treasuryUp, true);
@@ -192,6 +192,31 @@ test('Latest claims are the ledger\'s own (lgl.claims): a payment to an excluded
     ws.push({ t: 'd', seq: 3, ev: [], lgl: { claims: [{ ts: '2026-03-31T12:32:00Z', address: A(6), tokens: 3, tx: '0xef' }, { ts: '2026-03-31T12:29:00Z', address: A(5), tokens: 8, tx: '0xab' }] } });
     await sleep(300);
     assert.deepEqual(s.file.claims_latest.map(c => c.wallet), [A(6), A(5)]);
+  } finally { s.stop(); }
+});
+
+test('a ledger-authoritative launch with no dated ledger never turns raw transfers or detached lists into claims', async () => {
+  const { s } = open();
+  try {
+    await sleep(5);
+    const ws = FakeWS.last();
+    const first = { trade: '2026-03-31T12:00Z' };
+    const claims = [{ ts: '2026-03-31T12:29:00Z', address: A(5), tokens: 8, tx: null }];
+    const lgl = { claims, recipients: [{ address: A(5), tokens: 8 }], holders: [] };
+    const transfer = n => [n, 'transfer', { block: 101 + n, index: 0, ts: claims[0].ts, from: DIST, to: A(5), tokens: 80, tx: null }];
+    ws.push(snap({ launch: { ...LAUNCH, claims_source: 'ledger' }, first, lg: null, lgl, events: [transfer(1)] }));
+    assert.equal(s.file.claims_latest ?? null, null);
+    assert.equal(s.file.top ?? null, null);
+    assert.deepEqual(s.ledgerClock(), { at: null, liveUntil: null });
+    ws.push({ t: 'd', seq: 2, ev: [], lg: LG(), lgl });
+    assert.equal(s.file.claims_latest[0].tokens, 8);
+    assert.equal(s.file.top[0].tokens, 8);
+    ws.push({ t: 'd', seq: 3, ev: [transfer(3)], lg: null });
+    assert.equal(s.file.claims_latest, null);
+    assert.equal(s.file.top, null);
+    ws.push({ t: 'd', seq: 4, ev: [transfer(4)], lg: { status: 'live', ts: '1970-01-01T00:00:00Z' }, lgl });
+    assert.equal(s.file.claims_latest, null);
+    assert.deepEqual(s.ledgerClock(), { at: null, liveUntil: null });
   } finally { s.stop(); }
 });
 

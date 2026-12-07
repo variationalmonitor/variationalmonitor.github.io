@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { stampRig, TO, RECIPIENT } from './relay-stamp-kit.mjs';
-import { stampLedgerLogs, agreedRange, checkLedgerRange, Rpc, tokenFilters } from '../relay/chain.js';
+import { stampLedgerLogs, agreedRange, agreedClaimRange, checkLedgerRange, Rpc, tokenFilters } from '../relay/chain.js';
 import { factsOf } from '../relay/worker.js';
 import { A, hashOf, TS0, TOKEN } from './relay-audit-kit.mjs';
 import { recordedChain } from './relay-stub.mjs';
@@ -812,4 +812,74 @@ test('the normal reader-to-ledger entry validates fallback header height, hash a
       assert.equal(requests(s, 'timestamps').length, n, 'a validated warm fallback adds no financial header read');
     }
   }
+});
+
+test('urgent timestamp work uses bounded batches with unchanged source proof and exact dates', async () => {
+  const widths = [], from = 20, to = 64;
+  const batch = Array.from({ length: 44 }, (_, i) => ({ log: {
+    blockNumber: '0x' + (from + i).toString(16), blockHash: hashOf(from + i) } }));
+  const urls = ['https://e0.example', 'https://e1.example', 'https://arbitrum-one-rpc.publicnode.com'];
+  const native = new Map(batch.map((x, i) => [`${from + i}:${x.log.blockHash}`, { source: 0, ts: TS0 + (from + i) * 12 }]));
+  const rpc = new Rpc(urls, { fetchImpl: (url, init) => {
+    const calls = [].concat(JSON.parse(init.body));
+    widths.push([urls.indexOf(url), calls.length]);
+    if (calls.length > 32) return new Response(null, { status: 429 });
+    return Response.json(calls.map(c => ({ id: c.id, result: { number: c.params[0], hash: hashOf(Number(c.params[0])),
+      timestamp: '0x' + (TS0 + Number(c.params[0]) * 12).toString(16) } })));
+  } });
+  const options = { from, to, toHash: hashOf(to), sources: [0, 1], native, corroborator: 2, financial: true };
+  const pinnedEnd = () => new Map([[`${to}:${hashOf(to)}`, TS0 + to * 12]]);
+  await assert.rejects(stampLedgerLogs(rpc, batch, { ...options, times: pinnedEnd() }), /429/);
+  assert.deepEqual(widths, [[2, 44], [0, 44], [1, 44]]);
+  widths.length = 0;
+  assert.equal(await stampLedgerLogs(rpc, batch, { ...options, times: pinnedEnd(), widthLimit: 32, deadline: Date.now() + 1500 }),
+    TS0 + to * 12);
+  assert.deepEqual(widths, [[2, 32], [2, 12]]);
+  assert.deepEqual(batch.map(x => x.ts), Array.from({ length: 44 }, (_, i) => TS0 + (from + i) * 12));
+});
+
+test('claim-only recovery needs the exact booked boundary and two eligible matching distributor lists', async () => {
+  const oracle = { from: 10, to: 20, toHash: hashOf(20), ts: TS0 + 20 * 12 };
+  const hex = n => '0x' + n.toString(16);
+  const filter = { kind: 'claim', address: A(0x22), topics: [[hashOf(99)]] };
+  const log = { address: filter.address, topics: filter.topics[0], data: hashOf(4), transactionHash: hashOf(101),
+    blockNumber: hex(18), blockHash: hashOf(18), blockTimestamp: hex(TS0 + 18 * 12), logIndex: hex(2) };
+  let failure;
+  const urls = ['https://primary.example', 'https://peer.example'];
+  const rpc = new Rpc(urls, { fetchImpl: async (url, init) => Response.json([].concat(JSON.parse(init.body)).map(c => {
+    const bad = url === urls[1] && failure;
+    const result = c.method === 'eth_getLogs' ? [bad === 'log' ? { ...log, data: hashOf(5) } : log] :
+      { number: hex(oracle.to), hash: bad === 'hash' ? hashOf(oracle.to, 'aa') : oracle.toHash,
+        timestamp: hex(bad === 'time' ? oracle.ts + 1 : oracle.ts) };
+    return { id: c.id, result };
+  })) });
+  rpc.headOf = new Map([[0, 17], [1, 17]]);
+  assert.deepEqual(await agreedClaimRange(rpc, filter, oracle, Date.now() + 1500),
+    [{ kind: 'claim', log, ts: TS0 + 18 * 12 }]);
+  for (failure of ['log', 'hash', 'time'])
+    await assert.rejects(agreedClaimRange(rpc, filter, oracle, Date.now() + 1500), /no two endpoints/);
+});
+
+test('parallel historical stamps ask distinct original hosts for disjoint exact headers', async () => {
+  const urls = ['https://e0.example', 'https://e1.example', 'https://other.example'];
+  const hex = n => '0x' + n.toString(16), attempts = [];
+  let release;
+  const sent = new Promise(r => { release = r; });
+  const batch = Array.from({ length: 24 }, (_, i) => ({ log: { blockNumber: hex(10 + i), blockHash: hashOf(10 + i) } }));
+  const rpc = new Rpc(urls, { fetchImpl: async (url, init) => {
+    const calls = [].concat(JSON.parse(init.body));
+    const heights = calls.map(({ params }) => Number(params[0]));
+    attempts.push([urls.indexOf(url), heights]);
+    if (attempts.length === 2) release();
+    await sent;
+    return Response.json(calls.map((call, i) => ({ id: call.id, result: {
+      number: hex(heights[i]), hash: hashOf(heights[i]), timestamp: hex(TS0 + heights[i] * 12)
+    } })));
+  } });
+  const endTime = await stampLedgerLogs(rpc, batch, { from: 10, to: 34, toHash: hashOf(34),
+    times: new Map([[`34:${hashOf(34)}`, TS0 + 34 * 12]]), sources: [0, 1], financial: true,
+    parallelHistory: true, deadline: Date.now() + 1500 });
+  assert.equal(endTime, TS0 + 34 * 12);
+  assert.deepEqual(attempts, [[0, Array.from({ length: 12 }, (_, i) => i + 10)], [1, Array.from({ length: 12 }, (_, i) => i + 22)]]);
+  assert.deepEqual(batch.map(x => x.ts), Array.from({ length: 24 }, (_, i) => TS0 + (i + 10) * 12));
 });

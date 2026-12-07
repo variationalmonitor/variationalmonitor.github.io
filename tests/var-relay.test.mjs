@@ -6,6 +6,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { StreamReader, relaySource, edgePlan, relayUrls } from '../site/js/relay.js';
 import { start, placeOf, relayLaunch } from '../site/js/varlive.js';
+import { frame } from '../site/js/data.js';
+import { CATALOG } from '../site/js/catalog.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const TOKEN = '0x' + 'a'.repeat(40), DIST = '0x' + 'd'.repeat(40);
@@ -114,7 +116,8 @@ test('a relay that never answers: the files stay with As of, it is tried again q
   s.stop();
 });
 
-test('a launch fact arriving mid-session switches the page on with no push: time and venue, the first trade, the token', async () => {
+test('a launch fact arriving mid-session switches the page on with no push: time and venue, the first trade, the token', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-10T12:10:00Z'));
   FakeWS.all = [];
   const stages = [];
   const s = start({ file: { as_of: '2026-12-09T00:00:00Z', token: null }, relay: { stream: 'ws://r/live/stream', state: 'http://r/s' },
@@ -240,6 +243,34 @@ test('the relay\'s ledger state reaches the header: behind, a rebuild or stopped
   } finally { s.stop(); }
 });
 
+test('a connected ledger loses its live badge after 36 seconds and a recorded replay keeps its own clock', async () => {
+  const ts = '2026-12-06T04:00:00Z', at = Date.parse(ts);
+  for (const market of [false, true]) {
+    const s = start({ file: base(), relay: { stream: 'ws://r/live/stream', state: null },
+      relayOpts: { WS: FakeWS, fetchImpl: null, first: 1000, quiet: 1000, market }, redraw() {}, status() {} });
+    try {
+      await sleep(5);
+      const ws = FakeWS.last();
+      const lg = { status: 'live', ts, holders: { count: 100 } };
+      ws.push(snap({ seq: 0, lg }));
+      assert.deepEqual(s.ledgerClock(at + 1000), { at: ts, liveUntil: market ? Infinity : at + 36000 });
+      ws.push({ t: 'd', seq: 1, ev: [] });
+      const late = at + 36001;
+      assert.equal(s.on, true, 'the transport remains up');
+      assert.equal(s.ledgerClock(late).liveUntil >= late, market);
+      assert.equal(s.ledgerClock(late).at, ts);
+      ws.push({ t: 'd', seq: 2, ev: [], lg: { status: 'behind' } });
+      assert.deepEqual(s.ledgerClock(late), { at: ts, liveUntil: null });
+      ws.push({ t: 'd', seq: 3, ev: [], lg: { status: null } });
+      assert.deepEqual(s.ledgerClock(at + 1000), { at: ts, liveUntil: null });
+      ws.push({ t: 'd', seq: 4, ev: [], lg: { status: 'live', ts: null } });
+      assert.deepEqual(s.ledgerClock(late), { at: null, liveUntil: null });
+      ws.push({ t: 'd', seq: 5, ev: [], lg: null });
+      assert.deepEqual(s.ledgerClock(late), { at: null, liveUntil: null });
+    } finally { s.stop(); }
+  }
+});
+
 // The dress rehearsal (4 Dec 2026): between the first trade and the token's facts, Genesis Distribution and Holders
 // were blank pages. Each is live once one of its cards has a figure; until then it waits (Not Live, its home's page).
 test('the dress rehearsal: a page waits for its own figures, the pair is the token\'s, an unknown burn is no zero', async () => {
@@ -351,12 +382,23 @@ test('reconnects from the edge: the copy first, snap=edge with its epoch, seq an
   const seen = [], rs = [0, 1, 0, 1, 0.5, 0.5, 0.5, 0.5];
   let k = 0;
   class Refused extends FakeWS { constructor(u) { super(u); realSet(() => this.close(), 0); } }
-  globalThis.setTimeout = (fn, ms, ...a) => { if (ms !== 100000) seen.push(ms); return realSet(fn, 0, ...a); };
+  let eighth, deadline;
+  const scheduled = new Promise((resolve, reject) => {
+    eighth = resolve;
+    deadline = realSet(() => reject(new Error('eight reconnect delays were not scheduled')), 5000);
+  });
+  globalThis.setTimeout = (fn, ms, ...a) => {
+    if (ms !== 100000) {
+      seen.push(ms);
+      if (seen.length === 8) eighth();
+    }
+    return realSet(fn, 0, ...a);
+  };
   let s2;
   try {
     s2 = relaySource({ stream: 'ws://r/live/stream' }, {}, {}, { WS: Refused, fetchImpl: null, first: 100000, quiet: 100000, polls: 100000, random: () => rs[k++ % rs.length] });
-    await new Promise(r => realSet(r, 40));
-  } finally { globalThis.setTimeout = realSet; if (s2) s2.stop(); }
+    await scheduled;
+  } finally { clearTimeout(deadline); globalThis.setTimeout = realSet; if (s2) s2.stop(); }
   assert.deepEqual(seen.slice(0, 8), [0, 3000, 2000, 12000, 16000, 32000, 60000, 60000]);
 });
 
@@ -366,7 +408,7 @@ test('reconnects from the edge: the copy first, snap=edge with its epoch, seq an
 test('an event dated before 2020 is ignored and counted; the burn is its tokens', async () => {
   FakeWS.all = [];
   const f = base();
-  f.treasury = { as_of: '2026-03-31T12:35:00Z', day: '2026-03-31', today: 0, inflow_24h: 0, latest: [{ ts: '1970-01-01T00:00:00Z', usd: 9, tx: '0xold' }] };
+  f.treasury = { block: 50, as_of: '2026-03-31T12:35:00Z', day: '2026-03-31', today: 0, inflow_24h: 0, latest: [{ ts: '1970-01-01T00:00:00Z', usd: 9, tx: '0xold' }] };
   f.treasury_daily = { dates: ['2026-03-31'], inflow: [0] };
   const notes = [], info = console.info;
   console.info = m => notes.push(String(m));
@@ -376,7 +418,7 @@ test('an event dated before 2020 is ignored and counted; the burn is its tokens'
     assert.deepEqual(f.treasury.latest, [], 'the base\'s 1970 row is not listed');
     await sleep(5);
     const tin = (seq, ts, usd, tx) => [seq, 'tin', { block: 50 + seq, index: 0, ts, usd, n: 1, tx }];
-    FakeWS.last().push(snap({ seq: 3, events: [tin(1, '1970-01-01T00:00:00Z', 160.58, '0xa'), tin(2, '2026-03-31T12:40:00Z', 10, '0xb'), tin(3, '1970-01-01T00:00:00Z', 1, '0xc')],
+    FakeWS.last().push(snap({ seq: 3, cover: { treasury: 51 }, events: [tin(1, '1970-01-01T00:00:00Z', 160.58, '0xa'), tin(2, '2026-03-31T12:40:00Z', 10, '0xb'), tin(3, '1970-01-01T00:00:00Z', 1, '0xc')],
       lg: { block: 101, ts: '2026-03-31T12:40:00Z', status: 'live', burn: { tokens: 500, share: 0.0000005, transfers: 1, list: [{ ts: '2026-03-31T12:39:00Z', tokens: 500, tx: '0xd' }, { ts: '1970-01-01T00:00:00Z', tokens: 1, tx: '0xe' }] } } }));
     assert.equal(s.early, 2, 'two counted');
     assert.deepEqual(f.treasury.latest.map(r => r.tx), ['0xb'], 'never listed under 1 Jan 1970');
@@ -459,6 +501,87 @@ const FB = { as_of: '2026-03-31T03:00:00Z', token: { contract: TOKEN, chain: 'et
   launch: { at: '2026-03-31T00:30Z', venues: [{ venue: 'bybit', symbol: 'VARUSDT' }], chain: 'ethereum', token: TOKEN }, lg: { ts: '2026-03-31T03:00:00Z', status: 'live', holders: { count: 3 } },
   lgs: { ts: ['2026-03-31T01:00Z', '2026-03-31T02:00Z'], claimed_share: [0.1, 0.2], held_share: [0.1, 0.2], holders: [2, 3], joined: [2, 1], left: [0, 0] } } };
 const firstBar = { start: Date.parse('2026-03-31T00:31:00Z'), o: 1, h: 1, l: 1, c: 1, v: 10, closed: true };
+
+test('the financial charts end at the ledger, through market updates, missing hours and shorter replacements', async () => {
+  FakeWS.all = [];
+  const s = start({ file: structuredClone(FB), relay: { stream: 'ws://r/live/stream', state: null },
+    relayOpts: { WS: FakeWS, fetchImpl: null, first: 1e5, quiet: 1e5, polls: 1e5 }, redraw: () => {}, status: () => {} });
+  const model = id => frame(s.file, CATALOG.find(card => card.id === id).shape);
+  const values = (id, name) => model(id).col(name);
+  const { launch, lg, lgs } = FB.fallback;
+  try {
+    await sleep(5);
+    const ws = FakeWS.last();
+    ws.push(snap({ launch, bars: [firstBar], lg, lgs }));
+    ws.push({ t: 'd', seq: 1, ev: [], bar: { ...firstBar, start: Date.parse(hourAt(3)), closed: false, net: 4 } });
+    const marketHour = hourAt(33);
+    ws.push({ t: 'd', seq: 1, ev: [], bar: { ...firstBar, start: Date.parse(marketHour), closed: false, net: 93 } });
+    assert.equal(s.file.hourly.ts.at(-1), marketHour);
+    assert.equal(s.file.hourly.net_buy.at(-1), 93);
+    assert.equal(s.file.candles.m5.c.at(-1), 1, 'the current market candle is still drawn');
+    assert.equal(s.file.candles.m5.ts.at(-1), marketHour);
+    assert.equal(s.file.hourly.claimed_share.at(-1), null, 'a market slot carries no financial reading');
+    assert.deepEqual(values('var.claimed', 'claimed_share'), [0.1, 0.2]);
+    assert.deepEqual(values('var.holders', 'holders'), [2, 3]);
+    assert.deepEqual(frame(s.file, 'ledger:daily').dates, ['2026-03-31']);
+
+    ws.push({ t: 'd', seq: 2, ev: [], lgs: { at: 2, ts: [hourAt(4), marketHour], held_share: [0, 0.3], holders: [0, 5],
+      claimed_share: [0.4, 0.6], joined: [0, 5], left: [0, 0] } });
+    // The raw tail is present but its financial watermark is still 03:00. It cannot advance the charts.
+    assert.deepEqual(values('var.claimed', 'claimed_share'), [0.1, 0.2]);
+    ws.push({ t: 'd', seq: 3, ev: [], lg: { ts: '2026-03-31T04:04:00Z' } });
+    assert.deepEqual(values('var.claimed', 'held_share'), [0.1, 0.2, null, 0]);
+    assert.equal(model('var.claimed').absent, undefined, 'missing ledger hours are drawn as gaps');
+    assert.deepEqual(values('var.holders', 'holders'), [2, 3, null, 0]);
+    assert.deepEqual(frame(s.file, 'ledger:daily').col('holders'), [0]);
+    ws.push({ t: 'd', seq: 4, ev: [], lgs: { at: 2, held_share: [0.3, 0.4] } });
+    assert.deepEqual(values('var.claimed', 'held_share'), [0.1, 0.2, null, 0.3], 'the covered same hour revises in place');
+    ws.push({ t: 'd', seq: 5, ev: [], lgs: { at: 2, held_share: null, holders: null, joined: null, left: null } });
+    assert.equal(values('var.claimed', 'held_share'), null);
+    assert.equal(frame(s.file, 'ledger:daily').col('holders'), null);
+    assert.equal(s.file.daily.holders[0], null, 'an explicit null column revokes previously shared history');
+    assert.deepEqual(values('var.claimed', 'claimed_share'), [0.1, 0.2, null, 0.4], 'omitted columns stay intact');
+
+    ws.push({ t: 'd', seq: 6, ev: [], lg: { ts: '2026-04-01T09:08:00Z' }, lgs: { at: 0, holders: [null, null, 0, 5],
+      joined: [null, null, 0, 5], left: [null, null, 0, 0] } });
+    assert.equal(values('var.claimed', 'claimed_share').at(-1), 0.6);
+    assert.equal(values('var.holders', 'holders').at(-1), 5);
+    assert.deepEqual(frame(s.file, 'ledger:daily').col('holders'), [0, 5]);
+    ws.push({ t: 'd', seq: 7, ev: [], lg: { ts: lg.ts, status: 'behind' }, lgs: { at: 0, ...lgs } });
+    assert.deepEqual(values('var.claimed', 'claimed_share'), [0.1, 0.2], 'a shorter replacement retires the previously covered suffix');
+    assert.deepEqual(frame(s.file, 'ledger:daily').col('holders'), [3]);
+    assert.equal(s.file.hourly.net_buy.at(-1), 93, 'retiring ledger coverage leaves the market period intact');
+  } finally { s.stop(); }
+});
+
+test('a live ledger cutoff cannot inherit a later legacy hourly or daily balance', async () => {
+  FakeWS.all = [];
+  const file = base();
+  file.as_of = '2026-04-09T23:59:00Z';
+  file.hourly = { ts: ['2026-04-08T23:00Z', '2026-04-09T06:00Z', '2026-04-09T07:00Z', '2026-04-09T22:00Z'],
+    claimed_share: [0.2, 0.25, 0.9, 1], holders: [3, 5, 100, 500], joined: [3, 2, 95, 400], left: [0, 0, 0, 0] };
+  file.daily = { dates: Array.from({ length: 9 }, (_, i) => '2026-04-0' + (i + 1)), holders: [1, 1, 2, 2, 2, 2, 2, 3, 500],
+    joined: [1, 0, 1, 0, 0, 0, 0, 1, 497], left: Array(9).fill(0) };
+  const s = start({ file, relay: { stream: 'ws://r/live/stream', state: null },
+    relayOpts: { WS: FakeWS, fetchImpl: null, first: 1e5, quiet: 1e5 }, redraw: () => {}, status: () => {} });
+  try {
+    await sleep(5);
+    FakeWS.last().push(snap({ lg: { ts: '2026-04-09T07:39:28Z', status: 'behind', holders: { count: 5 } }, lgs: null }));
+    const h = frame(s.file, 'ledger:hourly'), d = frame(s.file, 'ledger:daily');
+    assert.equal(h.dates.at(-1), '2026-04-09T06:00Z');
+    assert.equal(h.col('claimed_share').at(-1), 0.25);
+    assert.deepEqual(d.col('holders').slice(-2), [3, 5]);
+    assert.deepEqual(d.col('joined').slice(-2), [1, 2]);
+    const earlier = Object.assign(Object.create(s.file), {
+      as_of: '2026-04-09T07:15:28Z', hourly: { ...s.file.hourly, holders: [3, 5, 4, 500] }
+    });
+    const attested = frame(earlier, 'ledger:hourly');
+    assert.equal(attested.dates.at(-1), '2026-04-09T07:00Z');
+    assert.equal(attested.col('holders').at(-1), 4, 'a base observed before the live cutoff may supply its partial hour');
+    const noHours = frame(Object.assign(Object.create(s.file), { hourly: { ts: ['2026-04-09T22:00Z'], holders: [500] } }), 'ledger:daily');
+    assert.equal(noHours.dates.at(-1), '2026-04-08', 'the current day is unknown with no eligible base hours');
+  } finally { s.stop(); }
+});
 
 test('a fresh page draws the holders and claims history from the first well-formed series it is sent (B16)', async () => {
   // the relay's: a page with no base (the hourly fallback's seed) has no hourly block of its own
@@ -548,5 +671,65 @@ test('a frame that changes only a time redraws no card: the header\'s time alone
     assert.deepEqual(asked.flat().sort(), ['var.holder_bands', 'var.holders_top', 'var.t_holders', 'var.t_wallets']);
     assert.equal(s.file.holders.count, 4);
     assert.equal(s.file.genesis.claimed, 1, 'the parts not sent stay as they were');
+  } finally { s.stop(); }
+});
+
+test('a public tab with no hourly token withdraws its live figures when transports and authorization are lost', async () => {
+  FakeWS.all = [];
+  const tm = Date.parse('2026-03-31T12:30Z'), changes = [];
+  let allowed = true, checks = 0;
+  const s = start({
+    file: { as_of: '2026-03-31T12:29:00Z', token: null },
+    relay: { stream: 'ws://fixture/stream', state: 'http://fixture/state' },
+    requirePublicArm: true, initialPublicArm: true,
+    confirmPublicArm: async () => { checks++; return allowed; },
+    onPublicArm: armed => changes.push(armed),
+    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: false }), first: 30, quiet: 1000, polls: 15, random: () => 0 },
+    redraw() {}, status() {},
+  });
+  try {
+    for (let i = 0; i < 100 && !FakeWS.last(); i++) await sleep(5);
+    assert.ok(FakeWS.last(), 'public socket connected');
+    FakeWS.last().push(snap({ at: tm + 60000, launch: { public_armed: true, venues: [{ venue: 'bybit', symbol: 'VARUSDT' }] },
+      first: { trade: '2026-03-31T12:30:00Z' }, tk: { price: 0.5, turnover: 1, ts: tm + 1000, venues: {} } }));
+    assert.equal(s.stage, 'trading');
+    assert.ok(s.file.token);
+    allowed = false;
+    FakeWS.last().close();
+    for (let i = 0; i < 100 && s.stage !== 'before'; i++) await sleep(10);
+    assert.ok(checks > 0);
+    assert.deepEqual(changes, [false]);
+    assert.equal(s.stage, 'before');
+    assert.equal(s.file.token, null);
+  } finally { s.stop(); }
+});
+
+test('a cached armed HTTP snapshot cannot override current refusal, but retains Treasury evidence', async () => {
+  FakeWS.all = [];
+  let checks = 0;
+  const tm = Date.parse('2026-03-31T12:30Z'), stamped = new Date(tm + 1000).toISOString();
+  const cached = snap({ at: tm + 2000, seq: 2, launch: { public_armed: true, venues: [{ venue: 'bybit', symbol: 'VARUSDT' }] },
+    first: { trade: '2026-03-31T12:30:00Z' }, tk: { price: 0.5, turnover: 1, ts: tm + 1000, venues: {} },
+    market: { price: 0.5 }, lg: { status: 'live', block: 9 },
+    heads: { treasury: { chain: 'arbitrum', n: 101, ts: (tm + 1000) / 1000, processed: true }, chain: { n: 9 } },
+    events: [[1, 'tin', { ts: stamped, usd: 5, n: 1, index: 0, block: 100, tx: 'prior' }],
+      [2, 'tin', { ts: stamped, usd: 1.25, n: 1, index: 0, block: 101, tx: 'new' }]], cover: { chain: 9, treasury: 100 },
+  });
+  const s = start({
+    file: { as_of: '2026-03-31T12:29:00Z', token: null, treasury: { block: 100, as_of: '2026-03-31T12:29:00Z', day: '2026-03-31', today: 0, inflow_24h: 0, minutes: [], latest: [] } },
+    relay: { stream: 'ws://fixture/stream', state: 'http://fixture/state' },
+    requirePublicArm: true, confirmPublicArm: async () => { checks++; return false; },
+    relayOpts: { WS: FakeWS, fetchImpl: async () => ({ ok: true, json: async () => cached }), first: 1000 },
+    redraw() {}, status() {},
+  });
+  try {
+    for (let i = 0; i < 100 && !FakeWS.last(); i++) await sleep(5);
+    assert.ok(FakeWS.last(), 'HTTP authorization was checked before connecting the socket');
+    assert.equal(checks, 1);
+    assert.equal(s.stage, 'before');
+    assert.equal(s.file.token, null);
+    assert.equal(s.ledger, null);
+    assert.ok(s.file.treasury.latest.some(r => r.usd === 1.25));
+    assert.ok(!new URL(FakeWS.last().url).searchParams.has('epoch'), 'socket requests the native launch state');
   } finally { s.stop(); }
 });

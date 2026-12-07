@@ -180,9 +180,14 @@ function closeReaders(server) {
   for (const sock of server.sockets || []) { try { sock.end(Buffer.from([0x88, 0x02, 0x03, 0xf4])); } catch { /* gone */ } }
 }
 
+const UNAVAILABLE_FILE = Symbol('unavailable data file');
+
 // `files`: data files served in place of the data folder's ({name: document}, data/<name>.json); `relay` as relayStub
-function serve({ files = {}, relay = RELAY_SNAP } = {}) {
+function serve({ files = {}, relay = RELAY_SNAP, publicArmed = false } = {}) {
   const server = createServer(async (req, res) => {
+    if (new URL(req.url, 'http://x').pathname === '/live/var-arm') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify({ public_armed: publicArmed })); return;
+    }
     if (new URL(req.url, 'http://x').pathname === '/live/state.json') {
       if (relay === 'down') { res.writeHead(503, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }).end('down'); return; }
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }).end(relay()); return;
@@ -192,6 +197,7 @@ function serve({ files = {}, relay = RELAY_SNAP } = {}) {
       const rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
       const own = /^\/data\/([a-z_]+)\.json$/.exec(rel);
       if (own && Object.prototype.hasOwnProperty.call(files, own[1])) {
+        if (files[own[1]] === UNAVAILABLE_FILE) { res.writeHead(503).end(); return; }
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }).end(JSON.stringify(files[own[1]])); return;
       }
       if (rel.startsWith('/data/')) {
@@ -555,29 +561,38 @@ const LEDGER_CARDS = ['var.t_claimed', 'var.t_held', 'var.t_venues', 'var.t_exit
   'var.t_holders', 'var.t_wallets', 'var.holders', 'var.holder_bands', 'var.holders_top'];
 const iso16 = ms => new Date(ms).toISOString().slice(0, 16) + 'Z';
 const hms = at => `${String(at).slice(11, 19)} UTC`;
+const headerDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const headerStamp = at => headerDate.format(new Date(at)) + ', ' + hms(at);
 
 // The relay's snapshot of a launch as a rehearsal file holds it (relay/hub.js's shape; the ledger's parts are the base
 // file's own shapes, AGENTS.md "The relay"): its launch facts, ticker, exchanges, the last three hours of one-minute bars,
 // the treasury's head, and with the token its ledger (`lg`, `lgl`, `lgs`). `relay`: 5 for relay5's fields (`first`,
 // `lgl.claims`, `lg.burn.days`, null net buying before a minute is counted), 4 for the deployed relay4's (none of them,
 // zeros). `status`: the ledger's state; `treasury`: the treasury reader up or not.
-function launchSnapshot(B, { token = true, status = 'live', relay = 5, treasury = true, epoch = 'gate' } = {}) {
+function launchSnapshot(B, treasuryBase, { token = true, status = 'live', relay = 5, treasury = true, epoch = 'gate' } = {}) {
   const m = B.market, sym = m.symbol || `${B.token.symbol}USDT`, asOf = Date.parse(B.as_of);
   // the finest candles that run to the file's time (the day-fourteen file keeps five-minute ones for the first week only)
   const c = ['m1', 'm5', 'h1'].map(k => B.candles && B.candles[k]).find(x => x && x.ts.length && Date.parse(x.ts[x.ts.length - 1]) + 2 * x.step * 60e3 >= asOf) || { ts: [] };
-  const bars = c.ts.map((t, i) => ({ start: Date.parse(t), o: c.o[i], h: c.h[i], l: c.l[i], c: c.c[i], v: c.v[i], ref: 'bybit', closed: true }))
+  // Only an observed one-minute net can be sent as a wire minute. The later archive has hourly sums.
+  const bars = c.ts.map((t, i) => ({ start: Date.parse(t), o: c.o[i], h: c.h[i], l: c.l[i], c: c.c[i], v: c.v[i],
+    net: c.step === 1 ? c.n?.[i] ?? null : null, ref: 'bybit', closed: true }))
     .filter(b => b.start <= asOf && b.start > asOf - 3 * 3600e3);
-  const launch = { at: m.first_trade, venues: [{ venue: 'bybit', symbol: sym }], chain: token ? 'ethereum' : null, token: token ? B.token.contract : null,
+  const launch = { public_armed: true, at: m.first_trade, venues: [{ venue: 'bybit', symbol: sym }], chain: token ? 'ethereum' : null, token: token ? B.token.contract : null,
     distributor: token ? B.token.distributor : null, burn: [B.chain.burn], decimals: 18, from_block: null };
+  // A modern relay completed this interval without a receipt. Its retained range joins the
+  // checked base, and the reported block covers the time printed in the header.
+  const base = treasuryBase.treasury, ts = Math.floor(asOf / 1000) - 5;
+  const head = { chain: 'arbitrum', n: base.block + 4 * (ts - Date.parse(base.as_of) / 1000), ts };
+  if (relay === 5) head.processed = true;
   const { top, ...holders } = B.holders || {};
   const hr = B.hourly || { ts: [] }, d = B.daily || { dates: [] };
   const net = relay === 5 ? { net_24h: m.net_buy_24h ?? null, buy_24h: null, sell_24h: null, net_from: null, sides: ['bybit'] } : { net_24h: m.net_buy_24h || 0, buy_24h: 0, sell_24h: 0, net_from: null, sides: ['bybit'] };
   const snap = {
     t: 'snap', v: 1, epoch, seq: 1, ver: 1, at: asOf, launch,
     tk: { price: m.price, turnover: m.volume_24h, ts: asOf, ref: 'bybit', venues: { bybit: [m.price, m.volume_24h] }, ...net },
-    bar: null, bars, heads: { treasury: { chain: 'arbitrum', n: 1, ts: Math.floor(asOf / 1000) - 5 } },
+    bar: null, bars, heads: { treasury: head },
     market: { price: m.price, ref: 'bybit', ts: asOf, venues: { bybit: { venue: 'bybit', symbol: sym, quote: 'USDT', price: m.price, price_usd: m.price, volume_24h_usd: m.volume_24h, fresh: true } } },
-    src: { treasury: { up: treasury } }, cover: { chain: null, treasury: null }, gap: {}, events: [], more: 0,
+    src: { treasury: { up: treasury } }, cover: { chain: null, treasury: base.block + 1 }, gap: {}, events: [], more: 0,
     lg: token ? { block: B.chain.block, ts: B.as_of, status, note: status === 'live' ? null : status === 'replaying' ? 'replaying the log: 40%' : 'the chain reader has failed 12 polls in a row', genesis: B.genesis, did: B.did, bands: B.bands, holders,
       burn: relay === 5 ? { ...B.burn, list: B.burn.list || [], days: { from: d.dates[0], tokens: d.burned } } : B.burn } : null,
     lgl: token ? { at: B.as_of, recipients: B.top, holders: top || [], ...(relay === 5 ? { claims: (B.claims_latest || []).map(r => ({ ts: r.ts, address: r.wallet, tokens: r.tokens, tx: r.tx })) } : {}) } : null,
@@ -588,7 +603,7 @@ function launchSnapshot(B, { token = true, status = 'live', relay = 5, treasury 
 }
 // var_live.json as the hourly publish job writes it once the token trades (pipeline/reports/var.py fallback_from_state)
 const fallbackOf = snap => ({ as_of: snap.lg.ts, token: { contract: snap.launch.token, chain: snap.launch.chain, distributor: snap.launch.distributor },
-  fallback: { at: snap.lg.ts, ...Object.fromEntries(['lg', 'lgl', 'lgs', 'tk', 'market', 'launch'].map(k => [k, snap[k]])), ...('first' in snap ? { first: snap.first } : {}) } });
+  fallback: { at: snap.lg.ts, epoch: snap.epoch, ver: snap.ver, ...Object.fromEntries(['lg', 'lgl', 'lgs', 'tk', 'market', 'launch'].map(k => [k, snap[k]])), ...('first' in snap ? { first: snap.first } : {}) } });
 
 // The treasury base on a rehearsal's clock: moved back by whole days to the last moment at or before the rehearsal file's
 // time, so its clock and the market's agree as they do at a real launch (the fixture is Variational's real treasury of
@@ -597,7 +612,13 @@ function treasuryAt(tb, toIso) {
   const D = 864e5, delta = Math.floor((Date.parse(toIso) - Date.parse(tb.treasury.as_of)) / D) * D;
   const at = s => new Date(Date.parse(s) + delta).toISOString().slice(0, 19) + 'Z', day = s => new Date(Date.parse(s) + delta).toISOString().slice(0, 10);
   const { note, rpc, ...t } = tb.treasury;
-  return { treasury: { ...t, index: null, as_of: at(t.as_of), day: day(t.day), minutes: (t.minutes || []).map(([m, v]) => [m + delta / 1000, v]),
+  const asOf = at(t.as_of), ts = Date.parse(asOf) / 1000;
+  // This archived fixture holds one day of real minutes. Locally model a verified empty earlier day
+  // to exercise the launch gate against the current wire and publication contracts.
+  return { treasury: { ...t, index: null, as_of: asOf, day: day(t.day), today: tb.treasury_daily.inflow.at(-1),
+    chain: 'arbitrum', coverage: { from: (Math.floor(ts / 86400) - 2) * 86400, hash: '0x' + 'a'.repeat(64) },
+    minutes_from: (Math.floor(ts / 60) - 2879) * 60, minutes_48h: true, prev_24h: 0, change_24h: null,
+    minutes: (t.minutes || []).map(([m, v]) => [m + delta / 1000, v]),
     hours: (t.hours || []).map(([h, v]) => [h + delta / 1000, v]), latest: (t.latest || []).map(r => ({ ...r, ts: at(r.ts) })), outs: (t.outs || []).map(r => ({ ...r, ts: at(r.ts) })) },
   treasury_daily: { ...tb.treasury_daily, dates: tb.treasury_daily.dates.map(day) } };
 }
@@ -612,11 +633,15 @@ async function launchStates() {
   const day1 = read('preview/var-rehearsal-day1.json'), day14 = read('preview/var-rehearsal.json');
   const tb = JSON.parse(gunzipSync(readFileSync(path.join(ROOT, 'tests', 'fixtures', 'var_treasury_agree.json.gz')))).base_b;
   const t1 = treasuryAt(tb, day1.as_of), t14 = treasuryAt(tb, day14.as_of);
+  // Day one's first trade falls within the recorded minutes of this base.
+  const firstTrade = Date.parse(day1.market.first_trade) / 1000;
+  t1.treasury.since = day1.market.first_trade;
+  t1.treasury.since_launch = Math.round(t1.treasury.minutes.reduce((sum, [stamp, usd]) => sum + (stamp >= firstTrade ? usd : 0), 0) * 100) / 100;
   const text = o => () => JSON.stringify({ ...o, at: Date.now() });
   const c1 = Date.parse(day1.as_of) + 10000, c14 = Date.parse(day14.as_of) + 10000;
-  const s1 = launchSnapshot(day1, { token: false }), s2 = launchSnapshot(day1), s3 = launchSnapshot(day14), s4 = launchSnapshot(day1, { relay: 4 });
-  const s7 = launchSnapshot(day14, { status: 'behind', treasury: false });
-  const s8 = launchSnapshot(day14, { status: 'replaying' }), s9 = structuredClone(s8);
+  const s1 = launchSnapshot(day1, t1, { token: false }), s2 = launchSnapshot(day1, t1), s3 = launchSnapshot(day14, t14), s4 = launchSnapshot(day1, t1, { relay: 4 });
+  const s7 = launchSnapshot(day14, t14, { status: 'behind', treasury: false });
+  const s8 = launchSnapshot(day14, t14, { status: 'replaying' }), s9 = structuredClone(s8);
   s9.lg = { ...s9.lg, status: 'live', note: null, block: s8.lg.block + 40, ts: new Date(Date.parse(s8.lg.ts) + 8000).toISOString().slice(0, 19) + 'Z',
     genesis: { ...s8.lg.genesis, share: Math.round((s8.lg.genesis.share - 0.012345) * 1e6) / 1e6 }, holders: { ...s8.lg.holders, count: s8.lg.holders.count + 37 } };
   s9.lgl = { ...s9.lgl, claims: s9.lgl.claims.map((c, i) => (i === 0 ? { ...c, tx: null } : c)) };
@@ -626,21 +651,32 @@ async function launchStates() {
   const next = { ...s2, epoch: 'gate-2', first: { trade: iso16(Date.parse(day1.as_of)), launch_price: null, launch_price_at: null }, lg: null, lgl: null, lgs: null,
     bars: s2.bars.slice(-1), events: [] };
   const fb = fallbackOf(s3);
+  // A current hourly file can carry an older token ledger and a separate, older Treasury base.
+  fb.fallback.lg = { ...fb.fallback.lg, ts: new Date(Date.parse(fb.as_of) - 90000).toISOString().slice(0, 19) + 'Z' };
   return [
     { name: 'the first trade, no token', relay: text(s1), clock: c1,
-      files: { var_live: { as_of: iso16(Date.parse(day1.market.first_trade) - 120000).slice(0, 16) + ':00Z', token: null }, var_launch: { at: s1.launch.at, venues: s1.launch.venues }, var_treasury: t1 },
+      files: { var_live: { as_of: iso16(Date.parse(day1.market.first_trade) - 120000).slice(0, 16) + ':00Z', token: null }, var_launch: { public_armed: true, at: s1.launch.at, venues: s1.launch.venues }, var_treasury: t1 },
       expect: page => ({ header: 'Live', cards: page === 'token/var/buyback' ? LAUNCH_CARDS[page] : LAUNCH_CARDS['token/var'], absent: LEDGER_CARDS }) },
     { name: 'day one, the token named, the ledger live', relay: text(s2), clock: c1, files: { var_live: fallbackOf(s2), var_launch: {}, var_treasury: t1 },
-      expect: page => ({ ...live(page), values: ledgerValues(s2, page) }) },
+      expect: page => page === 'token/var/buyback' ? { ...live(page), cards: [...LAUNCH_CARDS[page], 'var.t_burn_all'], values: { 'var.t_burn_all': t1.treasury.since_launch } }
+        : { ...live(page), ...(page === 'token/var' ? { cards: [...LAUNCH_CARDS[page], 'var.net'] } : {}), values: ledgerValues(s2, page) } },
     { name: 'day fourteen, the token named, the ledger live', relay: text(s3), clock: c14, files: { var_live: fallbackOf(s3), var_launch: {}, var_treasury: t14 },
-      expect: page => ({ ...live(page), values: { ...ledgerValues(s3, page), ...(page === 'token/var/buyback' ? { 'var.burn': s3.lg.burn.tokens } : {}) } }) },
-    { name: 'day one on relay4 (the relay deployed until relay5)', relay: text(s4), clock: c1, files: { var_live: fallbackOf(s4), var_launch: {}, var_treasury: t14 },
-      expect: page => ({ ...live(page), values: ledgerValues(s4, page) }) },
+      expect: page => ({ ...live(page), ...(page === 'token/var' ? { absent: ['var.net'] } : {}),
+        values: { ...ledgerValues(s3, page), ...(page === 'token/var/buyback' ? { 'var.burn': s3.lg.burn.tokens } : {}) } }) },
+    { name: 'day one on relay4 (the relay deployed until relay5)', relay: text(s4), clock: c1, files: { var_live: fallbackOf(s4), var_launch: {}, var_treasury: t1 },
+      expect: page => page === 'token/var/buyback' ? { header: 'As of', at: t1.treasury.as_of, cards: LAUNCH_CARDS[page], values: { 'var.t_burn24': t1.treasury.inflow_24h } }
+        : { ...live(page), values: ledgerValues(s4, page) } },
     // the hourly file carries the relay's ticker and the first trade but no bars: the Price page has its tiles and no chart
     // (nothing is drawn from nothing); every figure is the file's, As of its time
     { name: 'a stale feed: neither the socket nor the snapshot answers', relay: 'down', clock: c14, files: { var_live: fb, var_launch: {}, var_treasury: t14 },
-      expect: page => ({ header: 'As of', at: fb.as_of, cards: page === 'token/var' ? ['var.t_price', 'var.t_volume'] : LAUNCH_CARDS[page], absent: page === 'token/var' ? ['var.price'] : [],
+      expect: page => ({ header: 'As of', at: page === 'token/var/buyback' ? t14.treasury.as_of : page === 'token/var' ? fb.as_of : fb.fallback.lg.ts, cards: page === 'token/var' ? ['var.t_price', 'var.t_volume'] : LAUNCH_CARDS[page], absent: page === 'token/var' ? ['var.price'] : [],
         values: { ...ledgerValues(s3, page), ...(page === 'token/var' ? { 'var.t_price': fb.fallback.tk.price } : {}) } }) },
+    { name: 'the hourly token ledger answers while the Treasury base and relay are unavailable', relay: 'down', clock: c14,
+      files: { var_live: fb, var_launch: {}, var_treasury: UNAVAILABLE_FILE },
+      expect: page => page === 'token/var/buyback' ? { header: 'As of', at: fb.fallback.lg.ts, cards: ['var.burn', 'var.burn_days'],
+        absent: ['var.t_burn24', 'var.t_burn_all'], values: { 'var.burn': fb.fallback.lg.burn.tokens } }
+        : { header: 'As of', at: page === 'token/var' ? fb.as_of : fb.fallback.lg.ts,
+          cards: page === 'token/var' ? ['var.t_price', 'var.t_volume'] : LAUNCH_CARDS[page], values: ledgerValues(s3, page) } },
     // the ledger behind (12 failed polls) and the treasury's reader down: their pages say As of their own clocks, the
     // figures stand; the Price page, fed by the exchanges, stays Live
     { name: 'the ledger behind and the treasury reader down', relay: text(s7), clock: c14, files: { var_live: fallbackOf(s7), var_launch: {}, var_treasury: t14 },
@@ -675,7 +711,7 @@ const lookAt = page => page.evaluate(() => {
 // whether a look meets an expectation (the header's word and time, every card it names drawn, none it rules out shown)
 function meets(r, x) {
   const word = x.header === 'Live' ? /^Live\b/ : /^As of .*\d{2}:\d{2}:\d{2} UTC/;
-  if (!word.test(r.header) || (x.at && !r.header.includes(hms(x.at)))) return false;
+  if (!word.test(r.header) || (x.at && !r.header.includes(headerStamp(x.at)))) return false;
   const card = id => r.cards.find(c => c.id === id);
   if (!(x.cards || []).every(id => { const c = card(id); return c && c.shown && !c.empty && c.points.every(n => n === null || n > 0); })) return false;
   if ((x.absent || []).some(id => { const c = card(id); return c && c.shown; })) return false;
@@ -691,7 +727,7 @@ function faults(where, r, x, expected) {
   if (!shown.length) out.push(`${where}: no card on the page (header "${r.header}")`);
   if (!shown.length && /^Live\b/.test(r.header)) out.push(`${where}: the header reads Live over no card`);
   if (x.header === 'Live' && !/^Live\b/.test(r.header)) out.push(`${where}: the header reads "${r.header}", not Live`);
-  if (x.header === 'As of' && !(/^As of .*\d{2}:\d{2}:\d{2} UTC/.test(r.header) && (!x.at || r.header.includes(hms(x.at))))) out.push(`${where}: the header reads "${r.header}", not As of ${x.at ? hms(x.at) : 'its figures\' time'}`);
+  if (x.header === 'As of' && !(/^As of .*\d{2}:\d{2}:\d{2} UTC/.test(r.header) && (!x.at || r.header.includes(headerStamp(x.at))))) out.push(`${where}: the header reads "${r.header}", not As of ${x.at ? headerStamp(x.at) : 'its figures\' time'}`);
   for (const id of x.cards || []) {
     const c = r.cards.find(y => y.id === id);
     if (!c || !c.shown) out.push(`${where}: card ${id} is not on the page`);
@@ -712,7 +748,7 @@ async function launchTab(browser, base, route, st) {
   await page.clock.setFixedTime(new Date(st.clock));
   const errors = [];
   // a stale feed refuses the socket and answers the snapshot 503 by design, and a reset closes the socket: not faults
-  const expected = t => (st.relay === 'down' || st.then) && (/WebSocket connection to .*\/live\/stream/.test(t) || /\/live\/state\.json/.test(t));
+  const expected = t => (st.files.var_treasury === UNAVAILABLE_FILE && t.endsWith('/data/var_treasury.json')) || (st.relay === 'down' || st.then) && (/WebSocket connection to .*\/live\/stream/.test(t) || /\/live\/state\.json/.test(t));
   page.on('console', msg => { if (msg.type() === 'error' && !/Failed to load resource/.test(msg.text()) && !expected(msg.text())) errors.push(`console error: ${msg.text().slice(0, 160)}`); });
   page.on('pageerror', e => errors.push(`page error: ${String(e.message).slice(0, 160)}`));
   page.on('response', r => { if (r.status() >= 400 && !expected(r.url())) errors.push(`HTTP ${r.status()} for ${r.url().replace(base, '')}`); });
@@ -750,7 +786,7 @@ async function launchSweep(browser) {
   const t0 = Date.now();
   for (const st of states) {
     let relay = st.relay;
-    const server = await serve({ files: st.files, relay: relay === 'down' ? 'down' : () => relay() });
+    const server = await serve({ files: st.files, relay: relay === 'down' ? 'down' : () => relay(), publicArmed: true });
     const base = `http://127.0.0.1:${server.address().port}/`;
     const tabs = [];
     try {

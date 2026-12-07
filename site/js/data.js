@@ -8,6 +8,11 @@ const cache = new Map();
 const ready = new Map();
 const fixtures = new Set();
 const listeners = new Set();
+// A complete retained socket range is a runtime proof. Published Treasury JSON cannot supply it.
+const treasuryReceiptTails = new WeakMap();
+export const treasuryReceiptTail = treasury => treasuryReceiptTails.get(treasury);
+export const setTreasuryReceiptTail = (treasury, tail) =>
+  tail ? treasuryReceiptTails.set(treasury, tail) : treasuryReceiptTails.delete(treasury);
 
 export const onFixture = fn => listeners.add(fn);
 export const hasFixture = () => fixtures.size > 0;
@@ -48,7 +53,7 @@ const metaPath = (name, re) => {
   } catch { return null; }
 };
 const TREASURY = metaPath('vm-treasury', /^preview\/[a-z0-9-]+\.json$/);
-const fetchPath = async path => { try { const r = await fetch(`${ROOT}${path}`, { cache: 'no-cache' }); return r.ok ? await r.json() : null; } catch { return null; } };
+const fetchPath = async (path, opts = {}) => { try { const r = await fetch(`${ROOT}${path}`, { cache: 'no-cache', ...opts }); return r.ok ? await r.json() : null; } catch { return null; } };
 /** Where the page reads the relay (spec 36, relay.js): the site's own origin, `/live/stream` and `/live/state.json`. A
  *  preview runs its recorded launches through a local relay that a director on this machine starts for it (<meta
  *  name="vm-relay" content="http://127.0.0.1:<port>/start">, honoured only beside the var_live switch): asked for the
@@ -69,8 +74,15 @@ export async function relayFor(urlsOf) {
 /** The launch file (spec 33, launch.js), read afresh: the time, the venue and what else is known; null where there is
  *  none. A preview's dry run carries its own inside its replay, so a preview never reads one. */
 export const loadLaunch = () => (PREVIEW.var_live ? Promise.resolve(null) : fetchPath('data/var_launch.json'));
-/** The treasury's base for a page with no base of its own yet: a preview's, or data/var_treasury.json. */
-export const loadTreasury = () => (TREASURY ? fetchPath(TREASURY) : PREVIEW.var_live ? Promise.resolve(null) : fetchPath('data/var_treasury.json'));
+export async function loadPublicArm() {
+  try {
+    const r = await fetch(`${ROOT}live/var-arm`, { cache: 'no-store', signal: AbortSignal.timeout(2500) });
+    return r.ok && (await r.json()).public_armed === true;
+  } catch { return false; }
+}
+/** Read the Treasury base afresh: a preview's own file, or the site's independent hourly base. */
+export const loadTreasury = (opts = {}) => (TREASURY ? fetchPath(TREASURY, opts) : PREVIEW.var_live ? Promise.resolve(null)
+  : fetchPath('data/var_treasury.json', { ...opts, credentials: 'omit' }));
 
 // A file the page made itself (the launch's seed, a base the live page took over) stands in for the one on disk while
 // the page holds it, across a new build's reload of the data (pin), until the page lets it go (unpin).
@@ -141,6 +153,9 @@ export function frame(file, shape = 'columnar') {
   if (!file) return null;
   let dates, get;
   switch (shape) {
+    case 'ledger:hourly':
+    case 'ledger:daily':
+      return ledgerFrame(file, shape.slice(7));
     case 'periods': {
       const p = file.periods || [];
       dates = p.map(r => r.end);
@@ -216,7 +231,7 @@ function fixed(dates, get, grain, extra = {}) {
 // x-axis is true to time: each snapshot takes its nearest slot (the later one when two share a slot) and the
 // slot keeps the snapshot's own stamp. `absent[i]` marks a slot no snapshot fell in, as distinct from a snapshot
 // that holds a null (a closed market): a line may run across the first, never across the second.
-function stamped(ts, get) {
+function stamped(ts, get, { bridgeAbsent = true } = {}) {
   // slots of half an hour; an hourly block (every stamp on the hour: the token's hours) takes slots of an hour, so its
   // bars stand one to a slot with no empty one between them
   const mins = ts.map(s => Date.parse(s) / 60000), STEP = mins.length > 1 && mins.every(m => m % 60 === 0) ? 60 : 30;
@@ -233,7 +248,53 @@ function stamped(ts, get) {
     const out = new Array(n).fill(null);
     for (let i = 0; i < pos.length; i++) out[pos[i]] = a[i] === undefined ? null : a[i];
     return out;
-  }, 'i', { absent });
+  }, 'i', bridgeAbsent ? { absent } : {});
+}
+
+/** The token's financial charts follow the ledger's own hours, independently of the market's shared calendar. */
+function ledgerFrame(file, grain) {
+  const ledger = file.ledger_hours;
+  if (ledger === null || file.ledger_as_of === null) return null;
+  const asOf = Date.parse(file.ledger_as_of);
+  if (ledger === undefined) return legacyLedgerFrame(file, grain, asOf);
+  if (!Array.isArray(ledger.ts)) return null;
+  const stop = Number.isFinite(asOf) ? ledger.ts.findIndex(ts => Date.parse(ts) > asOf) : -1;
+  const hours = stop < 0 ? ledger.ts : ledger.ts.slice(0, stop);
+  if (grain === 'hourly') {
+    return stamped(hours, k => Array.isArray(ledger[k]) ? ledger[k] : null, { bridgeAbsent: false });
+  }
+  const dates = [], spans = [];
+  for (const [i, hour] of hours.entries()) {
+    const day = hour.slice(0, 10);
+    if (dates.at(-1) !== day) { dates.push(day); spans.push({ i0: i, i1: i }); }
+    else spans.at(-1).i1 = i;
+  }
+  return daily(dates, k => aggregate(ledger[k], spans, k === 'holders' ? 'last' : 'sum'));
+}
+
+/** A legacy hour or day names a bucket, not the time that its last value was observed. A later base can supply
+ *  completed buckets through an earlier live cutoff. Only a base observed before the cutoff can supply a partial one. */
+function legacyLedgerFrame(file, grain, asOf) {
+  if (!Number.isFinite(asOf)) return frame(file, 'sub:' + grain);
+  const observed = Date.parse(file.fallback?.lg?.ts || file.as_of);
+  const partial = Number.isFinite(observed) && observed <= asOf;
+  const through = partial ? observed : asOf;
+  const prefix = (dates, period) => {
+    const stop = dates.findIndex(date => Date.parse(date) + (partial ? 0 : period) > through);
+    return stop < 0 ? dates : dates.slice(0, stop);
+  };
+  const hourly = file.hourly, hours = prefix(hourly?.ts || [], 3600e3);
+  if (grain === 'hourly') return stamped(hours, k => hourly?.[k] || null, { bridgeAbsent: false });
+
+  const base = file.daily || {}, days = prefix(base.dates || [], 864e5);
+  const cutoffDay = new Date(asOf).toISOString().slice(0, 10);
+  const first = partial ? -1 : hours.findIndex(h => h.slice(0, 10) === cutoffDay);
+  const dates = first < 0 ? days : [...days, cutoffDay];
+  return daily(dates, k => {
+    const complete = days.map((_, i) => base[k]?.[i] ?? null);
+    if (first >= 0) complete.push(aggregate(hourly[k], [{ i0: first, i1: hours.length - 1 }], k === 'holders' ? 'last' : 'sum')[0]);
+    return complete;
+  });
 }
 
 function daily(dates, get) {
