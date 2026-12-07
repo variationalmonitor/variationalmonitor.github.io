@@ -1,13 +1,14 @@
 // The generic card renderer. A card is: title, ⓘ, view controls, one headline figure,
 // plot, legend. Source and as-of time live in the ⓘ. Everything is driven by the catalog entry.
 
-import { load, loadScope, frame, windowOf, buckets, aggregate, barGran, barsOf, intervalsOf, INTERVALS, sumRange, lastAt, firstIndex, snapshotBlock, sumCols, treasuryReceiptTail } from './data.js';
+import { load, peek, previewed, loadScope, frame, windowOf, buckets, aggregate, barGran, barsOf, intervalsOf, INTERVALS, sumRange, lastAt, firstIndex, snapshotBlock, sumCols, treasuryReceiptTail } from './data.js';
 import { fmt, fmtDate, fmtDay, fmtPoint, fmtSpan, fmtMonth, fmtStamp, fmtTime, RANGE_LABEL, rangeDays, dayNum, isoDay } from './format.js';
 import { Chart, drawCharts, colorOf, ramp, rampAt, theme } from './chart.js';
 import { VENUE_COLOR, CLASSES, INTERVAL } from './catalog.js';
 import { h, icon, infoPop, menu, toast, download, copyText } from './ui.js';
 import { fillInfo } from './publishers.js';
 import { renderTable } from './table.js';
+import { readGenesisTrading } from './genesis.js';
 import { parseAmount, perPoint, balanceValue, fdvChoices, pointsChoices } from './calc.js';
 
 const pick = (obj, path) => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
@@ -564,6 +565,32 @@ export function buildTime(cfg, file, st, app) {
   };
 }
 
+// Retention observations use a shared elapsed-hour scale. The data ends at each wave's latest observation.
+function buildRetention(cfg, file, st) {
+  const retention = file.genesis_retention;
+  if (!retention?.hours?.length || !retention.waves?.length) return null;
+  const waves = retention.waves;
+  const iso = waves.some(wave => wave.id === st.iso) ? st.iso : null;
+  const elapsed = new Intl.NumberFormat('en-US', { maximumFractionDigits: 3 });
+  const x = retention.hours.map(hour => ({
+    key: String(hour), position: hour, tick: `${elapsed.format(hour)}h`, label: `${elapsed.format(hour)}h since distribution`,
+  }));
+  const series = waves.map((wave, i) => {
+    const id = wave.id, color = CYCLE[i % CYCLE.length];
+    const { values } = wave;
+    return { id, label: wave.label, color, values, draw: values, mark: 'line',
+      gappy: values.filter(v => v != null).length === 1, hidden: !!iso && id !== iso };
+  });
+  return {
+    type: 'time', positionAxis: true, unit: 'pct', yMin: 0, yMax: 1, unitLabel: 'Hours since distribution',
+    x, series, iso, legend: series.map(({ id, label, color }) => ({ id, label, color, key: 'line', fixed: series.length === 1 })),
+    table: () => ({
+      cols: [{ label: 'Hours since distribution' }, ...series.map(s => ({ label: s.label, num: true }))],
+      rows: x.map((point, i) => [point.tick, ...series.map(s => fmt(s.values[i], 'pct'))]),
+    }),
+  };
+}
+
 function timeTable({ gran, unit, series, total, x }) {
   const first = gran === 'p' ? 'Period end' : gran === 'w' || gran === 'wk' ? 'Week' : gran === 'm' ? 'Month' : gran === 'i' ? 'Time, UTC' : 'Date';
   const cols = [{ label: first }].concat(series.map(s => ({ label: s.label, num: true })), total ? [{ label: total.label, num: true }] : []);
@@ -574,6 +601,49 @@ function timeTable({ gran, unit, series, total, x }) {
     rows.push([gran === 'm' ? fmtMonth(x[b].key) : gran === 'i' ? fmtPoint(x[b].key).replace(' UTC', '') : fmtDate(x[b].key)].concat(vals.map(v => fmt(v, unit))));
   }
   return { cols, rows };
+}
+
+function buildTradingRetention(cfg, file) {
+  const status = file.stale ? `Stale as of ${fmtPoint(file.as_of)}` : null;
+  const notice = message => ({ type: 'notice', fit: true, legend: [], message, status });
+  if (!file.daily) return notice('Trading data unavailable');
+  const daily = file.daily;
+  const latest = daily.at(-1).metric;
+  const first = Date.parse(daily[0].at);
+  const fullWeek = Date.parse(daily.at(-1).at) - first >= 7 * 86400000;
+  const values = daily.map(({ metric }) => metric?.eligible > 0 ? metric.traded / metric.eligible : null);
+  if (!values.some(value => value != null)) {
+    return notice(latest ? 'No matched prior traders' : 'Trading data unavailable');
+  }
+  const walletCounts = (point, unit = 'wallets') => `${fmt(point.traded, 'count')} of ${fmt(point.eligible, 'count')} ${unit}`;
+  const spansYears = daily[0].at.slice(0, 4) !== daily.at(-1).at.slice(0, 4);
+  const x = daily.map(({ at, metric }, i) => {
+    const fullDate = fmtDate(at.slice(0, 10)), initial = i === 0;
+    const date = initial ? `${fullDate}, ${at.slice(11, 19).replace(/Z$/, '')} UTC` : fullDate;
+    const yearTick = spansYears && (initial || i === daily.length - 1 || at.slice(5, 10) === '01-01');
+    return {
+      key: at, position: (Date.parse(at) - first) / 86400000,
+      tick: initial && at.slice(11, 16) !== '06:00' ? 'First payout' : yearTick ? fullDate : fmtDay(at.slice(0, 10)),
+      label: metric ? `${date}, ${walletCounts(metric)}` : date, date,
+    };
+  });
+  const headline = {
+    value: latest?.eligible > 0 ? latest.traded / latest.eligible : null, unit: 'pct',
+    label: fullWeek ? 'Past 7 days' : 'Since payout',
+  };
+  return {
+    type: 'time', positionAxis: true, inspectMissing: true,
+    emptyTip: i => daily[i].metric ? 'No matched prior traders' : 'No observation', unit: 'pct', yMin: 0, yMax: 1,
+    x, legend: [],
+    series: [{ id: 'traded', label: 'Traded', color: 'blue', mark: 'line', values, draw: values, breaks: true,
+      gappy: values.filter(value => value != null).length === 1, path: values.includes(null) ? values : null }],
+    headline: headline.value == null ? null : headline, status,
+    table: () => ({
+      cols: [{ label: 'Reading date (UTC)' }, { label: 'Traded', num: true }, { label: 'Eligible', num: true }, { label: 'Share', num: true }],
+      rows: daily.map(({ metric }, i) => [x[i].date, fmt(metric?.traded, 'count'),
+        fmt(metric?.eligible, 'count'), fmt(values[i], 'pct')]),
+    }),
+  };
 }
 
 // ---------- the token's price since launch: the close as a line, the volume of each interval as bars beneath ----------
@@ -812,9 +882,12 @@ function buildDots(cfg, file, st, app) {
 function buildSegmented(cfg, file) {
   // the allocation, or a list the entry names (`list`: rows of label, share and key; `colorsBy` colours by key), with
   // each part's share in the legend and the time the split was taken (`asOf`)
-  const list = cfg.list ? pick(file, cfg.list) || [] : file.allocation || [];
+  const rows = cfg.list ? pick(file, cfg.list) || [] : file.allocation || [];
+  const list = cfg.labelsBy ? rows.filter(row => Object.hasOwn(cfg.labelsBy, row.key)) : rows;
+  if (cfg.labelsBy && (new Set(list.map(row => row.key)).size !== Object.keys(cfg.labelsBy).length ||
+      list.some(row => !Number.isFinite(row.share)))) return null;
   if (!list.length || !list.some(r => r.pct > 0 || r.share > 0)) return null;
-  const segs = list.map((r, i) => ({ label: String(r.label), pct: r.pct ?? r.share, color: (cfg.colorsBy && cfg.colorsBy[r.key]) || (cfg.colors || [])[i] || 'grey' }));
+  const segs = list.map((r, i) => ({ label: cfg.labelsBy ? cfg.labelsBy[r.key] : String(r.label), pct: r.pct ?? r.share, color: (cfg.colorsBy && cfg.colorsBy[r.key]) || (cfg.colors || [])[i] || 'grey' }));
   const at = cfg.asOf ? pick(file, cfg.asOf) : null;
   return {
     // where the legend prints each share, the bar carries none of its own (a narrow part cannot hold its figure)
@@ -822,7 +895,7 @@ function buildSegmented(cfg, file) {
     // a part with nothing in it has no place in the legend either (no vesting yet in a launch's first hours)
     legend: segs.filter(s => !cfg.list || s.pct > 0).map((s, i) => ({ id: 's' + i, label: s.label, value: cfg.list ? fmt(s.pct, 'pct') : null, color: s.color, key: 'rect', fixed: true })),
     table: () => ({
-      cols: [{ label: 'Allocation' }, { label: 'Share of supply', num: true }],
+      cols: [{ label: cfg.labelsBy ? 'Destination' : 'Allocation' }, { label: cfg.labelsBy ? 'Share of distribution' : 'Share of supply', num: true }],
       rows: segs.map(s => [s.label, fmt(s.pct, 'pct')]),
     }),
   };
@@ -845,7 +918,9 @@ function buildStat(cfg, file) {
   const label = f.n && count == null && f.orLabel ? f.orLabel
     : (f.label || '').replace('{date}', when ? fmtDate(String(when).slice(0, 10)) : '').replace('{n}', count == null ? '' : f.nUnit ? fmt(count, f.nUnit) : String(count));
   // `change`: the file's own change of the figure, a share (a price against 24 hours earlier)
-  let ch = f.change ? pick(file, f.change) : null, lab = label, du = 'pct';
+  const price = f.price ? pick(file, f.price) : null;
+  const valueLabel = Number.isFinite(price) && price > 0 ? `${fmt(v * price, 'usd')} at ${fmt(price, 'price')}` : label;
+  let ch = f.change ? pick(file, f.change) : null, lab = valueLabel, du = 'pct';
   // the fallback's label only with its figure: a launch's first five minutes have no launch price yet, so no change at all
   if (!Number.isFinite(ch) && f.or) { const alt = pick(file, f.or.change); if (Number.isFinite(alt)) { ch = alt; lab = f.or.label; } else lab = ''; }
   // an absolute change in the figure's own unit (`deltaPath`: holders against 24 hours earlier, since launch on the first
@@ -1055,7 +1130,7 @@ function buildUnlock(cfg, file) {
 
 // `days`: a time chart's periods as a table (renderDays)
 const buildDays = (cfg, file, st, app) => { const v = buildTime({ ...cfg, form: 'time' }, file, { ...st, cum: false }, app); return v && v.type === 'time' ? { type: 'days', grain: v.grain, unit: v.unit, x: v.x, series: v.series, legend: [], fit: true } : null; };
-const BUILD = { netbars: buildNet, days: buildDays, time: buildTime, price: buildPrice, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
+const BUILD = { netbars: buildNet, days: buildDays, time: buildTime, retention: buildRetention, tradingRetention: buildTradingRetention, price: buildPrice, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
 
 // what a view's model holds for its layout or its look, not its figures
 const NOT_FIGURES = new Set(['legend', 'plotH', 'fit', 'colors', 'color', 'notes', 'pager', 'interval', 'pick', 'missing', 'unitLabel']);
@@ -1285,11 +1360,16 @@ export class Card {
     const seq = ++this.seq, e = this.entry, st = this.st;
     // a scoped card reads the block the page filters select (its own file); its title may follow the scope. The
     // shell's meta and events (the reference day, event rules) load beside it
-    const [raw, extra, also] = await Promise.all([e.scoped ? loadScope(e.file, this.app.scopeKey()) : load(e.file),
+    const isolatedTrading = e.form === 'tradingRetention' && (this.app.rehearsalMode || previewed('var_live'));
+    const [raw, extra, also] = await Promise.all([isolatedTrading ? null : e.scoped ? loadScope(e.file, this.app.scopeKey()) : load(e.file),
       e.headline && e.headline.denFile ? load(e.headline.denFile) : null, e.also ? load(e.also) : null, this.app.ready]);
     if (this.dead || seq !== this.seq) return;
     this.el.classList.remove('is-loading');
     const { file, app } = this.readAt(raw, also);
+    if (e.form === 'tradingRetention') {
+      clearTimeout(this.tradingExpiry);
+      if (file.expires && !file.stale) this.tradingExpiry = setTimeout(() => this.update().catch(console.error), Math.max(1, file.expires - Date.now()));
+    }
     const by = e.titleBy && Object.values(this.app.G.f).find(v => e.titleBy[v]);
     this.setTitle(by ? e.titleBy[by] : e.title);
     if (!file) { this.file = null; this.drawn = null; this.empty(); return; }
@@ -1423,6 +1503,13 @@ export class Card {
    *  the file's half-hourly block, which carries the same names as the daily one; a file with no daily date yet is read
    *  that way at every range, drawn as at 7D. */
   readAt(raw0, also) {
+    if (this.entry.form === 'tradingRetention') {
+      const doc = peek('var_live'), token = doc?.token, history = doc?.genesis_payout_history;
+      const payout_history = history && typeof token?.contract === 'string' && typeof token?.chain === 'string' &&
+        token.contract.toLowerCase() === history.contract && token.chain.toLowerCase() === history.chain.toLowerCase()
+        ? history.payout_history : null;
+      return { file: readGenesisTrading(raw0, { ...token, payout_history }) || {}, app: this.app };
+    }
     // `also`: a second file a card reads beside its own, kept under `@<name>`
     const raw = also && raw0 ? { ...raw0, [`@${this.entry.also}`]: also } : raw0;
     const snaps = this.entry.intraday && raw ? snapshotBlock(raw, this.app.G.range) : null;
@@ -1628,7 +1715,7 @@ export class Card {
     if (plotted && v.table) items.push({ label: st.table ? 'View as chart' : 'View as table', value: 'table' });
     if (plotted && !st.table) items.push({ label: 'Download PNG', value: 'png' });
     items.push({ label: 'Copy link', value: 'link' });
-    if (v.type === 'time' && this.app.events && this.app.events.length) items.push({ sep: true }, { label: 'Events', value: 'events', kind: 'check', checked: st.events });
+    if (v.type === 'time' && !['retention', 'tradingRetention'].includes(this.entry.form) && this.app.events && this.app.events.length) items.push({ sep: true }, { label: 'Events', value: 'events', kind: 'check', checked: st.events });
     menu(anchor, items, it => {
       if (it.value === 'table') this.set({ table: !st.table });
       else if (it.value === 'events') this.set({ events: !st.events });
@@ -1641,6 +1728,8 @@ export class Card {
     const hd = this.headline, was = this.shown;
     this.shown = hd && !hd.text && Number.isFinite(hd.value) ? { value: hd.value, unit: hd.unit } : null;
     const rateEls = this.rates();
+    const status = view.status ? h('span', { class: 'hl-l hl-stale', text: view.status }) : null;
+    if (!hd && status) { this.hlEl.hidden = false; this.hlEl.replaceChildren(status); return; }
     // a card with figures beside its plot and no headline of its own (the price card: High, Low, Since launch) prints them alone
     if (!hd && rateEls) { this.hlEl.hidden = false; this.hlEl.replaceChildren(' ', rateEls); rateEls.classList.add('is-alone'); return; }
     if (!hd) { this.hlEl.replaceChildren(); this.hlEl.hidden = true; return; }
@@ -1658,6 +1747,7 @@ export class Card {
         dir === 'flat' ? null : icon(dir), h('span', { text: txt })));
     }
     kids.push(h('span', { class: 'hl-l', text: hd.label }));
+    if (status) kids.push(status);
     if (rateEls) kids.push(rateEls);
     if (hd.also && hd.also.length) kids.push(h('span', { class: 'hl-rates' }, hd.also.map(a => h('span', { class: 'hl-rate' }, h('b', { text: fmt(a.v, a.unit) }), ' ', h('span', { text: a.label })))));
     const e = this.entry;
@@ -1772,6 +1862,8 @@ export class Card {
       this.renderRows(cfg, view);
     } else if (view.type === 'days') {
       this.renderDays(view);
+    } else if (view.type === 'notice') {
+      this.bodyEl.replaceChildren(h('div', { class: 'card-notice', text: view.message }));
     } else {
       this.bodyEl.replaceChildren();
     }
@@ -1832,7 +1924,7 @@ export class Card {
       cell: r => {
         const v = r.row[c.field];
         if (c.kind === 'rank') return String(r.i + 1);
-        if (c.kind === 'split') return split(v, c.colorsBy || {}, c.labels || {});
+        if (c.kind === 'split') return v == null ? '—' : split(v, c.colorsBy || {}, c.labels || {});
         if (c.kind === 'address') {
           const a = address(v, c.explorer ? pick(this.file, c.explorer) : null), what = c.note && r.row[c.note];
           return what ? h('span', { class: 'addr-n' }, a, h('span', { class: 'addr-w', text: String(what) })) : a;
@@ -1910,6 +2002,7 @@ export class Card {
 
   dispose() {
     this.dead = true;
+    clearTimeout(this.tradingExpiry);
     if (this.lazyIo) this.lazyIo.disconnect();
     if (this.ivWatched) widths().unobserve(this.bodyEl);
     this.dropCharts();

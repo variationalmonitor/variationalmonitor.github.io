@@ -165,6 +165,11 @@ html:not(.has-page) .menu-btn { visibility: hidden; }
 /* a page without a Range (Research Library, Data): the as-of time sits on the title's own line, baselines aligned */
 .head.no-range .head-in { align-items: baseline; }
 .head.no-range .asof { grid-column: 2 / 4; grid-row: 2; animation: none; }
+@media (min-width: 761px) {
+  .head.no-range.has-wallet:not(.is-stuck) .head-in { align-items: center; }
+  .head.no-range.has-wallet:not(.is-stuck) .asof { grid-row: 1; }
+  .head.no-range.has-wallet .wallet-f { grid-column: 2 / 4; }
+}
 
 /* segmented control: a quiet track (control radius), the pressed option one step lighter (small radius) */
 .seg { display: inline-flex; gap: 2px; padding: 2px; background: var(--fill); border-radius: var(--r-ctl); }
@@ -194,6 +199,8 @@ html:not(.has-page) .menu-btn { visibility: hidden; }
 }
 .subhead-in { display: flex; align-items: flex-end; min-height: 40px; }
 .sub-l { display: flex; align-items: flex-end; min-width: 0; }
+.archive-link { padding: var(--sp-3) 0; font-size: var(--fs-13); color: var(--text-2); }
+.archive-link:hover { color: var(--text); }
 /* page tabs (Markets): the hit area reaches 8px past the label on each side; the underline is the label's width */
 .tabs { display: flex; gap: var(--sp-6); }
 .tabs button { position: relative; height: 40px; margin: 0 calc(-1 * var(--sp-2)); padding: 0 var(--sp-2); font: var(--fw-label) var(--fs-13)/1 var(--sans); letter-spacing: var(--tr-13); color: var(--text-3); white-space: nowrap; transition: color var(--t-fast) var(--ease); }
@@ -228,6 +235,7 @@ main { flex: 1; padding: var(--sp-5) var(--pad) var(--sp-8); }
   .page:has(> .span-3:not([hidden]):nth-child(2 of .span-3:not([hidden]))):not(:has(> .span-3:not([hidden]):nth-child(3 of .span-3:not([hidden])))) > .span-3 { grid-column: span 6; }
   .page:has(> .span-3:not([hidden])):not(:has(> .span-3:not([hidden]):nth-child(2 of .span-3:not([hidden])))) > .span-3 { grid-column: span 12; }
 }
+@media (min-width: 1001px) { .page.is-genesis { grid-auto-flow: dense; } }
 
 /* ---------- foot: the credit, at the end of the content (the viewport's bottom on a short page) ---------- */
 .foot { flex: none; padding: 0 var(--pad); border-top: 1px solid var(--line); }

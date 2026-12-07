@@ -94,13 +94,13 @@ const isPhone = () => window.matchMedia('(max-width: 760px)').matches;
 
 // Sampled dates on a category axis: every slot may carry its date, thinned to what fits at an even step, and the
 // first and last are always named. `ends` says how the first and last labels align ('left', 'right' or centred).
-function catTicks(x, plotW, bars, ends) {
+function catTicks(x, plotW, bars, ends, place) {
   const n = x.length, ticks = new Map();
   if (!n) return ticks;
   const font = `400 11px ${theme().mono}`, GAP = 16;
   const w = x.map(p => textWidth(p.tick, font));
   const slot = bars ? plotW / n : plotW / Math.max(1, n - 1);
-  const pos = i => (bars ? (i + 0.5) * slot : n > 1 ? i * slot : plotW / 2);
+  const pos = place || (i => (bars ? (i + 0.5) * slot : n > 1 ? i * slot : plotW / 2));
   const span = i => (i === 0 && ends.min === 'left' ? [pos(i), pos(i) + w[i]] : i === n - 1 && ends.max === 'right' ? [pos(i) - w[i], pos(i)] : [pos(i) - w[i] / 2, pos(i) + w[i] / 2]);
   ticks.set(0, x[0].tick);
   if (n === 1) return ticks;
@@ -226,7 +226,7 @@ function timeOption(m, W, H, small) {
   };
   // two to four labels on a small card, up to eight on a wide one
   const maxTicks = plotW < 150 ? 1 : clamp(Math.floor(plotW / (small ? 64 : 84)), 2, plotW < 420 ? 4 : 8);
-  const ticks = m.cat ? catTicks(m.x, plotW, hasBars, { min: alignMin, max: alignMax }) : xTicks(m.x, m.grain, maxTicks, m.range, geo);
+  const ticks = m.positionAxis ? null : m.cat ? catTicks(m.x, plotW, hasBars, { min: alignMin, max: alignMax }) : xTicks(m.x, m.grain, maxTicks, m.range, geo);
 
   // bar geometry: capped width, a gap between neighbours, and a 1px separator of the card's colour between stacked
   // segments
@@ -323,7 +323,7 @@ function timeOption(m, W, H, small) {
       itemStyle: { color, borderColor: t.card, borderWidth: s.gappy ? 1.5 : 2, opacity: s.faint ? 0.5 : 1 },
       areaStyle: s === wash ? { color: gradient(color, s.faint ? 0.1 : 0.2), origin: 'start' } : area ? { color, opacity: s.wash ?? 0.1 } : undefined,
       emphasis: { scale: false, lineStyle: { width: primary(s) ? 2.5 : s.dim ? 1.5 : 2 }, areaStyle: s === wash ? { color: gradient(color, s.faint ? 0.1 : 0.2), origin: 'start' } : area ? { color, opacity: s.wash ?? 0.1 } : undefined },
-      data: banded ? tops.get(s) : s.path || s.draw,
+      data: m.positionAxis ? s.draw.flatMap((value, i) => value == null && !s.breaks ? [] : [[m.x[i].position, value]]) : banded ? tops.get(s) : s.path || s.draw,
     };
   });
   series.unshift(...bands);
@@ -399,18 +399,11 @@ function timeOption(m, W, H, small) {
     textStyle: { fontFamily: t.sans },
     // the plot starts 12px past the widest tick label, which sits at the card's text edge; the dates take 24px beneath
     grid: { left: labW + 12, right, top, bottom: 24, containLabel: false },
-    xAxis: {
-      type: 'category', data: m.x.map(p => p.key), boundaryGap: hasBars,
+    xAxis: m.positionAxis ? {
+      type: 'value', min: 0, max: m.x.at(-1).position || 1, splitNumber: maxTicks,
       axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false },
-      axisLabel: {
-        // every position answers with text of full height (a figure space where there is no tick): the library
-        // sizes the room beneath the plot from a sample of positions, and must not find them all empty
-        ...baseAxisLabel(t), margin: 10, interval: i => ticks.has(i), formatter: (_, i) => ticks.get(i) || '\u2007',
-        // sampled dates are spaced here, and their first and last labels are never dropped
-        // xTicks has already spaced a time axis's labels, so none is hidden by the library's own guess
-        hideOverlap: false, alignMinLabel: alignMin, alignMaxLabel: alignMax,
-      },
-    },
+      axisLabel: { show: false },
+    } : xAxis,
     yAxis: {
       type: 'value', splitNumber: 4, min: yLo, max: yHi, interval: yStep,
       axisLine: { show: false }, axisTick: { show: false },
@@ -779,7 +772,7 @@ export class Chart {
     let i = s.draw.length - 1;
     while (i >= 0 && s.draw[i] == null) i--;
     if (i < 0) return;
-    const [cx, cy] = [this.ec.convertToPixel({ xAxisIndex: 0 }, i), this.ec.convertToPixel({ yAxisIndex: 0 }, s.draw[i])];
+    const [cx, cy] = [this.xPixel(i), this.ec.convertToPixel({ yAxisIndex: 0 }, s.draw[i])];
     const ring = el('span', 'pulse');
     ring.style.left = `${cx}px`; ring.style.top = `${cy}px`;
     this.host.append(ring);
@@ -865,9 +858,15 @@ export class Chart {
     }
     // bars say what one bar is: a small unit label at the top-left of the plot
     if (m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: `400 11px ${t.sans}` } });
-    const px = i => this.ec.convertToPixel({ xAxisIndex: 0 }, i);
+    const px = i => this.xPixel(i);
     const py = v => this.ec.convertToPixel({ yAxisIndex: 0 }, v);
     const vis = m.series.filter(s => !s.hidden);
+    if (m.positionAxis) {
+      const ends = { min: 'left', max: 'right' }, last = m.x.length - 1;
+      const ticks = catTicks(m.x, r.width, false, ends, i => px(i) - r.x);
+      ticks.forEach((text, i) => g.push({ type: 'text', silent: true, z: 1, x: px(i), y: r.y + r.height + 10,
+        style: { text, fill: t.text3, font: `400 11px ${t.mono}`, textAlign: i === 0 ? 'left' : i === last ? 'right' : 'center' } }));
+    }
 
     // the zero line reads one step stronger than the grid: over the grid's own line where zero is the foot of
     // the axis, and as a rule of its own where the series cross it
@@ -989,7 +988,7 @@ export class Chart {
     // the pointer says a click opens something only over the plot
     this.cv.classList.toggle('is-pick', this.under(x, y) >= 0);
     if (raw == null || Number.isNaN(raw)) return;
-    this.setHover(this.observed(clamp(Math.round(raw), 0, this.count() - 1)), x, y, true);
+    this.setHover(this.observed(this.axisIndex(raw)), x, y, true);
   }
 
   /** What a click at (x, y) opens: on a time chart's plot, the nearest observation; on a waterfall, the row. -1 elsewhere. */
@@ -997,16 +996,33 @@ export class Chart {
     const m = this.model, r = this.rect(), time = !!m && m.type === 'time';
     if (!pickable(m) || !r || y < r.y || y > r.y + r.height || (time && (x < r.x || x > r.x + r.width))) return -1;
     const raw = time ? this.ec.convertFromPixel({ xAxisIndex: 0 }, x) : this.ec.convertFromPixel({ yAxisIndex: 0 }, y);
-    return raw == null || Number.isNaN(raw) ? -1 : this.observed(clamp(Math.round(raw), 0, this.count() - 1));
+    return raw == null || Number.isNaN(raw) ? -1 : this.observed(this.axisIndex(raw));
+  }
+
+  xPixel(i) {
+    const m = this.model;
+    return this.ec.convertToPixel({ xAxisIndex: 0 }, m.positionAxis ? m.x[i].position : i);
+  }
+
+  axisIndex(value) {
+    const m = this.model;
+    if (!m.positionAxis) return clamp(Math.round(value), 0, this.count() - 1);
+    let lo = 0, hi = m.x.length - 1;
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (m.x[mid].position <= value) lo = mid;
+      else hi = mid;
+    }
+    return Math.abs(m.x[lo].position - value) <= Math.abs(m.x[hi].position - value) ? lo : hi;
   }
 
   /** Ask for the next level at index i: `vm:pick` from the plot, with this chart and the index. */
   pick(i) { if (i >= 0) this.host.dispatchEvent(new CustomEvent('vm:pick', { bubbles: true, detail: { chart: this, index: i } })); }
 
-  /** The nearest index that holds an observation, so the crosshair never rests on an empty day. */
-  observed(i) {
+  /** The nearest observation, or the inspected day on charts whose absent readings have a meaning. */
+  observed(i, nearest = false) {
     const m = this.model;
-    if (m.type !== 'time') return i;
+    if (m.type !== 'time' || (m.inspectMissing && !nearest)) return i;
     const has = k => m.series.some(s => !s.hidden && s.values[k] != null);
     for (let d = 0; d < m.x.length; d++) {
       if (i - d >= 0 && has(i - d)) return i - d;
@@ -1027,7 +1043,7 @@ export class Chart {
     e.preventDefault();
     const cur = this.idx < 0 ? n - 1 : this.idx;
     let i = e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : clamp(cur + (e.key === fwd ? 1 : -1), 0, n - 1);
-    if (this.model.type === 'time') {
+    if (this.model.type === 'time' && !this.model.inspectMissing) {
       const has = k => this.model.series.some(s => !s.hidden && s.values[k] != null);
       const step = e.key === fwd || e.key === 'Home' ? 1 : -1;
       while (i > 0 && i < n - 1 && !has(i)) i += step;
@@ -1036,7 +1052,7 @@ export class Chart {
     this.setHover(i, null, null, true);
   }
 
-  focusLast() { const n = this.count(); if (n) this.setHover(this.model.type === 'time' ? this.observed(n - 1) : 0, null, null, true); }
+  focusLast() { const n = this.count(); if (n) this.setHover(this.model.type === 'time' ? this.observed(n - 1, true) : 0, null, null, true); }
 
   leave() { this.cv.classList.remove('is-pick'); this.hide(); if (this.onHover) this.onHover(-1, this); }
 
@@ -1067,7 +1083,7 @@ export class Chart {
     this.idx = i;
     const time = m.type === 'time';
     const n = this.count();
-    const c = time ? this.ec.convertToPixel({ xAxisIndex: 0 }, i) : this.ec.convertToPixel({ yAxisIndex: 0 }, i);
+    const c = time ? this.xPixel(i) : this.ec.convertToPixel({ yAxisIndex: 0 }, i);
     const xs = this.xh.style;
     if (time) {
       const band = m.series.some(s => !s.hidden && s.mark === 'bar') ? r.width / n : 0;
@@ -1147,7 +1163,7 @@ function tipContent(m, i) {
     const vis = m.series.filter(s => !s.hidden && s.values[i] != null);
     const order = m.stacked ? [...vis].reverse() : vis;
     order.forEach(s => rows.append(tipRow(colorOf(s.color), fmt(s.values[i], s.unit || m.unit), s.label, '', s.mark === 'line' ? '' : s.mark === 'marker' ? 'dot' : 'sq')));
-    if (!vis.length) rows.append(tipRow(null, '—', 'No observation'));
+    if (!vis.length) rows.append(tipRow(null, '—', m.emptyTip?.(i) || 'No observation'));
     if (m.total && m.total.values[i] != null && vis.length > 1) rows.append(tipRow(null, fmt(m.total.values[i], m.total.unit || m.unit), m.total.label, 'is-total'));
     // figures behind the plotted one (long, short and their difference behind a ratio)
     // a pane's series (`plain`) are rows of their own with their colour, not a total

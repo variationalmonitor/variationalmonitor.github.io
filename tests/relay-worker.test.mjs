@@ -68,6 +68,23 @@ test("the public Treasury checks every five seconds with no token or exchange co
   assert.equal(relay.period(), relay.cfg.IDLE_TICK_MS);
 });
 
+test("an idle Treasury recovers a slow second verification without slowing healthy polls or a live token reader", async () => {
+  const relay = Object.create(Relay.prototype), rpc = {};
+  const limits = [];
+  const reader = { async poll() { limits.push(this.readMs); return {}; } };
+  Object.assign(relay, { role: "live", cfg: settings({}), links: new Map(), next: {}, treasuryRpc: rpc,
+    treasury: { rpc, reader, ok: false }, hub: { begin() {} } });
+  relay.tickEnd = Date.now() + 3500;
+  await relay.pollTreasury();
+  await relay.pollTreasury();
+  relay.treasury.ok = false;
+  relay.token = {};
+  await relay.pollTreasury();
+  assert.equal(limits[0], 6000);
+  assert.ok(limits[1] > 0 && limits[1] <= 3500);
+  assert.ok(limits[2] > 0 && limits[2] <= 3500);
+});
+
 test("the watch sends the relay's line as it is, capped, and nothing empty", async (t) => {
   const sent = [];
   t.mock.method(globalThis, "fetch", async (url, init) => { sent.push(JSON.parse(init.body).text); return new Response("{}", { status: 200 }); });

@@ -1,6 +1,7 @@
 """token.json: Polymarket-implied FDV and launch date, weekly points, allocation."""
 from __future__ import annotations
 
+import csv
 import math
 import re
 from datetime import datetime
@@ -13,6 +14,13 @@ from .util import iso_z, money, parse_time, utc_now
 POINTS = re.compile(
     r"For week (?P<week>\d+) of the Omni points program, (?P<points>[\d,]+) points "
     r"were distributed across (?P<accounts>[\d,]+) accounts")
+
+
+def write_points_archive(path, rows):
+    with path.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=("date", "week", "accounts", "points"))
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 # ------------------------------------------------------------------- median

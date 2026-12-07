@@ -1,21 +1,19 @@
 // The wallet lookup ($VAR, live state): a wallet's Genesis Distribution in the site's side panel (the `aside.ins` the
 // chart panels use, a sheet on a phone), loaded on the first lookup with the panel's stylesheet. It reads one file, the
 // one holding addresses that start with the same two hex characters, and shows what the chain shows: the tokens
-// received, the part still held (in the wallet or a vesting contract it owns), where the rest went, and the wallet's own
+// received, the part still held (in the original wallet), where the rest went, and the wallet's own
 // transfers of them. No label on any wallet. Typing an address never puts it in the page's address; only Copy link makes
 // a link that carries it (`?wallet=`). The camera makes a share card (1200 x 675), the share sheet on a phone.
 
-import { ROOT, peek } from './data.js';
+import { peek } from './data.js';
+import { GENESIS_DESTINATIONS as WHERE } from './catalog.js';
 import { fmt, fmtDate, fmtDay, fmtTime, fmtPoint } from './format.js';
 import { colorOf, theme } from './chart.js';
 import { h, icon, toast, copyText, download } from './ui.js';
 import { renderTable } from './table.js';
 import { stylesheet, pathTo } from './route.js';
 
-// the colours and names of where tokens are, as the page's segmented bar and the table's bars have them
-const WHERE = [['held', 'Held by recipient', 'blue'], ['locked', 'Locked in vesting', 'teal'], ['exchange', 'Sent to an exchange', 'amber'],
-  ['pool', 'Into DEX pools', 'coral'], ['elsewhere', 'Moved elsewhere', 'grey']];
-const KIND = { claim: 'Claimed', exchange: 'Exchange', pool: 'DEX pool', wallet: 'Wallet', contract: 'Contract', locked: 'Vesting' };
+const KIND = { claim: 'Distributed', exchange: 'Exchange', pool: 'DEX pool', wallet: 'Wallet', returned: 'Returned', contract: 'Contract' };
 const GLYPH = {
   close: '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 3l6 6M9 3 3 9"/></svg>',
   link: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M6.8 9.2a2.5 2.5 0 0 0 3.5 0l2.2-2.2A2.5 2.5 0 0 0 9 3.5l-.8.8"/><path d="M9.2 6.8a2.5 2.5 0 0 0-3.5 0L3.5 9A2.5 2.5 0 0 0 7 12.5l.8-.8"/></svg>',
@@ -95,6 +93,18 @@ export async function latest(address, at) {
   return mine === asked ? { f, mine } : null;
 }
 
+// A wallet can have a verified token balance without receiving an allocation. Keep that balance even when payout
+// coverage is missing, and do not draw legacy held amounts or destinations from the general ledger response.
+export function walletPresentation(answer) {
+  const book = answer?.genesis;
+  if (Array.isArray(book?.row)) return { f: { ...answer, cats: book.cats, kinds: book.kinds }, row: book.row };
+  if (!Array.isArray(answer?.row)) return { f: null, row: null };
+  const [rank, received, , , , , balance] = answer.row;
+  const verifiedReceipt = Number.isSafeInteger(rank) && rank > 0 && Number.isFinite(received) && received >= 0;
+  const knownAmount = verifiedReceipt || (rank == null && received === 0);
+  return { f: answer, row: [verifiedReceipt ? rank : null, knownAmount ? received : null, null, null, null, [], Number.isFinite(balance) ? balance : null] };
+}
+
 /** Open the panel on a wallet (lowercase 0x address); `at`: the folder of lookup files. */
 export async function open(app, address, at) {
   A = app;
@@ -117,13 +127,12 @@ export async function open(app, address, at) {
   if (opening || !cur) head.title.replaceChildren(h('a', { class: 'addr', href: `${explorerOf()}/address/${address}`, target: '_blank', rel: 'noopener noreferrer', title: address, text: short(address) }));
   const got = await latest(address, at);
   if (!got) return;
-  const { f, mine } = got;
+  const { f: answer, mine } = got;
   // too many lookups right now: what the panel shows stays, quietly, and it asks again after the seconds stated, unless
   // another lookup or the panel closing has come first
-  if (f && f.retry) { again = setTimeout(() => { if (mine === asked && root && !root.hidden) open(app, address, at); }, f.retry * 1000); return; }
+  if (answer?.retry) { again = setTimeout(() => { if (mine === asked && root && !root.hidden) open(app, address, at); }, answer.retry * 1000); return; }
   root.classList.remove('is-busy');
-  const row = f && f.rows ? f.rows[address.slice(2)] : null;
-  cur = { address, f, row };
+  cur = { address, ...walletPresentation(answer) };
   paint();
   if (opening) root.focus({ preventScroll: true });
 }
@@ -167,7 +176,7 @@ function paint() {
       h('span', { class: 'hl-sub' }, h('span', { class: 'hl-l', text: price != null ? `${fmt(v * price, 'usd')} at ${fmt(price, 'price')}` : '' }))));
   // no allocation: said in the label style, and the balance it holds now, if any
   if (!recipient) {
-    head.when.replaceChildren(...(unknown ? [] : [h('span', { text: 'No Genesis Distribution' })]));
+    head.when.textContent = unknown ? 'Distribution data unavailable' : 'No Genesis Distribution';
     body.replaceChildren(...(row && row[6] > 0 ? [h('div', { class: 'ins-tiles' }, tile('balance', 'Balance', row[6]))] : []));
     return;
   }
@@ -175,6 +184,11 @@ function paint() {
   head.when.replaceChildren(h('span', { text: `${fmt(x.rank, 'count')} of ${fmt(f.recipients, 'count')}` }), h('span', { class: 'ins-sep', 'aria-hidden': 'true' }),
     h('span', { text: `As of ${fmtPoint(String(f.as_of).slice(0, 16) + 'Z')}` }));
   const tiles = h('div', { class: 'ins-tiles' }, tile('received', 'Received', x.received), x.held != null ? tile('held', 'Held', x.held) : null);
+  if (x.n == null) {
+    if (Number.isFinite(row[6])) tiles.append(tile('balance', 'Balance', row[6]));
+    body.replaceChildren(tiles);
+    return;
+  }
   // the wallet's own bar of where its tokens are, with its legend (none while the ledger cannot say)
   const parts = x.where ? WHERE.filter(([k]) => x.where[k] > 0) : [];
   const bar = h('div', { class: 'segbar', role: 'img', 'aria-label': parts.map(([k, l]) => `${l} ${fmt(x.where[k], 'pct')}`).join(', ') },
@@ -186,7 +200,7 @@ function paint() {
   const cols = [
     { label: 'Time, UTC', cell: m => `${fmtDay(new Date(m.t * 1000).toISOString())}, ${fmtTime(new Date(m.t * 1000).toISOString()).replace(' UTC', '')}` },
     { label: 'Tokens', num: true, cell: m => fmt(m.tokens, 'tokens') },
-    { label: 'To', cell: m => (m.kind === 'claim' ? 'Claimed' : h('span', { class: 'tr-to' }, h('span', { text: KIND[m.kind] || m.kind }), ' ',
+    { label: 'Counterparty', cell: m => (m.kind === 'claim' ? 'Distributed' : h('span', { class: 'tr-to' }, h('span', { text: KIND[m.kind] || m.kind }), ' ',
       h('a', { class: 'addr', href: `${ex}/address/${m.to}`, target: '_blank', rel: 'noopener noreferrer', title: m.to, text: short(m.to) }))) },
   ];
   const t = renderTable({ cols, rows: list, caption: 'Transfers' });

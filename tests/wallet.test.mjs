@@ -16,6 +16,16 @@ const addr = n => '0x' + n.toString(16).padStart(40, '0');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const reply = (row, ms) => new Promise(r => setTimeout(() => r({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({ row, as_of: '2026-03-31T12:00:00Z' }) }), ms));
 
+test('Genesis wallet lookup preserves proven balances and distinguishes a zero allocation from unknown coverage', () => {
+  const legacy = { row: [1, 700, 650, [600, 50], 1, [], 900] };
+  const original = { row: [1, 700, 600, [600, 0, 0, 100], 0, [], 900], cats: ['held'] };
+  assert.deepEqual(W.walletPresentation({ ...legacy, genesis: original }).row, original.row);
+  assert.deepEqual(W.walletPresentation(legacy).row, [1, 700, null, null, null, [], 900]);
+  assert.deepEqual(W.walletPresentation({ row: [null, 0, 0, null, 0, [], 250] }).row, [null, 0, null, null, null, [], 250]);
+  assert.deepEqual(W.walletPresentation({ row: [null, null, null, null, null, [], 250] }).row, [null, null, null, null, null, [], 250]);
+  assert.deepEqual(W.walletPresentation(null), { f: null, row: null });
+});
+
 test('two lookups answered out of order: the panel takes the second wallet\'s answer, never the first\'s late one (B24)', async () => {
   const A = addr(0xa1), B = addr(0xb2);
   globalThis.fetch = async u => (u.endsWith(A) ? reply([5, 11, 11], 60) : reply([3, 22, 22], 5));

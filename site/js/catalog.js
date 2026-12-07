@@ -82,15 +82,15 @@ export const NAV = [
           // live once one of its cards has something to show (`readyWhen`: the file's paths, any of them holding a figure);
           // until then `Not Live` in the rail, not a link, and its address shows the Price page (the dress rehearsal,
           // 4 Dec 2026: between the first trade and the token's facts both pages were blank)
-          { id: 'token/var/genesis', label: 'Genesis Distribution', liveOnly: true, wallet: true, state: VAR_STATE, tag: 'Not Live',
-            readyWhen: ['genesis.claimed', 'did.rows', 'bands.rows', 'top', 'hourly.claimed_share'] },
+          { id: 'token/var/genesis', label: 'Genesis Distribution', liveOnly: true, wallet: true, range: false, state: VAR_STATE, tag: 'Not Live',
+            readyWhen: ['genesis_distribution.genesis.claimed', 'genesis_recipients.rows', 'genesis_retention.hours'] },
           { id: 'token/var/holders', label: 'Holders', liveOnly: true, wallet: true, state: VAR_STATE, tag: 'Not Live',
             readyWhen: ['holders.count', 'holders.bands', 'holders.top', 'hourly.holders'] },
         ],
       },
-      { id: 'token/rewards', label: 'Rewards and Points' },
     ],
   },
+  { section: 'Rewards', pages: [{ id: 'token/rewards', label: 'Rewards', phaseFrom: 'token/var', archive: 'data/omni-points-history.csv' }] },
   // one list of pieces; an old link to a piece (`/research/<slug>`, or `#/research/<slug>`) lands on the list
   { section: 'Research', pages: [{ id: 'research', label: 'Research Library', kind: 'research', range: false }] },
 ];
@@ -150,9 +150,11 @@ export const VENUE_COLOR = { hl: 'teal', lighter: 'sky' };
 export const INTERVAL = { key: 'interval', label: 'Interval', options: [{ v: 'd', label: 'Daily' }, { v: 'w', label: 'Weekly' }, { v: 'm', label: 'Monthly' }] };
 
 const S = (col, label, color, extra) => ({ col, label, color, ...extra });
-// where claimed $VAR tokens are (var_live.json did.rows keys): one colour each, the bar and the table's per-wallet bars alike
-const WHERE_COLORS = { held: 'blue', locked: 'teal', exchange: 'amber', pool: 'coral', elsewhere: 'grey' };
-const WHERE_LABELS = { held: 'Held by recipient', locked: 'Locked in vesting', exchange: 'Sent to an exchange', pool: 'Into DEX pools', elsewhere: 'Moved elsewhere' };
+// The same destination labels and colours on the Genesis chart, recipients table and wallet panel.
+export const GENESIS_DESTINATIONS = [['held', 'Held by recipient', 'blue'], ['exchange', 'Sent to an exchange', 'amber'],
+  ['pool', 'Into DEX pools', 'coral'], ['elsewhere', 'Moved elsewhere', 'grey']];
+const WHERE_COLORS = Object.fromEntries(GENESIS_DESTINATIONS.map(([key, , color]) => [key, color]));
+const WHERE_LABELS = Object.fromEntries(GENESIS_DESTINATIONS.map(([key, label]) => [key, label]));
 const byGroup = prefix => GROUPS.map(([k, l, c]) => S(`${prefix}.${k}`, l, c));
 // the three groups of the whole universe: TradFi is every perpetual or swap on a non-crypto underlying
 const TOP = prefix => [S(`${prefix}.crypto_majors`, 'Crypto majors', 'blue'), S(`${prefix}.other_crypto`, 'Other crypto', 'sky'), S(`${prefix}.tradfi`, 'TradFi', 'amber')];
@@ -1058,30 +1060,35 @@ export const CATALOG = [
     figure: { path: 'treasury.since_launch', unit: 'usd', whole: true, hideZero: true },
   },
   {
-    id: 'var.t_claimed', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'Genesis Distribution claimed', titleShort: 'Claimed',
-    info: 'Tokens that have left the Genesis Distribution contract for recipients, as a share of the tokens the contract received, and the number of distinct recipient addresses.',
-    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
-    figure: { path: 'genesis.share', unit: 'pct', label: '{n} recipients', n: 'genesis.recipients', nUnit: 'count' },
+    id: 'var.t_claimed', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: '$VAR distributed',
+    titleFrom: { path: 'token.symbol', format: '${} distributed' },
+    info: 'Total tokens sent from the Genesis Distribution contract to recipients. The USD value uses the current reference price.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', asOfPath: 'ledger_as_of',
+    figure: { path: 'genesis_distribution.genesis.claimed', unit: 'tokens', price: 'market.price' },
   },
   {
-    id: 'var.t_held', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'Claimed tokens still held', titleShort: 'Still held',
-    info: "Share of the claimed tokens their recipients still hold: in the recipient's own address, or locked in a vesting contract the recipient owns. Tokens a recipient received from elsewhere count as moved first.",
-    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
-    figure: { path: 'genesis.held_share', unit: 'pct', label: '{n} tokens', n: 'genesis.held', nUnit: 'tokens' },
+    id: 'var.t_recipients', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'Recipient wallets',
+    info: 'Distinct wallet addresses that received tokens from the Genesis Distribution.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', asOfPath: 'ledger_as_of',
+    figure: { path: 'genesis_distribution.genesis.recipients', unit: 'count' },
   },
   {
-    // spec 42: what recipients sent to an exchange (its own address, or a deposit address learned from it) or into a DEX
-    // pool in the last 24 hours
-    id: 'var.t_venues', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'To exchanges and DEXs, 24h', titleShort: 'To exchanges, 24h',
-    info: "Tokens Genesis Distribution recipients sent in the 24 hours to the time stated to an exchange (an address {exchanges or} publishes, or one that forwarded tokens to it) or into a DEX pool. The label is its share of the tokens claimed.",
-    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
-    figure: { path: 'genesis.to_venues_24h', unit: 'tokens', label: '{n} of claimed', n: 'genesis.to_venues_share', nUnit: 'pct', hideZero: true },
+    id: 'var.t_held', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'Still held by recipients',
+    info: 'Share of distributed tokens still in the original recipient wallets. Each token has equal weight.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', asOfPath: 'ledger_as_of',
+    figure: { path: 'genesis_distribution.genesis.held_share', unit: 'pct', label: '{n} tokens', n: 'genesis_distribution.genesis.held', nUnit: 'tokens' },
   },
   {
-    id: 'var.t_exited', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'Recipients that exited', titleShort: 'Exited',
-    info: "Recipients that claimed and now hold under 0.1% of their claim, counting tokens locked in a vesting contract they own as held, as a share of all recipients that claimed. The label is the number of addresses.",
-    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
-    figure: { path: 'genesis.exited_share', unit: 'pct', label: '{n} wallets', n: 'genesis.exited', nUnit: 'count', hideZero: true },
+    id: 'var.t_venues', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'To exchanges and DEXs, 24h',
+    info: 'Distributed tokens that recipients sent to recognized exchange addresses or DEX pools in the past 24 hours. The share is relative to all distributed tokens.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', asOfPath: 'ledger_as_of',
+    figure: { path: 'genesis_distribution.genesis.to_venues_24h', unit: 'tokens', label: '{n} of tokens distributed', n: 'genesis_distribution.genesis.to_venues_share', nUnit: 'pct' },
+  },
+  {
+    id: 'var.t_exited', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'Recipients that fully exited',
+    info: 'Share of recipient wallets that still hold less than 0.1% of the airdrop tokens they received in their own wallet.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', asOfPath: 'ledger_as_of',
+    figure: { path: 'genesis_distribution.genesis.exited_share', unit: 'pct', label: '{n} wallets', n: 'genesis_distribution.genesis.exited', nUnit: 'count' },
   },
   {
     // the price as a line with the volume of each interval as bars beneath it, on one time axis; five-minute candles
@@ -1137,44 +1144,35 @@ export const CATALOG = [
     controls: [BURN_UNIT],
   },
   {
-    // lines from the first hours on (`thin: false`): a launch's first day has fewer than 14 hours
-    id: 'var.claimed', tab: 'token/var/genesis', span: 6, rows: 2, state: 'live', thin: false, title: 'Genesis Distribution, claimed and still held',
-    info: "Tokens claimed from the Genesis Distribution and the part of them still held by their recipients (in their own address or a vesting contract they own), cumulative at the end of each hour, as shares of the distribution. The gap is what recipients moved on.",
-    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', shape: 'ledger:hourly',
-    unit: 'pct', agg: 'last', mark: 'line',
-    series: [S('claimed_share', 'Claimed', 'blue'), S('held_share', 'Still held', 'teal')],
-    // the file's events marked on this chart (`fileEvents`: those whose `on` is claimed): claiming opened
-    fileEvents: 'claimed',
-    // the latest claims, each a transaction; live events add to it (varlive.js)
-    tape: { list: 'claims_latest', n: 5, title: 'Latest claims', wallet: true },
+    id: 'var.claimed', tab: 'token/var/genesis', span: 6, rows: 2, form: 'retention', state: 'live', title: 'Share of airdrop still held',
+    info: 'Each line shows a verified distribution wave. At each elapsed hour, the token-weighted share divides the tokens still in the original recipient wallets by the amount distributed in that wave by then. Lines end at the latest verified point.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', asOfPath: 'ledger_as_of', keys: ['genesis_retention.hours'],
   },
   {
-    id: 'var.where', tab: 'token/var/genesis', span: 6, form: 'segmented', state: 'live', title: 'Claimed tokens, by where they are',
-    info: "Claimed tokens by where they were at the time stated; tokens received from elsewhere count as moved first. Locked: a vesting contract the recipient owns. Exchange: an address {exchanges or} publishes, or one forwarding to it. DEX pools: sales and liquidity. Elsewhere: any other address.",
-    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['did.rows'],
-    list: 'did.rows', asOf: 'did.at', colorsBy: WHERE_COLORS,
+    id: 'var.where', tab: 'token/var/genesis', span: 6, form: 'segmented', state: 'live', title: 'Distribution by destination, since launch',
+    info: 'Shows where the original allocations were held or sent. Unrelated balances are spent first, and direct returns restore the amount attributed to that destination. Each distributed token is counted once. Transfers beyond the first destination are outside coverage.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', asOfPath: 'genesis_distribution.did.at', keys: ['genesis_distribution.did.rows'],
+    list: 'genesis_distribution.did.rows', asOf: 'genesis_distribution.did.at', colorsBy: WHERE_COLORS, labelsBy: WHERE_LABELS,
   },
   {
-    id: 'var.bands', tab: 'token/var/genesis', span: 6, form: 'hbar', state: 'live', title: 'Recipients, by allocation size',
-    info: 'Recipient addresses by tokens claimed from the Genesis Distribution, in bands of size: how many sit in each band, or the band\'s share of the distribution. The median allocation is the middle recipient\'s claim.',
-    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['bands.rows'],
-    list: 'bands.rows', category: 'Tokens received', oneHue: true, rowH: 32,
+    id: 'var.bands', tab: 'token/var/genesis', span: 6, form: 'hbar', state: 'live', title: 'Recipients by amount received',
+    info: 'Groups recipient wallets by how many tokens they received. Switch between wallet counts and each group’s share of distributed tokens. The median is the middle amount received.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', asOfPath: 'ledger_as_of', keys: ['genesis_distribution.bands.rows'],
+    list: 'genesis_distribution.bands.rows', category: 'Tokens received', oneHue: true, rowH: 32,
     controls: [{
       key: 'measure', label: 'Measure', default: 'recipients', options: [
         { v: 'recipients', label: 'Recipients', set: { field: 'recipients', unit: 'count', name: 'Recipients', other: { name: 'Share of the distribution', unit: 'pct', field: 'share' } } },
         { v: 'share', label: 'Share', set: { field: 'share', unit: 'pct', name: 'Share of the distribution', other: { name: 'Recipients', unit: 'count', field: 'recipients' } } },
       ],
     }],
-    headline: { rule: 'value', path: 'bands.median', unit: 'tokens', label: 'Median allocation', suffix: 'token.symbol' },
-    // spec 42: each band's share of its claimed tokens still held, at the end of its row
+    headline: { rule: 'value', path: 'genesis_distribution.bands.median', unit: 'tokens', label: 'Median amount received', suffix: 'token.symbol' },
     tail: { field: 'held_share', unit: 'pct', title: 'Still held' },
   },
   {
-    // each wallet's own bar of where its claim is, in the colours of the card above; Holding and Exited filter by what
-    // is still held; Received, Held and Share sort
     id: 'var.top', tab: 'token/var/genesis', span: 12, form: 'rows', state: 'live', title: 'Largest Genesis Distribution recipients',
-    info: 'Recipient addresses ranked by tokens claimed from the Genesis Distribution: where the claim is, what is still held, the claim\'s share of the distribution, and 24h, the tokens moved in or out over 24 hours other than the claim. Exited: under 0.1% of the claim still held.',
-    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['top'], list: 'top', pageSize: 10, sortable: true, opens: 'wallet',
+    info: 'Wallets ranked by the amount received. Held % divides the amount in the original recipient wallet by the amount received. The 24h column shows net transfers over the last 24 hours, excluding distributions. Exited wallets hold less than 0.1% of the amount received.',
+    source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', asOfPath: 'genesis_recipients.at', keys: ['genesis_recipients.rows'],
+    list: 'genesis_recipients.rows', pageSize: 10, sortable: true, opens: 'wallet',
     controls: [{
       key: 'show', label: 'Show', default: 'all', options: [
         { v: 'all', label: 'All', set: { rowsWhere: null } },
@@ -1187,11 +1185,15 @@ export const CATALOG = [
       { label: 'Where', field: 'where', kind: 'split', colorsBy: WHERE_COLORS, labels: WHERE_LABELS },
       { label: 'Received', field: 'tokens', unit: 'tokens', num: true, sort: true },
       { label: 'Held', field: 'held', unit: 'tokens', num: true, sort: true },
-      // spec 42: the tokens moved in or out over the last 24 hours, the claim left out
+      { label: 'Held %', field: 'held_share', unit: 'pct', num: true, sort: true },
       { label: '24h', field: 'change_24h', unit: 'tokens', num: true, sort: true, signed: true },
-      // a phone keeps the bar and the two amounts; the share follows from what was received
       { label: 'Share', field: 'share', unit: 'pct', num: true, sort: true, wide: true },
     ],
+  },
+  {
+    id: 'var.traded_again', tab: 'token/var/genesis', span: 12, form: 'tradingRetention', state: 'live',
+    title: 'Recipients who traded again', source: 'On-chain Omni settlements', file: 'var_trading', keys: ['trading.daily'],
+    info: 'From the first verified payout, each 06:00 UTC reading counts distinct recipients with Omni spreads settled before their first payout. The share shows how many had spreads settled after payout in the past seven days. Settlement time can differ from trade time.',
   },
   {
     id: 'var.unlock', tab: 'token/var', span: 6, form: 'unlock', state: 'before', title: '$VAR supply unlocks',
@@ -1263,19 +1265,19 @@ export const CATALOG = [
 
   // ------------------------------------------------------------------ Token · Rewards and points
   {
-    id: 'rw.t_referral', tab: 'token/rewards', span: 4, form: 'stat', title: 'Referral rewards paid',
+    id: 'rw.t_referral', tab: 'token/rewards', liveSpan: 6, span: 4, form: 'stat', title: 'Referral rewards paid',
     info: "Total USDC paid to users' settlement pools from the referral reward wallet since the first payment. Referrers earn 5% of the spreads paid by the users they refer.",
     source: 'Arbitrum', file: 'rewards',
     headline: { rule: 'sumAll', col: 'referral', label: 'Lifetime', unit: 'usd' },
   },
   {
-    id: 'rw.t_refunds', tab: 'token/rewards', span: 4, form: 'stat', title: 'Loss refunds paid',
+    id: 'rw.t_refunds', tab: 'token/rewards', liveSpan: 6, span: 4, form: 'stat', title: 'Loss refunds paid',
     info: "Total USDC paid to users' settlement pools from the loss refund wallet. The loss refund program ended in March 2026.",
     source: 'Arbitrum', file: 'rewards',
     headline: { rule: 'sumAll', col: 'loss_refund', label: 'Lifetime, ended Mar 2026', unit: 'usd' },
   },
   {
-    id: 'rw.t_points', tab: 'token/rewards', span: 4, form: 'stat', title: 'Accounts receiving points',
+    id: 'rw.t_points', tab: 'token/rewards', state: 'before', span: 4, form: 'stat', title: 'Accounts receiving points',
     info: "Number of accounts that received a share of the 150,000 Omni points distributed in the latest week, as announced by Variational.",
     source: 'Variational announcements', file: 'token', shape: 'points',
     headline: { rule: 'last', col: 'accounts', label: 'Week {n}', unit: 'count', delta: 'pct' },
@@ -1290,14 +1292,14 @@ export const CATALOG = [
     headline: { rule: 'sumStack', label: '{range} total', delta: 'pct' },
   },
   {
-    id: 'rw.points', tab: 'token/rewards', span: 6, title: 'Accounts receiving weekly points',
+    id: 'rw.points', tab: 'token/rewards', state: 'before', span: 6, title: 'Accounts receiving weekly points',
     info: "Number of accounts that received a share of the 150,000 Omni points distributed each Friday, as announced by Variational.",
     source: 'Variational announcements', file: 'token', shape: 'points', keyPrefix: 'points.',
     unit: 'count', agg: 'last', mark: 'bar', minPoints: 12,
     series: [S('accounts', 'Accounts', 'blue')],
   },
   {
-    id: 'rw.claimants', tab: 'token/rewards', span: 6, form: 'rows', title: 'Referral rewards, by claimant',
+    id: 'rw.claimants', tab: 'token/rewards', liveSpan: 12, span: 6, form: 'rows', title: 'Referral rewards, by claimant',
     info: "Wallets ranked by total referral rewards received. Referrers earn 5% of the spreads paid by the users they refer.",
     source: 'Arbitrum', file: 'rewards', keys: ['claimants'], list: 'claimants', pageSize: 10,
     columns: [

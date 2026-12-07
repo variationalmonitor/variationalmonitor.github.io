@@ -26,12 +26,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import timedelta
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from pipeline.onchain import retention  # noqa: E402
 from reports import account_revenue, collect, financials, research, spreads, token, var, var_treasury, xposts   # noqa: E402
 from reports.util import (CONFIG, SITE_DATA, STORE, TELEGRAM_CACHE, parse_time,  # noqa: E402
                           read_json_or_none, utc_now, write_json)
@@ -72,7 +75,7 @@ def write_optional(name: str, doc, empty, check):
     return doc
 
 
-def write_var_live(offline: bool, now, *, with_opening=False, with_authority=False):
+def write_var_live(offline: bool, now, *, with_opening=False, with_authority=False, with_retention=False):
     """Keep the hourly relay figures as of their own time through an outage. A current snapshot can retract them."""
     empty = {"as_of": var.iso_z(now), "token": None}
     state = None
@@ -105,9 +108,30 @@ def write_var_live(offline: bool, now, *, with_opening=False, with_authority=Fal
         live = empty
     live = write_optional("var_live", live, empty, var.check_live)
     opening = treasury_opening(live, state) if armed else None
+    if with_retention:
+        return live, opening, armed, retention.identity((state or {}).get("launch")) if armed else None
     if with_authority:
         return live, opening, armed
     return (live, opening) if with_opening else live
+
+
+def write_var_trading(payout_identity):
+    """Use the aggregate's original cutoff while the current public payout identity remains authorized."""
+    empty = {"as_of": None, "token": None, "trading": {"daily": []}}
+    source = Path(os.environ.get("VM_ONCHAIN_DATA") or Path(__file__).resolve().parents[1] / "data" / "onchain")
+    doc = empty
+    if payout_identity:
+        try:
+            saved = read_json_or_none(source / retention.FILE)
+            if isinstance(saved, dict) and saved.get("key") == payout_identity:
+                chain, contract, _, _, _, history = json.loads(payout_identity)
+                candidate = saved.get("public")
+                if retention.validate_public(candidate) and candidate["token"] == {"address": contract, "chain": chain, "payout_history": history}:
+                    doc = candidate
+        except (OSError, TypeError, ValueError):
+            say("VarTrading: saved retention artifact is unavailable")
+    return write_optional("var_trading", doc, empty, lambda value: [] if retention.validate_public(value) else
+                          ["invalid trading retention artifact"])
 
 
 def treasury_opening(live, state):
@@ -227,6 +251,7 @@ def build(args) -> int:
         if errors:
             raise ValueError("; ".join(errors))
         write_json(SITE_DATA / "token.json", tok)
+        token.write_points_archive(SITE_DATA / "omni-points-history.csv", tok["points"])
         say("Token      as of %s" % tok["as_of"])
         say("  FDV above strike: " + "  ".join("%s %.4f" % (s["label"], s["p"]) for s in tok["fdv"]["strikes"]))
         say("  implied median: %s; daily history %d days (%s to %s)" % (
@@ -269,7 +294,8 @@ def build(args) -> int:
     # 3c. the $VAR live page's three files (specs 33 and 36). None of them can hold the build: a file that cannot be
     # made is written in its empty state and the reason said (the page then keeps its pre-launch state, takes the launch
     # facts from the relay, or shows no treasury figure)
-    live, launch_at, public_armed = write_var_live(args.offline, now, with_authority=True)
+    live, launch_at, public_armed, payout_identity = write_var_live(args.offline, now, with_retention=True)
+    write_var_trading(payout_identity)
     try:
         # the launch file the page switches itself on from (spec 33): the config the launch watcher or a person fills
         launch = var.build_launch(read_json_or_none(CONFIG / "var_launch.json")) if public_armed else {}
@@ -405,6 +431,9 @@ def check() -> int:
             notes += var.check_launch(launch)
         vt = read_json_or_none(SITE_DATA / "var_treasury.json")
         notes += ["var_treasury.json missing"] if vt is None else var_treasury.check(vt)
+        rr = read_json_or_none(SITE_DATA / retention.FILE)
+        if not retention.validate_public(rr):
+            notes.append("var_trading.json is missing or invalid")
         for n in notes:
             say("NOTE  " + n)
 

@@ -11,7 +11,7 @@
     "financials/results": "Gross revenue, net revenue, rewards and net profit of Variational, per two-week report period.",
     "financials/treasury": "Holdings and inflow of Variational's Protocol Treasury in on-chain USDC, and its share of gross revenue.",
     "token/var": "$VAR before launch: points distributed, supply at genesis and supply unlocks.",
-    "token/rewards": "Referral rewards, loss refunds and weekly points Variational has paid.",
+    "token/rewards": "Referral rewards and loss refunds paid by Variational.",
     "research": "Published research on Variational.",
     "data": "Definitions and sources of every figure on Variational Monitor.",
     "token/var/buyback": "$VAR buyback and burn: the amount over 24 hours and since launch, by day, with the latest inflows.",
@@ -210,7 +210,7 @@
       "dormant_only": true
     },
     "token/rewards": {
-      "text": "Variational has paid {referral} in referral rewards and {refunds} in loss refunds; {accounts} accounts received points in week {week}.",
+      "text": "Variational has paid {referral} in referral rewards and {refunds} in loss refunds.",
       "figures": {
         "referral": {
           "file": "rewards",
@@ -223,20 +223,6 @@
           "col": "loss_refund",
           "days": "all",
           "unit": "usd"
-        },
-        "accounts": {
-          "file": "token",
-          "list": "points",
-          "date": "date",
-          "field": "accounts",
-          "unit": "count"
-        },
-        "week": {
-          "file": "token",
-          "list": "points",
-          "date": "date",
-          "field": "week",
-          "unit": "plain"
         }
       }
     }

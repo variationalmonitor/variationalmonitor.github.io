@@ -48,15 +48,18 @@ function stateOf(page) {
       !Number.isFinite(Date.parse(f.fallback.first?.trade || ''))) return 'before';
   return v != null && v !== false ? 'live' : 'before';
 }
+// Rewards follows the verified token launch while keeping its regular page controls and data sources.
+const cardPhase = page => stateOf(page?.phaseFrom ? pageOf(page.phaseFrom) : page);
+const postLaunchRewards = page => !!page?.phaseFrom && cardPhase(page) === 'live';
 const liveOf = page => stateOf(page) === 'live';
 // a page of the $VAR group that needs its own figures (`readyWhen`) is live once one of them holds a value: a number, or
 // a list with a value in it
 const readyOf = page => liveOf(page) && pageReady(page, peek(page.state.file));
-const rangeCtx = (page, key) => (key && page.subRange ? `${page.id}/*` : !key && liveOf(page) ? `${page.id}/live` : 'main');
-const rangeDefault = (page, key) => (key && page.subRange ? page.subRange : !key && liveOf(page) ? page.state.range : '90d');
+const rangeCtx = (page, key) => (key && page.subRange ? `${page.id}/*` : !key && (liveOf(page) || postLaunchRewards(page)) ? `${page.id}/live` : 'main');
+const rangeDefault = (page, key) => (key && page.subRange ? page.subRange : !key && liveOf(page) ? page.state.range : postLaunchRewards(page) ? 'all' : '90d');
 const filtersOf = page => (page && page.filters) || [];
 const scopeKey = () => filtersOf(pageOf(tab)).map(f => G.f[f.key] || f.options[0][0]).join('.');
-const app = { G, meta: null, events: [], link, onState, reparam, open, pageOf, scopeKey, crumb, here, write, go, inspector: null, live: null, redraw, openWallet };
+const app = { G, rehearsalMode: Boolean(REHEARSAL), meta: null, events: [], link, onState, reparam, open, pageOf, scopeKey, crumb, here, write, go, inspector: null, live: null, redraw, openWallet };
 let tab = null, sub = '', cards = [], focus = null, search = null;
 
 // ---------- the inspector: a click on a chart (`vm:pick`, chart.js) opens the next level beside the page. Its code and
@@ -96,7 +99,7 @@ const phone = () => window.matchMedia('(max-width: 760px)').matches;
 // ---------- url ----------
 function query(entry, extra = []) {
   const q = new URLSearchParams();
-  if (G.range !== (entry ? '90d' : rangeDefault(pageOf(tab), sub))) q.set('range', G.range);
+  if (G.range !== (entry && !pageOf(entry.tab)?.phaseFrom ? '90d' : rangeDefault(pageOf(entry ? entry.tab : tab), entry ? '' : sub))) q.set('range', G.range);
   if (!sub || entry) filtersOf(pageOf(entry ? entry.tab : tab)).forEach(f => { const v = G.f[f.key]; if (v && v !== f.options[0][0]) q.set(f.key, v); });
   if (entry) { q.set('card', entry.id); paramsOf(entry).forEach(([k, v]) => q.set(k, v)); }
   extra.forEach(([k, v]) => q.set(k, v));
@@ -206,7 +209,7 @@ function drawRange() {
   const page = pageOf(tab);
   $('range').replaceChildren(...rangesOf(page).map(([v, label]) => h('button', { type: 'button', 'aria-pressed': String(G.range === v), disabled: tooShort(page, v) || beyond(page, v), text: label, onclick: () => setRange(v) })));
   // a page without a range does not show the control at all
-  $('range').classList.toggle('is-off', pageOf(tab).range === false);
+  $('range').classList.toggle('is-off', page.range === false && (page.id !== GENESIS_PAGE || !builtHome));
 }
 
 function setRange(v) {
@@ -221,7 +224,8 @@ function setRange(v) {
 }
 
 // the pages whose figures the relay's ledger keeps (the header follows its state there)
-const LEDGER_PAGES = new Set(['token/var/genesis', 'token/var/holders']);
+const GENESIS_PAGE = 'token/var/genesis';
+const LEDGER_PAGES = new Set([GENESIS_PAGE, 'token/var/holders']);
 // the page whose figures are the Protocol Treasury's (the header follows the treasury's own clock there: audit B08)
 const TREASURY_PAGES = new Set(['token/var/buyback']);
 let treasuryTimer = 0, priceTimer = 0, ledgerTimer = 0;
@@ -355,6 +359,8 @@ function drawFilters() {
     filterEls = [h('div', { class: 'tabs', role: 'tablist', 'aria-label': page.label }, page.tabs.map(([label, set]) => h('button', {
       type: 'button', role: 'tab', 'aria-selected': String(tabOn(set)), text: label, onclick: () => setFilters(set),
     })))];
+  } else if (page.archive && postLaunchRewards(page)) {
+    filterEls = [h('a', { class: 'archive-link', href: ROOT + page.archive, download: true, text: 'Download points history (CSV)' })];
   } else {
     // the options name themselves, so the controls carry no visible label
     filterEls = fs.map(f => h('div', { class: 'seg', role: 'group', 'aria-label': f.label }, f.options.map(([v, label]) => h('button', {
@@ -479,6 +485,7 @@ async function layoutFile(page) {
 }
 // a page with two states waits for its state file once (prefetch has started it): its cards and its range follow it
 async function stateFile(page) {
+  if (page?.phaseFrom) return stateFile(pageOf(page.phaseFrom));
   if (!page?.state) return;
   const verify = publicVar(page) && !app.live && Date.now() - armCheckedAt > 2000 ? (armCheck ||= loadPublicArm().then(armed => {
     publicArm = armed; armCheckedAt = Date.now();
@@ -505,7 +512,7 @@ function build() {
     // in a scope with few markets a card may be left out (`few: 'hide'`) or take another width (`few: { span }`)
     const few = builtFew = fewOf(page);
     // a card that names a state is on the page only in that state
-    const state = builtState = stateOf(page);
+    const state = builtState = cardPhase(page);
     const shown = e => !(few && e.few === 'hide') && (!e.state || e.state === state) && (!e.only || Object.entries(e.only).every(([k, v]) => (k === 'scope' ? key === v : G.f[k] === v)));
     // a page of the $VAR group before the switch is the group's one page: its first page's cards under its name, at its
     // own address, which becomes its own page at the switch (spec 37)
@@ -514,12 +521,13 @@ function build() {
     cards = cardsOf(home ? home.id : tab).filter(shown).map(e => {
       const c = e.form === 'table' ? new MarketsTable(e, app) : new Card(e, app);
       // a card's width in a scope with few markets (`few: { span }`), or in one named scope (`spanIn: { 'all.all': 4 }`)
-      const sp = (few && e.few && e.few.span) || (e.spanIn && e.spanIn[key]);
+      const sp = (state === 'live' && e.liveSpan) || (few && e.few && e.few.span) || (e.spanIn && e.spanIn[key]);
       if (sp) c.el.classList.replace(`span-${e.span}`, `span-${sp}`);
       if (e.pointer) point(c, e);
       return c;
     });
   }
+  $('page').classList.toggle('is-genesis', tab === GENESIS_PAGE && !builtHome);
   // every card is held back until its row is shown (present)
   cards.forEach(c => c.el.classList.add('is-held'));
   // a page with no cards yet (a product that is not live) shows the quiet empty state
@@ -756,7 +764,8 @@ async function restate() {
 let readyWas = null, builtHome = false;
 function redraw(ids) {
   // a copy of a card on another page (`pointer`) moves with its home
-  const drawn = cards.filter(c => c.entry && (!ids || ids.includes(c.entry.id) || (c.entry.pointer && ids.includes(c.entry.pointer)))).map(c => { c.live = true; return c.update().catch(err => console.error(err)); });
+  const changed = ids?.includes('var.t_price') && tab === GENESIS_PAGE ? [...ids, 'var.t_claimed'] : ids;
+  const drawn = cards.filter(c => c.entry && (!changed || changed.includes(c.entry.id) || (c.entry.pointer && changed.includes(c.entry.pointer)))).map(c => { c.live = true; return c.update().catch(err => console.error(err)); });
   drawAsOf();
   // the header again once those cards have drawn: a card that has just appeared, or gone, decides whether it reads Live
   if (drawn.length) Promise.all(drawn).then(drawAsOf);
@@ -775,7 +784,7 @@ function walletField() {
     onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); openWallet(input.value.trim()); } } });
   walletEl = h('div', { class: 'wallet-f' }, h('span', { class: 'wallet-k', text: 'Wallet' }), input,
     h('button', { class: 'icon-btn info', type: 'button', 'aria-label': 'About: Wallet', onclick: e => infoPop(e.currentTarget,
-      ["A wallet's Genesis Distribution: tokens received, the part still held, where the rest went and its transfers of them, read from the token's transfers on chain. An address with no allocation shows none."], []) }, icon('info')));
+      ["A wallet's Genesis Distribution: tokens received, the part still held in the original recipient wallet, where the rest went, and transfers of the distributed tokens. An address with no allocation shows none."], []) }, icon('info')));
   return walletEl;
 }
 let walletMod = null, pendingWallet = null;
@@ -823,9 +832,11 @@ async function refresh() {
         await loadMeta();
         await Promise.all(cards.map(c => c.update()));
         const page = pageOf(tab);
-        if ((page.few || page.state) && !sub) {
+        if ((page.few || page.state || page.phaseFrom) && !sub) {
           await layoutFile(page);
-          if (fewOf(page) !== builtFew || stateOf(page) !== builtState) { build(); drawNav(); drawRange(); await present(++routing, faces(FACES.sans)); }
+          if (fewOf(page) !== builtFew || cardPhase(page) !== builtState) {
+            if (page.phaseFrom && !chosen[rangeCtx(page, sub)]) G.range = rangeDefault(page, sub);
+            build(); drawNav(); drawRange(); drawFilters(); await present(++routing, faces(FACES.sans)); }
         }
         // a live page's sources start again on the new file, from its own as-of and block; a launch drawn from nothing
         // keeps its own file until a base is built (the engine's own reread takes the base over)

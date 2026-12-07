@@ -429,8 +429,9 @@ def run_sync(db, target, workers_spec):
 class BlockClock:
     """Block timestamps via batched eth_getBlockByNumber (20 per HTTP request), cached."""
 
-    def __init__(self):
+    def __init__(self, timeout=60, attempts=40):
         self.cache = {}
+        self.timeout, self.attempts = timeout, attempts
         self.calls = 0
         self.requests = 0
         self.turn = 0
@@ -442,10 +443,10 @@ class BlockClock:
             chunk = need[start:start + 20]
             payload = [{"jsonrpc": "2.0", "id": i, "method": "eth_getBlockByNumber", "params": [hex(b), False]} for i, b in enumerate(chunk)]
             delay = 1.0
-            for attempt in range(40):
+            for attempt in range(self.attempts):
                 provider = providers[(self.turn + attempt) % len(providers)]
                 try:
-                    out = C.rpc_raw(provider, payload, timeout=60)
+                    out = C.rpc_raw(provider, payload, timeout=self.timeout)
                     got = {item["id"]: int(item["result"]["timestamp"], 16) for item in out}
                     if len(got) != len(chunk):
                         raise ValueError("short batch")
@@ -454,7 +455,7 @@ class BlockClock:
                     time.sleep(delay)
                     delay = min(delay * 1.7, 30)
             else:
-                raise C.RpcError("block timestamp batch failed 40 times")
+                raise C.RpcError("block timestamp batch failed")
             self.turn += 1
             self.requests += 1
             self.calls += len(chunk)

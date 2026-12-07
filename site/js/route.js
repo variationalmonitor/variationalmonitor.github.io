@@ -138,7 +138,7 @@ function filtersIn(page, params) {
 // the state a page with two states is expected in, for the order of loading only: its file's word once it has arrived,
 // and until then live only where a preview build serves its own file (the shell decides on the file itself)
 function expected(page) {
-  const s = page.state, f = s && peek(s.file);
+  const s = (page.phaseFrom ? pageOf(page.phaseFrom) : page).state, f = s && peek(s.file);
   if (!s) return null;
   if (f === undefined) return previewed(s.file) ? 'live' : 'before';
   const v = f ? s.live.split('.').reduce((o, k) => (o == null ? undefined : o[k]), f) : null;

@@ -100,6 +100,7 @@ const chartSource = (file, key, value) => Object.defineProperty(file, key, { val
 // ---------- venues: a ticker (price, the venue's 24-hour turnover) and one-minute klines ----------
 import { baseOf, tokenSymbol, readLaunch, seed as seedDoc, trade, named, isFirstTrade } from './launch.js';
 import { relaySource } from './relay.js';
+import { GENESIS_WAVE_SERIES, readGenesisHolding, validPayoutHistory } from './genesis.js';
 import { treasuryReceiptTail, setTreasuryReceiptTail } from './data.js';
 
 // the venues the relay reads, by its keys, for the volume tile's label
@@ -430,6 +431,15 @@ export class Ledger {
     // that moves only the ledger's time redraws no card. Whole (a snapshot, a base taken over) without it.
     const has = k => (parts ? parts.includes(k) : k in lg);
     const ids = new Set(), copy = o => (o ? JSON.parse(JSON.stringify(o)) : null);
+    if (has('genesis_distribution')) {
+      const previous = f.genesis_distribution, distribution = lg.genesis_distribution;
+      f.genesis_distribution = copy(distribution);
+      if (previous?.distributed_at !== distribution?.distributed_at || JSON.stringify(previous?.waves) !== JSON.stringify(distribution?.waves)) {
+        f.genesis_retention = readGenesisHolding(f.genesis_distribution, this.lgsLast);
+        ids.add('var.claimed');
+      }
+      ['var.t_claimed', 'var.t_recipients', 'var.t_held', 'var.t_venues', 'var.t_exited', 'var.where', 'var.bands'].forEach(id => ids.add(id));
+    }
     if (has('genesis')) {
       f.genesis = copy(lg.genesis);
       ['var.t_claimed', 'var.t_held', 'var.t_venues', 'var.t_exited', 'var.claimed', 'var.bands'].forEach(x => ids.add(x));
@@ -466,6 +476,10 @@ export class Ledger {
     if (!lgl || typeof lgl !== 'object') return [];
     this.lglLast = lgl;
     const ids = [], has = k => (parts ? parts.includes(k) : k in lgl);
+    if (has('genesis_recipients')) {
+      f.genesis_recipients = lgl.genesis_recipients ? structuredClone(lgl.genesis_recipients) : null;
+      ids.push('var.top');
+    }
     if (has('recipients')) { f.top = lgl.recipients ? lgl.recipients.map(r => JSON.parse(JSON.stringify(r))) : null; ids.push('var.top'); }
     // the latest claims as the ledger files them (relay5, audit B17): a payment to an excluded address is none, a late
     // distributor counts; null while claims are unknown (the list is then not drawn). relay4 sends none: transfers decide
@@ -499,6 +513,8 @@ export class Ledger {
     const hr = f.hourly;
     // The chart reads the financial source directly. The shared hours still hold the market's own columns.
     if (LEDGER_HOURS.some(k => lgs[k] === null && this.lgsLast?.[k] !== null)) from = 0;
+    const genesisChanged = GENESIS_WAVE_SERIES.some(keys => keys.some(key => lgs[key] !== this.lgsLast?.[key]));
+    if (genesisChanged) f.genesis_retention = readGenesisHolding(f.genesis_distribution, lgs);
     this.lgsLast = lgs;
     chartSource(f, 'ledger_hours', lgs);
     for (const k of LEDGER_HOURS) if (!Array.isArray(hr[k])) hr[k] = hr.ts.map(() => null);
@@ -519,7 +535,7 @@ export class Ledger {
       for (const k of LEDGER_HOURS) if (lgs[k] === null || Array.isArray(lgs[k])) hr[k][i] = lgs[k]?.[n] ?? null;
       touched.add(i);
     }
-    if (!touched.size) return [];
+    if (!touched.size) return genesisChanged ? ['var.claimed'] : [];
     // each day that holds a written hour, from its hours (contiguous: the block is in order)
     const d = f.daily || (f.daily = { dates: [] });
     if (Array.isArray(d.dates)) {
@@ -904,7 +920,7 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
   // relay5 names the first trade itself (`first`, audit B06): once it has said anything (null too), no candle decides it,
   // and the minutes seen before it are held for the moment it names the trade
   let relayFirst = false, liveFirst = false, held = [], heldForming = null;
-  let sourceEpoch = null, sourceIdentity = null, observedRevision = null;
+  let sourceEpoch = null, sourceIdentity = null, observedRevision = null, payoutWire;
   let treasuryBlock = Number.isFinite(doc.treasury?.block) ? doc.treasury.block : null;
   let treasuryBaseBlock = !strictTreasury || doc.treasury?.coverage ? treasuryBlock : null;
   let outgoingAt = Date.parse(doc.treasury?.as_of), outgoingGapFloor = null;
@@ -996,6 +1012,17 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
     if (!ids.length || timer) return;
     timer = setTimeout(flush, Math.max(0, 250 - (performance.now() - last)));
   };
+  const payoutFacts = launch => {
+    const [chain, contract] = identityOf(launch), payout_history = launch?.payout_history;
+    return typeof chain === 'string' && chain && /^0x[0-9a-f]{40}$/.test(contract || '') && validPayoutHistory(payout_history)
+      ? { chain, contract, payout_history } : null;
+  };
+  const setPayoutHistory = history => {
+    if (JSON.stringify(doc.genesis_payout_history ?? null) === JSON.stringify(history)) return;
+    if (history) doc.genesis_payout_history = history;
+    else delete doc.genesis_payout_history;
+    if (state.stage !== 'before') redraw(['var.traded_again']);
+  };
   const clearReceiptTail = () => {
     if (!treasuryReceiptTail(doc.treasury)) return;
     setTreasuryReceiptTail(doc.treasury, null);
@@ -1074,6 +1101,7 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
       if (lastTicker && !(lastTicker.ts < start)) ledger.ticker(lastTicker);
       if (lastMarket) ledger.venues(lastMarket);
       priceDate();
+      if (payoutWire) setPayoutHistory(payoutWire);
       go('trading');
       since();
       if (based && L.token) named(doc, L, false);
@@ -1112,20 +1140,20 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
     if (which.has('lg') && ledger.lgLast) {
       ledger.lgLast = null; ledger.lgOn = false; lastLg = null; state.ledger = null;
       f.ledger_as_of = null;
-      for (const k of ['genesis', 'did', 'bands', 'burn']) f[k] = null;
+      for (const k of ['genesis', 'did', 'bands', 'burn', 'genesis_distribution', 'genesis_retention', 'genesis_recipients']) f[k] = null;
       f.holders = f.holders && f.holders.top ? { top: f.holders.top } : null;
       if (f.daily && Array.isArray(f.daily.burned)) f.daily.burned = f.daily.burned.map(() => null);
-      ['var.t_claimed', 'var.t_held', 'var.t_venues', 'var.t_exited', 'var.claimed', 'var.bands', 'var.where', 'var.t_holders', 'var.t_wallets', 'var.holder_bands', 'var.holders_top', 'var.burn', 'var.burn_days', 'var.price'].forEach(x => ids.add(x));
+      ['var.t_claimed', 'var.t_recipients', 'var.t_held', 'var.t_venues', 'var.t_exited', 'var.claimed', 'var.bands', 'var.where', 'var.top', 'var.t_holders', 'var.t_wallets', 'var.holder_bands', 'var.holders_top', 'var.burn', 'var.burn_days', 'var.price'].forEach(x => ids.add(x));
     }
     if (which.has('lgl') && ledger.lglLast) {
-      ledger.lglLast = null; lastLgl = null; f.top = null;
+      ledger.lglLast = null; lastLgl = null; f.top = f.genesis_recipients = null;
       if (f.holders) f.holders.top = null;
       if (ledger.claimsFromLedger) f.claims_latest = null;
       ['var.top', 'var.holders_top', 'var.claimed'].forEach(x => ids.add(x));
     }
     if (which.has('lgs') && ledger.lgsLast) {
       ledger.lgsLast = null; lastLgs = null;
-      f.ledger_hours = null;
+      f.ledger_hours = f.genesis_retention = null;
       const hr = f.hourly, d = f.daily;
       if (hr) for (const k of LEDGER_HOURS) if (Array.isArray(hr[k])) hr[k] = hr[k].map(() => null);
       if (d) for (const k of ['holders', 'joined', 'left']) if (Array.isArray(d[k])) d[k] = d[k].map(() => null);
@@ -1140,6 +1168,7 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
     lastTicker = lastMarket = null; held = []; heldForming = null; seenTk = seenMarket = null;
     relayFirst = false; liveFirst = false; state.first = undefined;
     sourceIdentity = null; observedRevision = null; retracted.clear();
+    payoutWire = null; setPayoutHistory(null);
     ledger.tickerRevision = null; ledger.tickerAt = null;
     state.priceTs = null; state.priceFresh = false;
     clearReceiptTail();
@@ -1273,6 +1302,8 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
         setPublicArm(v?.public_armed === true);
         if (!publicArmed) return;
         sourceIdentity = identityOf(v);
+        payoutWire = payoutFacts(v);
+        setPayoutHistory(payoutWire);
         if (v?.claims_source === 'ledger') requireLedgerClaims();
       }
       if (!publicArmed && f !== 'src') return;
@@ -1399,6 +1430,10 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
       state.fallbackAt = ledger.at || state.at || file.as_of;
       redraw(null); status(); return;
     }
+    // The file's cohort belongs to the saved payout history. An explicit live replacement or withdrawal supersedes it.
+    const savedHistory = payoutFacts(fb.launch);
+    const payoutHistory = payoutWire === undefined || payoutWire?.payout_history === savedHistory?.payout_history ? savedHistory : null;
+    setPayoutHistory(payoutHistory);
     // never older figures over newer ones (audit B08): the file's ledger figures only where the tab holds none newer (its
     // block, then its time), its ticker and exchanges only where none later came from the relay; the header As of the
     // newest figures shown
@@ -1420,14 +1455,14 @@ export function start({ file, relay = null, relayOpts = {}, launch = null, redra
         if (Number.isFinite(t1)) {
           trade(doc, { start: Math.floor(t1 / MIN) * MIN, o: null, h: null, l: null, c: null, v: 0 }, L);
           if (Number.isFinite(f1.launch_price)) doc.market.launch_price = f1.launch_price;
-          learnToken();
-          go('trading');
+          if (payoutHistory) named(doc, L, false);
+          go(payoutHistory ? 'token' : 'trading');
         } else go('before');
       } else {
         const t = Date.parse(L.at);
         trade(doc, { start: Number.isFinite(t) ? Math.floor(t / 60000) * 60000 : Date.now(), o: null, h: null, l: null, c: null, v: 0 }, L);
-        learnToken();
-        go('trading');
+        if (payoutHistory) named(doc, L, false);
+        go(payoutHistory ? 'token' : 'trading');
       }
     }
     if (mkOk) ledger.venues(fb.market);

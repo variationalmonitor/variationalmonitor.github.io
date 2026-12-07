@@ -80,6 +80,15 @@ class Aggregator(unittest.TestCase):
         self.assertEqual((d2["accounts_paid"], d2["accounts_paid_7d"]), (1, 2))
         self.assertEqual(list(self.st.fee_due), [0, 0])
 
+    def test_retention_observer_gets_exact_spread_positions_and_pristine_prior_activity(self):
+        st, idx_of = A.State(), {}
+        st.day_names = [d for d, _ in DAYS]
+        observed = []
+        A.fold_day(self.db, st, 0, DAYS[0][0], 1000, 1999, idx_of, False,
+                   lambda spreads: observed.append((spreads, list(st.last_paid))))
+        self.assertEqual(observed, [([(1003, 1, idx_of[P1]), (1600, 1, idx_of[P2])], [-1, -1])])
+        self.assertEqual(list(st.last_paid), [0, 0])
+
     def test_a_month_closes_on_its_last_spread_pull(self):
         jan = A.month_index("2026-01-01")
         payers, total, t10, t100, t1000, half, median = self.st.months[jan]

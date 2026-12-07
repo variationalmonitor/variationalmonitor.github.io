@@ -550,15 +550,19 @@ async function settle(page, traffic) {
 // there: cards visible and not empty (the first trade with no token: the token's pages are the group's home until their
 // figures come, so they show the Price page's cards).
 const LAUNCH_PAGES = ['token/var', 'token/var/buyback', 'token/var/genesis', 'token/var/holders'];
+const GENESIS_ROUTE = 'token/var/genesis';
+const GENESIS_CARDS = ['var.t_claimed', 'var.t_recipients', 'var.t_held', 'var.t_venues', 'var.t_exited',
+  'var.claimed', 'var.where', 'var.bands', 'var.top', 'var.traded_again'];
+const PAYOUT_HISTORY = '7c2579aa-4fa7-4ec5-9cc8-072326ede582';
+const NO_TRADING = { as_of: null, token: null, trading: { daily: [] } };
 const LAUNCH_CARDS = {
   'token/var': ['var.t_price', 'var.t_volume', 'var.price'],
   'token/var/buyback': ['var.t_burn24', 'var.burn', 'var.burn_days'],
-  'token/var/genesis': ['var.t_claimed', 'var.claimed', 'var.where', 'var.bands', 'var.top'],
+  [GENESIS_ROUTE]: GENESIS_CARDS,
   'token/var/holders': ['var.t_holders', 'var.holders', 'var.holder_bands', 'var.holders_top'],
 };
 // the cards whose figures are the relay's ledger's: none may stand once the ledger's figures are gone (a reset)
-const LEDGER_CARDS = ['var.t_claimed', 'var.t_held', 'var.t_venues', 'var.t_exited', 'var.claimed', 'var.where', 'var.bands', 'var.top',
-  'var.t_holders', 'var.t_wallets', 'var.holders', 'var.holder_bands', 'var.holders_top'];
+const LEDGER_CARDS = [...GENESIS_CARDS, 'var.t_holders', 'var.t_wallets', 'var.holders', 'var.holder_bands', 'var.holders_top'];
 const iso16 = ms => new Date(ms).toISOString().slice(0, 16) + 'Z';
 const hms = at => `${String(at).slice(11, 19)} UTC`;
 const headerDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
@@ -601,6 +605,49 @@ function launchSnapshot(B, treasuryBase, { token = true, status = 'live', relay 
   if (relay === 5) snap.first = { trade: m.first_trade, launch_price: m.launch_price ?? null, launch_price_at: null };
   return snap;
 }
+// Only the browser gate receives these application-contract fixtures. The old archived ledger deliberately keeps
+// its original vesting fields so the checks also catch accidental reuse of those values in the new cards.
+function genesisFixture(snap, B, multiple = false) {
+  const { claimed, recipients, exited, exited_share, to_venues_24h, to_venues_share } = B.genesis;
+  const held = B.did.rows.find(r => r.key === 'held').tokens;
+  const rows = B.did.rows.filter(r => r.key !== 'locked').map(r => r.key === 'elsewhere'
+    ? { ...r, share: r.share + B.did.rows.find(row => row.key === 'locked').share } : r);
+  const distributed_at = new Date(Date.parse(B.as_of) - 2.375 * 3600000).toISOString();
+  const genesis = { claimed, recipients, held, held_share: held / claimed, exited, exited_share, to_venues_24h, to_venues_share };
+  const bands = { ...B.bands, rows: B.bands.rows.map((r, i) => ({ ...r, held_share: r.share ? (i + 1) / 10 : null })) };
+  snap.launch.payout_history = PAYOUT_HISTORY;
+  snap.lg.genesis_distribution = { distributed_at, genesis, bands, did: { at: B.as_of, rows } };
+  snap.lgl.genesis_recipients = { at: B.as_of, block: B.chain.block, rows: B.top.map(r => {
+    const { locked = 0, ...where } = r.where, held = where.held * r.tokens;
+    return { ...r, held, held_share: where.held, exited: where.held < 0.001, where: { ...where, elsewhere: where.elsewhere + locked } };
+  }) };
+  Object.assign(snap.lgs, {
+    genesis_hours: [0, 1, 2, 2.375], genesis_held: [claimed / 3, claimed / 2, held * 1.1, held],
+    genesis_released: [claimed / 3, claimed / 1.5, claimed, claimed],
+  });
+  if (multiple) {
+    snap.lg.genesis_distribution.waves = [
+      { index: 0, id: 'first', label: 'First wave', distributed_at },
+      { index: 1, id: 'second', label: 'Second wave', distributed_at: new Date(Date.parse(B.as_of) - 1.125 * 3600000).toISOString() },
+    ];
+    Object.assign(snap.lgs, { genesis_hours_1: [0, 1, 1.125], genesis_held_1: [80, 70, 60], genesis_released_1: [100, 100, 100] });
+  }
+  return snap;
+}
+
+function tradingFixture(snap, { days = 9, last = { traded: 41, eligible: 100 }, lag = 0 } = {}) {
+  const today = new Date(snap.lg.ts), day = 86400000;
+  const todayCut = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate(), 6);
+  const end = todayCut - (lag + (today.getTime() < todayCut ? 1 : 0)) * day;
+  const as_of = new Date(end).toISOString();
+  const daily = Array.from({ length: days }, (_, i) => ({
+    at: new Date(end - (days - i - 1) * day).toISOString(),
+    metric: i === days - 1 ? last : i === 0 ? { traded: 0, eligible: 1 } : { traded: 32 + 2 * i, eligible: 100 },
+  }));
+  if (days > 1) daily[0].at = new Date(Date.parse(daily[0].at) + 3.5 * 3600000).toISOString();
+  return { as_of, token: { address: snap.launch.token, chain: snap.launch.chain, payout_history: snap.launch.payout_history }, trading: { daily } };
+}
+
 // var_live.json as the hourly publish job writes it once the token trades (pipeline/reports/var.py fallback_from_state)
 const fallbackOf = snap => ({ as_of: snap.lg.ts, token: { contract: snap.launch.token, chain: snap.launch.chain, distributor: snap.launch.distributor },
   fallback: { at: snap.lg.ts, epoch: snap.epoch, ver: snap.ver, ...Object.fromEntries(['lg', 'lgl', 'lgs', 'tk', 'market', 'launch'].map(k => [k, snap[k]])), ...('first' in snap ? { first: snap.first } : {}) } });
@@ -639,14 +686,20 @@ async function launchStates() {
   t1.treasury.since_launch = Math.round(t1.treasury.minutes.reduce((sum, [stamp, usd]) => sum + (stamp >= firstTrade ? usd : 0), 0) * 100) / 100;
   const text = o => () => JSON.stringify({ ...o, at: Date.now() });
   const c1 = Date.parse(day1.as_of) + 10000, c14 = Date.parse(day14.as_of) + 10000;
-  const s1 = launchSnapshot(day1, t1, { token: false }), s2 = launchSnapshot(day1, t1), s3 = launchSnapshot(day14, t14), s4 = launchSnapshot(day1, t1, { relay: 4 });
-  const s7 = launchSnapshot(day14, t14, { status: 'behind', treasury: false });
-  const s8 = launchSnapshot(day14, t14, { status: 'replaying' }), s9 = structuredClone(s8);
+  const s1 = launchSnapshot(day1, t1, { token: false }), s4 = launchSnapshot(day1, t1, { relay: 4 });
+  const s2 = genesisFixture(launchSnapshot(day1, t1), day1), s3 = genesisFixture(launchSnapshot(day14, t14), day14, true);
+  const s7 = genesisFixture(launchSnapshot(day14, t14, { status: 'behind', treasury: false }), day14);
+  const s8 = genesisFixture(launchSnapshot(day14, t14, { status: 'replaying' }), day14), s9 = structuredClone(s8);
+  const trades = tradingFixture(s3), crossToken = { ...trades, token: { ...trades.token, chain: 'arbitrum' } };
   s9.lg = { ...s9.lg, status: 'live', note: null, block: s8.lg.block + 40, ts: new Date(Date.parse(s8.lg.ts) + 8000).toISOString().slice(0, 19) + 'Z',
     genesis: { ...s8.lg.genesis, share: Math.round((s8.lg.genesis.share - 0.012345) * 1e6) / 1e6 }, holders: { ...s8.lg.holders, count: s8.lg.holders.count + 37 } };
+  s9.lg.genesis_distribution.genesis.claimed += 20;
+  s9.launch.payout_history = '8' + PAYOUT_HISTORY.slice(1);
   s9.lgl = { ...s9.lgl, claims: s9.lgl.claims.map((c, i) => (i === 0 ? { ...c, tx: null } : c)) };
   const live = page => ({ header: 'Live', cards: LAUNCH_CARDS[page] });
-  const ledgerValues = (s, page) => (page === 'token/var/genesis' ? { 'var.t_claimed': s.lg.genesis.share } : page === 'token/var/holders' ? { 'var.t_holders': s.lg.holders.count } : {});
+  const genesisNotice = (page, notice = 'Trading data unavailable') => page === GENESIS_ROUTE ? { notices: { 'var.traded_again': notice } } : {};
+  const ledgerValues = (s, page) => (page === GENESIS_ROUTE && s.lg.genesis_distribution ? { 'var.t_claimed': s.lg.genesis_distribution.genesis.claimed }
+    : page === 'token/var/holders' ? { 'var.t_holders': s.lg.holders.count } : {});
   // the reset's next epoch: trading carries on (a new first trade, the ticker, a minute), the ledger knows nothing yet
   const next = { ...s2, epoch: 'gate-2', first: { trade: iso16(Date.parse(day1.as_of)), launch_price: null, launch_price_at: null }, lg: null, lgl: null, lgs: null,
     bars: s2.bars.slice(-1), events: [] };
@@ -657,42 +710,50 @@ async function launchStates() {
     { name: 'the first trade, no token', relay: text(s1), clock: c1,
       files: { var_live: { as_of: iso16(Date.parse(day1.market.first_trade) - 120000).slice(0, 16) + ':00Z', token: null }, var_launch: { public_armed: true, at: s1.launch.at, venues: s1.launch.venues }, var_treasury: t1 },
       expect: page => ({ header: 'Live', cards: page === 'token/var/buyback' ? LAUNCH_CARDS[page] : LAUNCH_CARDS['token/var'], absent: LEDGER_CARDS }) },
-    { name: 'day one, the token named, the ledger live', relay: text(s2), clock: c1, files: { var_live: fallbackOf(s2), var_launch: {}, var_treasury: t1 },
+    { name: 'day one, no matched prior traders', relay: text(s2), clock: c1,
+      files: { var_live: fallbackOf(s2), var_launch: {}, var_treasury: t1, var_trading: tradingFixture(s2, { days: 1, last: { traded: 0, eligible: 0 } }) },
       expect: page => page === 'token/var/buyback' ? { ...live(page), cards: [...LAUNCH_CARDS[page], 'var.t_burn_all'], values: { 'var.t_burn_all': t1.treasury.since_launch } }
-        : { ...live(page), ...(page === 'token/var' ? { cards: [...LAUNCH_CARDS[page], 'var.net'] } : {}), values: ledgerValues(s2, page) } },
-    { name: 'day fourteen, the token named, the ledger live', relay: text(s3), clock: c14, files: { var_live: fallbackOf(s3), var_launch: {}, var_treasury: t14 },
+        : { ...live(page), ...(page === 'token/var' ? { cards: [...LAUNCH_CARDS[page], 'var.net'] } : {}), values: ledgerValues(s2, page), ...genesisNotice(page, 'No matched prior traders') } },
+    { name: 'day fourteen, verified holding waves and daily trading', relay: text(s3), clock: c14,
+      files: { var_live: fallbackOf(s3), var_launch: {}, var_treasury: t14, var_trading: trades }, genesisJourney: true,
       expect: page => ({ ...live(page), ...(page === 'token/var' ? { absent: ['var.net'] } : {}),
-        values: { ...ledgerValues(s3, page), ...(page === 'token/var/buyback' ? { 'var.burn': s3.lg.burn.tokens } : {}) } }) },
-    { name: 'day one on relay4 (the relay deployed until relay5)', relay: text(s4), clock: c1, files: { var_live: fallbackOf(s4), var_launch: {}, var_treasury: t1 },
+        values: { ...ledgerValues(s3, page), ...(page === GENESIS_ROUTE ? { 'var.traded_again': 0.41 } : {}),
+          ...(page === 'token/var/buyback' ? { 'var.burn': s3.lg.burn.tokens } : {}) } }) },
+    { name: 'day one on the legacy relay, no original-wallet data', relay: text(s4), clock: c1,
+      files: { var_live: fallbackOf(s4), var_launch: {}, var_treasury: t1 },
       expect: page => page === 'token/var/buyback' ? { header: 'As of', at: t1.treasury.as_of, cards: LAUNCH_CARDS[page], values: { 'var.t_burn24': t1.treasury.inflow_24h } }
-        : { ...live(page), values: ledgerValues(s4, page) } },
+        : page === GENESIS_ROUTE ? { ...live('token/var'), absent: GENESIS_CARDS } : { ...live(page), values: ledgerValues(s4, page) } },
     // the hourly file carries the relay's ticker and the first trade but no bars: the Price page has its tiles and no chart
     // (nothing is drawn from nothing); every figure is the file's, As of its time
-    { name: 'a stale feed: neither the socket nor the snapshot answers', relay: 'down', clock: c14, files: { var_live: fb, var_launch: {}, var_treasury: t14 },
+    { name: 'a stale feed: neither the socket nor the snapshot answers', relay: 'down', clock: c14, files: { var_live: fb, var_launch: {}, var_treasury: t14, var_trading: tradingFixture(s3, { last: { traded: 0, eligible: 100 } }) },
       expect: page => ({ header: 'As of', at: page === 'token/var/buyback' ? t14.treasury.as_of : page === 'token/var' ? fb.as_of : fb.fallback.lg.ts, cards: page === 'token/var' ? ['var.t_price', 'var.t_volume'] : LAUNCH_CARDS[page], absent: page === 'token/var' ? ['var.price'] : [],
-        values: { ...ledgerValues(s3, page), ...(page === 'token/var' ? { 'var.t_price': fb.fallback.tk.price } : {}) } }) },
+        values: { ...ledgerValues(s3, page), ...(page === GENESIS_ROUTE ? { 'var.traded_again': 0 } : {}),
+          ...(page === 'token/var' ? { 'var.t_price': fb.fallback.tk.price } : {}) } }) },
     { name: 'the hourly token ledger answers while the Treasury base and relay are unavailable', relay: 'down', clock: c14,
-      files: { var_live: fb, var_launch: {}, var_treasury: UNAVAILABLE_FILE },
+      files: { var_live: fb, var_launch: {}, var_treasury: UNAVAILABLE_FILE, var_trading: crossToken },
       expect: page => page === 'token/var/buyback' ? { header: 'As of', at: fb.fallback.lg.ts, cards: ['var.burn', 'var.burn_days'],
         absent: ['var.t_burn24', 'var.t_burn_all'], values: { 'var.burn': fb.fallback.lg.burn.tokens } }
         : { header: 'As of', at: page === 'token/var' ? fb.as_of : fb.fallback.lg.ts,
-          cards: page === 'token/var' ? ['var.t_price', 'var.t_volume'] : LAUNCH_CARDS[page], values: ledgerValues(s3, page) } },
+          cards: page === 'token/var' ? ['var.t_price', 'var.t_volume'] : LAUNCH_CARDS[page], values: ledgerValues(s3, page), ...genesisNotice(page) } },
     // the ledger behind (12 failed polls) and the treasury's reader down: their pages say As of their own clocks, the
     // figures stand; the Price page, fed by the exchanges, stays Live
-    { name: 'the ledger behind and the treasury reader down', relay: text(s7), clock: c14, files: { var_live: fallbackOf(s7), var_launch: {}, var_treasury: t14 },
+    { name: 'the ledger behind and the treasury reader down', relay: text(s7), clock: c14, files: { var_live: fallbackOf(s7), var_launch: {}, var_treasury: t14, var_trading: tradingFixture(s7, { lag: 2 }) },
       expect: page => (page === 'token/var' ? live(page) : page === 'token/var/buyback' ? { header: 'As of', at: new Date(s7.heads.treasury.ts * 1000).toISOString().slice(0, 19) + 'Z', cards: LAUNCH_CARDS[page] }
-        : { header: 'As of', at: s7.lg.ts, cards: LAUNCH_CARDS[page], values: ledgerValues(s7, page) }) },
+        : { header: 'As of', at: s7.lg.ts, cards: LAUNCH_CARDS[page], values: { ...ledgerValues(s7, page), ...(page === GENESIS_ROUTE ? { 'var.traded_again': 0.41 } : {}) },
+          ...(page === GENESIS_ROUTE ? { staleTrading: 'Stale as of 11 Apr 2026, 06:00 UTC' } : {}) }) },
     // the ledger replaying (relay5 round 5, entry 21: a launch fact that classifies transfers given late): its figures stand,
     // As of their time, on Genesis Distribution and Holders; then they jump to the new facts' figures in the same tab,
     // Live, no card blank in between. A claim filed again from stored movements carries no transaction: no link
-    { name: 'the ledger replaying, then live with new figures', relay: text(s8), clock: c14, files: { var_live: fallbackOf(s8), var_launch: {}, var_treasury: t14 },
-      expect: page => (page === 'token/var/genesis' || page === 'token/var/holders' ? { header: 'As of', at: s8.lg.ts, cards: LAUNCH_CARDS[page], values: ledgerValues(s8, page) } : live(page)),
-      swap: { relay: text(s9), frame: { t: 'd', seq: 2, ev: [], lg: { status: 'live', note: null, ts: s9.lg.ts, block: s9.lg.block, genesis: s9.lg.genesis, holders: s9.lg.holders }, lgl: { claims: s9.lgl.claims } },
-        expect: page => ({ ...live(page), values: ledgerValues(s9, page), ...(page === 'token/var/genesis' ? { tape: { 'var.claimed': s9.lgl.claims.map(c => !!c.tx) } } : {}) }) } },
+    { name: 'the ledger replaying, then live on a different payout history', relay: text(s8), clock: c14,
+      files: { var_live: fallbackOf(s8), var_launch: {}, var_treasury: t14, var_trading: trades },
+      expect: page => (page === GENESIS_ROUTE || page === 'token/var/holders' ? { header: 'As of', at: s8.lg.ts, cards: LAUNCH_CARDS[page],
+        values: { ...ledgerValues(s8, page), ...(page === GENESIS_ROUTE ? { 'var.traded_again': 0.41 } : {}) } } : live(page)),
+      swap: { relay: text(s9), frame: { t: 'd', seq: 2, ev: [], launch: s9.launch, lg: { status: 'live', note: null, ts: s9.lg.ts, block: s9.lg.block, genesis: s9.lg.genesis, genesis_distribution: s9.lg.genesis_distribution, holders: s9.lg.holders }, lgl: { claims: s9.lgl.claims } },
+        expect: page => ({ ...live(page), values: ledgerValues(s9, page), ...genesisNotice(page) }) } },
     // the operator's reset: every socket closed 1012, a new epoch whose ledger knows nothing yet. No ledger figure of the
     // old epoch stands anywhere, and no page reads Live over one
     { name: 'a reset: a new epoch with the ledger null', relay: text(s2), clock: c1, files: { var_live: fallbackOf(s2), var_launch: {}, var_treasury: t1 },
-      expect: page => ({ ...live(page), values: ledgerValues(s2, page) }),
+      expect: page => ({ ...live(page), values: ledgerValues(s2, page), ...genesisNotice(page) }),
       then: { relay: text(next), expect: page => ({ header: 'Live', cards: page === 'token/var/buyback' ? ['var.t_burn24', 'var.burn'] : ['var.t_price', 'var.t_volume'], absent: LEDGER_CARDS, noBurn: true }) } },
   ];
 }
@@ -702,6 +763,8 @@ const lookAt = page => page.evaluate(() => {
   const hd = document.querySelector('[data-asof]');
   const cards = [...document.querySelectorAll('section.card')].map(el => ({ id: el.getAttribute('data-card'), shown: !el.hidden && getComputedStyle(el).display !== 'none' && !el.closest('[hidden]'),
     empty: el.classList.contains('is-empty') || !!el.querySelector('.nodata'),
+    notice: el.querySelector('.card-notice')?.textContent ?? null,
+    stale: el.querySelector('.hl-stale')?.textContent ?? null,
     values: [...el.querySelectorAll('.hl-v')].map(f => (f.dataset.value != null && f.dataset.value !== '' ? Number(f.dataset.value) : null)).filter(v => v !== null),
     tape: [...el.querySelectorAll('.tape-r')].map(li => !!li.querySelector('a.tape-a')),
     points: [...el.querySelectorAll('.plot')].map(p => { const host = p.querySelector('.plot-canvas') || p, inst = window.echarts && window.echarts.getInstanceByDom(host);
@@ -716,7 +779,12 @@ function meets(r, x) {
   if (!(x.cards || []).every(id => { const c = card(id); return c && c.shown && !c.empty && c.points.every(n => n === null || n > 0); })) return false;
   if ((x.absent || []).some(id => { const c = card(id); return c && c.shown; })) return false;
   if (Object.entries(x.values || {}).some(([id, v]) => { const c = card(id); return !c || !c.values.includes(v); })) return false;
+  if (x.staleTrading && card('var.traded_again')?.stale !== x.staleTrading) return false;
   if (x.noBurn) { const c = card('var.burn'); if (c && c.shown && c.values.length) return false; }
+  if (Object.entries(x.notices || {}).some(([id, want]) => {
+    const c = card(id);
+    return c?.notice !== want || c.values.length || c.points.length;
+  })) return false;
   if (Object.entries(x.tape || {}).some(([id, want]) => { const c = card(id); return !c || JSON.stringify(c.tape) !== JSON.stringify(want); })) return false;
   return true;
 }
@@ -735,6 +803,7 @@ function faults(where, r, x, expected) {
   }
   for (const id of x.absent || []) { const c = r.cards.find(y => y.id === id); if (c && c.shown) out.push(`${where}: card ${id} is on the page`); }
   for (const [id, v] of Object.entries(x.values || {})) { const c = r.cards.find(y => y.id === id); if (!c || !c.values.includes(v)) out.push(`${where}: card ${id} prints ${c ? JSON.stringify(c.values) : 'nothing'}, not ${v}`); }
+  if (x.staleTrading && r.cards.find(c => c.id === 'var.traded_again')?.stale !== x.staleTrading) out.push(`${where}: verified but stale trading history lacks its dated warning`);
   if (x.noBurn) { const c = r.cards.find(y => y.id === 'var.burn'); if (c && c.shown && c.values.length) out.push(`${where}: card var.burn still prints a burn figure (${c.values.join(', ')})`); }
   for (const [id, want] of Object.entries(x.tape || {})) { const c = r.cards.find(y => y.id === id); if (!c || JSON.stringify(c.tape) !== JSON.stringify(want)) out.push(`${where}: card ${id}'s list links ${c ? JSON.stringify(c.tape) : 'nothing'}, not ${JSON.stringify(want)}`); }
   for (const c of shown) c.points.forEach((n, i) => { if (n === 0) out.push(`${where}: card ${c.id} chart ${i + 1} has no point`); });
@@ -742,8 +811,9 @@ function faults(where, r, x, expected) {
 }
 
 // one page of a launch state in a fresh tab, on the rehearsal's clock
-async function launchTab(browser, base, route, st) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+async function launchTab(browser, base, route, st, width = 1440) {
+  const recordVideo = SHOTS && argv.includes('--record-genesis') && st.genesisJourney && width === 390 ? { dir: path.join(SHOTS, 'video'), size: { width, height: HEIGHT[width] } } : undefined;
+  const context = await browser.newContext({ viewport: { width, height: HEIGHT[width] }, deviceScaleFactor: 1, reducedMotion: 'reduce', recordVideo });
   const page = await context.newPage();
   await page.clock.setFixedTime(new Date(st.clock));
   const errors = [];
@@ -776,7 +846,78 @@ async function launchTab(browser, base, route, st) {
     new MutationObserver(look).observe(document.getElementById('page'), { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class'] });
   }, ids);
   const blanks = () => page.evaluate(() => [...new Set(window.__blank || [])]);
-  return { context, wait, watch, blanks };
+  return { page, context, wait, watch, blanks };
+}
+
+async function genesisJourney(page, width) {
+  const problems = [];
+  const where = `Genesis Distribution @${width}`;
+  const view = await page.evaluate(() => {
+    const page = document.getElementById('page');
+    const cards = [...page.querySelectorAll('section.card:not([hidden])')];
+    const holding = cards.find(c => c.dataset.card === 'var.claimed')?.__card?.chart;
+    const option = holding?.ec?.getOption();
+    const trade = cards.find(c => c.dataset.card === 'var.traded_again')?.__card?.view;
+    const clock = document.querySelector('[data-asof]').getBoundingClientRect();
+    const wallet = document.querySelector('.wallet-f')?.getBoundingClientRect();
+    return {
+      ids: cards.map(c => c.dataset.card),
+      omits: !/Vesting|Latest claims|Latest distributions/.test(page.textContent),
+      scroll: document.documentElement.scrollWidth > innerWidth,
+      range: !document.getElementById('range').classList.contains('is-off'),
+      headerOverlap: !wallet || (clock.left < wallet.right && clock.right > wallet.left && clock.top < wallet.bottom && clock.bottom > wallet.top),
+      axis: option?.xAxis[0].type,
+      last: option?.series.map(line => line.data.at(-1)?.[0]),
+      trading: trade && [trade.x.length, trade.series.length, trade.legend.length, trade.headline.label],
+      tileRows: new Set(cards.filter(c => c.classList.contains('is-stat')).map(c => c.offsetTop)).size,
+    };
+  });
+  if (JSON.stringify(view.ids) !== JSON.stringify(GENESIS_CARDS) || !view.omits || view.range) problems.push(`${where}: unexpected cards, range or legacy copy`);
+  if (view.scroll) problems.push(`${where}: page scrolls sideways`);
+  if (view.headerOverlap) problems.push(`${where}: the header clock overlaps the wallet field`);
+  if (view.axis !== 'value' || JSON.stringify(view.last) !== '[2.375,1.125]') problems.push(`${where}: the holding chart lost a partial elapsed hour or wave`);
+  if (JSON.stringify(view.trading) !== JSON.stringify([9, 1, 0, 'Past 7 days'])) problems.push(`${where}: the daily trading chart has an unexpected plot or headline`);
+  if (view.tileRows !== (width === 390 ? 3 : 1)) problems.push(`${where}: the five tiles wrap into ${view.tileRows} rows`);
+
+  if (SHOTS) {
+    await mkdir(SHOTS, { recursive: true });
+    await page.screenshot({ path: path.join(SHOTS, `genesis-${width}.png`), fullPage: true });
+  }
+  const table = page.locator('[data-card="var.top"]');
+  const row = table.locator('tbody tr').first();
+  const zeroWallet = '0x' + '3'.repeat(40), unknownWallet = '0x' + '4'.repeat(40);
+  await page.route('**/live/wallet/**', route => {
+    const address = route.request().url().split('/').at(-1);
+    const as_of = '2026-04-14T00:00:00Z', recipients = 213808;
+    if (address === zeroWallet || address === unknownWallet) {
+      return route.fulfill({ json: { as_of, recipients, row: [null, address === zeroWallet ? 0 : null, null, null, 0, [], 250], genesis: null } });
+    }
+    return route.fulfill({ json: {
+      as_of, recipients, row: [1, 1000, 980, [500, 480, 0, 0, 20], 0, []],
+      genesis: { row: [1, 1000, 500, [500, 0, 0, 500], 1, [[1776000000, 100, 4, '2'.repeat(40)]]],
+        kinds: ['claim', 'exchange', 'pool', 'wallet', 'returned', 'contract'], cats: ['held', 'exchange', 'pool', 'elsewhere'] },
+    } });
+  });
+  await row.locator('td').nth(1).click({ timeout: 4000 });
+  const panel = page.locator('.ins-wallet:not([hidden])');
+  await panel.getByText('Returned', { exact: true }).waitFor({ timeout: 4000 });
+  const held = await panel.locator('[data-k="held"] .hl-v').innerText();
+  if (!held.startsWith('500') || /Vesting/.test(await panel.innerText())) problems.push(`${where}: wallet panel shows the legacy balance or destinations`);
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `genesis-wallet-${width}.png`) });
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  for (const [address, message] of [[zeroWallet, 'No Genesis Distribution'], [unknownWallet, 'Distribution data unavailable']]) {
+    const input = page.getByRole('textbox', { name: 'Wallet' });
+    await input.fill(address, { timeout: 4000 });
+    await input.press('Enter');
+    await panel.getByText(message, { exact: true }).waitFor({ timeout: 4000 });
+    const balance = await panel.locator('[data-k="balance"] .hl-v').innerText();
+    if (!balance.startsWith('250') || await panel.locator('[data-k="held"]').count()) {
+      problems.push(`${where}: lookup conflates missing distribution coverage and the independently verified balance`);
+    }
+    await panel.getByRole('button', { name: 'Close' }).click();
+  }
+  return problems;
 }
 
 async function launchSweep(browser) {
@@ -786,7 +927,7 @@ async function launchSweep(browser) {
   const t0 = Date.now();
   for (const st of states) {
     let relay = st.relay;
-    const server = await serve({ files: st.files, relay: relay === 'down' ? 'down' : () => relay(), publicArmed: true });
+    const server = await serve({ files: { var_trading: NO_TRADING, ...st.files }, relay: relay === 'down' ? 'down' : () => relay(), publicArmed: true });
     const base = `http://127.0.0.1:${server.address().port}/`;
     const tabs = [];
     try {
@@ -796,6 +937,23 @@ async function launchSweep(browser) {
         seen.push(`${route.replace('token/var', '') || '/'} ${r.cards.filter(c => c.shown).length}`);
         if (r.path !== `/${route}`) problems.push(`${st.name}, /${route}: the router went to ${r.path}`);
         problems.push(...faults(`${st.name}, /${route} in a fresh tab`, r, st.expect(route)));
+      }
+      if (st.genesisJourney) {
+        const desktop = tabs.find(([route]) => route === GENESIS_ROUTE)[1];
+        const mobile = await launchTab(browser, base, GENESIS_ROUTE, st, 390);
+        try {
+          const snapshot = await mobile.wait(st.expect(GENESIS_ROUTE), 15000);
+          problems.push(...faults(`${st.name}, mobile Genesis`, snapshot, st.expect(GENESIS_ROUTE)));
+          const journeys = await Promise.allSettled([genesisJourney(desktop.page, 1440), genesisJourney(mobile.page, 390)]);
+          for (const journey of journeys) {
+            if (journey.status === 'fulfilled') problems.push(...journey.value);
+            else problems.push(`Genesis journey: ${String(journey.reason).split('\n')[0]}`);
+          }
+        } finally {
+          const video = mobile.page.video();
+          await mobile.context.close();
+          if (video) await video.saveAs(path.join(SHOTS, 'genesis-demo.webm'));
+        }
       }
       if (st.swap) {
         // the relay's next frame in the same socket (a replay done): the cards that stood must never blank in between

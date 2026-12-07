@@ -506,7 +506,7 @@ test('the financial charts end at the ledger, through market updates, missing ho
   FakeWS.all = [];
   const s = start({ file: structuredClone(FB), relay: { stream: 'ws://r/live/stream', state: null },
     relayOpts: { WS: FakeWS, fetchImpl: null, first: 1e5, quiet: 1e5, polls: 1e5 }, redraw: () => {}, status: () => {} });
-  const model = id => frame(s.file, CATALOG.find(card => card.id === id).shape);
+  const model = id => frame(s.file, id === 'var.claimed' ? 'ledger:hourly' : CATALOG.find(card => card.id === id).shape);
   const values = (id, name) => model(id).col(name);
   const { launch, lg, lgs } = FB.fallback;
   try {

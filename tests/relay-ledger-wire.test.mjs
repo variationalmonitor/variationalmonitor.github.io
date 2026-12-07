@@ -121,7 +121,9 @@ test("the object applies its chain reader's range to its ledger, sends lg, and t
   }
   assert.equal(lg.holders.count, [...bal.entries()].filter(([a, v]) => v * 1000000n > 10n ** 18n && a !== "0x000000000000000000000000000000000000dead").length);
   assert.equal(lg.ts, new Date(parseInt(times[transfers.at(-1).blockNumber], 16) * 1000).toISOString().slice(0, 19) + "Z", "as of the range's last block");
-  assert.deepEqual(Object.keys(lg), ["block", "ts", "genesis", "did", "bands", "holders", "burn", "status", "note"]);
+  assert.deepEqual(Object.keys(lg), ["block", "ts", "genesis", "did", "bands", "holders", "burn", "genesis_distribution", "status", "note"]);
+  assert.equal(lg.genesis_distribution.genesis.claimed, Number(sum) / 1e18);
+  assert.equal(lg.genesis_distribution.genesis.held, null, "incomplete token origin cannot certify original-wallet holdings");
   assert.equal(lg.status, "live"); assert.equal(lg.note, null);
   assert.deepEqual(lg.did.rows.map((x) => x.key), ["held", "locked", "exchange", "pool", "elsewhere"]);
   assert.equal(lg.bands.rows.reduce((a, b) => a + b.recipients, 0), lg.genesis.recipients);

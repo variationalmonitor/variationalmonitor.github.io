@@ -33,12 +33,14 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 STATE_FILES = ("registry.bin.gz", "agg_state.json.gz", "anchors.json")
 INFO = "STATE_INFO.json"
 STATE_SAVE_DAYS = 7
+RETENTION_REPLAY_DAYS = 7
 TIMEOUT_S = 40 * 60
 SEED_DIR = os.path.join(ROOT, "pipeline", "onchain", "seed")
 OUTPUT_OF_VERSION = "paying.json"  # an aggregate the current state version writes and older ones did not
@@ -91,6 +93,8 @@ def paths():
         "store": store,
         "aggregates": os.environ.get("VM_ONCHAIN_DATA") or os.path.join(store, "onchain", "aggregates"),
         "branch_state": os.path.join(store, "onchain", "state"),
+        "retention_base": os.path.join(os.environ.get("VM_ONCHAIN_STATE") or os.path.join(work, "state"), "retention-base"),
+        "retention_origin": os.path.join(store, "onchain", "retention-origin"),
         "cache_state": os.environ.get("VM_ONCHAIN_STATE") or os.path.join(work, "state"),
         "run": os.path.join(work, "run"),
     }
@@ -112,6 +116,59 @@ def status(_args):
     return 0
 
 
+def prepare_retention(p, source, args, due, now, agg, token=None, cache_key=None, history=None):
+    """Use the newest checkpoint with a covered claim prefix. A kept outage base can replay missing days."""
+    R = agg.R
+    until = max(int(now) // R.DAY * R.DAY - 1, R.cutoff(now))
+    previous = read_json(os.path.join(p["aggregates"], R.FILE))
+    published = (previous or {}).get("public", {}).get("as_of") or ""
+    published_history = (previous or {}).get("public", {}).get("token", {}).get("payout_history")
+    # The observed opening is its own point. Until then, allow time for Arbitrum finality and look beyond 06:00.
+    if not published or history != published_history:
+        until = max(until, int(now) - 30 * 60)
+    if not due and history == published_history and published >= R.iso(R.cutoff(now)):
+        return source, None, None
+    seed = os.path.join(args.seed_dir, "agg_state.json.gz")
+    seed_day = (read_json(os.path.join(args.seed_dir, "SEED_INFO.json")) or {}).get("last_complete_day")
+    sources = [(folder, state_day(folder), os.path.join(folder, "agg_state.json.gz"))
+               for folder in (source, p["cache_state"], p["branch_state"], p["retention_base"], p["retention_origin"])]
+    sources.append((source, seed_day, seed))
+    anchors = (read_json(os.path.join(source, "anchors.json")) or {}).get("anchors") or []
+    by_day = {row[0]: row[1] for row in anchors}
+    budget = time.monotonic() + 125
+    seen = set()
+    for folder, day, state in sorted(sources, key=lambda entry: entry[1] or "", reverse=True):
+        if state in seen or not day or day == "0000-00-00" or (state == seed and day > state_day(source)):
+            continue
+        seen.add(state)
+        if agg.state_version(state) != agg.STATE_VERSION:
+            continue
+        since = R.midnight(day) + R.DAY - 1
+        if since > until or budget <= time.monotonic():
+            continue
+        end = since + RETENTION_REPLAY_DAYS * R.DAY
+        replay_block = by_day.get(R.iso(end + 1)[:10]) if end < until else None
+        if replay_block and due:
+            return source, None, None  # the ordinary midnight run takes precedence; the next hourly publish replays
+        try:
+            sealed = os.path.join(folder, R.SEALED_FILE)
+            previous = R.cached_checkpoint(sealed, cache_key) if state != seed and folder in (p["cache_state"], p["retention_base"]) else None
+            feed = R.read_payouts(since, end if replay_block else until, previous,
+                                   token=token, budget=budget - time.monotonic())
+        except (OSError, TypeError, ValueError, OverflowError) as exc:
+            log("::warning::retention payout coverage unavailable (%s)" % type(exc).__name__)
+            return source, None, None
+        if not feed or not feed["first_at"]:
+            return source, None, None
+        if not feed["gap"]:
+            if replay_block:
+                feed["recovery_block"] = replay_block
+            elif feed["first_at"] > feed["until"]:
+                return source, None, None
+            return folder, seed if state == seed else None, feed
+    return source, None, None
+
+
 def increment(args):
     p = paths()
     today = dt.datetime.utcnow().date() if not args.today else dt.date.fromisoformat(args.today)
@@ -120,13 +177,7 @@ def increment(args):
     # aggregates written by an older aggregator lack what the builders now read: run at once rather than at the next
     # UTC day, or every build until then would fail (the first publish after a state version change)
     stale = have is not None and not os.path.exists(os.path.join(p["aggregates"], OUTPUT_OF_VERSION))
-    if have and have >= yesterday and not args.force and not stale:
-        log("on-chain: complete through %s, nothing to do until the next UTC day" % have)
-        output("updated", 0)
-        return 0
-    if stale and have and have >= yesterday:
-        log("on-chain: complete through %s, but the aggregates have no %s (written before state version 2); running now"
-            % (have, OUTPUT_OF_VERSION))
+    due = not have or have < yesterday or args.force or stale
     cache_day, branch_day = state_day(p["cache_state"]), state_day(p["branch_state"])
     if cache_day is None and branch_day is None:
         log("::warning::on-chain: no indexer state in the cache or on the data branch; the on-chain files cannot advance "
@@ -134,12 +185,36 @@ def increment(args):
         output("updated", 0)
         return 0
     source = p["cache_state"] if (cache_day or "") >= (branch_day or "") else p["branch_state"]
+    agg = aggregator()
+    R = agg.R
+    payouts = retention_seed = cache_key = None
+    if not args.today:   # --today is the existing deterministic increment test clock
+        publisher = R.publisher_token()
+        access = R.publisher_access(publisher) if publisher else None
+        if access:
+            cache_key, history = access
+            source, retention_seed, payouts = prepare_retention(p, source, args, due, time.time(), agg, publisher, cache_key, history)
+    if not due and not payouts:
+        log("on-chain: complete through %s, nothing to do until the next UTC day" % have)
+        output("updated", 0)
+        return 0
+    if stale and have and have >= yesterday:
+        log("on-chain: complete through %s, but the aggregates have no %s (written before state version 2); running now"
+            % (have, OUTPUT_OF_VERSION))
     log("on-chain: aggregates complete through %s; state from %s (%s; cache %s, branch %s)"
-        % (have, "the cache" if source == p["cache_state"] else "the data branch", state_day(source), cache_day, branch_day))
+        % (have, source, state_day(source), cache_day, branch_day))
     run_state, run_out = os.path.join(p["run"], "state"), os.path.join(p["run"], "out")
     shutil.rmtree(p["run"], ignore_errors=True)
+    os.makedirs(p["run"], mode=0o700)
     copy_state(source, run_state)
-    agg = aggregator()
+    private = R.PRIVATE_FILE
+    sealed = R.SEALED_FILE
+    if payouts and not retention_seed and source in (p["cache_state"], p["retention_base"]):
+        body = R.cache_bytes("decrypt", os.path.join(source, sealed), cache_key)
+        if body is not None:
+            R.copy_private(os.path.join(run_state, private), body)
+    if retention_seed:
+        shutil.copy2(retention_seed, os.path.join(run_state, "agg_state.json.gz"))
     seeded = None
     version = agg.state_version(os.path.join(run_state, "agg_state.json.gz"))
     if version != agg.STATE_VERSION:
@@ -159,24 +234,76 @@ def increment(args):
     os.makedirs(os.path.join(ROOT, ".cache", "onchain"), exist_ok=True)   # the aggregator writes a diagnostic there
     runner = args.runner or [sys.executable or "python3", os.path.join(ROOT, "pipeline", "onchain", "run.py")]
     cmd = list(runner) + ["ci", "--state-dir", run_state, "--out", run_out]
+    recovery_block = payouts.get("recovery_block") if payouts else None
+    if recovery_block:
+        cmd += ["--to-block", str(recovery_block)]
+    if payouts:
+        payout_path = os.path.join(p["run"], "payouts.json")
+        with open(payout_path, "w") as fh:
+            json.dump(payouts, fh, separators=(",", ":"))
+        cmd += ["--payouts", payout_path]
     log("+ " + " ".join(cmd))
     try:
         code = subprocess.run(cmd, timeout=TIMEOUT_S).returncode
     except subprocess.TimeoutExpired:
         code = "timeout"
     new_day = last_complete_day(run_out)
+    retained = R.read_checkpoint(os.path.join(run_state, private)) if code == 0 and payouts else None
+    end = R.midnight(new_day) + R.DAY - 1 if new_day else None
+    encrypted = R.cache_bytes("encrypt", os.path.join(run_state, private), cache_key) if retained and retained.get("through") == end else None
+    if recovery_block:
+        if not encrypted:
+            log("::warning::retention catch-up could not seal its next range")
+            output("updated", 0)
+            shutil.rmtree(p["run"], ignore_errors=True)
+            return 0
+        with open(os.path.join(run_state, INFO), "w") as fh:
+            json.dump({"last_complete_day": new_day}, fh)
+        shutil.rmtree(p["retention_base"], ignore_errors=True)
+        copy_state(run_state, p["retention_base"])
+        R.copy_private(os.path.join(p["retention_base"], sealed), encrypted)
+        shutil.rmtree(p["run"], ignore_errors=True)
+        log("retention: private catch-up checkpoint complete through %s" % new_day)
+        output("updated", 1)
+        return 0
     if code not in (0, 4) or not new_day or (have and new_day < have) or state_day(run_state) is None:
         log("::warning::on-chain increment failed (exit %s, last complete day %s); keeping the files through %s"
             % (code, new_day, have))
         output("updated", 0)
+        shutil.rmtree(p["run"], ignore_errors=True)
         return 0
     if code == 4:
         log("::warning::on-chain balances did not reconcile after repair; outputs adopted, the gate reads the reconciliation")
+    # Only encrypted owner-level state can leave scratch. Public branch copies use the index's original whitelist.
+    recovery = os.path.join(p["run"], "retention-base")
+    if not encrypted:
+        hold = source if source == p["cache_state"] and os.path.isfile(os.path.join(source, sealed)) else p["retention_base"]
+        if state_day(hold) and os.path.isfile(os.path.join(hold, sealed)):
+            copy_state(hold, recovery)
+            shutil.copy2(os.path.join(hold, sealed), os.path.join(recovery, sealed))
+    if payouts and not state_day(p["retention_origin"]):
+        # Archive the pre-payout spread baseline so cache eviction can restart without publishing the join.
+        origin = p["retention_origin"]
+        if payouts["first_at"] > payouts["since"]:
+            copy_state(source, origin)
+            if retention_seed:
+                shutil.copy2(retention_seed, os.path.join(origin, "agg_state.json.gz"))
+                info = read_json(os.path.join(args.seed_dir, "SEED_INFO.json"))
+                with open(os.path.join(origin, INFO), "w") as fh:
+                    json.dump(info, fh)
     # adopt: aggregates into the checkout, state into the cache folder, and into the checkout when the durable copy is due
     os.makedirs(p["aggregates"], exist_ok=True)
     for name in sorted(os.listdir(run_out)):
-        if name.endswith(".json"):
-            shutil.copy2(os.path.join(run_out, name), os.path.join(p["aggregates"], name))
+        if not name.endswith(".json"):
+            continue
+        if name == R.FILE:
+            if code != 0 or not payouts or cache_key is None:
+                continue
+            previous = read_json(os.path.join(p["aggregates"], name))
+            current = read_json(os.path.join(run_out, name))
+            if previous and current and previous["key"] == current["key"] and previous["public"]["as_of"] >= current["public"]["as_of"]:
+                continue
+        shutil.copy2(os.path.join(run_out, name), os.path.join(p["aggregates"], name))
     info = {"last_complete_day": new_day, "saved_at": dt.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
             "as_of_block": (read_json(os.path.join(run_out, "daily.json")) or {}).get("as_of_block")}
     with open(os.path.join(run_state, INFO), "w") as fh:
@@ -184,6 +311,10 @@ def increment(args):
         fh.write("\n")
     shutil.rmtree(p["cache_state"], ignore_errors=True)
     copy_state(run_state, p["cache_state"])
+    if encrypted:
+        R.copy_private(os.path.join(p["cache_state"], sealed), encrypted)
+    if state_day(recovery):
+        shutil.move(recovery, p["retention_base"])
     hk_path = os.path.join(p["store"], "housekeeping.json")
     hk = read_json(hk_path) or {}
     saved = hk.get("onchain_state_saved")

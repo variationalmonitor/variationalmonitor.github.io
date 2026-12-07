@@ -78,6 +78,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+sys.path.insert(0, ROOT)
+from pipeline.onchain import retention  # noqa: E402
 
 SITE_DATA = os.environ.get("VM_SITE_DATA") or os.path.join(ROOT, "site", "data")
 STORE = os.environ.get("VM_STORE") or os.path.join(ROOT, ".cache", "store")
@@ -123,7 +125,8 @@ RECONCILE_MAX_SHARE = 1e-4        # on-chain ledger against balanceOf: unexplain
 # build writes each in its empty state when it cannot make it). var_live: {as_of, token: null} before launch;
 # var_launch: {} until the launch is announced (spec 33); var_treasury: {} until the publish job has read the treasury
 # once (spec 36)
-VAR_FILES = {"var_live": ["as_of", "token"], "var_launch": [], "var_treasury": []}
+VAR_FILES = {"var_live": ["as_of", "token"], "var_launch": [], "var_treasury": [],
+             "var_trading": ["as_of", "token", "trading"]}
 
 # Contract keys per file (extra keys are allowed and listed as information).
 REQUIRED = {
@@ -433,6 +436,25 @@ def load_site(rep):
     if isinstance(vtd, dict) and vtd and not is_time((vtd.get("treasury") or {}).get("as_of")):
         var_missing.append("var_treasury.json: treasury.as_of is not a UTC time")
     rep.check("files", "the $VAR page's files are present, with their keys and times (a warning: they never hold the site)", var_missing, warn=True)
+    rr = docs.get("var_trading")
+    if rr is not None:
+        issues = []
+        if not retention.validate_public(rr):
+            issues.append("var_trading.json is not the daily trading retention contract")
+        elif rr["token"]:
+            live = docs.get("var_live") or {}
+            facts = (live.get("fallback") or {}).get("launch") or {}
+            if facts and (facts.get("public_armed") is not True or
+                          rr["token"] != {"address": facts.get("token"), "chain": facts.get("chain"), "payout_history": facts.get("payout_history")}):
+                issues.append("var_trading.json does not match the authorized relay token")
+            try:
+                stored = strict_load(os.path.join(ONCHAIN_DATA, retention.FILE))
+            except (OSError, ValueError):
+                stored = None
+            if (not isinstance(stored, dict) or stored.get("public") != rr
+                    or (facts and stored.get("key") != retention.identity(facts))):
+                issues.append("var_trading.json does not match the verified on-chain aggregate")
+        rep.check("files", "daily $VAR trading retention matches the on-chain aggregate", issues)
     # the $VAR launch rehearsal (preview/var-rehearsal.json) is for preview builds only and must never be in a build
     rehearsal = ["%s.json carries rehearsal data (%r)" % (n, d.get("rehearsal")) for n, d in docs.items() if isinstance(d, dict) and "rehearsal" in d]
     rehearsal += ["site/preview is in the site folder"] if os.path.isdir(os.path.join(ROOT, "site", "preview")) else []

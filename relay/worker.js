@@ -40,11 +40,14 @@ import { Opening } from "./opening.js";
 import { Market, VenueLink, ADAPTERS, own, SYMBOL, plausibleMarketTime } from "./venues.js";
 import { CHAINS, TREASURY, TRANSFER, Rpc, burnSet, amountOf, LogReader, tokenFilters, tokenEvents, treasuryFilters, treasuryEvents, erc20, ledgerTransfers, agreedRange, agreedClaimRange, checkLedgerRange, stampLedgerLogs, RangeRefused, pad } from "./chain.js";
 import { Ledger, Replay, abandonBuild, dropGarbage, factsDigest, genRecord } from "./ledger.js";
+import { normalizeGenesisWaves } from "./genesis.js";
 import { kindsOf, kindsMemo, publishedOn, POOL_MANAGER } from "./classify.js";
 import EXCHANGES from "../pipeline/config/exchange_addresses.json" with { type: "json" };
 import { DOCS_URL, SECTIONS, sectionOf, candidates, order, isVar, decide } from "./docs.js";
 import { TREASURY_MIRROR_PATH, treasurySlice, validateTreasurySlice } from "./treasury-mirror.js";
 import { RehearsalAdmission } from "./rehearsal-admission.js";
+import { PAYOUTS_PATH, payoutQuery, payoutSlice, payoutHistory } from "./genesis-payouts.js";
+import { verifyPayoutPublisher } from "./payout-publisher.js";
 
 const UA = "variational-monitor-relay (+https://varmonitor.xyz)";
 const DEFAULTS = { TICK_MS: 5000, IDLE_TICK_MS: 20000, CHAIN_MS: 5000, TREASURY_MS: 5000, DOCS_MS: 60000, DOCS_SLOW_MS: 600000,
@@ -154,6 +157,7 @@ export function factsOf(operator, found, extra = {}) {
     // `vesting` ({contract: beneficiary}, vesting contracts of another shape than OpenZeppelin's), `burn` (where tokens
     // are burned, besides 0x…dead)
     token_block: Number.isInteger(op.token_block) ? op.token_block : null,
+    genesis_waves: normalizeGenesisWaves(op.genesis_waves, op.from_block),
     supply: Number.isFinite(op.supply) && op.supply > 0 ? op.supply : null,
     names: op.names && typeof op.names === "object" ? Object.fromEntries(Object.entries(op.names).map(([a, n]) => [lc(a), String(n).slice(0, 60)])) : {},
     lists: {
@@ -195,7 +199,7 @@ export function launchProblems(op, raw) {
   const addr = (part, v) => { if (!isAddr(v)) add(part, v, `${show(v)} is not an address (0x and 40 hex)`); };
   const whole = (part, v) => { if (!(Number.isInteger(v) && v >= 0)) add(part, v, `${show(v)} is not a whole number`); };
   const list = (part, v) => { if (!Array.isArray(v)) { add(part, show(v), "not a list"); return false; } return true; };
-  const KNOWN = ["at", "venues", "chain", "token", "distributor", "burn", "decimals", "from_block", "claim_topics", "token_block", "supply", "names", "exclude", "exchange", "pools", "vesting", "public_armed"];
+  const KNOWN = ["at", "venues", "chain", "token", "distributor", "burn", "decimals", "from_block", "claim_topics", "token_block", "genesis_waves", "supply", "names", "exclude", "exchange", "pools", "vesting", "public_armed"];
   for (const [k, v] of Object.entries(op)) {
     if (!KNOWN.includes(k)) { add(k, show(v), `not a fact the relay reads${near(k, KNOWN)}`); continue; }
     if (v === null || v === undefined) continue;
@@ -204,6 +208,7 @@ export function launchProblems(op, raw) {
     else if (k === "chain") { if (!own(CHAINS, v)) add(k, v, `${show(v)} is not one of the relay's chains (${Object.keys(CHAINS).join(", ")})${near(v, Object.keys(CHAINS))}`); }
     else if (k === "token" || k === "distributor") addr(k, v);
     else if (k === "decimals" || k === "from_block" || k === "token_block") whole(k, v);
+    else if (k === "genesis_waves") { if (!normalizeGenesisWaves(v, op.from_block)) add(k, show(v), "needs up to three confirmed and increasing from_block values after the distribution start, each with a label"); }
     else if (k === "supply") { if (!(Number.isFinite(v) && v > 0)) add(k, v, `${show(v)} is not a positive number`); }
     else if (k === "venues") {
       if (!list(k, v)) continue;
@@ -392,6 +397,18 @@ export class Relay {
     this.lastSave = now;
   }
 
+  /** The generated key never leaves this object except for the verified publisher's no-store response. */
+  async retentionCacheKey() {
+    this.retentionCacheKeyRead ||= this.ctx.storage.get("genesis-retention-cache-v1").then(async saved => {
+      if (typeof saved === "string" && /^[a-f0-9]{64}$/.test(saved)) return saved;
+      const key = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
+      await this.ctx.storage.put("genesis-retention-cache-v1", key);
+      return key;
+    });
+    try { return await this.retentionCacheKeyRead; }
+    catch (error) { this.retentionCacheKeyRead = null; throw error; }
+  }
+
   // ---------- requests ----------
   async fetch(request) {
     const url = new URL(request.url);
@@ -431,6 +448,27 @@ export class Relay {
       return Response.json({ public_armed: this.requiresPublicArm() && !this.publicVarHeld() }, {
         headers: { "Cache-Control": "no-store", "Cloudflare-CDN-Cache-Control": "no-store" },
       });
+    if (url.pathname === PAYOUTS_PATH) {
+      if (request.method !== "GET" || privateRead || said !== "live" || request.headers.get("X-Verified-Publisher") !== "1" ||
+          !this.requiresPublicArm() || this.publicVarHeld()) return notFound();
+      const cacheKey = url.search === "?cache=retention-v1";
+      const query = cacheKey ? null : payoutQuery(url.searchParams);
+      if (!cacheKey && !query) return notFound();
+      const sec = Math.floor(Date.now() / 1000);
+      if (!this.payoutSec || this.payoutSec.at !== sec) this.payoutSec = { at: sec, n: 0 };
+      if (++this.payoutSec.n > 4) return tooMany(1);
+      const allowed = () => !this.publicVarHeld() && this.token && !this.replay && !this.lgc.rebuild &&
+        !["off", "stopped"].includes(this.lgc.status) && this.lgc.payout_reorg !== this.ledger?.log.generation;
+      let body = null;
+      if (allowed()) {
+        if (cacheKey && payoutHistory(this.ledger, this.effectiveFacts())) {
+          const key = await this.retentionCacheKey();
+          const history = allowed() ? payoutHistory(this.ledger, this.effectiveFacts()) : null;
+          if (history) body = { key, payout_history: history };
+        } else if (query) body = payoutSlice(this.ledger, this.effectiveFacts(), this.hub.epoch, query);
+      }
+      return body ? Response.json(body, { headers: { "Cache-Control": "no-store", "Cloudflare-CDN-Cache-Control": "no-store" } }) : payoutsUnavailable();
+    }
     // (and what a reader is about to be sent says what is so: a wake before its first tick held the saved "live"; round 10)
     this.refreshLg();
     if (privateRead) {
@@ -473,6 +511,7 @@ export class Relay {
       return row ? new Response(JSON.stringify(row), { headers: { "Content-Type": "application/json; charset=utf-8" } }) : new Response("Not found", { status: 404 });
     }
     if (url.pathname === "/state") {
+      if (this.hub.launch?.payout_history) this.publishLaunch(this.effectiveFacts());
       return new Response(this.hub.state(), { headers: { "Content-Type": "application/json; charset=utf-8" } });
     }
     return new Response("Not found", { status: 404 });
@@ -757,10 +796,10 @@ export class Relay {
     if (!t.segments && current) { t.segmentsFinished = true; return false; }
     if (t.segments) {
       const last = t.reader.processed?.ts, healthyRaw = last > 0 && now / 1000 - last <= 1.5 * this.cfg.LEDGER_LAG_S &&
-        !t.rawClaims?.length && (t.segmentPressure?.at(-1)?.at ?? 0) <= now - this.cfg.TREASURY_MS;
+        !t.rawClaims?.length && (t.segmentPressure?.at(-1)?.at ?? 0) <= now - 20000;
       if (current && healthyRaw) {
         t.segments.currentSince ??= now;
-        if (now - t.segments.currentSince >= this.cfg.TREASURY_MS) {
+        if (now - t.segments.currentSince >= 20000) {
           t.segmentsFinished = true;
           return false;
         }
@@ -1539,7 +1578,7 @@ export class Relay {
       const t = this.treasury;
       // The live object's Treasury reader owns its upstream alerts. A private bridge outage has the old elapsed
       // alert threshold even though its same-service requests run more often than chain polls.
-      const bad = this.keys === ROLES.rehearsal ? t.mirrorFailureSince > 0 && now - t.mirrorFailureSince >= c.TREASURY_MS * c.ALERT_TREASURY_FAILS :
+      const bad = this.keys === ROLES.rehearsal ? t.mirrorFailureSince > 0 && now - t.mirrorFailureSince >= 20000 * c.ALERT_TREASURY_FAILS :
         (t.fails || 0) >= c.ALERT_TREASURY_FAILS;
       await this.trouble("treasury", bad, now, 0,
         () => `The Protocol Treasury reader has not read cleanly ${t.fails} times in a row: ${t.err || "no answer"}. Buyback and burn figures lag or pause until it does.`,
@@ -1610,7 +1649,10 @@ export class Relay {
       facts = factsOf(null, null);
     }
     if (this.requiresPublicArm()) facts = { ...facts, public_armed: !this.publicVarHeld() };
-    this.hub.set("launch", { ...facts, claims_source: "ledger" });
+    const payout_history = this.requiresPublicArm() && !this.publicVarHeld() && !this.replay && !this.lgc.rebuild &&
+      !["off", "stopped"].includes(this.lgc.status) && this.lgc.payout_reorg !== this.ledger?.log.generation ?
+      payoutHistory(this.ledger, facts) : null;
+    this.hub.set("launch", { ...facts, claims_source: "ledger", ...(this.requiresPublicArm() && !this.publicVarHeld() ? { payout_history } : {}) });
   }
 
   arrangeTreasury(sharedWork = false) {
@@ -1804,7 +1846,13 @@ export class Relay {
     if (this.keys === ROLES.rehearsal) return this.pollTreasuryMirror();
     const t = this.treasury;
     // its READ_MS out of what is left of the tick; too little left, and it is polled next tick instead (round 2, item 4)
-    if (!this.pollTime(t.reader, "treasury", this.treasuryReadMs())) return;
+    const allowance = this.treasuryReadMs();
+    if (!this.pollTime(t.reader, "treasury", allowance)) return;
+    // An idle public relay has no token ledger or market feed to contend with. After a failed read,
+    // let its scheduled poll finish the existing two-source recovery check, even across the next
+    // five-second alarm. Durable Object alarms run one at a time. Healthy polls keep their turn's limit.
+    if (this.treasuryRpc && t.rpc === this.treasuryRpc && this.keys === ROLES.live && !this.token && !this.links.size &&
+        (t.ok === false || (t.ok == null && t.health?.up === false))) t.reader.readMs = allowance;
     const wasHealthy = t.ok === true;
     t.retryAt = null;
     try {
@@ -2028,7 +2076,11 @@ export class Relay {
    *  has not swapped the live generation, stale, only logs. */
   startReplay(facts) {
     const cfg = this.ledgerCfg(facts, this.token.key, this.token.decimals), want = factsDigest(cfg);
-    if (this.replay && this.replay.facts === want) return;
+    if (this.ledger.s.genesis) cfg.genesis_waves = this.ledger.genesis.definitions;
+    if (this.replay && this.replay.facts === want) {
+      if (this.replay.L.genesis.configure(cfg.genesis_waves, null)) this.replay.L.saveState();
+      return;
+    }
     this.replay = new Replay(this.ctx.storage, cfg);
     console.log(`ledger: the facts that classify a transfer changed; deriving the figures again from the log${this.replay.resumed ? " (resumed)" : ""}`);
   }
@@ -2114,6 +2166,8 @@ export class Relay {
     // erases counted the day five times and stopped the ledger on a budget it had not spent)
     const carry = this.carryOf(now);
     try { Ledger.erase(this.ctx.storage); } catch (e) { console.log(`ledger not erased for the rebuild: ${short(e)}`); return; }
+    this.ledger = null;
+    this.publishLaunch(facts);   // retire the old raw history immediately, before storage or other requests can interleave
     // (a replay running is spent with the tables it derived: the erase empties the record too)
     this.replay = null;
     this.lgc.rows_carry = carry;
@@ -2138,7 +2192,8 @@ export class Relay {
     return { exclude: L.exclude, exchange: L.exchange, vesting: L.vesting, burn: L.burn,
       pools: L.pools ? [...(own(POOL_MANAGER, chain) ? [POOL_MANAGER[chain]] : []), ...L.pools] : null, holders: Number.isInteger(facts.token_block),
       // the origins as the facts give them now: the ledger compares them with what it covered (B01)
-      flows_from: Number.isInteger(facts.from_block) ? facts.from_block : null, token_block: Number.isInteger(facts.token_block) ? facts.token_block : null };
+      flows_from: Number.isInteger(facts.from_block) ? facts.from_block : null, token_block: Number.isInteger(facts.token_block) ? facts.token_block : null,
+      genesis_waves: facts.genesis_waves };
   }
 
   /** The launch facts, read every tick: a change in what classifies a transfer starts a replay of the log (round 5),
@@ -2621,7 +2676,12 @@ export class Relay {
         if (e.stampInvalid && pendingWork?.detached) this.fallbackWide(pendingWork);
         this.discardStamp(pendingWork);
       }
-      if (e && e.reorg) { await this.stopLedger(now, e.message); stopped = true; } else err = short(e);
+      if (e?.reorg) {
+        c.payout_reorg = l.log.generation;
+        try { l.withdrawPayoutHistory(); } catch { /* the in-memory invalidation also blocks the publisher */ }
+        await this.stopLedger(now, e.message);
+        stopped = true;
+      } else err = short(e);
     }
     // what is left of its share derives figures from the log (round 5): the replay's generation, or the live one brought
     // back to the log's cursor after a replay was given up; also when reading a range failed (round 6)
@@ -2741,6 +2801,7 @@ export class Relay {
   async stopLedger(now, reason, how = null) {
     const c = this.lgc, l = this.ledger;
     this.lgState("stopped", now, reason);
+    if (this.hub.launch?.payout_history) this.publishLaunch(this.effectiveFacts());
     c.stopped_at = l ? l.cursor : null; c.retry_at = now + this.cfg.LEDGER_RETRY_MS;
     this.ledgerErr = reason;
     console.log(`ledger stopped: ${reason}`);
@@ -3038,9 +3099,10 @@ function relayOf(env, name = "live") {
 }
 
 /** A request for the object named `role`, at its own path, saying which object it is for. */
-function asked(request, path, role) {
+function asked(request, path, role, verifiedPublisher = false) {
   const h = new Headers(request.headers);
-  for (const name of ["Cookie", "Authorization", "X-Relay-Key", "X-Relay-Until"]) h.delete(name);
+  for (const name of ["Cookie", "Authorization", "X-Relay-Key", "X-Relay-Until", "X-Verified-Publisher"]) h.delete(name);
+  if (verifiedPublisher) h.set("X-Verified-Publisher", "1");
   h.set("X-Relay-Role", role);
   const url = new URL(request.url);
   return new Request(`${url.origin}${path}${path === "/live/stream" ? url.search : ""}`, { method: request.method === "HEAD" ? "GET" : request.method, headers: h });
@@ -3065,8 +3127,8 @@ export const WALLET_PATH = /^\/live\/wallet\/(0x[0-9a-fA-F]{40})$/;
 // an object)
 const WALLET_PER_IP = 10, WALLET_PER_V4 = 30, WALLET_WINDOW_S = 10, WALLET_FORWARD = 20, WALLET_CALLERS = 5000;
 export const WALLET_LIMITS = { per_ip: WALLET_PER_IP, per_v4: WALLET_PER_V4, window_s: WALLET_WINDOW_S, forward_per_s: WALLET_FORWARD, callers_max: WALLET_CALLERS };
-const walletSeen = new Map();
-let walletSec = { at: 0, n: 0 };
+const walletEdge = { seen: new Map(), sec: { at: 0, n: 0 } };
+const payoutEdge = { seen: new Map(), sec: { at: 0, n: 0 } };
 
 /** The caller a limit counts: [key, allowance]. An IPv6 address by its first 64 bits (written out in full, so every
  *  spelling of one /64 is one key); an IPv4-mapped IPv6 address as its IPv4 address. */
@@ -3081,7 +3143,8 @@ export function callerOf(ip) {
   return [groups.slice(0, 4).map((g) => (parseInt(g, 16) || 0).toString(16)).join(":") + "::/64", WALLET_PER_IP];
 }
 
-export function walletLimit(ip, now = Date.now()) {
+export function walletLimit(ip, now = Date.now(), budget = walletEdge) {
+  const walletSeen = budget.seen;
   const [key, allow] = callerOf(ip), span = WALLET_WINDOW_S * 1000;
   let w = walletSeen.get(key);
   if (w && now - w.start >= span) { walletSeen.delete(key); w = null; }
@@ -3089,8 +3152,8 @@ export function walletLimit(ip, now = Date.now()) {
   if (w && w.n >= allow) return Math.max(1, Math.ceil((w.start + span - now) / 1000));
   // then the ceiling, before any entry is made (S06: a caller the ceiling refuses leaves nothing behind)
   const sec = Math.floor(now / 1000);
-  if (walletSec.at !== sec) walletSec = { at: sec, n: 0 };
-  if (walletSec.n >= WALLET_FORWARD) return 1;
+  if (budget.sec.at !== sec) budget.sec = { at: sec, n: 0 };
+  if (budget.sec.n >= WALLET_FORWARD) return 1;
   if (!w) {
     // a bounded table: the expired leave when it is full, and while it is still full a new caller waits
     if (walletSeen.size >= WALLET_CALLERS) for (const [k, x] of walletSeen) if (now - x.start >= span) walletSeen.delete(k);
@@ -3098,18 +3161,20 @@ export function walletLimit(ip, now = Date.now()) {
     w = { start: now, n: 0 };
     walletSeen.set(key, w);
   }
-  w.n++; walletSec.n++;
+  w.n++; budget.sec.n++;
   return 0;
 }
-export function forgetWalletLimits() { walletSeen.clear(); walletSec = { at: 0, n: 0 }; }
+export function forgetWalletLimits() { walletEdge.seen.clear(); walletEdge.sec = { at: 0, n: 0 }; }
 /** How many callers the isolate's table holds (S06's bound, for the tests). */
-export function walletCallers() { return walletSeen.size; }
+export function walletCallers() { return walletEdge.seen.size; }
 const tooMany = (after) => new Response("Too many lookups: try again shortly", { status: 429, headers: { "Retry-After": String(after), "Cache-Control": "no-store",
   "Content-Type": "text/plain; charset=utf-8" } });
 // the wallet lookup unavailable (B25): the object answered neither a row nor a 404, or could not be reached; never
 // cached, never a 404 (a 404 says the address has no record, and is cached for a minute)
 const unavailable = (after, more = {}) => new Response("The wallet lookup is not available right now: try again shortly", { status: 503, headers: { "Retry-After": String(after || 30),
   "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8", ...more } });
+const payoutsUnavailable = () => new Response("Genesis payout coverage is unavailable", { status: 503,
+  headers: { "Retry-After": "30", "Cache-Control": "no-store" } });
 /** The object's answer to a wallet lookup, or null when it could not be reached. */
 async function askWallet(stub, req) { try { return await stub.fetch(req); } catch { return null; } }
 // `ok`: when it was last read; `tried`: when KV was last asked. The value stands a minute from its last successful read
@@ -3145,6 +3210,15 @@ export default {
     }
     if (url.pathname === "/live/var-arm" && request.method === "GET")
       return relayOf(env).fetch(asked(request, "/var-arm", "live"));
+    if (url.pathname === PAYOUTS_PATH) {
+      if (env.PUBLIC_VAR_AUTH_REQUIRED !== "on" || request.method !== "GET") return notFound();
+      if ((url.search !== "?cache=retention-v1" && !payoutQuery(url.searchParams)) ||
+          !await verifyPayoutPublisher(request)) return notFound();
+      const wait = walletLimit(request.headers.get("CF-Connecting-IP") || "unknown", Date.now(), payoutEdge);
+      if (wait) return tooMany(wait);
+      try { return await relayOf(env).fetch(asked(request, PAYOUTS_PATH + url.search, "live", true)); }
+      catch { return payoutsUnavailable(); }
+    }
     if (url.pathname === "/live/state.json" && (request.method === "GET" || request.method === "HEAD")) {
       const key = new Request(`${url.origin}/live/state.json${env.PUBLIC_VAR_AUTH_REQUIRED === "on" ? "?arm-contract=1" : ""}`);
       const cache = typeof caches !== "undefined" ? caches.default : null;

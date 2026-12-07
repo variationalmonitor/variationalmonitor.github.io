@@ -69,7 +69,7 @@ W = blocks(WORKFLOW.read_text())
 class Permissions(unittest.TestCase):
     def test_the_default_is_read_only_and_each_job_names_its_own(self):
         self.assertEqual(W["<top>"], {"contents": "read"})
-        want = {"hosting": {"contents": "read"}, "build": {"contents": "write", "issues": "write"},
+        want = {"hosting": {"contents": "read"}, "build": {"contents": "write", "issues": "write", "id-token": "write"},
                 "deploy": {"pages": "write", "id-token": "write"}, "cloudflare": {"contents": "read"}}
         self.assertEqual({j: W[j]["permissions"] for j in want}, want)
         self.assertEqual(sorted(j for j in W if j != "<top>"), sorted(want), "a new job declares its own permissions here")

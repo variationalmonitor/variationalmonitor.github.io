@@ -14,6 +14,7 @@ import array
 import base64
 import bisect
 import calendar
+import copy
 import gzip
 import json
 import os
@@ -23,6 +24,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as C  # noqa: E402
 import indexer as I  # noqa: E402
+import retention as R  # noqa: E402
 
 SID = C.system_ids()
 NSYS = len(C.SYSTEM)
@@ -187,7 +189,7 @@ def close_month(st):
     st.mo_pull = array.array("q", bytes(8 * len(st.mo_pull)))
 
 
-def fold_day(db, st, didx, day, lo, hi, idx_of, partial):
+def fold_day(db, st, didx, day, lo, hi, idx_of, partial, on_spreads=None):
     """Fold blocks [lo, hi] (UTC day `day`) into the state and return the daily row."""
     T = st.totals
     cur_month = month_index(day)
@@ -436,7 +438,8 @@ def fold_day(db, st, didx, day, lo, hi, idx_of, partial):
             seq.append((block, lidx, 1, fp, t, amt))
     seq.sort()
     fee_due, paid, swept = st.fee_due, {}, 0
-    for _, _, kind, p, t, amt in seq:
+    spreads = []
+    for block, index, kind, p, t, amt in seq:
         if kind == 0:
             fee_due[p] += 1
             continue
@@ -447,9 +450,13 @@ def fold_day(db, st, didx, day, lo, hi, idx_of, partial):
                 swept += amt
         elif t == TREASURY:
             paid[p] = paid.get(p, 0) + amt
+            if on_spreads is not None:
+                spreads.append((block, index, p))
     spread = sum(paid.values())
     if spread + swept != m["fee_tre"]:
         raise SystemExit("%s: treasury pulls %d + fee sweeps %d do not sum to pool -> treasury transfers %d" % (day, spread, swept, m["fee_tre"]))
+    if on_spreads is not None:
+        on_spreads(spreads)
     touch(paid, st.last_paid, st.hist_paid)
     mo, seen_paid = st.mo_pull, st.paid_seen
     by_cohort = st.rev_cohort.setdefault(cur_month, {}) if paid else None
@@ -526,6 +533,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--db", default=None)
     parser.add_argument("--out", default=C.DATA_DIR)
+    parser.add_argument("--payouts", help="covered, validated relay payouts for retention")
+    parser.add_argument("--retention-in", help="private retention checkpoint")
+    parser.add_argument("--retention-out", help="write the private retention checkpoint separately")
     parser.add_argument("--state-in", default=None, help="resume from a saved state (state.json.gz)")
     parser.add_argument("--state-out", default=None, help="save the state at the last complete UTC day")
     parser.add_argument("--no-anchor-fetch", action="store_true", help="do not look up missing midnight blocks")
@@ -549,7 +559,7 @@ def main():
 
     if args.state_in:
         try:
-            st, extra = State.load(args.state_in)
+            st, _ = State.load(args.state_in)
         except StateVersionError as exc:
             print(exc, file=sys.stderr, flush=True)
             return 5
@@ -572,6 +582,22 @@ def main():
     if len(idx_of) != len(st.bal):
         raise SystemExit("state has %d pools but the store has %d before block %d" % (len(st.bal), len(idx_of), first_block))
 
+    retention = None
+    previous_retention = R.read_checkpoint(args.retention_in) if args.retention_in else None
+    if args.payouts:
+        with open(args.payouts) as fh:
+            payouts = json.load(fh)
+        if not payouts["gap"] and payouts["first_at"] is not None:
+            if first_day < len(anchors) and R.midnight(day_names[first_day]) - 1 == payouts["since"]:
+                retention = R.Retention(payouts, copy.deepcopy(previous_retention), I.BlockClock(timeout=8, attempts=2), covered_ts)
+            else:
+                I.log("retention: saved on-chain state and payout range do not start together")
+
+    def save_checkpoint(last, next_block):
+        st.save(args.state_out, {"last_block": last, "next_block": next_block, "saved_utc": C.utc_iso(time.time())})
+        if args.retention_out and previous_retention:
+            R.write_checkpoint(args.retention_out, previous_retention)
+
     saved_at = None
     for didx in range(first_day, len(anchors)):
         day, block, _ = anchors[didx]
@@ -582,17 +608,27 @@ def main():
         complete = nxt is not None and nxt - 1 <= covered
         hi = nxt - 1 if complete else covered
         if not complete and args.state_out and saved_at is None:
-            st.save(args.state_out, {"last_block": lo - 1, "next_block": lo, "saved_utc": C.utc_iso(time.time())})
+            save_checkpoint(lo - 1, lo)
             saved_at = lo - 1
-        row = fold_day(db, st, didx, day, lo, hi, idx_of, not complete)
+        def read_retention(spreads):
+            nonlocal retention
+            try:
+                retention.day(db, st, idx_of, R.midnight(day), lo, hi, spreads)
+            except (C.RpcError, ValueError) as exc:
+                I.log("retention: keeping the previous reading (%s)" % exc)
+                retention = None
+
+        row = fold_day(db, st, didx, day, lo, hi, idx_of, not complete, read_retention if retention else None)
         st.rows.append(row)
         if complete:
             st.day = didx
+            if retention and retention.state["through"] == R.midnight(day) + R.DAY - 1:
+                previous_retention = copy.deepcopy(retention.state)
         if didx % 60 == 0:
             I.log("aggregated through", day)
     if args.state_out and saved_at is None:
         last = anchors[st.day + 1][1] - 1
-        st.save(args.state_out, {"last_block": last, "next_block": last + 1, "saved_utc": C.utc_iso(time.time())})
+        save_checkpoint(last, last + 1)
 
     recon_doc = None
     if args.reconcile:
@@ -627,6 +663,8 @@ def main():
     recon = json.dumps(recon_doc) if recon_doc else C.get_meta(db, "last_reconcile")
     head["reconciliation"] = json.loads(recon) if recon else None
     os.makedirs(args.out, exist_ok=True)
+    if retention and (result := retention.result()) and R.validate_public(result["public"]):
+        write_json(os.path.join(args.out, R.FILE), result)
 
     # ---- daily.json
     write_json(os.path.join(args.out, "daily.json"), dict(head, **{

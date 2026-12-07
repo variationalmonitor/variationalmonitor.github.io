@@ -2686,6 +2686,12 @@ claim was reproduced with a failing test first (`tests/test_execution_verdict.py
 ## Treasury reader cadence (7 Dec 2026)
 
 The public relay checks Arbitrum for Protocol Treasury transfers every five seconds, including before token launch while no exchange sockets are active. The Buyback and Burn freshness threshold remains 40 seconds. A checked block can contain no transfers.
+A failed pre-launch Treasury read gets the existing six-second allowance for a slow second source. A healthy reader checks every five seconds.
+
+The Rewards section sits between Token and Research. Its Rewards link keeps the existing address. Points remain visible before the confirmed first trade. After launch, the page shows referral rewards and loss refunds and links to the historical points CSV.
+
+Genesis Distribution uses confirmed transfers to the original recipient wallet. The five tiles, destination breakdown, recipient list, and holding chart share the verified ledger. The destination breakdown is cumulative. The holding chart separates waves only when a verified boundary is supplied. Trading retention is a separate **hourly** aggregate joined to dated Omni trades. The daily line and the trailing seven-day headline measure different periods. An unknown or changed distribution history withholds the trading result. Public token pages require the existing launch authorization.
+
 
 ## Checks before a push
 

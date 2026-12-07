@@ -33,6 +33,7 @@
 // Pure apart from the storage it is handed: `sql` (ctx.storage.sql's exec) and `transactionSync`. No network, no clock.
 
 import { burnSet } from "./chain.js";
+import { GenesisLedger, GENESIS_TABLES, genesisSchema, genesisState, normalizeGenesisWaves, readGenesisAddr, writeGenesisAddr } from "./genesis.js";
 
 export const ZERO = "0x0000000000000000000000000000000000000000";
 export const DEAD = "0x000000000000000000000000000000000000dead";
@@ -92,7 +93,7 @@ const schema = (P) => `
 CREATE TABLE IF NOT EXISTS ${P}meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ${P}addr (a TEXT PRIMARY KEY, bal TEXT NOT NULL, claimed TEXT NOT NULL, inn TEXT NOT NULL, sent TEXT NOT NULL,
   locked TEXT NOT NULL, ex TEXT NOT NULL, pool TEXT NOT NULL, kind TEXT, owner TEXT, until INTEGER, lk_in TEXT, h INTEGER, dep INTEGER,
-  n INTEGER, pub INTEGER) WITHOUT ROWID;
+  n INTEGER, pub INTEGER, g TEXT) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ${P}addr_bal ON ${P}addr (bal) WHERE bal > '${ZPAD}';
 CREATE INDEX IF NOT EXISTS ${P}addr_claim ON ${P}addr (claimed, a DESC) WHERE claimed > '${ZPAD}';
 CREATE TABLE IF NOT EXISTS ${P}pending (dest TEXT NOT NULL, sender TEXT NOT NULL, amount TEXT NOT NULL);
@@ -105,9 +106,10 @@ CREATE TABLE IF NOT EXISTS ${P}hist (a TEXT NOT NULL, h INTEGER NOT NULL, bal TE
 CREATE TABLE IF NOT EXISTS ${P}xfer (a TEXT NOT NULL, block INTEGER NOT NULL, idx INTEGER NOT NULL, other TEXT NOT NULL, amount TEXT NOT NULL,
   kind INTEGER NOT NULL, c INTEGER NOT NULL, rc INTEGER NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (a, block, idx)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ${P}xfer_other ON ${P}xfer (other);
+CREATE INDEX IF NOT EXISTS ${P}xfer_claim_time ON ${P}xfer (ts, block, idx, a) WHERE c = ${CLAIM};
 CREATE TABLE IF NOT EXISTS ${P}series (h INTEGER PRIMARY KEY, claimed TEXT NOT NULL, kept TEXT NOT NULL, holders INTEGER NOT NULL,
   joined INTEGER NOT NULL, left INTEGER NOT NULL, wallets TEXT);
-`;
+` + genesisSchema(P);
 // The inputs (round 5): the log, every Transfer the ledger accepted, one row each, written with its cursor and never
 // rewritten (`lg_log`, with where it starts, its cursor, the time of its last block and that block's hash in
 // `lg_logmeta`); what the chain said each address is (`lg_kind`); which generation of the derived tables is live
@@ -122,7 +124,7 @@ CREATE TABLE IF NOT EXISTS lg_gen (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 DROP INDEX IF EXISTS lg_addr_claimed;
 `;
 const GENS = ["lg_", "lgr_"];
-const tables = (P) => ["meta", "addr", "pending", "vmin", "burn", "hist", "series", "xfer"].map((t) => P + t);
+const tables = (P) => ["meta", "addr", "pending", "vmin", "burn", "hist", "series", "xfer", ...GENESIS_TABLES].map((t) => P + t);
 /** A generation's tables by its prefix. */
 export const GEN_TABLES = tables;
 /** The live generation's prefix (lg_ until a replay has swapped). */
@@ -219,7 +221,7 @@ function fresh(key) {
   return { v: 1, key, cursor: null, ts: null, first: null, flows: null, hash: null, transfers: 0, funded: 0n, dist_pre: 0n, claimed: 0n, recipients: 0,
     claims: 0, did: CATS.map(z), exited: 0,
     bands: BANDS.map(() => ({ n: 0, tokens: 0n, held: 0n })), holders: 0, hbands: HOLDER_BANDS.map(() => ({ n: 0, tokens: 0n })),
-    burned: 0n, burns: 0, first_claim: null, hour: null, joined: 0, left: 0, vesting: {}, lists: noLists() };
+    burned: 0n, burns: 0, first_claim: null, hour: null, joined: 0, left: 0, vesting: {}, lists: noLists(), genesis: genesisState() };
 }
 const LISTS = ["exclude", "exchange", "pools", "burn"];
 function noLists() {
@@ -261,9 +263,12 @@ export class Ledger {
     // the schema on every wake: what it costs, counted by the runtime
     const sc = this.sql.exec(INPUTS + schema(this.P));
     // (a table made before round 7 has no `pub` column: added, its rows read as unknown, taken from the bundle)
-    if (!this.sql.exec(`PRAGMA table_info(${this.P}addr)`).toArray().some((c) => c.name === "pub")) this.sql.exec(`ALTER TABLE ${this.P}addr ADD COLUMN pub INTEGER`);
+    const cols = this.sql.exec(`PRAGMA table_info(${this.P}addr)`).toArray();
+    if (!cols.some((c) => c.name === "pub")) this.sql.exec(`ALTER TABLE ${this.P}addr ADD COLUMN pub INTEGER`);
+    if (!cols.some((c) => c.name === "g")) this.sql.exec(`ALTER TABLE ${this.P}addr ADD COLUMN g TEXT`);
     this.stats.schema = { read: Number.isFinite(sc.rowsRead) ? sc.rowsRead : null, written: Number.isFinite(sc.rowsWritten) ? sc.rowsWritten : null };
     this.tally(sc);
+    this.genesis = new GenesisLedger(this);
     this.load();
     this.notePublished();
     this.setLists(cfg);
@@ -290,6 +295,20 @@ export class Ledger {
   }
 
   applied() { return this.s.first !== null && this.s.first !== undefined; }
+
+  /** A verified reorg withdraws this history until a rebuild replaces the raw log. */
+  withdrawPayoutHistory() {
+    const record = { ...this.log, payoutInvalid: true };
+    this.run("UPDATE lg_logmeta SET v = ? WHERE k = 'log'", JSON.stringify(record));
+    this.logm = record;
+  }
+
+  /** Covered payouts only, in chain order, using the claim-only index. */
+  payoutPage(after, until, limit) {
+    return this.rows(`SELECT ts, block, idx, a FROM ${this.P}xfer
+      WHERE c = ${CLAIM} AND (ts, block, idx) > (?, ?, ?) AND ts <= ?
+      ORDER BY ts, block, idx LIMIT ?`, ...after, until, limit);
+  }
 
   /** What the log covers (B01, round 5): `holders`, the balances read from the token's first block (no `token_block`
    *  given: the caller vouches, as a direct use of the ledger does); `claims`, every block from the facts' `flows_from`
@@ -362,17 +381,19 @@ export class Ledger {
     const next = listsOf(cfg), cur = this.s.lists || noLists();
     const flows = "flows_from" in cfg ? (Number.isFinite(cfg.flows_from) ? cfg.flows_from : null) : this.cfg.flows_from;
     const dist = "distributor" in cfg ? lc(cfg.distributor) : this.dist;
+    const waveChanged = "genesis_waves" in cfg && this.genesis.configure(normalizeGenesisWaves(cfg.genesis_waves));
     if (this.s.cursor === null) {
       this.dist = dist; this.cfg.flows_from = flows; this.origins();
       this.s.lists = next; this.s.pub = this.pubNow; this.s.dist = dist; this.s.flows_cfg = flows; this.useLists(next);
       this.s.facts = this.digest(next, flows, dist);
       this.stale = false;
-      if (JSON.stringify(cur) !== JSON.stringify(next)) this.saveState();
+      if (waveChanged || JSON.stringify(cur) !== JSON.stringify(next)) this.saveState();
       return { replay: false };
     }
+    if (waveChanged) this.saveState();
     // (round 7: a ledger whose facts or bundle are not the ones in force is stale: it only logs, never applies a
     // transfer under facts it was not built for, until a replay has swapped in a generation that was)
-    this.stale = this.digest(next, flows, dist) !== this.s.facts;
+    this.stale = !this.genesis.current || this.digest(next, flows, dist) !== this.s.facts;
     if (this.stale) { this.origins(); return { replay: true }; }
     this.origins();
     // the same classification: only whether the balances run from the token's first block may differ
@@ -427,10 +448,18 @@ export class Ledger {
   /** The counters and the cursor from `lg_meta`, the claims in order from the claim index (the median), the minutes to
    *  exchanges and DEXs and the burns; a ledger of another token (or none) starts empty. */
   load() {
+    this.genesis.sealed = [];
     const m = this.rows(`SELECT v FROM ${this.P}meta WHERE k = 'state'`)[0];
     const s = m ? fromText(m.v) : null;
     if (!s || s.key !== this.cfg.key || s.v !== 1) {
       if (s) this.wipe();
+      else {
+        // A previous release can erase its own tables and leave the newer attribution tables behind.
+        // Only this generation is disposable. A shadow replay still needs the shared transfer log.
+        this.storage.transactionSync(() => {
+          for (const table of GENESIS_TABLES) this.run(`DELETE FROM ${this.P}${table}`);
+        });
+      }
       this.s = fresh(this.cfg.key);
     } else this.s = s;
     if (!this.s.lists) this.s.lists = noLists();
@@ -471,13 +500,20 @@ export class Ledger {
    *  it corrects nothing. Every transfer moves tokens from one address to another, so all balances (the zero address's,
    *  which mints make negative, included) sum to nothing. */
   audit() {
-    let sum = 0n, claimed = 0n, recipients = 0, holders = 0, rows = 0, dist = 0n;
-    const scan = this.exec(`SELECT a, bal, claimed FROM ${this.P}addr`);
+    let sum = 0n, claimed = 0n, recipients = 0, holders = 0, rows = 0, dist = 0n, genesisMismatch = 0;
+    const genesisTotals = [0n, 0n, 0n, 0n];
+    const checkGenesis = this.genesis.available;
+    const scan = this.exec(`SELECT a, bal, claimed, g FROM ${this.P}addr`);
     for (const r of scan) {
       rows++;
       const b = dec(r.bal), c = dec(r.claimed);
       sum += b;
       if (c > 0n) { recipients++; claimed += c; }
+      if (checkGenesis && c > 0n) {
+        const g = readGenesisAddr(r.g);
+        if (!g || (this.parts.holders && g.where[0] > b) || g.where.reduce((a, x) => a + x, 0n) !== c || g.lots.reduce((a, x) => a + x, 0n) !== g.where[0]) genesisMismatch++;
+        if (g) g.where.forEach((amount, i) => { genesisTotals[i] += amount; });
+      }
       if (!this.skip.has(r.a) && this.isHolder(b)) holders++;
       if (r.a === this.dist) dist = b;
     }
@@ -490,6 +526,10 @@ export class Ledger {
     if (recipients !== s.recipients || this.sizes.length !== s.recipients) bad.push(`recipients: ${recipients} addresses, ${s.recipients} counted, ${this.sizes.length} in the median's list`);
     if (holders !== s.holders) bad.push(`holders: ${holders} addresses, ${s.holders} counted`);
     if (parts !== s.claimed) bad.push(`where claimed tokens are sums to ${t(parts)}, not the ${t(s.claimed)} claimed`);
+    if (checkGenesis && (genesisMismatch || genesisTotals.some((v, i) => v !== s.genesis.where[i]) ||
+        s.genesis.waves.reduce((a, w) => a + w.held, 0n) !== genesisTotals[0] ||
+        s.genesis.waves.reduce((a, w) => a + w.released, 0n) !== s.claimed))
+      bad.push(`Genesis recipient destinations or payout waves do not reconcile (${genesisMismatch} inconsistent recipients)`);
     return { rows, bad, distributor: dist };
   }
 
@@ -531,7 +571,8 @@ export class Ledger {
         // (`first_ts`: the time the first range gave its derivation, kept so a replay starts its days where the live
         // figures did, round 6; `n`: the log's rows)
         this.logm = { first: first ? from : was.first, first_ts: first ? (todo.length ? todo[0].ts : ts) : was.first_ts ?? null, cursor: to,
-          ts: ts !== null ? ts : was.ts, hash: typeof hash === "string" && hash ? { block: to, hash } : null, n: (was.n || 0) + todo.length };
+          ts: ts !== null ? ts : was.ts, hash: typeof hash === "string" && hash ? { block: to, hash } : null,
+          n: (was.n || 0) + todo.length, generation: was.generation || crypto.randomUUID(), ...(was.payoutInvalid ? { payoutInvalid: true } : {}) };
         this.run("INSERT INTO lg_logmeta (k, v) VALUES ('log', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", JSON.stringify(this.logm));
         if (kinds) for (const [a, k] of Object.entries(kinds)) this.storeKind(lc(a), k);
         if (moving) this.derive(from, to, ts, todo);
@@ -550,7 +591,7 @@ export class Ledger {
    *  tables, its cursor and counters committed with them. Inside the caller's transaction. */
   derive(from, to, ts, todo, exact = false) {
     try {
-      this.batch = { rows: new Map(), pend: [], learned: [], vmin: new Set(), burns: [], hist: [], hours: new Set(), xfer: [] };
+      this.batch = { rows: new Map(), pend: [], learned: [], vmin: new Set(), burns: [], hist: [], hours: new Set(), xfer: [], genesis: this.genesis.batch() };
       // the first range: where the derivation starts and the block its flows count from, kept with its cursor (B01)
       if (this.s.cursor === null) {
         const lf = this.log.first_ts;
@@ -561,6 +602,9 @@ export class Ledger {
       for (const t of todo) { this.expire(t.ts); this.transfer(t); }
       if (ts !== null) this.expire(ts);
       this.s.cursor = to;
+      this.s.genesis.cursor = to;
+      const anchor = this.log.hash;
+      this.s.genesis.hash = anchor?.block === to ? anchor.hash : null;
       // (`exact`: the log's own time with its cursor, null included, so the figures' time is the live ledger's)
       if (ts !== null || exact) this.s.ts = ts;
       this.flush();
@@ -638,7 +682,7 @@ export class Ledger {
 
   row(r) {
     return { a: r.a, bal: dec(r.bal), claimed: dec(r.claimed), inn: dec(r.inn), sent: dec(r.sent), locked: dec(r.locked), ex: dec(r.ex),
-      pool: dec(r.pool), kind: r.kind, owner: r.owner, until: r.until, lkIn: dec(r.lk_in), h: r.h, dep: r.dep || 0, n: r.n || 0,
+      pool: dec(r.pool), kind: r.kind, owner: r.owner, until: r.until, lkIn: dec(r.lk_in), h: r.h, dep: r.dep || 0, n: r.n || 0, g: readGenesisAddr(r.g),
       pub: r.pub === null || r.pub === undefined ? this.published.has(r.a) : !!r.pub, isNew: false, dirty: false, claimedDirty: false };
   }
 
@@ -646,7 +690,7 @@ export class Ledger {
     // (`pub`: whether the bundle this generation is derived with publishes the address, kept on its row so a generation
     // read while stale, after a deploy changed the bundle, ranks with its own bundle and not the new one: round 7)
     return { a, bal: 0n, claimed: 0n, inn: 0n, sent: 0n, locked: 0n, ex: 0n, pool: 0n, kind: null, owner: null, until: null, lkIn: 0n, h: null,
-      dep: 0, n: 0, pub: this.published.has(a), isNew: true, dirty: false, claimedDirty: false };
+      dep: 0, n: 0, g: null, pub: this.published.has(a), isNew: true, dirty: false, claimedDirty: false };
   }
 
   /** What the chain says an address is (relay/classify.js kindsOf()), onto its row. */
@@ -777,6 +821,7 @@ export class Ledger {
     }
     const rows = F === T ? [F] : [F, T];
     const before = rows.map((r) => [r.claimed, split(r)]);
+    let cls = null;
     if (isClaim) {
       T.claimed += N; T.claimedDirty = true; T.n++;
       s.claims++;
@@ -787,7 +832,7 @@ export class Ledger {
     } else {
       F.sent += N; F.n++;
       const rc = F.claimed > 0n ? 1 : 0;
-      let cls = this.classify(from, T);
+      cls = this.classify(from, T);
       // a recipient's tokens to an address that forwarded to an exchange: learned now, and this transfer is the exchange's
       if (rc && cls === "elsewhere" && T.dep === 2 && this.published.size) { this.learn(T, true); cls = "exchange"; }
       if (cls === "locked") { F.locked += N; T.lkIn += N; } else if (cls === "exchange") F.ex += N; else if (cls === "pool") F.pool += N;
@@ -799,8 +844,10 @@ export class Ledger {
       this.batch.xfer.push([from, e.block, e.index, to, N, this.moveKind(from, T), CLS[cls], rc, e.ts]);
     }
     if (to === this.dist) s.funded += N;
+    const genesisMoved = this.genesis.transfer(e, F, T, isClaim, cls);
     this.move(F, T, N);
     rows.forEach((r, j) => this.moved(before[j][0], before[j][1], r));
+    if (genesisMoved) this.genesis.point(e.ts);
     this.burn(e, from, to, N);
   }
 
@@ -979,6 +1026,7 @@ export class Ledger {
       const r = this.get(sender), b = split(r);
       r.ex += x;
       this.moved(r.claimed, b, r);
+      this.genesis.learned(r, F.a);
     }
     return true;
   }
@@ -996,10 +1044,10 @@ export class Ledger {
     let w = 0;
     for (const r of b.rows.values()) {
       if (!r.dirty) continue;
-      const v = [enc(r.bal), enc(r.claimed), String(r.inn), String(r.sent), String(r.locked), String(r.ex), String(r.pool), r.kind, r.owner, r.until, String(r.lkIn), r.h, r.dep, r.n];
-      if (r.isNew) this.run(`INSERT INTO ${this.P}addr (a, bal, claimed, inn, sent, locked, ex, pool, kind, owner, until, lk_in, h, dep, n, pub) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, r.a, ...v, r.pub ? 1 : 0);
-      else if (r.claimedDirty) this.run(`UPDATE ${this.P}addr SET bal = ?, claimed = ?, inn = ?, sent = ?, locked = ?, ex = ?, pool = ?, kind = ?, owner = ?, until = ?, lk_in = ?, h = ?, dep = ?, n = ? WHERE a = ?`, ...v, r.a);
-      else this.run(`UPDATE ${this.P}addr SET bal = ?, inn = ?, sent = ?, locked = ?, ex = ?, pool = ?, kind = ?, owner = ?, until = ?, lk_in = ?, h = ?, dep = ?, n = ? WHERE a = ?`, v[0], ...v.slice(2), r.a);
+      const v = [enc(r.bal), enc(r.claimed), String(r.inn), String(r.sent), String(r.locked), String(r.ex), String(r.pool), r.kind, r.owner, r.until, String(r.lkIn), r.h, r.dep, r.n, writeGenesisAddr(r.g)];
+      if (r.isNew) this.run(`INSERT INTO ${this.P}addr (a, bal, claimed, inn, sent, locked, ex, pool, kind, owner, until, lk_in, h, dep, n, g, pub) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, r.a, ...v, r.pub ? 1 : 0);
+      else if (r.claimedDirty) this.run(`UPDATE ${this.P}addr SET bal = ?, claimed = ?, inn = ?, sent = ?, locked = ?, ex = ?, pool = ?, kind = ?, owner = ?, until = ?, lk_in = ?, h = ?, dep = ?, n = ?, g = ? WHERE a = ?`, ...v, r.a);
+      else this.run(`UPDATE ${this.P}addr SET bal = ?, inn = ?, sent = ?, locked = ?, ex = ?, pool = ?, kind = ?, owner = ?, until = ?, lk_in = ?, h = ?, dep = ?, n = ?, g = ? WHERE a = ?`, v[0], ...v.slice(2), r.a);
       r.isNew = false; r.dirty = false; r.claimedDirty = false;
       w++;
     }
@@ -1019,7 +1067,7 @@ export class Ledger {
   flush(closeHour = true) {
     const b = this.batch;
     this.flushRows();
-    let w = 0;
+    let w = this.genesis.flush();
     for (const d of b.learned) { this.run(`DELETE FROM ${this.P}pending WHERE dest = ?`, d); w++; }
     for (const [dest, sender, x] of b.pend) { this.run(`INSERT INTO ${this.P}pending (dest, sender, amount) VALUES (?,?,?)`, dest, sender, String(x)); w++; }
     // the minutes to exchanges and DEXs: a day's, the older ones dropped
@@ -1119,7 +1167,7 @@ export class Ledger {
     if (this.s.cursor === null) return null;
     const x = this.exact(now), g = x.genesis, at = isoS(x.ts), P = this.parts;
     const keep = (ok, v) => (ok ? v : null);
-    return {
+    const wire = {
       block: x.block, ts: at,
       genesis: P.claims ? { tokens: r2(g.tokens), claimed: r2(g.claimed), share: r6(g.share), recipients: g.recipients, held: keep(P.held, r2(g.held)),
         held_share: keep(P.held, r6(g.held_share)), median: r2(g.median), exited: keep(P.held, g.exited), exited_share: keep(P.held, r6(g.exited_share)),
@@ -1137,6 +1185,7 @@ export class Ledger {
         days: x.burn.days && { from: x.burn.days.from, tokens: x.burn.days.tokens.map(r2) },
         list: this.burnList.slice(-BURN_LIST).reverse().map((b) => ({ ts: isoS(b.ts), tokens: r2(this.tokens(b.amount)), tx: b.tx })) } : null,
     };
+    return { ...wire, genesis_distribution: this.genesis.figures(wire.genesis, wire.bands, now) };
   }
 
   /** The wallet lookup's row for `a`, in the shape of the reader's wallet files (preview/rehearsal.py write_wallets()):
@@ -1169,7 +1218,7 @@ export class Ledger {
       row = [null, 0, 0, null, 0, [], bal];
     }
     return { address: a, block: this.s.cursor, as_of: isoS(this.s.ts), recipients: P.claims ? this.s.recipients : null, cats: CATS, kinds: KINDS,
-      transfers_kept: MOVES, row };
+      transfers_kept: MOVES, row, genesis: this.genesis.wallet(r, row, MOVES) };
   }
 
   // ---------- the hourly series and the two lists ----------
@@ -1210,7 +1259,8 @@ export class Ledger {
     // shares of the distribution: null while its size is unknown (B02)
     const D = this.distribution(), f = D === null ? null : this.tokens(D), sh = (x) => r6(this.tokens(x) / f);
     return { ts: hs.map((x) => isoH(x.h)), claimed_share: P.claims && f ? hs.map((x) => sh(x.claimed)) : null, held_share: P.held && f ? hs.map((x) => sh(x.kept)) : null,
-      holders: P.holders ? hs.map((x) => x.holders) : null, joined: P.holders ? hs.map((x) => x.joined) : null, left: P.holders ? hs.map((x) => x.left) : null };
+      holders: P.holders ? hs.map((x) => x.holders) : null, joined: P.holders ? hs.map((x) => x.joined) : null, left: P.holders ? hs.map((x) => x.left) : null,
+      ...this.genesis.series(now) };
   }
 
   /** How an address stood when hour `h` began: its first record at or after that hour, else as it stands now. */
@@ -1248,12 +1298,16 @@ export class Ledger {
    *  since the hour 24 hours back began (the claim left out: a claim and nothing else reads 0), and the largest holders
    *  (never zero or a burn address) with their change since the hour seven days back began. Each change is exact at a
    *  whole hour (the reader's as-of times); between, it reaches back to that hour's start. */
-  listsExact(now = this.s.ts) {
+  recipientRows() {
+    return this.rows(`SELECT * FROM ${this.P}addr WHERE claimed > '${ZPAD}' ORDER BY claimed DESC, a ASC LIMIT ${TOP}`).map((r) => this.row(r));
+  }
+
+  listsExact(now = this.s.ts, recipientRows = this.recipientRows()) {
     const t = (x) => this.tokens(x), D = this.distribution(), funded = D === null ? null : t(D), supply = this.cfg.supply || null;
     const h24 = Math.floor((now - 86400) / 3600), h7 = Math.floor((now - 7 * 86400) / 3600);
     // the documented tie-break (equal claims by address, ascending) in SQL before the limit (B38: 160 equal claims kept the
     // wrong 120 of them when the order was finished in JS)
-    const recipients = this.rows(`SELECT * FROM ${this.P}addr WHERE claimed > '${ZPAD}' ORDER BY claimed DESC, a ASC LIMIT ${TOP}`).map((r) => this.row(r)).map((r) => {
+    const recipients = recipientRows.map((r) => {
         const sp = split(r), still = sp[0] + sp[1], p = this.pastOf(r, h24), got = t(r.claimed);
         return { address: r.a, tokens: got, held: t(still), share: funded ? got / funded : null, held_24h: t(p.kept), claimed_24h: t(p.claimed),
           change_24h: t(still - p.kept - (r.claimed - p.claimed)), exited: sp[5],
@@ -1279,12 +1333,14 @@ export class Ledger {
   /** `lgl`: the two lists in the base's shapes (its `top` and `holders.top`), tokens to the cent. */
   lists(now = this.s.ts) {
     if (this.s.cursor === null) return null;
-    const x = this.listsExact(now), P = this.parts, keep = (ok, v) => (ok ? v : null);
+    const recipientRows = this.recipientRows();
+    const x = this.listsExact(now, recipientRows), P = this.parts, keep = (ok, v) => (ok ? v : null);
     return { at: isoS(now), claims: this.latestClaims(),
       recipients: P.claims ? x.recipients.map((r) => ({ address: r.address, tokens: r2(r.tokens), held: keep(P.held, r2(r.held)), share: r6(r.share),
         held_24h: keep(P.held, r2(r.held_24h)), claimed_24h: r2(r.claimed_24h), change_24h: keep(P.held, r2(r.change_24h)), exited: keep(P.held, r.exited),
         where: P.where ? Object.fromEntries(CATS.map((k) => [k, Math.round(r.where[k] * 1e4) / 1e4])) : null })) : null,
-      holders: P.holders ? x.holders.map((r) => ({ address: r.address, balance: r2(r.balance), share: r6(r.share), change_7d: r2(r.change_7d), what: keep(P.what, r.what) })) : null };
+      holders: P.holders ? x.holders.map((r) => ({ address: r.address, balance: r2(r.balance), share: r6(r.share), change_7d: r2(r.change_7d), what: keep(P.what, r.what) })) : null,
+      genesis_recipients: this.genesis.recipients(recipientRows, now) };
   }
 }
 
@@ -1325,7 +1381,9 @@ export class Replay {
     if (!m) return empty();
     // (and every one of its tables there: a generation missing one is no generation, round 7)
     const st = fromText(m.v);
-    return st.v === 1 && st.key === cfg.key && st.facts === this.facts && tables(P).every((t) => hasTable(sql, t));
+    const waves = st.genesis?.waves.slice(1).map(({ from_block, label }) => ({ from_block, label }));
+    return st.v === 1 && st.key === cfg.key && !!waves && JSON.stringify(waves) === JSON.stringify(normalizeGenesisWaves(cfg.genesis_waves) || []) &&
+      st.facts === this.facts && tables(P).every((t) => hasTable(sql, t));
   }
 
   /** Derive until `deadline` (ms since the epoch), at most `max` transfers a range: true once at the log's cursor. */

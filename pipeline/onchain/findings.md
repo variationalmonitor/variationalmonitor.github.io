@@ -40,6 +40,25 @@ Inferred from amounts: paired fee pulls from one pool are exactly 4 : 1, treasur
 
 An account paid a spread on a day when the treasury pulled from its pool that day other than a transfer fee sweep (`aggregate.py`, step 5b). On 25 Nov 2026: 17,728 pools had any USDC movement, 13,054 a treasury pull, 12,629 a spread pull. Before 23 Jan 2026 fees went to the legacy fee wallet and the referral pool in other proportions, and the treasury share is not reported before 21 Feb 2026: no per-account spread is read before the treasury's pulls.
 
+## Genesis Distribution trading retention
+
+When the public launch is armed, the relay serves verified claim payouts only to the OIDC-authenticated publish job. The on-chain
+publish step joins each recipient to the factory's recorded settlement-pool owner and uses the same spread
+classification as `accounts_paid`. The index first verifies account-level spreads on 23 Jan 2026. Positions in
+the same chain are ordered by block and log index. Across chains, only strictly different block-clock seconds
+establish a before or after relationship. A pool's spread collection is the observed event; its trade execution
+timestamp is unavailable.
+
+The first point is the first confirmed payout. Each subsequent 06:00 UTC point counts distinct prior spread-paying
+recipients paid as of the cutoff and the subset with a spread collection after their own first payout and in the
+preceding seven days. A later payout never resets an address's window. The hourly publish step can seal the cutoff
+once the token ledger covers it and the Arbitrum index has finalized past it. Gaps preserve the original cutoff of
+the prior valid result while the public token and payout identity are still authorized. Owner-level checkpoints
+are encrypted in the Actions cache. The data branch and its mirror hold counts and the underlying public pool
+index. If the cache is evicted, the existing publish job replays from the pre-payout spread checkpoint in bounded
+ranges. The Mac standby can rebuild the last verified artifact from the data branch while authorization remains
+current.
+
 ## Not separable (kept out of published series)
 
 - OLP margin posting versus realised PnL and funding: only gross vault ↔ pool flows exist.

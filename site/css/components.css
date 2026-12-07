@@ -152,11 +152,13 @@
 .tip-n { font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); color: var(--text-2); white-space: nowrap; }
 .tip-row.is-total::before { content: ""; grid-column: 1 / -1; height: 1px; margin: 2px 0; background: var(--line-strong); }
 
-.nodata {
+.nodata, .card-notice {
   flex: 1 1 auto; min-height: 120px;
   display: flex; align-items: center; justify-content: center;
   font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); color: var(--text-3);
 }
+.card-notice { padding: var(--sp-3); text-align: center; }
+.hl .hl-stale { color: var(--down); }
 .card.is-empty .card-body { margin-top: 0; }
 
 /* ---------- legend ---------- */

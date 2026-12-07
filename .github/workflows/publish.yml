@@ -93,6 +93,7 @@ jobs:
     permissions:
       contents: write   # the store's commit to the data branch (the save step only)
       issues: write     # the qa-gate and report-alert issues
+      id-token: write   # the on-chain increment authenticates to the relay's payout feed with a short-lived audience token
     outputs:
       deploy: ${{ steps.verdict.outputs.deploy }}
     env:
@@ -126,7 +127,7 @@ jobs:
           . ci/env.sh .store
           python3 ci/datastore.py status --dir .store
 
-      # On-chain: at most one increment per UTC day, from the cached state (or the weekly copy on the data branch).
+      # On-chain: midnight aggregates and a confirmed Genesis retention cutoff, resuming from the cache or the data branch.
       - name: Restore the on-chain state
         if: steps.due.outputs.fresh != '1'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

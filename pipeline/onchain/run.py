@@ -21,6 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import common as C  # noqa: E402
 from aggregate import STATE_VERSION, state_version  # noqa: E402
+from retention import PRIVATE_FILE  # noqa: E402
 
 PY = sys.executable or "python3"
 SEED_DIR = os.path.join(HERE, "seed")
@@ -31,7 +32,7 @@ def sh(*cmd):
     subprocess.run(list(cmd), check=True)
 
 
-def run_aggregate(agg, idx, db_args, out, state_in, state_out, reconcile):
+def run_aggregate(agg, idx, db_args, out, state_in, state_out, reconcile, payouts=None):
     """Fold + reconcile. When pools fail to reconcile, fetch their direct transfers and fold again."""
     tmp = state_out + ".next"
     base = [PY, agg] + db_args + ["--out", out, "--state-out", tmp]
@@ -39,15 +40,26 @@ def run_aggregate(agg, idx, db_args, out, state_in, state_out, reconcile):
         base += ["--state-in", state_in]
     if reconcile:
         base.append("--reconcile")
+    private = os.path.join(os.path.dirname(state_out), PRIVATE_FILE)
+    private_tmp = private + ".next"
+    if payouts:
+        base += ["--payouts", payouts, "--retention-in", private, "--retention-out", private_tmp]
     print("+", " ".join(base), flush=True)
     code = subprocess.run(base).returncode
     if code == 3:
         sh(PY, idx, *db_args, "repair")
+        if payouts and os.path.exists(private_tmp):
+            os.remove(private_tmp)
         print("+", " ".join(base), flush=True)
         code = subprocess.run(base).returncode
     if code not in (0, 3):
         raise SystemExit("aggregate failed with exit code %d" % code)
     os.replace(tmp, state_out)
+    if payouts and os.path.exists(private_tmp):
+        if code == 0:
+            os.replace(private_tmp, private)
+        else:
+            os.remove(private_tmp)
     if code == 3:
         print("WARNING: balances still do not reconcile after repair; see reconciliation in data/onchain/pools_snapshot.json", flush=True)
     return code
@@ -56,6 +68,8 @@ def run_aggregate(agg, idx, db_args, out, state_in, state_out, reconcile):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("mode", choices=("local", "ci", "rebuild", "seed"))
+    parser.add_argument("--payouts", help="apply covered relay payouts in the CI fold")
+    parser.add_argument("--to-block", type=int, help="bounded catch-up block, verified by the indexer")
     parser.add_argument("--state-dir", default=os.path.join(C.CACHE_DIR, "state"))
     parser.add_argument("--out", default=C.DATA_DIR)
     parser.add_argument("--db", default=None, help="seed: the full store to read (default: the local store)")
@@ -95,8 +109,9 @@ def main():
             if os.path.exists(db + suffix):
                 os.remove(db + suffix)
         sh(PY, idx, "--db", db, "bootstrap", "--state-dir", args.state_dir)
-        sh(PY, idx, "--db", db, "update", *workers)
-        code = run_aggregate(agg, idx, ["--db", db], args.out, state, state, not args.no_reconcile)
+        target = ["--to-block", str(args.to_block)] if args.to_block is not None else []
+        sh(PY, idx, "--db", db, "update", *workers, *target)
+        code = run_aggregate(agg, idx, ["--db", db], args.out, state, state, not args.no_reconcile, args.payouts)
         sh(PY, idx, "--db", db, "export-registry", "--state-dir", args.state_dir)
         for suffix in ("", "-wal", "-shm", ".lock"):
             if os.path.exists(db + suffix):
