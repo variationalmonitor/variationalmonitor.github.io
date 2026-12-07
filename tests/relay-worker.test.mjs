@@ -3,7 +3,7 @@
 // may override; and watch/worker.js's relayNotice, the Telegram path the relay reaches through its service binding.
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { settings } from "../relay/worker.js";
+import worker, { Relay, settings } from "../relay/worker.js";
 import { relayNotice } from "../watch/worker.js";
 import { CHAINS, TREASURY } from "../relay/chain.js";
 
@@ -38,7 +38,7 @@ test("a WebSocket on /live/stream goes to the one object, named live; state.json
 
 test("the settings: the constants unless a local run overrides them", () => {
   const s = settings({});
-  assert.equal(s.TREASURY_MS, 20000, "the treasury is paid about once a minute: read every 20 s");
+  assert.equal(s.TREASURY_MS, 5000, "check the public Treasury every five seconds");
   assert.equal(s.CHAIN_MS, 5000);
   assert.equal(s.IDLE_TICK_MS, 20000);
   assert.equal(s.docsUrl, "https://docs.variational.io/llms-full.txt");
@@ -51,6 +51,21 @@ test("the settings: the constants unless a local run overrides them", () => {
   assert.equal(l.chains.arbitrum.lookback, 0);
   assert.equal(l.treasury, null);
   assert.deepEqual(l.launchVar, { venues: [] });
+});
+
+test("the public Treasury checks every five seconds with no token or exchange connection", async () => {
+  const relay = Object.create(Relay.prototype);
+  Object.assign(relay, { role: 'live', cfg: settings({}), links: new Map(), next: {} });
+  const polls = [];
+  relay.pollTreasury = async () => polls.push(now);
+  let now = 100000;
+  for (let tick = 0; tick < 4; tick++) {
+    if (relay.isDue('treasury', now)) await relay.serviceTreasury(now);
+    now += relay.period();
+  }
+  assert.deepEqual(polls, [100000, 105000, 110000, 115000]);
+  relay.cfg = settings({ TREASURY: "off" });
+  assert.equal(relay.period(), relay.cfg.IDLE_TICK_MS);
 });
 
 test("the watch sends the relay's line as it is, capped, and nothing empty", async (t) => {

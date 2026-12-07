@@ -22,7 +22,7 @@ const lc = a => String(a || '').toLowerCase();
 const revisionOf = (epoch, ver) => typeof epoch === 'string' && epoch && Number.isSafeInteger(ver) && ver >= 0 ? { epoch, ver } : null;
 // the cards the treasury's money moves: the third tile, the buyback and burn card and its days
 const BURN_CARDS = ['var.t_burn24', 'var.t_burn_all', 'var.burn', 'var.burn_days'];
-const TREASURY_STALE_MS = 40000; // two Treasury polls at 20 seconds each
+const TREASURY_STALE_MS = 40000; // maximum age of a verified Treasury reading
 const TREASURY_BASE_POLL_MS = 30000;
 const LEDGER_STALE_MS = 36000;
 const cleanTreasuryLatest = T => {

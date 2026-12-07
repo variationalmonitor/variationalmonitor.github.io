@@ -9,7 +9,7 @@
 // The object runs on its alarm: every tick it reads the operator's launch facts (KV namespace OPS, key `launch`, written
 // from the owner's Mac with wrangler; there is no public write path), Variational's docs (every ten minutes; every
 // minute from 24 hours before `at` until a token is accepted and for an hour after the sections it reads change), the treasury
-// every 20 s (it is paid about once a minute, a few transactions at a time), the token's chain every 5 s once there is a
+// every 5 s (it is paid about once a minute, a few transactions at a time), the token's chain every 5 s once there is a
 // token, and it keeps the venues' sockets open from ten minutes before `at`. Venue messages arrive between ticks and go
 // out at most every FRAME_MS. Before the venues open (no outbound socket, no timer) the object may hibernate between
 // alarms; its state is saved before each frame is sent, so a reader's place survives that.
@@ -47,7 +47,7 @@ import { TREASURY_MIRROR_PATH, treasurySlice, validateTreasurySlice } from "./tr
 import { RehearsalAdmission } from "./rehearsal-admission.js";
 
 const UA = "variational-monitor-relay (+https://varmonitor.xyz)";
-const DEFAULTS = { TICK_MS: 5000, IDLE_TICK_MS: 20000, CHAIN_MS: 5000, TREASURY_MS: 20000, DOCS_MS: 60000, DOCS_SLOW_MS: 600000,
+const DEFAULTS = { TICK_MS: 5000, IDLE_TICK_MS: 20000, CHAIN_MS: 5000, TREASURY_MS: 5000, DOCS_MS: 60000, DOCS_SLOW_MS: 600000,
   DOCS_LEAD_MS: 86400000, DOCS_HOT_MS: 3600000, OPS_MS: 60000, FRAME_MS: 500,
   HB_MS: 30000, SAVE_MS: 30000, STATUS_MS: 10000, VENUE_LEAD_MS: 600000, LIST_MS: 30000, CODE_MS: 3600000, LEDGER_QUEUE: 360,
   // the ledger: transfers applied a tick at most; a stopped ledger tries again this often; told when behind this long
@@ -77,7 +77,7 @@ const DEFAULTS = { TICK_MS: 5000, IDLE_TICK_MS: 20000, CHAIN_MS: 5000, TREASURY_
   // the snapshot from the edge every 30 s instead, saying `As of`. The ledger counts as live while within LEDGER_LAG_S of
   // the chain reader's block.
   FRAME_READERS: 2000, FRAME_MAX_MS: 5000, MAX_READERS: 20000, LEDGER_LAG_S: 36,
-  // alerts: a venue down this long; this many failed reads in a row (the treasury every 20 s, the chain every 5 s); the
+  // alerts: a venue down this long; this many failed reads in a row (the public treasury and token chain every 5 s); the
   // docs unread this long; one message of a kind per cooldown; at most ALERT_CAP messages an hour
   ALERT_VENUE_MS: 300000, ALERT_TREASURY_FAILS: 6, ALERT_CHAIN_FAILS: 12, ALERT_DOCS_MS: 3600000, ALERT_COOLDOWN_MS: 1800000, ALERT_CAP: 10,
   // a tick ends TICK_SPARE_MS before the next is due (round 2, item 4): every call it awaits waits no longer than what is
@@ -601,9 +601,9 @@ export class Relay {
   }
 
   period() {
-    if (this.token) return this.cfg.CHAIN_MS;
-    if (this.links.size) return this.cfg.TICK_MS;
-    return this.cfg.IDLE_TICK_MS;
+    const cadence = this.token ? this.cfg.CHAIN_MS : this.links.size ? this.cfg.TICK_MS : this.cfg.IDLE_TICK_MS;
+    // The public Treasury reader runs before token launch, including while no exchange socket is open.
+    return this.keys === ROLES.live && this.cfg.treasury ? Math.min(cadence, this.cfg.TREASURY_MS) : cadence;
   }
 
   /** What is left of this tick (round 2, item 4), or without a tick (a request, a test) no limit. */

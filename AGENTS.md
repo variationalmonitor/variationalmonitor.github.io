@@ -2683,6 +2683,10 @@ claim was reproduced with a failing test first (`tests/test_execution_verdict.py
   `<meta name="vm-preview">` in every page file. The header's as-of line then reads `Rehearsal on EDGE, not $VAR`.
   `tests/test_rehearsal_not_shipped.py` keeps all of it out of `site/`.
 
+## Treasury reader cadence (7 Dec 2026)
+
+The public relay checks Arbitrum for Protocol Treasury transfers every five seconds, including before token launch while no exchange sockets are active. The Buyback and Burn freshness threshold remains 40 seconds. A checked block can contain no transfers.
+
 ## Checks before a push
 
     /usr/bin/python3 -m unittest discover -s tests -p "test_*.py"
