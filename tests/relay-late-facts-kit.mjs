@@ -161,7 +161,7 @@ export function covered(truth, got, gaps) {
       if (!Array.isArray(c) || c.length) wrong.push([p, c, []]);
       return;
     }
-    if ((tokenGap || payoutGap) && GENESIS_WALLET.test(p) && c == null && a?.row[0] == null) return;
+    if (tokenGap && GENESIS_WALLET.test(p) && c == null && a?.row[0] == null) return;
     if (missingBalance || missingPayout || ((tokenGap || payoutGap) && GENESIS_WALLET_LINEAGE.test(p))) {
       if (c !== null && c !== undefined) wrong.push([p, c, null]);
       return;

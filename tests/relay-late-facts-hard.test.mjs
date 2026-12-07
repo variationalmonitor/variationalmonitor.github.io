@@ -33,6 +33,9 @@ test("Genesis wallet coverage requires a known payout rank and receipt even when
   const address = K.WALLETS[0], at = ".genesisWallets." + address;
   const wallet = (row, genesis = null) => ({ genesisWallets: { [address]: { view: "genesis", row, genesis } } });
   const truth = wallet([1, 100, 40, [400, 600, 0, 0], 2, [[1, 100]], 60], { wave: "Genesis Distribution" });
+  const absent = { genesisWallets: { [address]: null } };
+  const holder = wallet([null, 0, null, null, null, [], 40]);
+  assert.deepEqual(K.covered(holder, absent, ["from_block"]).unexplained, [at]);
   const partial = [1, 100, null, null, null, [], null];
   assert.deepEqual(K.covered(truth, wallet(partial), ["token_block"]), { wrong: [], unexplained: [] });
   assert.deepEqual(K.covered(truth, wallet([null, null, ...partial.slice(2)]), ["token_block"]).unexplained, [at + ".row.0", at + ".row.1"]);
