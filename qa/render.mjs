@@ -887,15 +887,16 @@ async function genesisJourney(page, width) {
   const row = table.locator('tbody tr').first();
   const zeroWallet = '0x' + '3'.repeat(40), unknownWallet = '0x' + '4'.repeat(40);
   await page.route('**/live/wallet/**', route => {
-    const address = route.request().url().split('/').at(-1);
+    const request = new URL(route.request().url());
+    if (request.search !== '?view=genesis') return route.fulfill({ status: 400 });
+    const address = request.pathname.split('/').at(-1);
     const as_of = '2026-04-14T00:00:00Z', recipients = 213808;
     if (address === zeroWallet || address === unknownWallet) {
-      return route.fulfill({ json: { as_of, recipients, row: [null, address === zeroWallet ? 0 : null, null, null, 0, [], 250], genesis: null } });
+      return route.fulfill({ json: { as_of, recipients, view: 'genesis', row: [null, address === zeroWallet ? 0 : null, null, null, null, [], 250], genesis: null } });
     }
     return route.fulfill({ json: {
-      as_of, recipients, row: [1, 1000, 980, [500, 480, 0, 0, 20], 0, []],
-      genesis: { row: [1, 1000, 500, [500, 0, 0, 500], 1, [[1776000000, 100, 4, '2'.repeat(40)]]],
-        kinds: ['claim', 'exchange', 'pool', 'wallet', 'returned', 'contract'], cats: ['held', 'exchange', 'pool', 'elsewhere'] },
+      as_of, recipients, view: 'genesis', row: [1, 1000, 500, [500, 0, 0, 500], 1, [[1776000000, 100, 4, '2'.repeat(40)]]],
+      kinds: ['claim', 'exchange', 'pool', 'wallet', 'returned', 'contract'], cats: ['held', 'exchange', 'pool', 'elsewhere'],
     } });
   });
   await row.locator('td').nth(1).click({ timeout: 4000 });

@@ -3,7 +3,7 @@
 // restores up to its outstanding credit, using the sender's own unallocated balance. There is no multi-hop tracing.
 export const GENESIS_CATS = ["held", "exchange", "pool", "elsewhere"];
 const LABELS = ["Held by recipient", "Sent to an exchange", "Into DEX pools", "Moved elsewhere"];
-const KINDS = ["claim", "exchange", "pool", "wallet", "returned", "contract"];
+export const GENESIS_KINDS = ["claim", "exchange", "pool", "wallet", "returned", "contract"];
 const HOUR = 3600, DAY = 24 * HOUR, POINTS = 1440;
 const MAX_ADDITIONAL_WAVES = 3;
 const empty = () => [0n, 0n, 0n, 0n];
@@ -278,14 +278,14 @@ export class GenesisLedger {
     }) };
   }
 
-  wallet(r, legacy, limit) {
+  wallet(r, rank, balance, limit) {
     if (!this.holdings || !r.g) return null;
     const l = this.l, got = l.tokens(r.claimed);
     const moves = l.rows(`SELECT ts, other, amount, kind FROM ${l.P}gmove WHERE a = ? ORDER BY ts DESC, block DESC, idx DESC LIMIT ?`, r.a, limit);
     const waves = this.state.waves.filter((_, i) => r.g.mask & (1 << i)).map((w) => w.label);
-    return { cats: GENESIS_CATS, kinds: KINDS, wave: waves.join(", "), waves, distributed_at: iso(r.g.first),
-      row: [legacy[0], got, l.tokens(r.g.where[0]), this.destinations ? r.g.where.map((x) => 1000 * l.tokens(x) / got) : null,
-        r.g.n, moves.map((m) => [m.ts, l.tokens(BigInt(m.amount)), m.kind, m.other.slice(2)]), legacy[6]] };
+    return { genesis: { wave: waves.join(", "), waves, distributed_at: iso(r.g.first) },
+      row: [rank, got, l.tokens(r.g.where[0]), this.destinations ? r.g.where.map((x) => 1000 * l.tokens(x) / got) : null,
+        r.g.n, moves.map((m) => [m.ts, l.tokens(BigInt(m.amount)), m.kind, m.other.slice(2)]), balance] };
   }
 
   series(now) {

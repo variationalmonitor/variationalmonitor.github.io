@@ -28,3 +28,15 @@ test("a missing opening balance forbids Genesis holdings and still requires veri
   assert.deepEqual(K.covered(truth, ledger(null, null), ["token_block"]).unexplained, [".lg.genesis_distribution.genesis.claimed"]);
   assert.deepEqual(K.covered(truth, ledger(null, 100), []).unexplained, [".lg.genesis_distribution.genesis.held"]);
 });
+
+test("Genesis wallet coverage requires a known payout rank and receipt even when original movements are unavailable", () => {
+  const address = K.WALLETS[0], at = ".genesisWallets." + address;
+  const wallet = (row, genesis = null) => ({ genesisWallets: { [address]: { view: "genesis", row, genesis } } });
+  const truth = wallet([1, 100, 40, [400, 600, 0, 0], 2, [[1, 100]], 60], { wave: "Genesis Distribution" });
+  const partial = [1, 100, null, null, null, [], null];
+  assert.deepEqual(K.covered(truth, wallet(partial), ["token_block"]), { wrong: [], unexplained: [] });
+  assert.deepEqual(K.covered(truth, wallet([null, null, ...partial.slice(2)]), ["token_block"]).unexplained, [at + ".row.0", at + ".row.1"]);
+  const forged = wallet([1, 100, 40, null, null, [[1, 100]], null]);
+  assert.deepEqual(K.covered(truth, forged, ["token_block"]).wrong.map(([path]) => path), [at + ".row.2", at + ".row.5"]);
+  assert.deepEqual(K.covered(truth, wallet([null, null, null, null, null, [], 60]), ["from_block"]), { wrong: [], unexplained: [] });
+});

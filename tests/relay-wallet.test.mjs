@@ -6,7 +6,7 @@ import { signIn, cookieOf } from './rehearsal-session.mjs';
 // missing. No live endpoint is called.
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { Relay, forgetSecret } from "../relay/worker.js";
+import worker, { Relay, forgetSecret, forgetWalletLimits } from "../relay/worker.js";
 import { Ledger, ZERO, MOVES, KINDS, CATS } from "../relay/ledger.js";
 import { sqlStorage } from "./relay-sql.mjs";
 
@@ -72,6 +72,54 @@ test("the rehearsal's wallet: behind its secret, never cached or indexed", async
   forgetSecret();
 });
 
+test("Genesis view has a distinct canonical key and cannot bypass the arm or rehearsal cookie", async (t) => {
+  const c = edgeCache(), seen = [];
+  globalThis.caches = c;
+  forgetWalletLimits();
+  forgetSecret();
+  t.after(() => { delete globalThis.caches; forgetWalletLimits(); forgetSecret(); });
+  const secret = "s".repeat(32), e = env({ kv: { rehearsal: secret } });
+  const stub = { fetch: async (req) => {
+    const u = new URL(req.url), role = req.headers.get("X-Relay-Role");
+    seen.push([u.pathname, u.search, role]);
+    return new Response(JSON.stringify({ type: u.searchParams.get("view") || "legacy" }));
+  } };
+  e.RELAY.get = () => stub;
+  const root = "https://varmonitor.xyz/live";
+  const address = "0x" + "ab".repeat(20), upper = "0x" + "AB".repeat(20), path = `${root}/wallet/${address}`;
+  const get = (url, init) => worker.fetch(new Request(url, init), e, ctx);
+  assert.deepEqual(await (await get(path + "?v=12")).json(), { type: "legacy" });
+  assert.deepEqual(await (await get(`${root}/wallet/${upper}?view=%67enesis&v=12`)).json(), { type: "genesis" });
+  assert.deepEqual(await (await get(path + "?view=genesis")).json(), { type: "genesis" });
+  assert.equal(seen.length, 2);
+  assert.deepEqual(c.puts.map(([key]) => key), [path, path + "?view=genesis"]);
+  for (const q of ["?view=legacy", "?view=Genesis", "?view=", "?view=genesis&view=genesis"])
+    assert.equal((await get(path + q)).status, 404);
+  assert.equal(seen.length, 2);
+
+  e.PUBLIC_VAR_AUTH_REQUIRED = "on";
+  stub.fetch = async () => new Response(null, { status: 404 });
+  const held = await get(path + "?view=genesis");
+  assert.equal(held.status, 404);
+  assert.equal(held.headers.get("Cache-Control"), "no-store");
+  delete e.PUBLIC_VAR_AUTH_REQUIRED;
+
+  e.RELAY.get = () => ({ fetch: async (req) => {
+    const u = new URL(req.url);
+    seen.push([u.pathname, u.search, req.headers.get("X-Relay-Role")]);
+    assert.ok(req.headers.get("X-Relay-Key"));
+    return Response.json({ type: u.searchParams.get("view") });
+  } });
+  const rehearsal = `${root}/rehearsal/wallet/${upper}?view=genesis`;
+  assert.equal((await get(rehearsal)).status, 404);
+  const Cookie = cookieOf(await signIn(e, secret));
+  const result = await get(rehearsal, { headers: { Cookie } });
+  assert.deepEqual(await result.json(), { type: "genesis" });
+  assert.equal(result.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual(seen.at(-1), [`/wallet/${address}`, "?view=genesis", "rehearsal"]);
+  assert.equal(c.puts.length, 2);
+});
+
 const tr = (block, from, to, tokens, kind) => ({ block, index: 0, ts: 1774920000 + block * 60, from, to, amount: BigInt(tokens) * ONE, tx: null });
 function ledger(lists = { exclude: [], exchange: [], pools: [POOL], vesting: {}, burn: [] }) {
   const st = sqlStorage(), L = new Ledger(st, { key: "w", decimals: 18, distributor: DIST, flows_from: 1, supply: 1e9, ...lists });
@@ -119,7 +167,11 @@ test("the object answers /wallet/<address> from its ledger, 404 for an unknown o
   assert.equal(ok.status, 200);
   assert.equal((await ok.json()).row[1], 300);
   assert.equal((await r.fetch(new Request(`https://relay/wallet/${A(999)}`))).status, 404);
+  const genesis = await r.fetch(new Request(`https://relay/wallet/${R1}?view=genesis`));
+  assert.equal(genesis.status, 200);
+  assert.equal((await genesis.json()).view, "genesis");
   r.lgc.status = "off";
   // (since the audit's B25: a ledger off is unavailable, not an address without a record)
   assert.equal((await r.fetch(new Request(`https://relay/wallet/${R1}`))).status, 503);
+  assert.equal((await r.fetch(new Request(`https://relay/wallet/${R1}?view=genesis`))).status, 503);
 });

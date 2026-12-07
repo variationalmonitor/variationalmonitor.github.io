@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { normalizeGenesisWaves } from "../relay/genesis.js";
 import { Hub } from "../relay/hub.js";
-import { Ledger, Replay, ZERO } from "../relay/ledger.js";
+import { Ledger, MOVES, Replay, ZERO } from "../relay/ledger.js";
 import { StreamReader } from "../relay/reader.js";
 import { sqlStorage } from "./relay-sql.mjs";
 
@@ -39,16 +39,15 @@ test("original units reconcile through repeated payments, unrelated inflows, a d
   assert.equal(g.bands.rows.find((row) => row.recipients).share, 1);
   const row = l.lists().genesis_recipients.rows[0];
   assert.deepEqual([row.tokens, row.held, row.change_24h, row.share], [225, 135, -90, 1]);
-  const lookup = l.walletRow(wallet);
-  assert.equal(lookup.row[2], 144, "legacy view still allocates part of the claim to vesting under its proportional rule");
-  const { kinds, row: movements, distributed_at } = lookup.genesis;
+  assert.equal(l.walletRow(wallet).row[2], 144, "legacy view still allocates part of the claim to vesting under its proportional rule");
+  const { kinds, row: movements, genesis: { distributed_at } } = l.walletRow(wallet, "genesis");
   assert.equal(distributed_at, new Date(start * 1000).toISOString().replace(".000", ""));
   assert.deepEqual(movements.slice(0, 3), [1, 225, 135]);
   assert.deepEqual(movements[5].map((m) => [kinds[m[2]], m[1], m[3]]), [
     ["claim", 25, dist.slice(2)], ["pool", 70, pool.slice(2)], ["returned", 50, venue.slice(2)],
     ["claim", 100, dist.slice(2)], ["contract", 20, vesting.slice(2)], ["exchange", 50, venue.slice(2)], ["claim", 100, dist.slice(2)],
   ]);
-  assert.equal(l.walletRow(ignored).genesis, null);
+  assert.equal(l.walletRow(ignored, "genesis").genesis, null);
   assert.deepEqual(l.audit().bad, []);
   assert.deepEqual(series(l), {
     genesis_hours: [0, 1, 2, 3, 4, 4.5], genesis_held: [100, 50, 130, 110, 135, 135], genesis_released: [100, 100, 200, 200, 225, 225],
@@ -72,7 +71,7 @@ test("confirmed waves are independent across a later payout to the same wallet a
     genesis_hours: [0, 1, 2, 3, 4, 4.5], genesis_held: [100, 50, 30, 10, 10, 10], genesis_released: [100, 100, 100, 100, 100, 100],
     genesis_hours_1: [0, 1, 2, 2.5], genesis_held_1: [100, 100, 125, 125], genesis_released_1: [100, 100, 125, 125],
   });
-  assert.deepEqual(l.walletRow(wallet).genesis.waves, ["Genesis Distribution", "Verified follow-up"]);
+  assert.deepEqual(l.walletRow(wallet, "genesis").genesis.waves, ["Genesis Distribution", "Verified follow-up"]);
   l.setLists({ ...cfg, genesis_waves: [{ from_block: 7, label: "Backdated change" }] });
   l.setLists({ ...cfg, genesis_waves: [...genesis_waves, { from_block: 9, label: "Late discovery" }] });
   const restarted = new Ledger(st, cfg);
@@ -83,14 +82,14 @@ test("confirmed waves are independent across a later payout to the same wallet a
   replay.swap(restarted);
   const restored = new Ledger(st, cfg);
   assert.deepEqual(series(restored), series(l));
-  assert.deepEqual(restored.walletRow(wallet).genesis, l.walletRow(wallet).genesis);
+  assert.deepEqual(restored.walletRow(wallet, "genesis"), l.walletRow(wallet, "genesis"));
   assert.deepEqual(l.audit().bad, []);
 });
 
 test("legacy generations serve their old fields and expose the additions only after a resumable replay", () => {
   const st = sqlStorage(), current = new Ledger(st, cfg);
   book(current, 1, 10, h(4.5));
-  const baseline = { figures: current.wire(), table: current.lists(), series: series(current), wallet: current.walletRow(wallet) };
+  const baseline = { figures: current.wire(), table: current.lists(), series: series(current), wallet: current.walletRow(wallet, "genesis") };
   const state = st.db.prepare("SELECT v FROM lg_meta WHERE k = 'state'").get();
   const legacy = JSON.parse(state.v);
   delete legacy.genesis;
@@ -100,7 +99,7 @@ test("legacy generations serve their old fields and expose the additions only af
   assert.equal(old.stale, true);
   assert.equal(old.wire().genesis_distribution, null);
   assert.equal(old.lists().genesis_recipients, null);
-  assert.equal(old.walletRow(wallet).genesis, null);
+  assert.deepEqual(old.walletRow(wallet, "genesis").row, [1, 225, null, null, null, [], 135]);
   assert.equal(old.wire().genesis.claimed, baseline.figures.genesis.claimed);
   const building = new Replay(st, cfg);
   assert.equal(building.step(Infinity, 2, 1), false);
@@ -109,7 +108,7 @@ test("legacy generations serve their old fields and expose the additions only af
   assert.equal(resumed.step(Infinity, 2), true);
   resumed.swap(old);
   const live = new Ledger(st, cfg);
-  assert.deepEqual({ figures: live.wire(), table: live.lists(), series: series(live), wallet: live.walletRow(wallet) }, baseline);
+  assert.deepEqual({ figures: live.wire(), table: live.lists(), series: series(live), wallet: live.walletRow(wallet, "genesis") }, baseline);
 });
 
 test("unknown source evidence leaves the corresponding numeric values unavailable", () => {
@@ -118,7 +117,7 @@ test("unknown source evidence leaves the corresponding numeric values unavailabl
   assert.equal(partial.wire().genesis_distribution.genesis.claimed, 225);
   assert.equal(partial.wire().genesis_distribution.genesis.held, null);
   assert.equal(partial.seriesWire().genesis_held, null);
-  assert.equal(partial.walletRow(wallet).genesis, null);
+  assert.deepEqual(partial.walletRow(wallet, "genesis").row, [1, 225, null, null, null, [], null]);
   const unknownPoolList = new Ledger(sqlStorage(), { ...cfg, pools: undefined });
   book(unknownPoolList, 1, 10, h(4.5));
   assert.deepEqual(locations(unknownPoolList), { held: 135, exchange: null, pool: null, elsewhere: null });
@@ -136,7 +135,7 @@ test("the exit threshold uses exact base units and self transfers preserve attri
   book(l, 1, 6, h(1), transfers);
   assert.deepEqual(l.lists().genesis_recipients.rows.map(r => [r.held, r.exited]), [[1, false], [0, true]]);
   assert.equal(l.wire().genesis_distribution.genesis.exited, 1);
-  assert.equal(l.walletRow(wallet).genesis.row[4], 2);
+  assert.equal(l.walletRow(wallet, "genesis").row[4], 2);
 });
 
 test("a transfer between recipients can return one wallet's original units and move the other's without double credit", () => {
@@ -148,8 +147,8 @@ test("a transfer between recipients can return one wallet's original units and m
   book(l, 1, 5, h(2), transfers);
   assert.deepEqual(locations(l), { held: 180, exchange: 0, pool: 0, elsewhere: 20 });
   assert.deepEqual(l.lists().genesis_recipients.rows.map((r) => [r.held, r.change_24h]), [[100, 0], [80, -20]]);
-  assert.equal(l.walletRow(wallet).genesis.row[5][0][1], 60);
-  assert.equal(l.walletRow(other).genesis.row[5][0][1], 20);
+  assert.equal(l.walletRow(wallet, "genesis").row[5][0][1], 60);
+  assert.equal(l.walletRow(other, "genesis").row[5][0][1], 20);
   assert.deepEqual(l.audit().bad, []);
 });
 
@@ -161,7 +160,7 @@ test("a burst of unrelated transfers creates no extra attribution records", () =
   const burst = Array.from({ length: 3000 }, (_, i) => at(11 + i, 5, external, A(i + 100), 1));
   book(l, 11, 3010, h(5), burst);
   assert.deepEqual(counts(), before);
-  assert.equal(l.walletRow(wallet).genesis.row[4], 7);
+  assert.equal(l.walletRow(wallet, "genesis").row[4], 7);
 });
 
 test("retention is bounded, histories survive resume, and a rolled-back transfer cannot change a point", () => {
@@ -210,7 +209,7 @@ test("a rollback writer that advanced only the shared ledger forces Genesis repl
   assert.equal(reopened.stale, true);
   assert.equal(reopened.wire().genesis_distribution, null);
   assert.equal(reopened.lists().genesis_recipients, null);
-  assert.equal(reopened.walletRow(wallet).genesis, null);
+  assert.deepEqual(reopened.walletRow(wallet, "genesis").row, [1, 100, null, null, null, [], 50]);
   const replay = new Replay(st, cfg);
   assert.equal(replay.step(Infinity, 1), true);
   replay.swap(reopened);
@@ -233,4 +232,22 @@ test("a previous writer's erase clears orphan Genesis rows on reopen and preserv
   assert.ok(replay.step(Infinity, 1));
   replay.swap(reopened);
   assert.equal(new Ledger(st, cfg).wire().genesis_distribution.genesis.held, 50);
+});
+
+test("Genesis wallet reads one address and at most twenty original moves, including on a cold ledger", () => {
+  const st = sqlStorage(), l = new Ledger(st, cfg);
+  book(l, 1, 10, h(4.5));
+  const moves = Array.from({ length: MOVES + 5 }, (_, i) => at(11 + i, 5, wallet, pool, 1));
+  book(l, 11, 10 + moves.length, h(5), moves);
+  const cold = new Ledger(st, cfg);
+  const before = { ...cold.stats };
+  const typed = cold.walletRow(wallet, "genesis");
+  assert.equal(typed.view, "genesis");
+  assert.equal(typed.row[5].length, MOVES);
+  assert.equal(cold.stats.statements - before.statements, 2);
+  assert.equal(cold.stats.rows_read - before.rows_read, 1 + MOVES);
+  const startStats = { ...cold.stats };
+  const noAllocation = cold.walletRow(ignored, "genesis");
+  assert.deepEqual(noAllocation.row, [null, 0, null, null, null, [], 20]);
+  assert.equal(cold.stats.statements - startStats.statements, 1);
 });

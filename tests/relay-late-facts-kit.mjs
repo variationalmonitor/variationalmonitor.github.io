@@ -96,11 +96,17 @@ function ranges(list, r, first) {
 
 const jsonable = (x) => JSON.parse(JSON.stringify(x, (k, v) => (typeof v === "bigint" ? `${v}n` : v)));
 export const ADDRS = [...WALLETS, DIST, PUB, EXC, POOL1, POOL2, VEST, SINK, SWEEP];
+export function walletViews(L) {
+  return {
+    wallets: Object.fromEntries(ADDRS.map(a => [a, L.walletRow(a)])),
+    genesisWallets: Object.fromEntries(ADDRS.map(a => [a, L.walletRow(a, "genesis")])),
+  };
+}
 /** Everything a reader is sent from this ledger, as the relay sends it: the lists ranked first (they rank the largest
  *  wallets, whose share `lg` carries), then `lg`, `lgs`, and every address's wallet row. */
 export function view(L) {
   const now = L.s.ts, lgl = L.lists(now);
-  return jsonable({ lg: L.wire(now), lgl, lgs: L.seriesWire(now), wallets: Object.fromEntries(ADDRS.map((a) => [a, L.walletRow(a)])) });
+  return jsonable({ lg: L.wire(now), lgl, lgs: L.seriesWire(now), ...walletViews(L) });
 }
 
 /** Check 1: every leaf equal, nulls included ([path, got, expected]). */
@@ -131,18 +137,32 @@ const GENESIS_BALANCE_FIELDS = [
   /^\.lg\.genesis_distribution\.(did|bands\.rows\.\d+\.held_share)$/,
   /^\.lgl\.genesis_recipients\.rows\.\d+\.(held|held_share|change_24h|exited|where)$/,
   /^\.lgs\.genesis_(hours|held|released)(_[1-3])?$/,
-  /^\.wallets\.0x[a-f0-9]{40}\.genesis$/,
 ];
+const GENESIS_WALLET = /^\.genesisWallets\.0x[a-f0-9]{40}$/;
+const GENESIS_WALLET_LINEAGE = /^\.genesisWallets\.0x[a-f0-9]{40}\.(?:genesis|row\.[234])$/;
+const GENESIS_WALLET_RECEIPT = /^\.genesisWallets\.0x[a-f0-9]{40}\.(?:recipients|row\.[01])$/;
+const GENESIS_WALLET_MOVES = /^\.genesisWallets\.0x[a-f0-9]{40}\.row\.5$/;
+const GENESIS_WALLET_BALANCE = /^\.genesisWallets\.0x[a-f0-9]{40}\.row\.6$/;
 /** Check 2: against the truth, a figure equal or null, a null only where a told gap covers it; a list of another length
  *  is wrong unless it is empty where a told gap covers it. {wrong, unexplained}. */
 export function covered(truth, got, gaps) {
   const wrong = [], unexplained = [], allowed = gaps.flatMap((g) => COVERS[g] || []);
   // a row that says "claimed nothing, balance unknown" where the truth has none is no figure (the round-3 reviewer's rule)
-  if (got && got.wallets) for (const [a, w] of Object.entries(got.wallets)) if (w && truth.wallets[a] === null && w.row[0] === null && w.row[6] === null && !(w.row[1] > 0)) got.wallets[a] = null;
+  for (const key of ["wallets", "genesisWallets"]) {
+    for (const [a, w] of Object.entries(got?.[key] || {})) {
+      if (w && truth[key]?.[a] === null && w.row[0] === null && w.row[6] === null && !(w.row[1] > 0)) got[key][a] = null;
+    }
+  }
   const walk = (a, c, p) => {
-    const missingBalance = gaps.includes("token_block") && GENESIS_BALANCE_FIELDS.some(re => re.test(p));
-    const missingPayout = gaps.includes("from_block") && (p === ".lg.genesis_distribution" || p === ".lgl.genesis_recipients");
-    if (missingBalance || missingPayout) {
+    const tokenGap = gaps.includes("token_block"), payoutGap = gaps.includes("from_block");
+    const missingBalance = tokenGap && (GENESIS_BALANCE_FIELDS.some(re => re.test(p)) || GENESIS_WALLET_BALANCE.test(p));
+    const missingPayout = payoutGap && (p === ".lg.genesis_distribution" || p === ".lgl.genesis_recipients" || GENESIS_WALLET_RECEIPT.test(p));
+    if ((tokenGap || payoutGap) && GENESIS_WALLET_MOVES.test(p)) {
+      if (!Array.isArray(c) || c.length) wrong.push([p, c, []]);
+      return;
+    }
+    if ((tokenGap || payoutGap) && GENESIS_WALLET.test(p) && c == null && a?.row[0] == null) return;
+    if (missingBalance || missingPayout || ((tokenGap || payoutGap) && GENESIS_WALLET_LINEAGE.test(p))) {
       if (c !== null && c !== undefined) wrong.push([p, c, null]);
       return;
     }

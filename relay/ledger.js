@@ -33,7 +33,7 @@
 // Pure apart from the storage it is handed: `sql` (ctx.storage.sql's exec) and `transactionSync`. No network, no clock.
 
 import { burnSet } from "./chain.js";
-import { GenesisLedger, GENESIS_TABLES, genesisSchema, genesisState, normalizeGenesisWaves, readGenesisAddr, writeGenesisAddr } from "./genesis.js";
+import { GenesisLedger, GENESIS_CATS, GENESIS_KINDS, GENESIS_TABLES, genesisSchema, genesisState, normalizeGenesisWaves, readGenesisAddr, writeGenesisAddr } from "./genesis.js";
 
 export const ZERO = "0x0000000000000000000000000000000000000000";
 export const DEAD = "0x000000000000000000000000000000000000dead";
@@ -473,7 +473,7 @@ export class Ledger {
       if (this.s.facts === undefined) this.s.facts = this.digest(this.s.lists, this.s.flows_cfg, this.s.dist, this.s.pub);
     }
     this.origins();
-    this.logm = null;
+    this.logm = this.shadow ? null : readLog(this);
     this.sizes = new Ordered(this.rows(`SELECT claimed FROM ${this.P}addr WHERE claimed > '${ZPAD}' ORDER BY claimed`).map((r) => dec(r.claimed)));
     this.vmin = new Map(this.rows(`SELECT m, amount FROM ${this.P}vmin`).map((r) => [r.m, dec(r.amount)]));
     this.burnList = this.rows(`SELECT block, idx, ts, amount, sender, tx FROM ${this.P}burn ORDER BY block, idx`)
@@ -1194,7 +1194,7 @@ export class Ledger {
    *  to], its balance]; an address that claimed nothing [null, 0, 0, null, 0, [], balance]. Ties in claim share a rank
    *  (the reader breaks them by address). Two reads by key and the latest MOVES movements: nothing scans. null when the
    *  ledger has no such recipient or holder. */
-  walletRow(addr) {
+  walletRow(addr, view = null) {
     const a = lc(addr), P = this.parts, t = (x) => this.tokens(x);
     if (this.s.cursor === null || !/^0x[0-9a-f]{40}$/.test(a)) return null;
     const got = this.rows(`SELECT * FROM ${this.P}addr WHERE a = ?`, a)[0];
@@ -1202,23 +1202,27 @@ export class Ledger {
     const r = this.row(got), bal = P.holders ? r2(t(r.bal)) : null;
     // the zero and the burn addresses are never holders, whatever is known (round 3): no row unless they claimed
     if (this.skip.has(a) && !(r.claimed > 0n)) return null;
+    if (P.holders && !this.isHolder(r.bal) && !(r.claimed > 0n)) return null;
+    const rank = P.claims && r.claimed > 0n ? this.sizes.length - this.sizes.atMost(r.claimed) + 1 : null;
+    const meta = { address: a, block: this.s.cursor, as_of: isoS(this.s.ts), recipients: P.claims ? this.s.recipients : null };
+    if (view === "genesis") {
+      const original = rank === null ? null : this.genesis.wallet(r, rank, bal, MOVES);
+      const received = !P.claims ? null : t(r.claimed);
+      return { ...meta, view, cats: GENESIS_CATS, kinds: GENESIS_KINDS, transfers_kept: MOVES,
+        ...(original || { row: [rank, received, null, null, null, [], bal], genesis: null }) };
+    }
     let row;
-    if (r.claimed > 0n && P.claims) {
-      const sp = split(r), z = this.sizes, lo = z.atMost(r.claimed);
+    if (rank !== null) {
+      const sp = split(r);
       const moves = this.rows(`SELECT block, idx, ts, amount, kind, other FROM ${this.P}xfer WHERE a = ? ORDER BY block DESC, idx DESC LIMIT ${MOVES}`, a);
-      row = [z.length - lo + 1, r2(t(r.claimed)), P.held ? r2(t(sp[0] + sp[1])) : null,
+      row = [rank, r2(t(r.claimed)), P.held ? r2(t(sp[0] + sp[1])) : null,
         P.where ? sp.slice(0, 5).map((x) => Math.round((1000 * t(x)) / t(r.claimed))) : null, r.n,
         moves.map((m) => [m.ts, r2(t(dec(m.amount))), m.kind, m.other.slice(2)]), bal];
-    } else if (!P.claims) {
-      // claims unknown (no `exclude`, distributor or from_block): received and held are not 0, they are unknown (item 5)
-      if (P.holders && (this.skip.has(a) || !this.isHolder(r.bal)) && !(r.claimed > 0n)) return null;
-      row = [null, null, null, null, null, [], bal];
     } else {
-      if (P.holders && (this.skip.has(a) || !this.isHolder(r.bal)) && !(r.claimed > 0n)) return null;
-      row = [null, 0, 0, null, 0, [], bal];
+      const amount = P.claims ? 0 : null;
+      row = [null, amount, amount, null, amount, [], bal];
     }
-    return { address: a, block: this.s.cursor, as_of: isoS(this.s.ts), recipients: P.claims ? this.s.recipients : null, cats: CATS, kinds: KINDS,
-      transfers_kept: MOVES, row, genesis: this.genesis.wallet(r, row, MOVES) };
+    return { ...meta, cats: CATS, kinds: KINDS, transfers_kept: MOVES, row };
   }
 
   // ---------- the hourly series and the two lists ----------

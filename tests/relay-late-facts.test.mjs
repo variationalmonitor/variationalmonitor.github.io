@@ -106,7 +106,7 @@ test("late facts through the relay object: each fact given after the ledger read
   };
   const view = (o) => {
     const { status, note, ...lg } = o.r.hub.lg || {};
-    return JSON.parse(JSON.stringify({ lg: o.r.hub.lg ? lg : null, lgl: o.r.hub.lgl, lgs: o.r.hub.lgs, wallets: Object.fromEntries(K.ADDRS.map((a) => [a, o.r.ledger.walletRow(a)])) }));
+    return JSON.parse(JSON.stringify({ lg: o.r.hub.lg ? lg : null, lgl: o.r.hub.lgl, lgs: o.r.hub.lgs, ...K.walletViews(o.r.ledger) }));
   };
   const truth = view(await run(all));
   for (const fact of K.FACTS) {

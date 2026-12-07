@@ -20,10 +20,23 @@ test('Genesis wallet lookup preserves proven balances and distinguishes a zero a
   const legacy = { row: [1, 700, 650, [600, 50], 1, [], 900] };
   const original = { row: [1, 700, 600, [600, 0, 0, 100], 0, [], 900], cats: ['held'] };
   assert.deepEqual(W.walletPresentation({ ...legacy, genesis: original }).row, original.row);
+  assert.deepEqual(W.walletPresentation({ ...original, view: 'genesis' }).row, original.row);
   assert.deepEqual(W.walletPresentation(legacy).row, [1, 700, null, null, null, [], 900]);
   assert.deepEqual(W.walletPresentation({ row: [null, 0, 0, null, 0, [], 250] }).row, [null, 0, null, null, null, [], 250]);
   assert.deepEqual(W.walletPresentation({ row: [null, null, null, null, null, [], 250] }).row, [null, null, null, null, null, [], 250]);
   assert.deepEqual(W.walletPresentation(null), { f: null, row: null });
+});
+
+test('the browser opts in to Genesis without sharing the legacy response cache', async () => {
+  const address = addr(0xeb1), calls = [];
+  globalThis.fetch = async u => {
+    calls.push(u);
+    return reply([1, u.endsWith('?view=genesis') ? 18 : 20, 0], 0);
+  };
+  assert.equal((await W.latest(address, AT)).f.row[1], 20);
+  assert.equal((await W.latest(address, AT, 'genesis')).f.row[1], 18);
+  assert.equal((await W.latest(address, AT, 'genesis')).f.row[1], 18);
+  assert.deepEqual(calls, [AT + address, AT + address + '?view=genesis']);
 });
 
 test('two lookups answered out of order: the panel takes the second wallet\'s answer, never the first\'s late one (B24)', async () => {

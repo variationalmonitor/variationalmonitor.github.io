@@ -495,7 +495,8 @@ export class Relay {
     }
     const w = url.pathname.match(/^\/wallet\/(0x[0-9a-f]{40})$/);
     if (w) {
-      if (this.publicVarHeld()) return notFound();
+      const query = walletQuery(url);
+      if (query === null || this.publicVarHeld()) return notFound();
       const sec = Math.floor(Date.now() / 1000);
       if (!this.walletSec || this.walletSec.at !== sec) this.walletSec = { at: sec, n: 0 };
       if (++this.walletSec.n > this.cfg.WALLET_RPS) return new Response("Too many lookups", { status: 429, headers: { "Retry-After": "2" } });
@@ -504,7 +505,7 @@ export class Relay {
       const l = this.ledger, gone = () => new Response("The ledger is not available", { status: 503, headers: { "Retry-After": "30" } });
       if (!l || this.lgc.status === "off" || l.cursor === null) return gone();
       let row;
-      try { row = l.walletRow(w[1]); } catch (e) { console.log(`wallet lookup failed: ${short(e)}`); return gone(); }
+      try { row = l.walletRow(w[1], query ? "genesis" : null); } catch (e) { console.log(`wallet lookup failed: ${short(e)}`); return gone(); }
       // (no record while the figures are not "live", a replay, a stop, a rebuild part way, is no answer: unavailable, never
       // "not a recipient or a holder", which the edge would keep a minute; round 12)
       if (!row && this.lgStatus(l).status !== "live") return gone();
@@ -3115,6 +3116,11 @@ export const REHEARSAL_PATH = /^\/live\/rehearsal\/(stream|state\.json|wallet\/0
 // minute, under the address in lower case; the object reads two rows by key and the latest movements, so nothing a caller
 // sends makes it scan.
 export const WALLET_PATH = /^\/live\/wallet\/(0x[0-9a-fA-F]{40})$/;
+function walletQuery(url) {
+  const v = url.searchParams.getAll("view");
+  if (!v.length) return "";
+  return v.length === 1 && v[0] === "genesis" ? "?view=genesis" : null;
+}
 // Lookups that miss the edge cache, limited in the Worker before the object (the reviewer's item 7): each caller at most
 // its allowance in WALLET_WINDOW_S seconds, checked first, then each Worker isolate at most WALLET_FORWARD a second
 // forwarded to the object; beyond either, 429 with Retry-After and nothing reaches the object. The caller
@@ -3232,14 +3238,15 @@ export default {
     if (url.pathname === "/live/debug/ledger" && env.LEDGER_DEBUG === "on") return relayOf(env).fetch(asked(request, `/debug/ledger${url.search}`, "live"));
     const wm = url.pathname.match(WALLET_PATH);
     if (wm) {
-      if (request.method !== "GET" && request.method !== "HEAD") return notFound();
-      const a = wm[1].toLowerCase(), key = new Request(`${url.origin}/live/wallet/${a}`);
+      const query = walletQuery(url);
+      if (query === null || (request.method !== "GET" && request.method !== "HEAD")) return notFound();
+      const a = wm[1].toLowerCase(), key = new Request(`${url.origin}/live/wallet/${a}${query}`);
       const cache = env.PUBLIC_VAR_AUTH_REQUIRED !== "on" && typeof caches !== "undefined" ? caches.default : null;
       const hit = cache && (await cache.match(key));
       if (hit) return hit;
       const wait = walletLimit(request.headers.get("CF-Connecting-IP") || "unknown");
       if (wait) return tooMany(wait);
-      const res = await askWallet(relayOf(env), asked(request, `/wallet/${a}`, "live"));
+      const res = await askWallet(relayOf(env), asked(request, `/wallet/${a}${query}`, "live"));
       if (res && res.status === 429) return tooMany(res.headers.get("Retry-After") || "2");
       if (!res || (res.status !== 200 && res.status !== 404)) return unavailable(res && res.headers.get("Retry-After"));
       const ok = res.status === 200;
@@ -3267,9 +3274,11 @@ export default {
       }
       if (request.method !== "GET" && request.method !== "HEAD") return notFound();
       if (m[1].startsWith("wallet/")) {
+        const query = walletQuery(url);
+        if (query === null) return notFound();
         const wait = walletLimit(request.headers.get("CF-Connecting-IP") || "unknown");
         if (wait) return tooMany(wait);
-        const res = await askWallet(stub, ask(`/${m[1].toLowerCase()}`));
+        const res = await askWallet(stub, ask(`/${m[1].toLowerCase()}${query}`));
         if (res && res.status === 429) return tooMany(res.headers.get("Retry-After") || "2");
         if (!res || (res.status !== 200 && res.status !== 404)) return unavailable(res && res.headers.get("Retry-After"), { "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" });
         return new Response(res.status === 200 ? res.body : "Not found", { status: res.status === 200 ? 200 : 404, headers: { "Content-Type": "application/json; charset=utf-8",

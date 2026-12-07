@@ -68,8 +68,8 @@ const linkOf = a => `${location.origin}${pathTo('token/var')}?wallet=${a}`;
 // one address from the relay's ledger (spec 48: `<relay>/wallet/<address>`, cached at its edge for 10 s): its row in the
 // lookup files' own shape, so the panel draws it as before; null for an address it does not hold (404) or none answering.
 // Too many lookups (429, relay4 review): { retry: the seconds its Retry-After states }, never kept
-async function rowOf(address, at) {
-  const key = `${at}${address}`, now = Date.now();
+async function rowOf(address, at, view) {
+  const key = `${at}${address}${view === 'genesis' ? '?view=genesis' : ''}`, now = Date.now();
   prune(now);
   const hit = files.get(key);
   if (hit) return hit.p;
@@ -88,14 +88,15 @@ export const kept = () => files.size;
 let again = 0, asked = 0;
 /** The answer to the latest lookup only: { f, mine }, or null for a lookup a later one (or the panel closing) has overtaken,
  *  so a reply that arrives late never puts an earlier wallet back in the panel (audit B24). */
-export async function latest(address, at) {
-  const mine = ++asked, f = await rowOf(address, at);
+export async function latest(address, at, view) {
+  const mine = ++asked, f = await rowOf(address, at, view);
   return mine === asked ? { f, mine } : null;
 }
 
 // A wallet can have a verified token balance without receiving an allocation. Keep that balance even when payout
 // coverage is missing, and do not draw legacy held amounts or destinations from the general ledger response.
 export function walletPresentation(answer) {
+  if (answer?.view === 'genesis' && Array.isArray(answer.row)) return { f: answer, row: answer.row };
   const book = answer?.genesis;
   if (Array.isArray(book?.row)) return { f: { ...answer, cats: book.cats, kinds: book.kinds }, row: book.row };
   if (!Array.isArray(answer?.row)) return { f: null, row: null };
@@ -125,7 +126,7 @@ export async function open(app, address, at) {
   // a panel opening heads itself with the address at once, never blank while its row is asked for; one already open keeps
   // what it shows until the new row arrives
   if (opening || !cur) head.title.replaceChildren(h('a', { class: 'addr', href: `${explorerOf()}/address/${address}`, target: '_blank', rel: 'noopener noreferrer', title: address, text: short(address) }));
-  const got = await latest(address, at);
+  const got = await latest(address, at, 'genesis');
   if (!got) return;
   const { f: answer, mine } = got;
   // too many lookups right now: what the panel shows stays, quietly, and it asks again after the seconds stated, unless
