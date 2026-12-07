@@ -104,3 +104,28 @@ test("round 12, B2: every part of the launch facts the relay drops or cannot use
   assert.deepEqual(d.o.r.status(d.now).launch_problems, []);
   assert.equal(d.o.sent.slice(n0).filter((x) => /launch facts/.test(x)).length, 2, "nothing said of accepted facts");
 });
+
+
+test("a late claim event signature updates only the distributor filter and survives a restart", async t => {
+  const first = '0x' + '11'.repeat(32), second = '0x' + '22'.repeat(32);
+  const d = await rig(t, { launch: { claim_topics: [first] } });
+  const { r } = d.o, reader = r.token.reader, ledger = r.ledger;
+  const filterOf = reader => reader.filters.find(f => f.kind === 'claim').topics;
+  assert.deepEqual(filterOf(reader), [[first]]);
+  const next = reader.next;
+  for (const topics of [[first, second], [second], null]) {
+    d.o.setFacts({ claim_topics: topics }); r.next.ops = 0;
+    await r.readOperator(d.now); await r.arrange(d.o.facts(), d.now);
+    assert.strictEqual(r.token.reader, reader); assert.strictEqual(r.ledger, ledger);
+    assert.equal(reader.next, next); assert.deepEqual(filterOf(reader), topics ? [topics] : []);
+  }
+  for (const invalid of [second, {}, [second, "bad"]]) {
+    d.o.setFacts({ claim_topics: invalid }); r.next.ops = 0;
+    await r.readOperator(d.now); await r.arrange(d.o.facts(), d.now);
+    assert.deepEqual(reader.filters.map(f => f.kind), ["transfer"]);
+    assert.strictEqual(r.token.reader, reader); assert.strictEqual(r.ledger, ledger); assert.equal(reader.next, next);
+  }
+  d.o.setFacts({ claim_topics: [second] });
+  const reloaded = d.o.again(); await reloaded.start();
+  assert.deepEqual(filterOf(reloaded.r.token.reader), [[second]]);
+});

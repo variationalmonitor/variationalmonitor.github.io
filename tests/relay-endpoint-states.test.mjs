@@ -59,6 +59,7 @@ async function onClock(t, fn) {
 }
 const sleepOn = (ms, signal) => new Promise((ok, no) => { const x = setTimeout(ok, ms); if (signal) signal.addEventListener("abort", () => { clearTimeout(x); no(signal.reason); }); });
 const h = (n) => "0x" + n.toString(16), pad = (a) => "0x" + "0".repeat(24) + a.slice(2);
+const amountWord = n => "0x" + n.toString(16).padStart(64, "0");
 const A = (n) => "0x" + n.toString(16).padStart(40, "0");
 const TOKEN = A(0xe0), DIST = A(0xd1);
 // the worst state on endpoint 0, the one followed first
@@ -68,7 +69,7 @@ for (let a = 0; a < 7; a++) for (let b = a; b < 7; b++) for (let c = b; c < 7; c
 /** The chain and three endpoints in `states`; `w.T` is the chain's head (moved by the test). */
 function world(states, cadence, zero = false, reach = 6, lat = 0, { T0 = 1000, first = START, codeLat = 0 } = {}) {
   const w = { T: T0, n429: {}, lat, first, codeLat, limit: Infinity };
-  const tsOf = (b) => TS0 + Math.round(((b - 1000) * cadence) / PER_POLL);
+  const tsOf = (b) => TS0 - 86400 + Math.round(((b - 1000) * cadence) / PER_POLL);
   // (item 10) archive: at the head, serving only ranges that start within `reach` blocks of it (publicnode's free tier);
   // holds: a block under the head, holding its own head; under: four under; *429: the same, every third request HTTP 429
   // (round 3) flaky: at the head, refusing ranges older than `reach` blocks on every other request (refusals that come
@@ -81,12 +82,12 @@ function world(states, cadence, zero = false, reach = 6, lat = 0, { T0 = 1000, f
     for (let b = Math.max(from, w.first); b <= to; b++) {
       const base = { blockNumber: h(b), logIndex: "0x0", blockHash: "0x" + b.toString(16).padStart(64, "0"), blockTimestamp: zero ? "0x0" : h(tsOf(b)), removed: false,
         transactionHash: "0x" + (b * 7).toString(16).padStart(64, "0") };
-      if (String(f.address).toLowerCase() === TREASURY.usdc && f.topics && f.topics[2]) out.push({ ...base, address: TREASURY.usdc, topics: [TRANSFER, pad(A(0x11)), pad(TREASURY.address)], data: h(1e6) });
-      if (String(f.address).toLowerCase() === TOKEN) out.push({ ...base, address: TOKEN, topics: [TRANSFER, pad(b === START ? A(0) : DIST), pad(b === START ? DIST : A(0x5000 + b))], data: h(b === START ? 1e9 : 10) });
+      if (String(f.address).toLowerCase() === TREASURY.usdc && f.topics && f.topics[2]) out.push({ ...base, address: TREASURY.usdc, topics: [TRANSFER, pad(A(0x11)), pad(TREASURY.address)], data: amountWord(1e6) });
+      if (String(f.address).toLowerCase() === TOKEN) out.push({ ...base, address: TOKEN, topics: [TRANSFER, pad(b === START ? A(0) : DIST), pad(b === START ? DIST : A(0x5000 + b))], data: amountWord(b === START ? 1e9 : 10) });
     }
     return out;
   };
-  const answer = (st, { id, method, params }) => {
+  const answer = (st, { id, method, params }, flakyRefusal = null) => {
     const head = headOf(st), held = Math.min(head, w.T);
     if (method === "eth_getBlockByNumber") {
       if (params[0] === "latest") return { id, result: { number: h(head), timestamp: h(tsOf(held)), hash: "0x" + head.toString(16).padStart(64, "0") } };
@@ -97,7 +98,7 @@ function world(states, cadence, zero = false, reach = 6, lat = 0, { T0 = 1000, f
       const f = params[0];
       if (parseInt(f.toBlock, 16) - parseInt(f.fromBlock, 16) + 1 > w.limit) return { id, error: { code: -32000, message: w.rpcError } };
       const old = parseInt(f.fromBlock, 16) < head - reach;
-      if ((st === "archive" && old) || (st === "flaky" && old && w.flip++ % 2 === 0)) return { id, error: { code: -32602, message: "Archive requests require a personal token. Get one at: https://www.allnodes.com/publicnode" } };
+      if ((st === "archive" && old) || (st === "flaky" && old && (flakyRefusal ?? w.flip++ % 2 === 0))) return { id, error: { code: -32602, message: "Archive requests require a personal token. Get one at: https://www.allnodes.com/publicnode" } };
       return { id, result: logsIn(f, parseInt(f.fromBlock, 16), Math.min(parseInt(f.toBlock, 16), held)) };
     }
     if (method === "eth_getCode") return { id, result: "0x" };
@@ -109,7 +110,14 @@ function world(states, cadence, zero = false, reach = 6, lat = 0, { T0 = 1000, f
     if (st === "down") return new Response("busy", { status: 503 });
     // (a fixed pseudo-random draw per endpoint: about one request in eight refused, arb1's share on 4 Dec 2026 was 11%)
     if (st.endsWith("429") && ((w.n429[st] = ((w.n429[st] ?? (st.length * 7919)) * 1103515245 + 12345) % 2147483648) / 2147483648) < 0.12) return new Response("Too Many Requests", { status: 429 });
-    const body = JSON.parse(init.body), out = Array.isArray(body) ? body.map((x) => answer(st, x)) : answer(st, body);
+    const body = JSON.parse(init.body);
+    // The stated scenario is alternate network requests, not alternate subcalls in one batch (which would make
+    // every two-filter Treasury request fail permanently).
+    // Preserve the token reader's original scenario and baseline; only the newly complete Treasury batch needs this
+    // request-level rule, otherwise its two filters would make the stated temporary refusal permanent.
+    const treasury = [].concat(body).some(c => c.method === "eth_getLogs" && c.params[0].address === TREASURY.usdc);
+    const flakyRefusal = treasury && st === "flaky" ? w.flip++ % 2 === 0 : null;
+    const out = Array.isArray(body) ? body.map((x) => answer(st, x, flakyRefusal)) : answer(st, body, flakyRefusal);
     // (round 16) an answer of contract code (the ledger's lookups of new addresses) takes `codeLat` ms
     if (w.codeLat && init.body.includes("eth_getCode")) await sleepOn(w.codeLat, init.signal);
     // (round 15) an answer with logs in it takes `lat` ms, however many blocks it covers (an empty list's stays quick)
@@ -143,7 +151,7 @@ async function runReader(kind, states, polls, variant = "a", reach = 6, { lat = 
     try {
       // handed over range by range, as the relay does
       await r.poll({ hand: (g) => {
-        const evs = kind === "treasury" ? treasuryEvents(g.logs, TREASURY).filter(([x]) => x === "tin") : tokenEvents(g.logs, { decimals: 0 }).filter(([x]) => x === "transfer");
+        const evs = kind === "treasury" ? treasuryEvents(g.logs, TREASURY).filter(([x]) => x === "tin") : tokenEvents(g.logs, { token: TOKEN, decimals: 0 }).filter(([x]) => x === "transfer");
         for (const [, e] of evs) seen.set(e.block, (seen.get(e.block) || 0) + 1);
       } });
       err = r.trouble;
@@ -403,15 +411,15 @@ function backlogWorld(perLog, seed = 7) {
   const answer = (i, { id, method, params }) => {
     const head = headOf(i);
     if (method === "eth_getBlockByNumber") {
-      if (params[0] === "latest") return [{ id, result: { number: h(head), timestamp: h(1800000000 + head), hash: "0x" + head.toString(16).padStart(64, "0") } }, 0];
-      const n = parseInt(params[0], 16); return [{ id, result: n <= head ? { number: params[0], timestamp: h(1800000000 + n), hash: "0x" + n.toString(16).padStart(64, "0") } : null }, 0];
+      if (params[0] === "latest") return [{ id, result: { number: h(head), timestamp: h(1774900000 + head), hash: "0x" + head.toString(16).padStart(64, "0") } }, 0];
+      const n = parseInt(params[0], 16); return [{ id, result: n <= head ? { number: params[0], timestamp: h(1774900000 + n), hash: "0x" + n.toString(16).padStart(64, "0") } : null }, 0];
     }
     if (method === "eth_getLogs") {
       const f = params[0], from = parseInt(f.fromBlock, 16), to = Math.min(parseInt(f.toBlock, 16), head);
       if (i === 2 && head - from > (w.flip % 2 ? 2970 : 111)) return [{ id, error: { code: -32602, message: "Archive requests require a personal token. Get one at: https://www.allnodes.com/publicnode" } }, 0];
       const out = [];
-      if (String(f.address).toLowerCase() === TOKEN) for (let b = from; b <= to; b++) out.push({ address: TOKEN, blockNumber: h(b), logIndex: "0x0", blockHash: "0x" + b.toString(16).padStart(64, "0"), blockTimestamp: h(1800000000 + b), removed: false,
-        transactionHash: "0x" + (b * 7).toString(16).padStart(64, "0"), topics: [TRANSFER, pad(A(0x5000 + (b % 999))), pad(A(0x6000 + (b % 777)))], data: h(10) });
+      if (String(f.address).toLowerCase() === TOKEN) for (let b = from; b <= to; b++) out.push({ address: TOKEN, blockNumber: h(b), logIndex: "0x0", blockHash: "0x" + b.toString(16).padStart(64, "0"), blockTimestamp: h(1774900000 + b), removed: false,
+        transactionHash: "0x" + (b * 7).toString(16).padStart(64, "0"), topics: [TRANSFER, pad(A(0x5000 + (b % 999))), pad(A(0x6000 + (b % 777)))], data: amountWord(10) });
       return [{ id, result: out }, out.length];
     }
     return [{ id, error: { code: 3, message: "execution reverted" } }, 0];
@@ -558,29 +566,34 @@ test("round 16: the catch-up of a 20,000-block backlog at 20, 45, 70 and 90% lat
 function recoveryReader(kind, { span = 7200, maxRanges = 4 } = {}) {
   const first = 1000, readMs = 250, treasury = kind === "treasury";
   const w = world(["healthy", "healthy", "healthy"], treasury ? 20 : 5, false, 6, 0, { first });
-  let profile, attempts, next = first;
+  let profile, attempts, ranges, next = first;
   const rpc = new Rpc(urls, { timeoutMs: 800, fetchImpl: async (url, init) => {
     const calls = [].concat(JSON.parse(init.body));
     const filter = calls.find((x) => x.method === "eth_getLogs")?.params[0];
     const width = filter ? parseInt(filter.toBlock, 16) - parseInt(filter.fromBlock, 16) + 1 : 0;
     const primary = filter && (treasury ? filter.topics[2] : filter.address === TOKEN);
-    if (primary) attempts.push(width);
+    // Treasury now votes one complete range at several endpoints concurrently. Count the range decision once;
+    // rpc.stats.requests below continues to count every network request against the unchanged cost bounds.
+    const range = filter && `${filter.fromBlock}:${filter.toBlock}`;
+    if (primary && (!treasury || !ranges.has(range))) attempts.push(width);
     const refused = width > w.limit;
     const latency = primary && !refused ? profile.latency : 10;
-    await sleepOn(typeof latency === "function" ? latency(width) : latency, init.signal);
+    let ms = typeof latency === "function" ? (treasury && ranges.has(range) ? ranges.get(range) : latency(width)) : latency;
+    if (primary && treasury) ranges.set(range, ms);
+    await sleepOn(ms, init.signal);
     if (refused && profile.status) return new Response("busy", { status: profile.status });
     return w.fetchImpl(url, init);
   } });
   const filters = treasury ? treasuryFilters() : tokenFilters({ token: TOKEN, distributor: DIST });
   const reader = new LogReader({ rpc, filters, from: first, span, maxRanges, readMs, headMs: 120 });
   return async (head, { latency = 10, limit = Infinity, status = null, rpcError = "block range limit exceeded" } = {}) => {
-    w.T = head; w.limit = limit; w.rpcError = rpcError; profile = { latency, status }; attempts = [];
+    w.T = head; w.limit = limit; w.rpcError = rpcError; profile = { latency, status }; attempts = []; ranges = new Map();
     const start = Date.now(), before = next, requests = rpc.stats.requests, handed = [];
     let error;
     try { await reader.poll({ hand: (range) => handed.push(range) }); } catch (e) { error = e; }
     for (const range of handed) {
       assert.equal(range.from, next, `${kind} hand-over starts at its cursor`);
-      const events = treasury ? treasuryEvents(range.logs, TREASURY) : tokenEvents(range.logs, { decimals: 0 });
+      const events = treasury ? treasuryEvents(range.logs, TREASURY) : tokenEvents(range.logs, { token: TOKEN, decimals: 0 });
       const blocks = events.filter(([k]) => k === (treasury ? "tin" : "transfer")).map(([, e]) => e.block);
       assert.equal(blocks.length, range.to - range.from + 1);
       assert.ok(blocks.every((block, i) => block === next + i), `${kind} events arrive in order, each once`);

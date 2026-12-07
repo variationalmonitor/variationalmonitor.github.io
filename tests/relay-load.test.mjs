@@ -96,7 +96,7 @@ test("each endpoint's requests counted by how they ended, kept across a wake; th
     if (h === "busy.example") return new Response("slow down", { status: 429 });
     if (h === "slow.example") { const e = new Error("The operation was aborted due to timeout"); e.name = "TimeoutError"; throw e; }
     const body = JSON.parse(init.body), one = (b) => ({ jsonrpc: "2.0", id: b.id, result: b.method === "eth_getLogs" ? (h === "lag.example" ? [] : [{ x: 1 }])
-      : b.method === "eth_getBlockByNumber" ? { number: "0x10", hash: "0xh16", timestamp: "0x1" } : "0x1" });
+      : b.method === "eth_getBlockByNumber" ? { number: "0x10", hash: "0x" + "10".padStart(64, "0"), timestamp: "0x1" } : "0x1" });
     return new Response(JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)), { status: 200 });
   };
   const rpc = new Rpc(["https://busy.example", "https://slow.example", "https://lag.example", "https://ok.example"], { fetchImpl });

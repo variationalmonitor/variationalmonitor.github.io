@@ -20,6 +20,7 @@ import { cfSocket } from "./relay-cf-socket.mjs";
 const DOCS = readFileSync(new URL("../relay/fixtures/docs/llms-excerpt.txt", import.meta.url), "utf8");
 const A = (n) => "0x" + n.toString(16).padStart(40, "0"), TOKEN = A(0xe0), DIST = A(0xd1), R1 = A(0x71);
 const hex = (n) => "0x" + n.toString(16), pad = (a) => "0x" + "0".repeat(24) + a.slice(2);
+const amountWord = n => "0x" + n.toString(16).padStart(64, "0");
 const CANDIDATES = /0x5e91b40467fb8902c46a7b6cb90482363188d645|0x74bbbb0e7f0bad6938509dd4b556a39a4db1f2cd/i;
 const POINTS = ["ops", "docs", "erc20", "decimals", "treasury", "token", "socket", "coinbase", "kucoin", "watch", "check", "code"];
 // each call's delay just inside and just outside what the tick allows it (its own bound, or a venue's upkeep's 150 ms
@@ -56,7 +57,7 @@ function rig(point, speed, cadence) {
       const f = params[0], a = parseInt(f.fromBlock, 16), b = Math.min(parseInt(f.toBlock, 16), head()), out = [];
       if (chain === "ethereum" && String(f.address).toLowerCase() === TOKEN) for (let k = Math.max(a, 1000); k <= b; k++) {
         out.push({ address: TOKEN, blockNumber: hex(k), logIndex: "0x0", blockHash: "0x" + k.toString(16).padStart(64, "0"), removed: false, blockTimestamp: hex(1796346960 + k),
-          transactionHash: "0x" + (k * 7).toString(16).padStart(64, "0"), topics: [TRANSFER, pad(k === 1000 ? A(0) : DIST), pad(k === 1000 ? DIST : A(0x7000 + (k % 40)))], data: hex(k === 1000 ? 1e9 : 1) });
+          transactionHash: "0x" + (k * 7).toString(16).padStart(64, "0"), topics: [TRANSFER, pad(k === 1000 ? A(0) : DIST), pad(k === 1000 ? DIST : A(0x7000 + (k % 40)))], data: amountWord(k === 1000 ? 1e9 : 1) });
       }
       return { id: q, result: out };
     }
@@ -79,7 +80,7 @@ function rig(point, speed, cadence) {
       try { return await slow("kucoin", init, () => new Response(JSON.stringify({ data: { token: "t", instanceServers: [{ endpoint: `wss://ku.v${id}.example/endpoint`, pingInterval: 18000 }] } }))); }
       finally { seen.bullets--; }
     }
-    const m = u.match(/https:\/\/(\w+)\.r\d+\.example/);
+    const m = u.match(/https:\/\/(\w+)-[ab]\.r\d+\.example/);
     if (m) {
       const body = JSON.parse(init.body), text = init.body, make = () => new Response(JSON.stringify(rpc(m[1], body)));
       if (m[1] === "arbitrum") return slow("treasury", init, make);
@@ -98,7 +99,7 @@ function rig(point, speed, cadence) {
     deleteAlarm: async () => {}, delete: async (k) => store.delete(k), sql: st.sql, transactionSync: st.transactionSync },
     blockConcurrencyWhile: (fn) => fn(), acceptWebSocket(w) { sockets.push(w); }, getWebSockets: () => sockets };
   g.env = { ...CADENCES[cadence].env, DOCS_URL: `https://docs${id}.example/llms-full.txt`, LEDGER_LAG_S: "1",
-    CHAIN_RPC: JSON.stringify(Object.fromEntries(Object.keys(CHAINS).map((k) => [k, [`https://${k}.r${id}.example`, `https://${k}.r${id}.example/b`]]))),
+    CHAIN_RPC: JSON.stringify(Object.fromEntries(Object.keys(CHAINS).map((k) => [k, [`https://${k}-a.r${id}.example`, `https://${k}-b.r${id}.example`]]))),
     VENUE_URLS: JSON.stringify({ bybit: `wss://bybit.v${id}.example/ws`, coinbase: `wss://cb.v${id}.example/ws` }),
     VENUE_REST: JSON.stringify({ kucoin: `https://ku.v${id}.example/bullet-public`, coinbase: `https://cb.v${id}.example` }),
     OPS: { get: (k) => (point === "ops" ? late(delay, null, () => (k in kv ? kv[k] : null)) : Promise.resolve(k in kv ? kv[k] : null)) },

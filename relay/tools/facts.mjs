@@ -48,15 +48,23 @@ export async function chainFacts({ rpc, chain, token, explorer = (CHAINS[chain] 
   // the creation block: the first block with code
   const head = parseInt(await rpc.call("eth_blockNumber", []), 16);
   let lo = 0, hi = head, deployBlock = null;
+  const hasCodeAt = async block => {
+    const code = await rpc.call("eth_getCode", [t, hex(block)]);
+    if (typeof code !== "string" || !/^0x(?:[0-9a-fA-F]{2})*$/.test(code)) throw new Error("invalid bytecode response");
+    return code.length > 2;
+  };
   try {
+    if (!Number.isSafeInteger(head) || head < 0 || !await hasCodeAt(head)) throw new Error("no contract code at the reported head");
     while (lo < hi) {
-      const mid = Math.floor((lo + hi) / 2), c = await rpc.call("eth_getCode", [t, hex(mid)]);
-      if (typeof c === "string" && c.length > 2) hi = mid; else lo = mid + 1;
+      const mid = Math.floor((lo + hi) / 2);
+      if (await hasCodeAt(mid)) hi = mid; else lo = mid + 1;
     }
+    if (!await hasCodeAt(lo) || (lo > 0 && await hasCodeAt(lo - 1))) throw new Error("deployment boundary not confirmed");
     deployBlock = lo;
-    say("token_block", lo, "certain", `eth_getCode(${t}) is empty at block ${lo - 1} and not at ${lo}: https://${explorer}/block/${lo}`);
+    const before = lo > 0 ? `empty at block ${lo - 1} and present at block ${lo}` : "present at chain genesis";
+    say("token_block", lo, "certain", `eth_getCode(${t}) is ${before}: https://${explorer}/block/${lo}`);
   } catch (e) {
-    notes.push(`token_block: the endpoints refused old state (${String(e.message || e).slice(0, 80)}); read the contract's creation transaction on https://${explorer}/address/${t} and add it`);
+    notes.push(`token_block: creation block unverified (${String(e.message || e).slice(0, 80)}); check the creation receipt on https://${explorer}/address/${t}`);
   }
   // every Transfer from there to the head
   const logs = [];

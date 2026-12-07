@@ -61,3 +61,28 @@ test("the diff against OPS, and nothing is written: the tool only prints the put
   assert.ok(!/execFileSync\("wrangler", \["kv", "key", "put"/.test(src) && !/"put", "launch"/.test(src), "no put is run");
   assert.match(src, /wrangler kv key put launch '\$\{JSON\.stringify\(next\)\}' --binding OPS --remote/);
 });
+
+
+test("deployment-block evidence needs contract code at the boundary", async () => {
+  const t = '0x' + 'ab'.repeat(20);
+  async function propose(codeAt) {
+    const rpc = {
+      batch: async () => [null, null, null],
+      async call(method, params) {
+        if (method === 'eth_blockNumber') return '0x14';
+        if (method === 'eth_getCode') return codeAt(Number(params[1]));
+        if (method === 'eth_getLogs') return [];
+        throw new Error(method);
+      },
+    };
+    return chainFacts({ rpc, chain: 'arbitrum', token: t, maxRequests: 0 });
+  }
+  const missing = await propose(() => '0x');
+  assert.equal(missing.facts.token_block, undefined);
+  assert.ok(missing.notes.some(n => n.includes('creation block unverified')));
+  assert.equal((await propose(n => n < 20 ? '0x' : '0x6000')).facts.token_block, 20);
+  assert.equal((await propose(() => '0x6000')).facts.token_block, 0);
+  let atBoundary = 0;
+  const changed = await propose(n => n === 12 && ++atBoundary >= 2 ? '0x' : n >= 12 ? '0x6000' : '0x');
+  assert.equal(changed.facts.token_block, undefined);
+});

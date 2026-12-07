@@ -12,6 +12,7 @@ import { sqlStorage } from "./relay-sql.mjs";
 
 const forgetWalletLimits = workerModule.forgetWalletLimits || (() => {});
 const h = (n) => "0x" + n.toString(16), pad = (a) => "0x" + "0".repeat(24) + a.slice(2);
+const amountWord = n => "0x" + n.toString(16).padStart(64, "0");
 const A = (n) => "0x" + n.toString(16).padStart(40, "0");
 const quiet = (t) => t.mock.method(console, "log", () => {});
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -23,7 +24,9 @@ function threeEndpoints(logs, heads, { delay = 0, code = {} } = {}) {
   const fetchImpl = async (u, init) => {
     if (delay) await sleep(delay);
     const i = +new URL(u).host.match(/e(\d)/)[1];
-    return recordedChain({ logs, head: heads[i], headTs: T0 + heads[i], hashes: {}, code })(u, init);
+    const calls = [].concat(JSON.parse(init.body));
+    const times = Object.fromEntries(calls.filter(c => c.method === "eth_getBlockByNumber" && c.params[0] !== "latest").map(c => [c.params[0], h(T0 + Number(c.params[0]))]));
+    return recordedChain({ logs: logs.map(l => ({ ...l, blockHash: l.blockHash || "0x" + Number(l.blockNumber).toString(16).padStart(64, "0") })), head: heads[i], headTs: T0 + heads[i], times, hashes: {}, code })(u, init);
   };
   return new Rpc(heads.map((_, i) => `https://e${i}.example`), { fetchImpl });
 }
@@ -45,7 +48,7 @@ test("finding A: three endpoints up to K = 10 blocks apart, never at one block, 
   let last = r.next;
   for (let p = 0; p < 30; p++) {
     const b = Math.max(...heads);                              // a payment in the newest block anywhere
-    logs.push({ address: TREASURY.usdc, topics: [TRANSFER, pad(A(0x11)), pad(TREASURY.address)], data: h(1e6), blockNumber: h(b), logIndex: "0x0",
+    logs.push({ address: TREASURY.usdc, topics: [TRANSFER, pad(A(0x11)), pad(TREASURY.address)], data: amountWord(1e6), blockNumber: h(b), logIndex: "0x0",
       transactionHash: "0x" + b.toString(16).padStart(64, "0"), blockTimestamp: h(T0 + b), removed: false });
     made.set(b, p);
     const out = await r.poll();
@@ -67,11 +70,11 @@ test("finding A: the token's reader, with blocks held back, moves every poll the
   const made = new Map(), got = new Map();
   for (let p = 0; p < 20; p++) {
     const b = Math.max(...heads);
-    logs.push({ address: token, topics: [TRANSFER, pad(A(1)), pad(A(1000 + p))], data: h(5), blockNumber: h(b), logIndex: "0x0", transactionHash: "0x" + b.toString(16).padStart(64, "0"),
+    logs.push({ address: token, topics: [TRANSFER, pad(A(1)), pad(A(1000 + p))], data: amountWord(5), blockNumber: h(b), logIndex: "0x0", transactionHash: "0x" + b.toString(16).padStart(64, "0"),
       blockTimestamp: h(T0 + b), removed: false });
     made.set(b, p);
     const before = r.next, out = await r.poll();
-    for (const [, e] of tokenEvents(out.logs, { decimals: 0 })) got.set(e.block, [...(got.get(e.block) || []), p]);
+    for (const [, e] of tokenEvents(out.logs, { token, decimals: 0 })) got.set(e.block, [...(got.get(e.block) || []), p]);
     assert.ok(r.next > before, `poll ${p}: moved`);
     assert.ok(r.next - 1 <= [...heads].sort((x, y) => y - x)[1] - 2, "never past the second head less the two held back");
     advance(heads, perPoll, K, p, orderAt(p));
@@ -95,13 +98,13 @@ function relayOn(rpc, chain, facts, env = {}) {
 test("finding A: the ledger agrees on every range the reader reads and keeps up within the same poll", async (t) => {
   quiet(t);
   const K = 10, heads = [1000, 996, 990], logs = [], token = A(0xe0), dist = A(0xd1);
-  logs.push({ address: token, topics: [TRANSFER, pad(A(0)), pad(dist)], data: h(1000000), blockNumber: h(985), logIndex: "0x0", transactionHash: "0x" + "1".padStart(64, "0"), blockTimestamp: h(T0 + 985), removed: false });
+  logs.push({ address: token, topics: [TRANSFER, pad(A(0)), pad(dist)], data: amountWord(1000000), blockNumber: h(985), logIndex: "0x0", transactionHash: "0x" + "1".padStart(64, "0"), blockTimestamp: h(T0 + 985), removed: false });
   const o = relayOn(threeEndpoints(logs, heads), "arbitrum", { chain: "arbitrum", token, distributor: dist, decimals: 0, from_block: 980, token_block: 980, supply: 1000000,
     exclude: [], exchange: [], pools: [], vesting: {}, burn: [] });
   const r = await o.start();
   for (let p = 0; p < 15; p++) {
     const b = Math.max(...heads);
-    logs.push({ address: token, topics: [TRANSFER, pad(dist), pad(A(2000 + p))], data: h(10), blockNumber: h(b), logIndex: "0x0", transactionHash: "0x" + b.toString(16).padStart(64, "0"),
+    logs.push({ address: token, topics: [TRANSFER, pad(dist), pad(A(2000 + p))], data: amountWord(10), blockNumber: h(b), logIndex: "0x0", transactionHash: "0x" + b.toString(16).padStart(64, "0"),
       blockTimestamp: h(T0 + b), removed: false });
     const before = r.ledger.cursor;
     await r.pollChain();
@@ -119,11 +122,11 @@ test("finding B: lookups cut short by the ledger's share of a tick are kept, and
   // LEDGER_KINDS a range may look up, so it is not cut), each request answered in 250 ms: ten requests, 2.5 s of lookups
   // against the ledger's 1.5 s a tick
   const token = A(0xe0), dist = A(0xd1), logs = [], code = {};
-  logs.push({ address: token, topics: [TRANSFER, pad(A(0)), pad(dist)], data: h(1000000), blockNumber: h(101), logIndex: "0x0", transactionHash: "0x" + "1".padStart(64, "0"), blockTimestamp: h(T0), removed: false });
+  logs.push({ address: token, topics: [TRANSFER, pad(A(0)), pad(dist)], data: amountWord(1000000), blockNumber: h(101), logIndex: "0x0", transactionHash: "0x" + "1".padStart(64, "0"), blockTimestamp: h(T0), removed: false });
   for (let k = 0; k < 499; k++) {
     const to = A(0x10000 + k), b = 110 + Math.floor(k / 10);
     if (k % 5 === 4) code[to] = {};
-    logs.push({ address: token, topics: [TRANSFER, pad(dist), pad(to)], data: h(10), blockNumber: h(b), logIndex: h(k % 10), transactionHash: "0x" + (1000 + k).toString(16).padStart(64, "0"),
+    logs.push({ address: token, topics: [TRANSFER, pad(dist), pad(to)], data: amountWord(10), blockNumber: h(b), logIndex: h(k % 10), transactionHash: "0x" + (1000 + k).toString(16).padStart(64, "0"),
       blockTimestamp: h(T0 + b), removed: false });
   }
   const heads = [170, 170];

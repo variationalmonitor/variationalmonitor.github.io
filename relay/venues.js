@@ -31,6 +31,16 @@ import { fields, str, num } from "./pb.js";
 
 export const PAR = ["USDT", "USDC", "USD", "USDH", "USDT0", "USDE", "FDUSD"];
 const MIN = 60e3;
+// Use the same outer clock-skew limit as the chain reader. A published quote also stops at its receipt time.
+const plausibleStamp = (stamp, now) => Number.isFinite(stamp) && stamp >= 0 && stamp <= now + 5 * MIN;
+export function plausibleMarketTime(u, now) {
+  if (u.ts != null && (!(u.ts > 0) || !plausibleStamp(u.ts, now))) return false;
+  const minute = Math.floor(now / MIN) * MIN;
+  if (u.k === 'trade') return Number.isFinite(u.ts) && u.ts < minute + MIN;
+  if (u.k !== 'kline') return true;
+  // A venue near the boundary may certify its close a few seconds early. Publishing still waits for the minute's end.
+  return Number.isFinite(u.start) && u.start >= 0 && u.start <= minute && (!u.closed || u.start + MIN <= now + 5000);
+}
 // These native minute feeds omit a final flag. A contiguous successor on the same successful socket is the closing
 // observation; a gap, reconnect or another venue's clock is not. Keep this provenance distinct from an explicit flag.
 const ROLLOVER_CANDLES = new Set(['upbit', 'kucoin', 'bitget', 'mexc']);
@@ -331,6 +341,7 @@ export class VenueState {
   constructor(venue, symbol, quote, { sides = false } = {}) {
     this.venue = venue; this.symbol = symbol; this.quote = (quote || "").toUpperCase();
     this.price = undefined; this.vq = undefined; this.vb = undefined; this.fx = undefined;
+    this.volumeAt = 0; this.fxAt = 0; this.marketAt = 0;
     this.bar = null; this.ts = 0; this.seen = 0; this.ids = new Set(); this.prevIds = new Set();
     this.reportsSides = !!sides; this.sides = new Map(); this.sideIds = new Set(); this.sidePrevIds = new Set(); this.sideMinute = -Infinity;
     this.touched = null;       // the minute whose sides the last update changed
@@ -356,26 +367,47 @@ export class VenueState {
     return true;
   }
 
+  // A price and the rolling volume often come on different streams. Only a dated price can refresh its own clock.
+  recordPrice(price, stamp, now) {
+    if (!Number.isFinite(price) || price <= 0) return false;
+    if (stamp == null) {
+      if (this.price !== undefined) return false;
+    } else {
+      const at = Math.min(stamp, now);
+      if (at < this.ts) return false;
+      this.ts = at;
+    }
+    this.price = price;
+    return true;
+  }
+
   /** One update received at `now` (the relay's clock); returns true when anything a reader sees changed. `ts` is the
    *  venue's own time of the update (the market's clock); `seen` when the relay last heard from the venue. */
   apply(u, now) {
-    const has = Number.isFinite(u.ts) && u.ts > 0, ts = has ? u.ts : now;
-    this.seen = Math.max(this.seen, now);
+    const has = Number.isFinite(u.ts) && u.ts > 0, ts = has ? Math.min(u.ts, now) : now;
     this.touched = null;
     this.rollover = null;
+    if (!plausibleMarketTime(u, now)) return false;
     switch (u.k) {
-      case "tick":
-        if (u.price !== undefined && u.price > 0) this.price = u.price;
-        if (u.vq !== undefined && u.vq >= 0) this.vq = u.vq;
-        if (u.vb !== undefined && u.vb >= 0) this.vb = u.vb;
-        if (has || !this.ts) this.ts = Math.max(this.ts, ts);
+      case "tick": {
+        const priceChanged = this.recordPrice(u.price, has ? ts : null, now);
+        const quoteVolume = Number.isFinite(u.vq) && u.vq >= 0, baseVolume = Number.isFinite(u.vb) && u.vb >= 0;
+        if ((quoteVolume || baseVolume) && ts >= this.volumeAt) {
+          if (quoteVolume) this.vq = u.vq;
+          if (baseVolume) this.vb = u.vb;
+          this.volumeAt = ts;
+        } else if (!priceChanged) return false;
         break;
+      }
       case "fx":
-        if (u.price > 0) this.fx = u.price;
+        if (Number.isFinite(u.price) && u.price > 0 && ts >= this.fxAt) { this.fx = u.price; this.fxAt = ts; }
         return false;
       case "kline": {
         if (![u.start, u.o, u.h, u.l, u.c].every(Number.isFinite)) return false;
         if (this.bar && u.start < this.bar.start) return false;            // a minute already behind us
+        if (this.bar?.origin === 'kline' && u.start === this.bar.start &&
+            (ts < this.bar.source_ts || (this.bar.closed && !u.closed) ||
+             (ts === this.bar.source_ts && !u.closed && Number.isFinite(u.vq) && u.vq < this.bar.vq))) return false;
         if (ROLLOVER_CANDLES.has(this.venue) && this.bar && this.bar.origin === 'kline' && !this.bar.closed &&
             u.start === this.bar.start + MIN && Number.isFinite(u.session_at) && u.session_at === this.bar.session_at) {
           this.rollover = { ...this.bar, closed: true, rollover: true, source_ts: ts };
@@ -383,7 +415,7 @@ export class VenueState {
         this.bar = { start: u.start, o: u.o, h: u.h, l: u.l, c: u.c, vq: Number.isFinite(u.vq) ? u.vq : 0, closed: !!u.closed,
           origin: 'kline', source_ts: ts, activation_at: u.activation_at, session_at: u.session_at,
           volume_evidence: Number.isFinite(u.vq) && u.vq >= 0 ? u.vq > 0 ? 'positive' : 'zero' : 'unknown' };
-        if (ts >= this.ts) { this.price = u.c; this.ts = ts; }
+        this.recordPrice(u.c, has ? ts : null, now);
         // the candle's own taker buys (Binance): the minute's buys and sells so far, replaced on each update
         if (this.reportsSides && Number.isFinite(u.bq) && u.bq >= 0 && Number.isFinite(u.vq)) {
           this.sides.set(u.start, { b: u.bq, s: Math.max(0, u.vq - u.bq) });
@@ -394,11 +426,11 @@ export class VenueState {
         break;
       }
       case "trade": {
-        if (!(u.px > 0) || !(u.sz >= 0) || !Number.isFinite(u.ts)) return false;
+        if (!Number.isFinite(u.px) || u.px <= 0 || !Number.isFinite(u.sz) || u.sz < 0 || !Number.isFinite(u.ts)) return false;
         if (u.bar === false) {
           // a venue whose candle builds the bar: the trade adds to the minute's buys and sells, and is the latest price
           if (!this.addSide(u)) return false;
-          if (u.ts >= this.ts) { this.price = u.px; this.ts = u.ts; }
+          this.recordPrice(u.px, u.ts, now);
           break;
         }
         if (u.id !== undefined && (this.ids.has(u.id) || this.prevIds.has(u.id))) return false;   // a replayed trade
@@ -407,21 +439,23 @@ export class VenueState {
         if (!this.bar || m > this.bar.start) {
           this.prevIds = this.ids; this.ids = new Set();
           this.bar = { start: m, o: u.px, h: u.px, l: u.px, c: u.px, vq: 0, closed: false,
-            origin: 'trades', source_ts: u.ts, open_ts: u.ts, activation_at: u.activation_at, volume_evidence: 'unknown' };
+            origin: 'trades', source_ts: ts, open_ts: ts, activation_at: u.activation_at, volume_evidence: 'unknown' };
         }
         const b = this.bar;
         b.h = Math.max(b.h, u.px); b.l = Math.min(b.l, u.px); b.vq += u.px * u.sz;
         if (u.sz > 0) b.volume_evidence = 'positive';
-        if (u.ts >= b.source_ts) { b.c = u.px; b.source_ts = u.ts; }
-        if (u.ts < b.open_ts) { b.o = u.px; b.open_ts = u.ts; }
+        if (ts >= b.source_ts) { b.c = u.px; b.source_ts = ts; }
+        if (ts < b.open_ts) { b.o = u.px; b.open_ts = ts; }
         if (u.id !== undefined) this.ids.add(u.id);
         this.addSide(u);
-        if (u.ts >= this.ts) { this.price = u.px; this.ts = u.ts; }
+        this.recordPrice(u.px, u.ts, now);
         break;
       }
       default:
         return false;
     }
+    this.seen = Math.max(this.seen, now);
+    if (has) this.marketAt = Math.max(this.marketAt, ts);
     this.updates++;
     return true;
   }
@@ -553,7 +587,7 @@ export class Market {
   /** The market's clock: the newest time any venue stamped a message with (a recording plays on its own clock). */
   clock(fallback) {
     let t = 0;
-    for (const v of this.venues.values()) t = Math.max(t, v.ts);
+    for (const v of this.venues.values()) t = Math.max(t, v.marketAt);
     return t || fallback;
   }
 
@@ -569,7 +603,7 @@ export class Market {
       if (px > 0 && vol > best) { best = vol; ref = key; }
     }
     const rv = ref && this.venues.get(ref);
-    return { price: ref ? sig(rv.priceUsd()) : null, ref, ts: ref ? rv.ts : null, volume_24h_usd: counted ? r2(total) : null, counted, venues };
+    return { price: ref ? sig(rv.priceUsd()) : null, ref, ts: rv?.ts || null, volume_24h_usd: counted ? r2(total) : null, counted, venues };
   }
 
   /** The reader's ticker: {price, turnover, ts, ref, venues: {key: [price_usd, volume_24h_usd]}} */
@@ -606,9 +640,9 @@ export class Market {
   }
 
   /** Minutes that have ended: the clock is past their end plus a grace, or the reference venue closed them. */
-  close(now) {
+  close(now, received = now) {
     const ref = this.summary(now).ref, rv = ref && this.venues.get(ref);
-    const refClosed = rv && rv.bar && rv.bar.closed ? rv.bar.start : -Infinity;
+    const refClosed = rv?.bar?.closed && rv.bar.start + MIN <= received ? rv.bar.start : -Infinity;
     const out = [];
     for (const start of [...this.minutes.keys()].sort((a, b) => a - b)) {
       if (start <= this.closedUpTo) { this.minutes.delete(start); this.sideMin.delete(start); this.gapMin.delete(start); continue; }
@@ -624,13 +658,25 @@ export class Market {
   }
 
   toJSON() {
-    return [...this.venues.entries()].map(([k, v]) => ({ k, venue: v.venue, symbol: v.symbol, quote: v.quote, price: v.price, vq: v.vq, vb: v.vb, fx: v.fx, ts: v.ts, seen: v.seen, sides: v.reportsSides || undefined }));
+    return [...this.venues.entries()].map(([k, v]) => ({ k, venue: v.venue, symbol: v.symbol, quote: v.quote, price: v.price, vq: v.vq, vb: v.vb, fx: v.fx,
+      ts: v.ts, seen: v.seen, volumeAt: v.volumeAt, fxAt: v.fxAt, marketAt: v.marketAt, sides: v.reportsSides || undefined }));
   }
 
   restore(rows) {
     for (const r of rows || []) {
       const v = this.add(r.k, r.venue, r.symbol, r.quote, { sides: !!r.sides });
-      Object.assign(v, { price: r.price, vq: r.vq, vb: r.vb, fx: r.fx, ts: r.ts || 0, seen: r.seen || 0 });
+      // Older records have one source clock. Never promote a saved impossible future observation on upgrade.
+      const seen = r.seen || 0, held = r.ts || 0, when = seen || Date.now();
+      const volumeAt = r.volumeAt ?? (held || seen), fxAt = r.fxAt ?? (held || seen);
+      if (Number.isFinite(r.price) && r.price > 0 && plausibleStamp(held, when)) {
+        v.price = r.price; v.ts = Math.min(held, when);
+      }
+      if ((Number.isFinite(r.vq) || Number.isFinite(r.vb)) && plausibleStamp(volumeAt, when)) {
+        v.vq = r.vq; v.vb = r.vb; v.volumeAt = Math.min(volumeAt, when);
+      }
+      if (r.fx > 0 && Number.isFinite(r.fx) && plausibleStamp(fxAt, when)) { v.fx = r.fx; v.fxAt = Math.min(fxAt, when); }
+      v.marketAt = plausibleStamp(r.marketAt ?? held, when) ? Math.min(r.marketAt ?? held, when) : 0;
+      v.seen = seen;
     }
   }
 }

@@ -12,7 +12,7 @@
 // the minute's candle), /rpc and /rpc2 (JSON-RPC serving EDGE's transfers from relay/fixtures/ledger/edge.json.gz in the
 // busiest hour of 31 Mar 2026, block by block at the pace their own times give), /docs (Variational's docs excerpt).
 // workerd's numbers are this Mac's, not Cloudflare's: a guide to where the limits are, measured the same way each time.
-import http from "node:http";
+import { loopback } from "./loopback.mjs";
 import crypto from "node:crypto";
 import { spawn, execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, rmSync, cpSync } from "node:fs";
@@ -104,7 +104,7 @@ setInterval(() => {                                                // the minute
 }, 1000);
 
 const DOCS = readFileSync(path.join(ROOT, "relay/fixtures/docs/llms-excerpt.txt"), "utf8");
-const server = http.createServer((req, res) => {
+const { server, close } = await loopback(PORT, (req, res) => {
   const u = new URL(req.url, "http://x");
   if (u.pathname === "/rpc" || u.pathname === "/rpc2") {
     let body = "";
@@ -124,7 +124,7 @@ server.on("upgrade", (req, sock) => {
   sock.on("data", (d) => { buf = readFrames(Buffer.concat([buf, d]), (text) => sock.write(frame(JSON.stringify(text.includes("ping") ? { op: "pong", success: true, ret_msg: "pong" } : { success: true, ret_msg: "subscribe", op: "subscribe" })))); });
   sock.on("close", () => venue.delete(sock)); sock.on("error", () => venue.delete(sock));
 });
-await new Promise((r) => server.listen(PORT, "127.0.0.1", r));
+
 
 // ---------- the relay under wrangler dev, from a copy (its local state stays out of the repository) ----------
 const work = path.join(arg("work", os.tmpdir()), `vm-load-${PORT}`), RP = PORT + 1;
@@ -135,7 +135,7 @@ cpSync(path.join(ROOT, "watch"), path.join(work, "watch"), { recursive: true });
 cpSync(path.join(ROOT, "pipeline/config/exchange_addresses.json"), path.join(work, "pipeline/config/exchange_addresses.json"));
 const launch = { venues: [{ venue: "bybit", symbol: "EDGEUSDT" }], chain: "ethereum", token: TOKEN, distributor: fx.inputs.distributor, decimals: 18, from_block: B0,
   token_block: B0, supply: 1e9, exclude: [], exchange: [], pools: [], vesting: {}, burn: [] };
-const vars = { VENUE_URLS: { bybit: `ws://127.0.0.1:${PORT}/bybit` }, CHAIN_RPC: { ethereum: [`http://127.0.0.1:${PORT}/rpc`, `http://127.0.0.1:${PORT}/rpc2`] },
+const vars = { VENUE_URLS: { bybit: `ws://127.0.0.1:${PORT}/bybit` }, CHAIN_RPC: { ethereum: [`http://source-a.localhost:${PORT}/rpc`, `http://source-b.localhost:${PORT}/rpc2`] },
   DOCS_URL: `http://127.0.0.1:${PORT}/docs`, TREASURY: "off", LAUNCH: launch };
 const args = ["dev", "-c", "relay/wrangler.toml", "-c", "watch/wrangler.toml", "--port", String(RP), "--inspector-port", String(RP + 500), "--persist-to", path.join(work, "persist"),
   ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${typeof v === "string" ? v : JSON.stringify(v)}`])];
@@ -247,5 +247,5 @@ if (STORM) {
 if (OUT) writeFileSync(OUT, JSON.stringify(result, null, 1));
 for (const r of readers) { try { r.ws.close(); } catch { /* gone */ } }
 stop();
-server.close();
+close();
 setTimeout(() => process.exit(0), 1500);

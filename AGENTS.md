@@ -308,9 +308,14 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 --persist-to <dir>`, then `/cdn-cgi/handler/scheduled?cron=6,36+*+*+*+*`, and `ci/recorder.py restore --kv-local
 <dir>` reads what it stored. Every named export of `worker.js` must be a function, or workerd will not start it.
 
-## The relay (deployed at `646f5b1` since 5 Dec 2026 16:42 UTC)
+## The relay
 
-Cloudflare serves version `e802cc4a` from `646f5b1`. Its rollback target is `55de561e` from `c6be905`.
+On 7 Dec 2026 at 04:02 UTC, Cloudflare moved all live relay traffic to version `7c3754cb`. The previous version
+was `4f820901`. The deployed `relay/` source tree is `7f4e0499d848c4cc8774304432f0fc803d121e17`
+(`git rev-parse HEAD:relay`). Treasury can use Pocket as an additional archive source and still requires agreement
+from two sources. The public token tabs were dormant at the time of the GitHub sync.
+
+On 5 Dec 2026 at 16:42 UTC, Cloudflare served version `e802cc4a` from `646f5b1`. Its rollback target was `55de561e` from `c6be905`.
 When no official time is available, an observed execution on any followed venue can establish the first trading minute.
 The opening price uses the selected venue's final supported close in the first five-minute bucket. Missing evidence
 leaves the price unavailable. The chain readers recover from a temporary endpoint refusal without dropping their place.

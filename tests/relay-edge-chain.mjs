@@ -30,10 +30,19 @@ export function edgeChain(fx) {
   const abi = (t) => "0x" + (32).toString(16).padStart(64, "0") + t.length.toString(16).padStart(64, "0") + Buffer.from(t).toString("hex").padEnd(64, "0");
   code.set(TOKEN, { "0x313ce567": word(18), "0x18160ddd": word(BigInt(I.supply) * 10n ** 18n), "0x95d89b41": abi("EDGE"), "0x06fdde03": abi("Edge") });
   const lower = (b) => { let lo = 0, hi = blocks.length; while (lo < hi) { const m = (lo + hi) >> 1; if (blocks[m] < b) lo = m + 1; else hi = m; } return lo; };
-  const tsOf = (b) => { const i = lower(b + 1) - 1; return i >= 0 ? list[i].ts : 0; };
+  // The archival base also uses estimated dates for some transfers. Its consecutive logs can name different
+  // dates for one block, and some estimates overlap the next block. A JSON-RPC stand-in must instead return one
+  // chronological timestamp per block through both its headers and its optional log metadata.
+  const blockTimes = new Map();
+  let lastTime = 0;
+  for (const t of list) {
+    lastTime = Math.max(lastTime, t.ts);
+    blockTimes.set(t.block, lastTime);
+  }
+  const tsOf = (b) => { const i = lower(b + 1) - 1; return i >= 0 ? blockTimes.get(blocks[i]) : 0; };
   const state = { head: null, calls: 0 };
   const log = (t) => ({ address: TOKEN, topics: [TRANSFER, pad(serve(t.from)), pad(serve(t.to))], data: word(t.amount), blockNumber: hex(t.block), logIndex: hex(t.index),
-    transactionHash: hashOf(t.block * 10000 + t.index), blockHash: hashOf(t.block), blockTimestamp: hex(t.ts), removed: false });
+    transactionHash: hashOf(t.block * 10000 + t.index), blockHash: hashOf(t.block), blockTimestamp: hex(blockTimes.get(t.block)), removed: false });
   const answer = ({ id, method, params }) => {
     state.calls++;
     if (method === "eth_getBlockByNumber") {
@@ -60,5 +69,5 @@ export function edgeChain(fx) {
     const body = JSON.parse(init.body);
     return new Response(JSON.stringify(Array.isArray(body) ? body.map(answer) : answer(body)), { status: 200, headers: { "content-type": "application/json" } });
   };
-  return { fetchImpl, state, serve, canon: (a) => (full.has(short(a)) && full.get(short(a)) === a ? short(a) : a) };
+  return { fetchImpl, state, serve, tsOf, canon: (a) => (full.has(short(a)) && full.get(short(a)) === a ? short(a) : a) };
 }

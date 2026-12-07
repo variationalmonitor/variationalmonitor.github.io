@@ -118,6 +118,25 @@ test('a partial opening bucket has no guessed close; a late final candle fills i
   assert.equal(o.r.hub.first.launch_price, .4, 'an out-of-order earlier close does not replace the final one');
 });
 
+test('a late native confirmation with a fast clock cannot pin the opening against a newer correction', async t => {
+  t.mock.method(console, 'log', () => {});
+  const o = fixture({ at: iso(T('12:00')) }); t.after(() => o.stop());
+  await o.start(T('11:59'));
+  await o.bars([bar(T('12:00'), 10), bar(T('12:04'), 10)], T('12:05') + 6000);
+  assert.equal(o.r.hub.first.launch_price, 10);
+  const correct = async (price, nativeTime, receiptTime) => {
+    const u = { k: 'kline', start: T('12:04'), ts: nativeTime, o: price, h: price, l: price, c: price, vq: 100, closed: true };
+    o.r.onVenue('bybit', [u], receiptTime);
+    await o.r.firstSaved;
+  };
+  await correct(99, T('12:09'), T('12:05') + 7000);
+  assert.equal(o.r.hub.first.launch_price, 99);
+  await correct(11, T('12:06'), T('12:06') + 1000);
+  assert.equal(o.r.hub.first.launch_price, 11);
+  const restored = await o.restart(); t.after(() => restored.stop());
+  assert.equal(restored.r.hub.first.launch_price, 11);
+});
+
 test('an earlier eligible closed execution arriving out of order corrects the origin and its bucket', async t => {
   t.mock.method(console, 'log', () => {});
   const o = fixture({ at: iso(T('12:00')) }); t.after(() => o.stop()); await o.start(T('11:55'));

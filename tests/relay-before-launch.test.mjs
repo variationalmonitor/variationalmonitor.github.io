@@ -212,19 +212,33 @@ test("MEXC's frames for a stub read back through the adapter as the venue's own"
   assert.deepEqual(ADAPTERS.mexc.parse(mexcTicker({ symbol: "OTHERUSDT", price: 1, volume: 1, ts }), "VARUSDT"), [], "another symbol");
 });
 
-test("the chain reader keeps an empty answer only once a second endpoint holding the range answers empty too", async () => {
+test("Treasury waits on a one-to-one disagreement, then hands over the payment once complete lists agree", async () => {
   const pad = (a) => "0x" + "0".repeat(24) + a.slice(2);
   const log = { address: TREASURY.usdc, topics: [TRANSFER, pad("0x" + "11".repeat(20)), pad(TREASURY.address)], data: "0x" + (5e6).toString(16).padStart(64, "0"),
-    blockNumber: "0x64", logIndex: "0x0", transactionHash: "0xaa", blockTimestamp: "0x6a1b2c00", removed: false };
+    blockNumber: "0x64", blockHash: "0x" + "64".padStart(64, "0"), logIndex: "0x0", transactionHash: "0x" + "aa".repeat(32), blockTimestamp: "0x6a1b2c00", removed: false };
   const full = recordedChain({ logs: [log], head: 110, headTs: 1796346960, hashes: {} });
   const empty = recordedChain({ logs: [], head: 110, headTs: 1796346960, hashes: {} });
-  // the first endpoint (a throttled one, or one behind) answers [] for the range; the second holds the payment
-  const rpc = new Rpc(["https://a.example", "https://b.example"], { fetchImpl: (url, init) => (String(url).startsWith("https://a.") ? empty(url, init) : full(url, init)) });
+  // Both hold the end block, but one indexer answers empty. Neither list may be treated as the complete truth yet.
+  let indexed = false;
+  const rpc = new Rpc(["https://a.example", "https://b.example"], { fetchImpl: (url, init) => (String(url).startsWith("https://a.") && !indexed ? empty(url, init) : full(url, init)) });
   const r = new LogReader({ rpc, filters: treasuryFilters(), from: 90, confirm: 0, span: 7200 });
+  const handed = [];
+  await assert.rejects(r.poll({ hand: range => handed.push(range) }), /independent agreement/);
+  assert.equal(r.next, 90, "a one-to-one disagreement never advances the cursor");
+  assert.equal(r.processed, undefined); assert.deepEqual(handed, []);
+  indexed = true;
   const got = await r.poll();
   assert.equal(got.logs.length, 1, "the payment is not missed");
-  assert.equal(got.logs[0].log.transactionHash, "0xaa");
-  assert.equal(rpc.stats.recovered, 1);
+  assert.equal(got.logs[0].log.transactionHash, log.transactionHash);
+  assert.equal(BigInt(got.logs[0].log.data), 5000000n);
+  assert.equal(r.next, 111);
+  assert.equal((await r.poll()).logs.length, 0, "the confirmed payment is delivered only once");
+  // Two complete matching lists outvote one empty indexer without waiting for it to catch up.
+  const majority = new Rpc(["https://a.example", "https://b.example", "https://c.example"], { fetchImpl: (url, init) => (String(url).startsWith("https://a.") ? empty(url, init) : full(url, init)) });
+  const rMajority = new LogReader({ rpc: majority, filters: treasuryFilters(), from: 90, confirm: 0, span: 7200 });
+  const positive = await rMajority.poll();
+  assert.equal(positive.logs.length, 1); assert.equal(BigInt(positive.logs[0].log.data), 5000000n);
+  assert.equal(rMajority.next, 111);
   // every endpoint empty: the range is empty, and the reader moves on
   const rpc2 = new Rpc(["https://a.example", "https://c.example"], { fetchImpl: empty });
   const r2 = new LogReader({ rpc: rpc2, filters: treasuryFilters(), from: 90, confirm: 0, span: 7200 });

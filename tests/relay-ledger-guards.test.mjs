@@ -42,7 +42,7 @@ test("agreedRange: two endpoints that agree; a third breaks a disagreement; none
   let e = endpoints();
   let g = await agreedRange(e.rpc, FILTER, d.from, d.to, { prev: d.from - 1 });
   assert.equal(g.logs.length, 201); assert.deepEqual(g.endpoints, [0, 1]);
-  assert.equal(g.toHash, "0x" + d.to.toString(16).padStart(64, "0"));
+  assert.equal(g.toHash, TRANSFERS.find(l => l.blockNumber === hex(d.to)).blockHash, "the header identifies the recorded log's block");
   assert.equal(g.prevHash, "0x" + (d.from - 1).toString(16).padStart(64, "0"));
   e = endpoints({ lie: "a" });
   g = await agreedRange(e.rpc, FILTER, d.from, d.to);

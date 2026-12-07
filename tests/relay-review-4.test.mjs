@@ -10,7 +10,8 @@ import { recordedChain } from "./relay-stub.mjs";
 import { sqlStorage } from "./relay-sql.mjs";
 
 const h = (n) => "0x" + n.toString(16), pad = (a) => "0x" + "0".repeat(24) + a.slice(2);
-const pay = (b) => ({ address: TREASURY.usdc, topics: [TRANSFER, pad("0x" + "11".repeat(20)), pad(TREASURY.address)], data: h(1e6), blockNumber: h(b), logIndex: "0x0",
+const amountWord = n => "0x" + n.toString(16).padStart(64, "0");
+const pay = (b) => ({ address: TREASURY.usdc, topics: [TRANSFER, pad("0x" + "11".repeat(20)), pad(TREASURY.address)], data: amountWord(1e6), blockNumber: h(b), blockHash: "0x" + b.toString(16).padStart(64, "0"), logIndex: "0x0",
   transactionHash: "0x" + b.toString(16).padStart(64, "0"), blockTimestamp: "0x0", removed: false });
 
 test("item 1: a block-time request failing in a four-range catch-up loses nothing: the place stays at the last range handed over", async () => {
@@ -33,11 +34,65 @@ test("item 1: a block-time request failing in a four-range catch-up loses nothin
   assert.deepEqual([105, 115, 125, 135].map((b) => got.get(b)), [1, 1, 1, 1], "every payment once");
 });
 
+test("the dormant public Treasury can recover a historical range only after its archive peer agrees", async (t) => {
+  const before = 99, ts = 1796000140, hash = pay(before).blockHash;
+  const log = { ...pay(105), blockTimestamp: h(ts) };
+  const chain = recordedChain({ logs: [log], head: 110, headTs: ts, hashes: {}, times: { [h(before)]: h(ts), [h(110)]: h(ts) } });
+  const archive = "arb-one.api.pocket.network";
+  let archiveAgrees = false;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const host = new URL(url).hostname, body = JSON.parse(init.body), requests = [].concat(body);
+    if (host === "arb1.arbitrum.io") return new Response("busy", { status: 429 });
+    if (host === "arbitrum-one-rpc.publicnode.com" && requests.some(x => x.method === "eth_getLogs")) {
+      const reply = requests.map(x => ({ id: x.id, error: { code: -32602, message: "Archive requests require a personal token" } }));
+      return Response.json(reply);
+    }
+    if (host === archive && !archiveAgrees) return new Response("unavailable", { status: 503 });
+    return chain(url, init);
+  });
+  const storage = { get: async () => null, put: async () => {}, getAlarm: async () => 1, setAlarm: async () => {} };
+  const ctx = { storage, blockConcurrencyWhile: fn => fn(), getWebSockets: () => [] };
+  const relay = new Relay(ctx, {});
+  await relay.ready;
+  relay.cursors.treasury = { next: before + 1, anchor: { block: before, hash } };
+  await relay.arrange(factsOf(null, null), Date.now());
+
+  const ordinary = relay.rpcFor(TREASURY.chain), treasury = relay.treasury.rpc;
+  assert.equal(ordinary.urls.some(url => new URL(url).hostname === archive), false);
+  assert.equal(treasury.stats.by, ordinary.stats.by);
+  assert.equal(treasury.throttled, ordinary.throttled);
+  assert.equal(relay.treasuryReadMs(), 6000);
+  relay.links.set("active", {});
+  assert.equal(relay.treasuryReadMs(), relay.cfg.READ_MS);
+  relay.links.clear();
+  relay.role = "rehearsal";
+  assert.equal(relay.rpcForTreasury(TREASURY.chain), ordinary);
+  assert.equal(relay.treasuryReadMs(), relay.cfg.READ_MS);
+  relay.role = "live";
+  const fixture = new Relay(ctx, { CHAIN_RPC: '{"arbitrum":["https://fixture.example"]}' });
+  await fixture.ready;
+  assert.equal(fixture.rpcForTreasury(TREASURY.chain), fixture.rpcFor(TREASURY.chain));
+
+  await relay.pollTreasury();
+  assert.equal(relay.treasury.reader.next, before + 1);
+  assert.equal(relay.hub.heads.treasury, undefined);
+  archiveAgrees = true;
+  await relay.pollTreasury();
+  assert.equal(relay.treasury.reader.next, 111);
+  assert.equal(relay.hub.heads.treasury.n, 110);
+  const { events } = JSON.parse(relay.hub.state());
+  assert.deepEqual(events.filter(([, kind]) => kind === "tin").map(([, , event]) => [event.block, event.usd]), [[105, 1]]);
+});
+
 test("item 2: two moving endpoints 300 blocks behind the right one outvote it, and after a minute that is trouble, told with the line", async () => {
   let T = 100000, now = 0;
-  const at = (lag) => () => recordedChain({ logs: [], head: T - lag, headTs: 1796000000 + Math.floor((T - lag) / 4), hashes: {} });
+  const at = (lag) => (u, init) => {
+    const calls = [].concat(JSON.parse(init.body));
+    const times = Object.fromEntries(calls.filter(c => c.method === "eth_getBlockByNumber" && c.params[0] !== "latest").map(c => [c.params[0], h(1796000000 + Math.floor(Number(c.params[0]) / 4))]));
+    return recordedChain({ logs: [], head: T - lag, headTs: 1796000000 + Math.floor((T - lag) / 4), times, hashes: {} })(u, init);
+  };
   const ends = [at(0), at(300), at(302)];
-  const fetchImpl = (u, init) => ends[+new URL(u).host.match(/e(\d)/)[1]]()(u, init);
+  const fetchImpl = (u, init) => ends[+new URL(u).host.match(/e(\d)/)[1]](u, init);
   const r = new LogReader({ rpc: new Rpc(["https://e0.example", "https://e1.example", "https://e2.example"], { fetchImpl }), filters: treasuryFilters(), from: 99000, confirm: 0, span: 7200,
     margin: 240, stuckMs: 60000, clock: () => now });
   const lines = [];

@@ -60,7 +60,7 @@ test("agreement through the deployed path: openLedger, the bundled published lis
     assert.equal(w.row[1], Math.round(rec.tokens * 100) / 100);
     assert.equal(w.row[2], Math.round(rec.held * 100) / 100);
     assert.equal(w.row[4], mine.length, `${rec.address}: its claims and its transfers out`);
-    assert.deepEqual(w.row[5].map((m) => m[0]), mine.slice(-MOVES).reverse().map((m) => m.ts));
+    assert.deepEqual(w.row[5].map((m) => m[0]), mine.slice(-MOVES).reverse().map((m) => chain.tsOf(m.block)));
   }
   assert.equal(r.ledger.walletRow(lists.recipients[0].address).row[0], 1);
 });

@@ -17,6 +17,7 @@ import { sqlStorage } from "./relay-sql.mjs";
 const DOCS = readFileSync(new URL("../relay/fixtures/docs/llms-excerpt.txt", import.meta.url), "utf8");
 const A = (n) => "0x" + n.toString(16).padStart(40, "0"), TOKEN = A(0xe0), DIST = A(0xd1), R1 = A(0x71);
 const hex = (n) => "0x" + n.toString(16), pad = (a) => "0x" + "0".repeat(24) + a.slice(2);
+const amountWord = n => "0x" + n.toString(16).padStart(64, "0");
 const CADENCE = 5000;
 const POINTS = ["ops", "docs", "erc20", "decimals", "treasury", "token", "socket", "coinbase", "kucoin", "watch", "check", "code"];
 
@@ -35,7 +36,7 @@ function rig(point, { decimals = true } = {}) {
         const out = [];
         if (chain === "ethereum" && String(f.address).toLowerCase() === TOKEN) for (let k = Math.max(a, 1000); k <= b; k++) {
           out.push({ address: TOKEN, blockNumber: hex(k), logIndex: "0x0", blockHash: "0x" + k.toString(16).padStart(64, "0"), removed: false, blockTimestamp: hex(1796346960 + k),
-            transactionHash: "0x" + (k * 7).toString(16).padStart(64, "0"), topics: [TRANSFER, pad(k === 1000 ? A(0) : DIST), pad(k === 1000 ? DIST : R1)], data: hex(k === 1000 ? 1e9 : 1) });
+            transactionHash: "0x" + (k * 7).toString(16).padStart(64, "0"), topics: [TRANSFER, pad(k === 1000 ? A(0) : DIST), pad(k === 1000 ? DIST : R1)], data: amountWord(k === 1000 ? 1e9 : 1) });
         }
         return { id, result: out };
       }

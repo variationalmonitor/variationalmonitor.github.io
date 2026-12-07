@@ -14,26 +14,29 @@ import { recordedChain } from "./relay-stub.mjs";
 import { sqlStorage } from "./relay-sql.mjs";
 
 const h = (n) => "0x" + n.toString(16), pad = (a) => "0x" + "0".repeat(24) + a.slice(2);
+const amountWord = n => "0x" + n.toString(16).padStart(64, "0");
 const Z = "0x" + "0".repeat(40), D = "0x" + "d".repeat(40);
 const quiet = (t) => t.mock.method(console, "log", () => {});
 
 test("item 1: an answer counts only from an endpoint that returns the range's last block; two lagging endpoints never outvote the truth", async () => {
-  const logA = { blockNumber: h(105), logIndex: "0x0", blockHash: "0xaaa", topics: [TRANSFER, pad("0x" + "1".repeat(40)), pad("0x" + "2".repeat(40))], data: h(5), removed: false };
+  const validHash = "0x" + "a".repeat(64), otherHash = "0x" + "b".repeat(64);
+  const token = "0x" + "ab".repeat(20);
+  const logA = { address: token, transactionHash: "0x" + "cc".repeat(32), blockNumber: h(105), logIndex: "0x0", blockHash: validHash, topics: [TRANSFER, pad("0x" + "1".repeat(40)), pad("0x" + "2".repeat(40))], data: amountWord(5), removed: false };
   // A holds block 105 and its transfer; B and C are behind (no block 105: [] and a null header)
-  const lag = { urls: ["a", "b", "c"], at: 0, async batchAt(i) { return i === 0 ? [[logA], { hash: "0xh105", timestamp: "0x10" }] : [[], null]; } };
-  assert.equal(await agreedRange(lag, { address: "0xt", topics: [TRANSFER] }, 100, 105, { have: { i: 0, logs: [logA], toHash: "0xh105" } }), null, "B and C abstain: the range waits");
-  assert.equal(await agreedRange(lag, { address: "0xt", topics: [TRANSFER] }, 100, 105, {}), null);
+  const lag = { urls: ["a", "b", "c"], at: 0, async batchAt(i) { return i === 0 ? [[logA], { number: h(105), hash: validHash, timestamp: "0x10" }] : [[], null]; } };
+  assert.equal(await agreedRange(lag, { address: token, topics: [TRANSFER] }, 100, 105, { have: { i: 0, logs: [logA], toHash: validHash } }), null, "B and C abstain: the range waits");
+  assert.equal(await agreedRange(lag, { address: token, topics: [TRANSFER] }, 100, 105, {}), null);
   // B catches up: two endpoints holding block 105 agree, on the transfer and on the block's hash
-  const ok = { ...lag, async batchAt(i) { return i === 2 ? [[], null] : [[logA], { hash: "0xh105", timestamp: "0x10" }]; } };
-  const g = await agreedRange(ok, { address: "0xt", topics: [TRANSFER] }, 100, 105, { have: { i: 0, logs: [logA], toHash: "0xh105" } });
-  assert.deepEqual([g.logs.length, g.toHash, g.endpoints], [1, "0xh105", [0, 1]]);
+  const ok = { ...lag, async batchAt(i) { return i === 2 ? [[], null] : [[logA], { number: h(105), hash: validHash, timestamp: "0x10" }]; } };
+  const g = await agreedRange(ok, { address: token, topics: [TRANSFER] }, 100, 105, { have: { i: 0, logs: [logA], toHash: validHash } });
+  assert.deepEqual([g.logs.length, g.toHash, g.endpoints], [1, validHash, [0, 1]]);
   // the same logs under another hash of block 105 (another fork) are not the same answer
-  const fork = { ...lag, async batchAt(i) { return [[logA], { hash: i === 1 ? "0xother" : "0xh105" }]; } };
-  assert.equal((await agreedRange(fork, { address: "0xt", topics: [TRANSFER] }, 100, 105, { have: { i: 0, logs: [logA], toHash: "0xh105" } })).endpoints.join(), "0,2");
+  const fork = { ...lag, async batchAt(i) { return [[logA], { number: h(105), hash: i === 1 ? otherHash : validHash }]; } };
+  assert.equal((await agreedRange(fork, { address: token, topics: [TRANSFER] }, 100, 105, { have: { i: 0, logs: [logA], toHash: validHash } })).endpoints.join(), "0,2");
   // the treasury's and the events' reader: an endpoint behind the head answers its range null and does not count; an
   // empty answer from one holding the range waits for a second holding it too
-  const log = { address: TREASURY.usdc, topics: [TRANSFER, pad("0x" + "11".repeat(20)), pad(TREASURY.address)], data: h(5e6), blockNumber: "0x6e", logIndex: "0x0",
-    transactionHash: "0xaa", blockTimestamp: "0x6a1b2c00", removed: false };
+  const log = { address: TREASURY.usdc, topics: [TRANSFER, pad("0x" + "11".repeat(20)), pad(TREASURY.address)], data: amountWord(5e6), blockNumber: "0x6e", blockHash: "0x" + "6e".padStart(64, "0"), logIndex: "0x0",
+    transactionHash: "0x" + "aa".repeat(32), blockTimestamp: "0x6a1b2c00", removed: false };
   const at110 = recordedChain({ logs: [log], head: 110, headTs: 1796346960, hashes: {} });
   const behind = recordedChain({ logs: [log], head: 108, headTs: 1796346960, hashes: {} });         // its head is 108
   const lagging = new Rpc(["https://a.example", "https://b.example", "https://c.example"], { fetchImpl: (u, i) => (u.includes("//a.") ? behind(u, i) : at110(u, i)) });
@@ -44,13 +47,16 @@ test("item 1: an answer counts only from an endpoint that returns the range's la
   // the endpoint holding block 110 answers it empty (its log index behind), the only other is at 108: the range ends at
   // 108, the second head, so block 110 is not passed over; once the other holds 110, the payment comes through
   const emptyAt110 = recordedChain({ logs: [], head: 110, headTs: 1796346960, hashes: {} });
-  let caught = false;
-  const waits = new Rpc(["https://a.example", "https://b.example"], { fetchImpl: (u, i) => (u.includes("//a.") ? emptyAt110(u, i) : (caught ? at110 : behind)(u, i)) });
+  let caught = false, indexed = false;
+  const waits = new Rpc(["https://a.example", "https://b.example"], { fetchImpl: (u, i) => (u.includes("//a.") ? (indexed ? at110 : emptyAt110)(u, i) : (caught ? at110 : behind)(u, i)) });
   const r2 = new LogReader({ rpc: waits, filters: treasuryFilters(), from: 100, confirm: 0, span: 7200 });
   assert.equal((await r2.poll()).logs.length, 0);
   assert.equal(r2.next, 109, "read to 108, the second head: 110 not passed over");
   caught = true;
-  assert.equal((await r2.poll()).logs.length, 1, "the payment in block 110, once a second endpoint holds it");
+  await assert.rejects(r2.poll(), /independent agreement/);
+  assert.equal(r2.next, 109, "a held block alone is insufficient while the two complete log lists disagree");
+  indexed = true;
+  assert.equal((await r2.poll()).logs.length, 1, "the payment in block 110, once a second indexer confirms the complete list");
   assert.equal(r2.next, 111);
 });
 
@@ -244,8 +250,8 @@ test("smaller: the ledger's calls wait no longer than its share of the tick, how
 });
 
 test("addendum: a log whose blockTimestamp is 0x0 takes its block's own time (relay3 dated 12 of 100 treasury payments 1970)", async () => {
-  const log = { address: TREASURY.usdc, topics: [TRANSFER, pad("0x" + "11".repeat(20)), pad(TREASURY.address)], data: h(5e6), blockNumber: "0x6e", logIndex: "0x0",
-    transactionHash: "0xaa", blockTimestamp: "0x0", removed: false };
+  const log = { address: TREASURY.usdc, topics: [TRANSFER, pad("0x" + "11".repeat(20)), pad(TREASURY.address)], data: amountWord(5e6), blockNumber: "0x6e", blockHash: "0x" + "6e".padStart(64, "0"), logIndex: "0x0",
+    transactionHash: "0x" + "aa".repeat(32), blockTimestamp: "0x0", removed: false };
   const chain = recordedChain({ logs: [log], head: 110, headTs: 1796346960, hashes: {}, times: { "0x6e": h(1796346900) } });
   const rpc = new Rpc(["https://a.example", "https://b.example"], { fetchImpl: chain });
   const got = await new LogReader({ rpc, filters: treasuryFilters(), from: 100, confirm: 0, span: 7200 }).poll();

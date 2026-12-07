@@ -11,7 +11,7 @@
 // The stand-in is the Protocol Treasury's chain as the deployed relay sees it before a launch (Arbitrum, a block every
 // quarter second, a payment every 10 s; three endpoints) and the docs; no launch facts, no venues, no token: the state
 // production holds tonight. The cadences are quickened (treasury and idle ticks every 2 s) so minutes are seconds.
-import http from "node:http";
+import { loopback } from "./loopback.mjs";
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, rmSync, cpSync, existsSync } from "node:fs";
 import path from "node:path";
@@ -38,7 +38,7 @@ const logsIn = (f, from, to) => {
   const inflow = f.topics && f.topics[2] && String(f.address).toLowerCase() === USDC;
   if (!inflow) return out;
   for (let b = Math.ceil(from / 40) * 40; b <= to; b += 40) {
-    out.push({ address: USDC, topics: [TRANSFER, pad("0x" + "11".repeat(20)), pad(TREASURY)], data: hex(25_000_000), blockNumber: hex(b), logIndex: "0x0",
+    out.push({ address: USDC, topics: [TRANSFER, pad("0x" + "11".repeat(20)), pad(TREASURY)], data: "0x" + (25_000_000).toString(16).padStart(64, "0"), blockNumber: hex(b), logIndex: "0x0",
       transactionHash: "0x" + (b * 3).toString(16).padStart(64, "0"), blockHash: header(b).hash, blockTimestamp: hex(tsOf(b)), removed: false });
   }
   return out;
@@ -52,7 +52,7 @@ const answer = ({ id, method, params }) => {
   return { jsonrpc: "2.0", id, error: { code: -32601, message: "no such method" } };
 };
 const DOCS = readFileSync(path.join(ROOT, "relay/fixtures/docs/llms-excerpt.txt"), "utf8");
-const server = http.createServer((req, res) => {
+const { close } = await loopback(PORT, (req, res) => {
   let body = "";
   req.on("data", (c) => (body += c));
   req.on("end", () => {
@@ -62,13 +62,13 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify(Array.isArray(b) ? b.map(answer) : answer(b)));
   });
 });
-await new Promise((r) => server.listen(PORT, "127.0.0.1", r));
+
 
 // ---- a relay from a source tree, on the shared storage ----
 const work = path.join(arg("work", os.tmpdir()), `vm-upgrade-${PORT}`), persist = path.join(work, "persist"), RP = PORT + 1;
 rmSync(work, { recursive: true, force: true });
 mkdirSync(persist, { recursive: true });
-const vars = { CHAIN_RPC: { arbitrum: ["a", "b", "c"].map((x) => `http://127.0.0.1:${PORT}/${x}`) }, DOCS_URL: `http://127.0.0.1:${PORT}/docs`,
+const vars = { CHAIN_RPC: { arbitrum: ["a", "b", "c"].map((x) => `http://source-${x}.localhost:${PORT}/${x}`) }, DOCS_URL: `http://127.0.0.1:${PORT}/docs`,
   TREASURY_MS: "2000", IDLE_TICK_MS: "2000", OPS_MS: "2000", DOCS_MS: "60000" };
 function start(label, src) {
   const dir = path.join(work, label);
@@ -171,5 +171,5 @@ check("old relay's log has no exception after the way back", !faults(run.log).le
 
 report.ok = Object.values(report.checks).every((c) => c.ok);
 console.log(JSON.stringify(report));
-server.close();
+close();
 setTimeout(() => process.exit(report.ok ? 0 : 1), 500);

@@ -14,7 +14,7 @@ function genesis() { const out = [tr(10, 0, ZERO, DIST, 100000)]; let b = 30; fo
 /** The status the state warrants, from what is so: off, unopened, stopped; then "replaying" while the figures are not
  *  the facts in force or not at the log's cursor; "behind" while the log is short of the reader's last good block (or
  *  the reader has failed past the alert's threshold); else "live". */
-function warranted(o) {
+function warranted(o, checkAge = false) {
   const r = o.r, L = r.ledger, t = r.token;
   if (r.lgSwitch === "off") return "off";
   if (!L) return "unopened";
@@ -26,6 +26,7 @@ function warranted(o) {
   const lag = target === null ? 0 : L.cursor === null ? Infinity : target - L.cursor;
   if (!(lag <= 0 || (t.slot > 0 && lag * t.slot <= r.cfg.LEDGER_LAG_S))) return "behind";
   if ((t.fails || 0) >= r.cfg.ALERT_CHAIN_FAILS) return "behind";
+  if (checkAge && Date.now() / 1000 - Math.min(L.s.ts, t.reader.head?.ts ?? Infinity) > r.cfg.LEDGER_LAG_S) return "behind";
   return "live";
 }
 const told = (o) => (o.r.hub.lg ? o.r.hub.lg.status : o.r.status(Date.now()).ledger.status);
@@ -175,7 +176,7 @@ test("round 8, the table (round 9: with the note's reason and the owner's alerts
       if (before !== named) { bad.push(`${s}: the state not reached (told ${before})`); continue; }
       if (before !== warranted(d.o)) { bad.push(`${s}: before any event told ${before}, warranted ${warranted(d.o)}`); continue; }
       await act(d);
-      const now = told(d.o), want = warranted(d.o), held = [{ status: want, fails: d.o.r.token.fails || 0 }];
+      const now = told(d.o), want = warranted(d.o, e === "a cut poll"), held = [{ status: want, fails: d.o.r.token.fails || 0 }];
       if (now !== want) bad.push(`${s} + ${e}: told ${now}, warranted ${want}`);
       else if (!noteOk(d.o, now)) bad.push(`${s} + ${e}: ${now} with the note ${JSON.stringify(d.o.r.hub.lg && d.o.r.hub.lg.note)}`);
       // and a tick on, whatever it was: the status, its note, and the owner told of what has lasted past its threshold

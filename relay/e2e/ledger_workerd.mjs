@@ -15,7 +15,7 @@
 //
 // --blocks plays only that range (the five recorded blocks of relay/fixtures/chain, say) and prints the figures, for the
 // suite's quick check (tests/relay-workerd.test.mjs). The chain is the stand-in of tests/relay-edge-chain.mjs over HTTP.
-import http from "node:http";
+import { loopback } from "./loopback.mjs";
 import { spawn, execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, rmSync, cpSync } from "node:fs";
 import path from "node:path";
@@ -51,7 +51,7 @@ const facts = { chain: "ethereum", token: TOKEN, distributor: S(I.distributor), 
   supply: I.supply, exclude: I.exclude.map(S), exchange: I.exchange.map(S), pools: [], vesting: {}, burn: [],
   names: { [S(I.distributor)]: "Airdrop Contract", [S(I.exchange[0])]: "edgeX Spot Contract" } };
 const DOCS = readFileSync(path.join(ROOT, "relay/fixtures/docs/llms-excerpt.txt"), "utf8");
-const server = http.createServer((req, res) => {
+const { close } = await loopback(PORT, (req, res) => {
   let body = "";
   req.on("data", (c) => (body += c));
   req.on("end", async () => {
@@ -61,7 +61,7 @@ const server = http.createServer((req, res) => {
     res.end(await r.text());
   });
 });
-await new Promise((r) => server.listen(PORT, "127.0.0.1", r));
+
 
 const work = path.join(arg("work", os.tmpdir()), `vm-workerd-${PORT}`), RP = PORT + 1;
 rmSync(work, { recursive: true, force: true });
@@ -69,7 +69,7 @@ mkdirSync(path.join(work, "pipeline/config"), { recursive: true });
 cpSync(path.join(ROOT, "relay"), path.join(work, "relay"), { recursive: true });
 cpSync(path.join(ROOT, "watch"), path.join(work, "watch"), { recursive: true });
 cpSync(path.join(ROOT, "pipeline/config/exchange_addresses.json"), path.join(work, "pipeline/config/exchange_addresses.json"));
-const vars = { CHAIN_RPC: { ethereum: [`http://127.0.0.1:${PORT}/a`, `http://127.0.0.1:${PORT}/b`] }, DOCS_URL: `http://127.0.0.1:${PORT}/docs`, TREASURY: "off",
+const vars = { CHAIN_RPC: { ethereum: [`http://source-a.localhost:${PORT}/a`, `http://source-b.localhost:${PORT}/b`] }, DOCS_URL: `http://127.0.0.1:${PORT}/docs`, TREASURY: "off",
   LAUNCH: facts, LEDGER_DEBUG: "on" };
 const args = ["dev", "-c", "relay/wrangler.toml", "-c", "watch/wrangler.toml", "--port", String(RP), "--inspector-port", String(RP + 500), "--persist-to", path.join(work, "persist"),
   ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${typeof v === "string" ? v : JSON.stringify(v)}`])];
@@ -109,7 +109,7 @@ if (REALTIME) {
     runtime: { per_transfer_written: +(v.stats.rt_written / n).toFixed(2), per_transfer_read: +(v.stats.rt_read / n).toFixed(2), written: v.stats.rt_written, read: v.stats.rt_read } };
   console.log(JSON.stringify(out));
   if (OUT) writeFileSync(OUT, JSON.stringify(out, null, 1));
-  stop(); server.close();
+  stop(); close();
   setTimeout(() => process.exit(0), 1500);
   await sleep(1e9);
 }
@@ -133,5 +133,5 @@ if (!BLOCKS) out.disagreements = compareView(view, { ...base, forwarders: forwar
 else out.view = view;
 console.log(JSON.stringify(out));
 if (OUT) writeFileSync(OUT, JSON.stringify(out, null, 1));
-stop(); server.close();
+stop(); close();
 setTimeout(() => process.exit(0), 1500);

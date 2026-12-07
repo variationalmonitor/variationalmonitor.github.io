@@ -19,7 +19,8 @@ function treasuryRecording() {
 
 test("the treasury: every USDC transfer in, summed per transaction (a settlement carries one transfer per pool)", async () => {
   const { d, logs, head, headTs } = treasuryRecording();
-  const rpc = new Rpc(["https://a.example"], { fetchImpl: recordedChain({ logs, head, headTs, hashes: {} }) });
+  const times = Object.fromEntries(logs.map(l => [l.blockNumber, l.blockTimestamp]));
+  const rpc = new Rpc(["https://a.example"], { fetchImpl: recordedChain({ logs, head, headTs, hashes: {}, times }) });
   const r = new LogReader({ rpc, filters: treasuryFilters(), from: d.from, confirm: 0, span: 7200 });
   const got = await r.poll();
   assert.equal(got.logs.length, 307);
@@ -76,7 +77,7 @@ test("the token: its transfers and the distributor's own logs, from block times 
   const got = await r.poll();
   assert.equal(r.next, d.to + 1, "two blocks held back from the head");
   assert.ok(calls.includes("eth_getBlockByNumber"), "block times asked for");
-  const ev = tokenEvents(got.logs, { decimals: 18 });
+  const ev = tokenEvents(got.logs, { token: d.token, claim: r.filters.find(f => f.kind === "claim"), decimals: 18 });
   const tr = ev.filter(([k]) => k === "transfer").map(([, e]) => e), cl = ev.filter(([k]) => k === "claim").map(([, e]) => e);
   assert.equal(tr.length, 201);
   assert.equal(cl.length, 38);
@@ -88,20 +89,22 @@ test("the token: its transfers and the distributor's own logs, from block times 
     const [a, b] = [ev[i - 1][1], ev[i][1]];
     assert.ok(a.block < b.block || (a.block === b.block && a.index < b.index), "in chain order");
   }
-  const withTimes = tokenEvents(transfers.map((l) => ({ kind: "transfer", log: l, ts: parseInt(l.blockTimestamp, 16) })), { decimals: 18 });
+  const withTimes = tokenEvents(transfers.map((l) => ({ kind: "transfer", log: l, ts: parseInt(l.blockTimestamp, 16) })), { token: d.token, decimals: 18 });
   assert.deepEqual(tr.map((e) => e.ts), withTimes.map(([, e]) => e.ts), "the same times either way");
   assert.equal(tr[0].ts, new Date(parseInt(times[transfers[0].blockNumber], 16) * 1000).toISOString().slice(0, 19) + "Z");
 });
 
 test("a transfer to the burn address or to zero is marked burn; an ERC-721 Transfer (4 topics, no data) is not a token transfer", () => {
-  const t = (to, extra = {}) => ({ kind: "transfer", ts: 1774960000, log: { blockNumber: "0x1", logIndex: "0x0", transactionHash: "0x1", data: hex(10n ** 18n),
+  const token = "0x" + "33".repeat(20), hash = "0x" + "ab".repeat(32);
+  const t = (to, extra = {}) => ({ kind: "transfer", ts: 1774960000, log: { address: token, blockHash: hash, blockNumber: "0x1", logIndex: "0x0",
+    transactionHash: hash, data: "0x" + (10n ** 18n).toString(16).padStart(64, "0"),
     topics: [TRANSFER, "0x" + "0".repeat(24) + "aa".repeat(20), "0x" + "0".repeat(24) + to], ...extra } });
-  const [[, dead]] = tokenEvents([t("000000000000000000000000000000000000dEaD".toLowerCase())], {});
+  const [[, dead]] = tokenEvents([t("000000000000000000000000000000000000dEaD".toLowerCase())], { token });
   assert.equal(dead.burn, true);
   assert.equal(dead.tokens, 1);
-  assert.equal(tokenEvents([t("0".repeat(40))], {})[0][1].burn, true);
-  assert.equal(tokenEvents([t("bb".repeat(20))], { burn: ["0x" + "bb".repeat(20)] })[0][1].burn, true, "the launch facts' own burn address");
-  assert.equal(tokenEvents([t("cc".repeat(20))], {})[0][1].burn, undefined);
+  assert.equal(tokenEvents([t("0".repeat(40))], { token })[0][1].burn, true);
+  assert.equal(tokenEvents([t("bb".repeat(20))], { token, burn: ["0x" + "bb".repeat(20)] })[0][1].burn, true, "the launch facts' own burn address");
+  assert.equal(tokenEvents([t("cc".repeat(20))], { token })[0][1].burn, undefined);
   assert.deepEqual(tokenEvents([{ kind: "transfer", ts: 0, log: { blockNumber: "0x1", logIndex: "0x0", data: "0x", topics: [TRANSFER, "0x1"] } }], {}), []);
 });
 
@@ -115,4 +118,19 @@ test("an ERC-20's symbol as an ABI string or as bytes32; a contract that reverts
   const rpc = new Rpc(["https://x.example"], { fetchImpl: recordedChain({ logs: [], head: 1, headTs: 1, code }) });
   assert.deepEqual(await erc20(rpc, T), { code: true, symbol: "VAR", decimals: 18, name: "Variational" });
   assert.deepEqual(await erc20(rpc, W), { code: false, symbol: null, decimals: null, name: null });
+});
+
+
+test("a distributor log must match the configured emitting contract and first event topic", () => {
+  const distributor = '0x' + '12'.repeat(20), token = '0x' + '34'.repeat(20);
+  const claim = '0x' + 'a1'.repeat(32), other = '0x' + 'b2'.repeat(32);
+  const filter = tokenFilters({ token, distributor, claim_topics: [claim] })[1];
+  assert.deepEqual(filter.topics, [[claim]]);
+  const log = { blockNumber: '0x10', logIndex: '0x0', topics: [claim], address: distributor, data: '0x', blockHash: '0x' + '01'.repeat(32), transactionHash: '0x' + 'ab'.repeat(32) };
+  const rows = [log, { ...log, topics: [other, claim] }, { ...log, topics: [] }, { ...log, address: token },
+    { ...log, data: '0x01' }, { ...log, topics: [claim, '0x01'] }, { ...log, transactionHash: '0xaa' }];
+  assert.deepEqual(tokenEvents(rows.map(log => ({ kind: 'claim', log, ts: 1796346960 })), { claim: filter }).map(([,v]) => v.topics), [[claim]]);
+  assert.equal(tokenEvents(rows.map(log => ({ kind: 'claim', log, ts: 1796346960 })), { claim: null }).length, 0);
+  const unfiltered = tokenFilters({ token, distributor })[1];
+  assert.equal(tokenEvents(rows.map(log => ({ kind: 'claim', log, ts: 1796346960 })), { claim: unfiltered }).length, 3);
 });

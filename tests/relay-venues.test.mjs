@@ -82,11 +82,11 @@ test("a trade-built minute: replayed trades (same id) count once, a late trade o
   const t0 = Date.parse("2026-12-04T01:00:10Z");
   st.apply({ k: "trade", id: "1", ts: t0, px: 100000, sz: 1 }, t0);
   st.apply({ k: "trade", id: "1", ts: t0, px: 100000, sz: 1 }, t0);
-  st.apply({ k: "trade", id: "2", ts: t0 + 5e3, px: 101000, sz: 2 }, t0);
+  st.apply({ k: "trade", id: "2", ts: t0 + 5e3, px: 101000, sz: 2 }, t0 + 5e3);
   assert.deepEqual(st.barUsd(), { start: Date.parse("2026-12-04T01:00:00Z"), o: 100, h: 101, l: 100, c: 101, v: 302, closed: false,
     close_kind: 'trades', source_ts: t0 + 5e3, activation_at: null, volume_evidence: 'positive' });
-  st.apply({ k: "trade", id: "3", ts: t0 + 60e3, px: 99000, sz: 1 }, t0);
-  assert.equal(st.apply({ k: "trade", id: "4", ts: t0 + 1e3, px: 1, sz: 1 }, t0), false, "a trade of the closed minute");
+  st.apply({ k: "trade", id: "3", ts: t0 + 60e3, px: 99000, sz: 1 }, t0 + 60e3);
+  assert.equal(st.apply({ k: "trade", id: "4", ts: t0 + 1e3, px: 1, sz: 1 }, t0 + 61e3), false, "a trade of the closed minute");
   assert.equal(st.barUsd().v, 99);
 });
 
@@ -118,18 +118,18 @@ test("the one-minute bar: the reference venue's prices, every venue's volume; cl
   m.add("a", "bybit", "X", "USDT"); m.add("b", "gate", "X", "USDT");
   m.apply("a", { k: "tick", price: 1, vq: 9e6, ts: M }, M);
   m.apply("b", { k: "tick", price: 1, vq: 1e6, ts: M }, M);
-  m.apply("a", { k: "kline", start: M, o: 1, h: 1.2, l: 0.9, c: 1.1, vq: 1000, closed: false, ts: M + 20e3 }, M);
-  m.apply("b", { k: "kline", start: M, o: 1, h: 1.5, l: 0.5, c: 1.0, vq: 300, closed: false, ts: M + 21e3 }, M);
+  m.apply("a", { k: "kline", start: M, o: 1, h: 1.2, l: 0.9, c: 1.1, vq: 1000, closed: false, ts: M + 20e3 }, M + 20e3);
+  m.apply("b", { k: "kline", start: M, o: 1, h: 1.5, l: 0.5, c: 1.0, vq: 300, closed: false, ts: M + 21e3 }, M + 21e3);
   assert.deepEqual(m.forming(M), { start: M, o: 1, h: 1.2, l: 0.9, c: 1.1, v: 1300, ref: "a", closed: false,
     close_kind: 'clock', source_ts: M + 20e3, activation_at: null, volume_evidence: 'positive' });
   assert.deepEqual(m.close(M + 30e3), [], "not yet");
-  m.apply("a", { k: "kline", start: M, o: 1, h: 1.2, l: 0.9, c: 1.15, vq: 1100, closed: true, ts: M + 60e3 }, M);
+  m.apply("a", { k: "kline", start: M, o: 1, h: 1.2, l: 0.9, c: 1.15, vq: 1100, closed: true, ts: M + 60e3 }, M + 60e3);
   assert.deepEqual(m.close(M + 60e3), [{ start: M, o: 1, h: 1.2, l: 0.9, c: 1.15, v: 1400, ref: "a", closed: true,
     close_kind: 'exchange', source_ts: M + 60e3, activation_at: null, volume_evidence: 'positive' }], "the reference venue closed it");
-  m.apply("b", { k: "kline", start: M + 60e3, o: 1, h: 1, l: 1, c: 1, vq: 50, closed: false, ts: M + 61e3 }, M);
+  m.apply("b", { k: "kline", start: M + 60e3, o: 1, h: 1, l: 1, c: 1, vq: 50, closed: false, ts: M + 61e3 }, M + 61e3);
   assert.equal(m.close(M + 100e3).length, 0);
   assert.equal(m.close(M + 125e3)[0].v, 50, "the clock passed the minute's end and its grace");
-  assert.equal(m.apply("b", { k: "kline", start: M + 60e3, o: 1, h: 1, l: 1, c: 1, vq: 70, ts: M + 126e3 }, M) && m.forming(M), null, "a late update of a closed minute opens nothing");
+  assert.equal(m.apply("b", { k: "kline", start: M + 60e3, o: 1, h: 1, l: 1, c: 1, vq: 70, ts: M + 126e3 }, M + 126e3) && m.forming(M), null, "a late update of a closed minute opens nothing");
 });
 
 // ---------- the connection, on fake sockets ----------
