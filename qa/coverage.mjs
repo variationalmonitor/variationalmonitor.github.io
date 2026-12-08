@@ -91,9 +91,9 @@ try {
 
     await go(page, 'omni/share');
     const dominance = card(page, 'sh.vol_dex');
-    await awaitMode(dominance, 'Volume against perp DEXs, 7-day average');
+    await awaitMode(dominance, 'Volume vs each perp DEX, 7D avg');
     await select(page, mode(dominance), 'Four-venue share');
-    await awaitMode(dominance, 'Omni volume share against perp DEXs, 7-day average');
+    await awaitMode(dominance, 'Omni volume share vs perp DEXs, 7D avg');
     await syncChart(dominance);
     assert.equal(await dominance.count(), 1);
     assert.equal(Number(await dominance.locator('.share-value').getAttribute('data-value')), latestShare[1] / latestShare[2]);
@@ -109,7 +109,7 @@ try {
       await select(page, ruler(dominance, 'compare'), '7 days earlier');
       await page.waitForURL('**compare=7');
       await page.reload();
-      await awaitMode(dominance, 'Omni volume share against perp DEXs, 7-day average');
+      await awaitMode(dominance, 'Omni volume share vs perp DEXs, 7D avg');
       await ruler(dominance, 'compare').getByText('7D', { exact: true }).waitFor();
     }
     await dominance.getByRole('button', { name: /^About/ }).click();
@@ -117,11 +117,11 @@ try {
     await page.keyboard.press('Escape');
     if (width === 1440) await bitmap(dominance);
     await select(page, mode(dominance), 'Per venue');
-    await awaitMode(dominance, 'Volume against perp DEXs, 7-day average');
+    await awaitMode(dominance, 'Volume vs each perp DEX, 7D avg');
 
     await go(page, 'omni/deposits?range=7d&card=dp.flows&view=funding-cohorts');
     const funding = card(page, 'dp.flows');
-    await awaitMode(funding, 'Deposits and withdrawals by first funding month');
+    await awaitMode(funding, 'Deposits and withdrawals by funding cohort');
     const table = funding.locator('.flow-scroll');
     await table.locator('tbody tr').first().waitFor();
     assert.equal(await table.getAttribute('data-start'), seven);
@@ -145,7 +145,7 @@ try {
     await range(page, '30D');
     assert.equal(await table.getAttribute('data-start'), monthStart);
     await page.reload();
-    await awaitMode(funding, 'Deposits and withdrawals by first funding month');
+    await awaitMode(funding, 'Deposits and withdrawals by funding cohort');
     await table.locator('tbody tr').first().waitFor();
     assert.equal(await table.getAttribute('data-start'), monthStart);
     await select(page, ruler(funding, 'month'), 'Selected range');
@@ -155,7 +155,7 @@ try {
 
     await go(page, 'omni/deposits?range=7d&card=dp.tiers&view=concentration');
     const pools = card(page, 'dp.tiers');
-    await awaitMode(pools, 'Pool concentration');
+    await awaitMode(pools, 'Balance share of the largest pools');
     await syncChart(pools);
     const lastPool = collateral.daily.findLast(row => row.day <= complete);
     assert.equal((await modelDates(pools)).at(-1), lastPool.day);
@@ -168,11 +168,25 @@ try {
     await select(page, ruler(pools, 'coverageInterval'), 'Month-end');
     await page.waitForURL('**coverageInterval=monthly');
     await page.reload();
-    await awaitMode(pools, 'Pool concentration');
+    await awaitMode(pools, 'Balance share of the largest pools');
     await ruler(pools, 'coverageInterval').getByText('Month-end', { exact: true }).waitFor();
     if (width === 1440) await bitmap(pools);
     await select(page, mode(pools), 'Pool size');
-    await awaitMode(pools, 'Settlement pool balances, by pool size');
+    await awaitMode(pools, 'Balances by pool size');
+    const snapshot = await data(context, 'pools_snapshot');
+    const rankPicker = pools.locator('.hl button');
+    const sizeBars = () => graph(pools).evaluate(el => [el.__chart.model.cats, el.__chart.model.values]);
+    await syncChart(pools);
+    const tiers = await sizeBars();
+    for (const rank of [10, 100, 1000]) {
+      const label = 'Top ' + rank.toLocaleString('en-US') + ' share';
+      await select(page, rankPicker, label);
+      await rankPicker.getByText(label, { exact: true }).waitFor();
+      assert.equal(Number(await headline(pools).getAttribute('data-value')), snapshot.top_share[rank]);
+      assert.deepEqual(await sizeBars(), tiers);
+    }
+    assert.equal(await pools.locator('.card-ctl').getByRole('button', { name: /^Pool share/ }).count(), 0);
+
 
     await go(page, 'token/rewards?range=7d&card=rw.paid&view=recipients');
     const rewards = card(page, 'rw.paid');
@@ -208,7 +222,7 @@ try {
     await interval.getByText('Daily', { exact: true }).waitFor();
     if (width === 1440) await bitmap(rewards);
     await select(page, mode(rewards), 'Payouts');
-    await awaitMode(rewards, 'Rewards paid, by type');
+    await awaitMode(rewards, 'Reward payouts by type');
     assert.deepEqual(failures, []);
     console.log(`${width}px: view switches, range, exact values, links, and layout passed`);
     await context.close();
@@ -218,10 +232,10 @@ try {
   await broken.route('**/data/fixed-basket-volume.json', request => request.fulfill({ status: 404, body: '{}' }));
   await go(broken, 'omni/share?card=sh.vol_dex&view=four-venue');
   const section = card(broken, 'sh.vol_dex');
-  await awaitMode(section, 'Omni volume share against perp DEXs, 7-day average');
+  await awaitMode(section, 'Omni volume share vs perp DEXs, 7D avg');
   await section.getByText('No archive data in this range', { exact: true }).waitFor();
   await select(broken, mode(section), 'Per venue');
-  await awaitMode(section, 'Volume against perp DEXs, 7-day average');
+  await awaitMode(section, 'Volume vs each perp DEX, 7D avg');
   await syncChart(section);
   await broken.close();
   console.log('Archive failure offers the working original view');
@@ -236,7 +250,7 @@ try {
   await headline(funding).waitFor();
   await syncChart(funding);
   await select(malformed, mode(funding), 'Funding cohorts');
-  await awaitMode(funding, 'Deposits and withdrawals by first funding month');
+  await awaitMode(funding, 'Deposits and withdrawals by funding cohort');
   await funding.getByText('Archive data unavailable', { exact: true }).waitFor();
   assert.equal(await headline(funding).count(), 0);
   assert.equal(await graph(funding).count(), 0);
@@ -266,7 +280,7 @@ try {
   await recipients.getByText('Archive data unavailable', { exact: true }).waitFor();
   assert.equal(await headline(recipients).count(), 0);
   await select(inconsistent, mode(recipients), 'Payouts');
-  await awaitMode(recipients, 'Rewards paid, by type');
+  await awaitMode(recipients, 'Reward payouts by type');
   await inconsistent.close();
   console.log('Recipient components must reconcile before a share is shown');
 } finally {

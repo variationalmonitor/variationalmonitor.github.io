@@ -1176,7 +1176,7 @@ export function change(v, p, kind) {
 }
 
 function headlineOf(entry, cfg, file, app, opts = {}) {
-  let hd = entry.headline;
+  let hd = cfg.rankHeadline || entry.headline;
   if (!hd) return null;
   // `at`: another rule and label for one range (ov.volume's daily average at All)
   if (hd.at && hd.at[app.G.range]) hd = { ...hd, ...hd.at[app.G.range] };
@@ -1763,7 +1763,12 @@ export class Card {
       const opts = [{ v: null, label: coverage.original }, { v: coverage.view, label: coverage.label }];
       out.push(archiveControl({ key: 'coverageView', label: 'View', nameOnly: e.span === 6 }, opts, opts[Number(!!this.coverageActive)]));
     }
+    this.headlineControl = null;
     shown.forEach(({ ctl, opts, cur }) => {
+      if (ctl.inlineHeadline && !this.coverageActive) {
+        if (opts.length > 1 && cur) this.headlineControl = control(ctl, opts, cur, v => this.set({ [ctl.key]: v, iso: null }));
+        return;
+      }
       if (opts.length > 1 && cur) out.push(this.coverageActive ? archiveControl(ctl, opts, cur) : control(ctl, opts, cur, v => this.set({ [ctl.key]: v, iso: null })));
     });
     // the Interval, after the card's own controls: the intervals this range and this plot can draw, the one drawn chosen
@@ -1842,7 +1847,7 @@ export class Card {
       kids.push(h('span', { class: `hl-d ${dir}`, title: Number.isFinite(days) && view.type === 'time' && view.grain !== 'p' && view.grain !== 'wk' ? `Change versus the preceding ${days} days` : 'Change versus the preceding period' },
         dir === 'flat' ? null : icon(dir), h('span', { text: txt })));
     }
-    kids.push(h('span', { class: 'hl-l', text: hd.label }));
+    kids.push((!this.coverageActive && this.headlineControl) || h('span', { class: 'hl-l', text: hd.label }));
     if (status) kids.push(status);
     if (rateEls) kids.push(rateEls);
     if (hd.also && hd.also.length) kids.push(h('span', { class: 'hl-rates' }, hd.also.map(a => h('span', { class: 'hl-rate' }, h('b', { text: fmt(a.v, a.unit) }), ' ', h('span', { text: a.label })))));

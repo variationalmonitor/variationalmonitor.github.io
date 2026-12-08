@@ -33,7 +33,7 @@ test('four tiles, four charts and the ranked table, in the copy rules', () => {
     assert.ok(!/\u00b7/.test(c.info), `${c.id}: a middle dot in the info text`);
     assert.equal(c.title[0], c.title[0].toUpperCase(), c.id);
     // sentence case: after the first word only names and acronyms keep their capital
-    for (const w of c.title.split(/\s+/).slice(1)) assert.ok(w === w.toLowerCase() || /^(Hyperliquid|Binance|CEXs|DEXs),?$/.test(w), `${c.id}: ${w}`);
+    for (const w of c.title.split(/\s+/).slice(1)) assert.ok(w === w.toLowerCase() || /^(Hyperliquid|Binance|CEXs?|DEXs?|OI|7D),?$/.test(w), `${c.id}: ${w}`);
     assert.ok(c.title.split(/\s+/).length <= 7, c.id);
     assert.ok(c.info.split(/\s+/).length <= 50, `${c.id}: ${c.info.split(/\s+/).length} words`);
     assert.ok(!c.headline || c.form === 'stat', `${c.id}: a chart carries no headline`);
@@ -68,9 +68,9 @@ const dexOiShare = COVERAGE[cards.find(c => c.id === 'sh.oi_dex').coverage];
 test('volume titles distinguish per-venue and combined shares', () => {
   const cex = cards.find(c => c.id === 'sh.vol_ex');
   const dex = cards.find(c => c.id === 'sh.vol_dex');
-  assert.equal(cex.title, 'Volume against CEXs, 7-day average');
-  assert.equal(COVERAGE[cex.coverage].title, 'Omni volume share against CEXs, 7-day average');
-  assert.equal(COVERAGE[dex.coverage].title, 'Omni volume share against perp DEXs, 7-day average');
+  assert.equal(cex.title, 'Volume vs each CEX, 7D avg');
+  assert.equal(COVERAGE[cex.coverage].title, 'Omni volume share vs CEXs, 7D avg');
+  assert.equal(COVERAGE[dex.coverage].title, 'Omni volume share vs perp DEXs, 7D avg');
 });
 
 function shareLevels() {

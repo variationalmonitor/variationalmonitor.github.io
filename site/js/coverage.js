@@ -20,31 +20,31 @@ const oiLabels = { unitLabel: 'Open interest', amountLabel: 'open interest', mis
 
 export const COVERAGE = {
   share: {
-    ...fourVenueView, title: 'Omni volume share against perp DEXs, 7-day average', includeReferenceDay: true,
+    ...fourVenueView, title: 'Omni volume share vs perp DEXs, 7D avg', includeReferenceDay: true,
     files: ['fixed-basket-volume'], source: 'Omni API, CoinGecko',
     info: 'Omni’s seven-day average daily volume divided by the combined average daily volume of Omni, Hyperliquid, Aster and Lighter over the same UTC days. Each date requires all four venues. Change is the percentage-point difference from the comparison date. Hyperliquid includes HIP-3 and Lighter includes Robinhood Chain.',
     build: marketShare,
   },
   exchangeVolumeShare: {
-    ...fourVenueView, title: 'Omni volume share against CEXs, 7-day average',
+    ...fourVenueView, title: 'Omni volume share vs CEXs, 7D avg',
     files: ['share_levels'], source: 'Omni API, CoinGecko',
     info: 'Omni’s seven-day average daily volume divided by the combined average daily volume of Omni, Binance, OKX and Bybit over the same complete UTC days. The exchanges report futures volume. Each date requires all four venues. Change is the percentage-point difference from the comparison date.',
     build: ([file], window, state) => marketShareLevels(file.volume_7d, ['binance', 'okx', 'bybit'], window, state, volumeLabels),
   },
   dexOiShare: {
-    ...fourVenueView, title: 'Omni open interest share against perp DEXs',
+    ...fourVenueView, title: 'Omni OI share vs perp DEXs',
     files: ['share_levels'], source: 'Omni API, DefiLlama',
     info: 'Omni’s share of combined one-sided open interest at Omni, Hyperliquid, Aster and Lighter at each UTC day-end. Each date requires all four venues. Change is the percentage-point difference from the comparison date. Hyperliquid includes HIP-3.',
     build: ([file], window, state) => marketShareLevels(file.oi_dex, ['hyperliquid', 'aster', 'lighter'], window, state, oiLabels),
   },
   flows: {
-    view: 'funding-cohorts', original: 'Total flows', label: 'Funding cohorts', title: 'Deposits and withdrawals by first funding month',
+    view: 'funding-cohorts', original: 'Total flows', label: 'Funding cohorts', title: 'Deposits and withdrawals by funding cohort',
     files: ['flows-daily'], source: 'Arbitrum', controls: { month: /^\d{4}-(0[1-9]|1[0-2])$/ },
     info: 'Gross user deposits and withdrawals grouped by each pool’s first user deposit month. A chosen month uses its observed UTC days independently of the page range. Settlement, fees and rewards are excluded. Withdrawals before the first observed funding day appear separately.',
     build: fundingCohorts,
   },
   collateral: {
-    view: 'concentration', original: 'Pool size', label: 'Concentration', title: 'Pool concentration',
+    view: 'concentration', original: 'Pool size', label: 'Concentration', title: 'Balance share of the largest pools',
     files: ['collateral-depth'], source: 'Arbitrum', controls: { pools: /^[1-9]\d{0,5}$/, coverageInterval: ['daily', 'monthly'] },
     info: 'USDC held by the largest settlement pools divided by all positive settlement pool balances. Pools are ranked separately at each UTC close. OLP and protocol wallets are excluded. Daily views use covered dates. Month-end uses complete UTC months.',
     build: poolConcentration,

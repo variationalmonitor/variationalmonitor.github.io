@@ -33,7 +33,7 @@ test('a small share is never printed as none; a zero is', () => {
 
 test('the cost card offers each size the file carries, Omni and the venues in their Execution colours, no headline', () => {
   const e = CATALOG.find(c => c.id === 'mk.market').cost;
-  assert.equal(e.title, 'Round-trip cost, Omni and other venues');
+  assert.equal(e.title, 'Round-trip cost by venue');
   assert.equal(e.unitLabel, 'bps of notional, with fees');
   assert.equal(e.headline, undefined);
   assert.ok(e.info.split(/\s+/).length <= 50);
