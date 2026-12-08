@@ -665,6 +665,13 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
 .plot-note { position: absolute; top: 0; right: 0; font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); color: var(--text-3); pointer-events: none; }
 .plot-note.coverage-note { display: flex; align-items: baseline; gap: var(--sp-2); }
 .card[data-coverage-view="four-venue"] .card-t { flex: 1 1 100px; }
+/* Keep both volume plots aligned when the title and comparison controls need separate rows. */
+@media (min-width: 761px) {
+  .card:is([data-card="sh.vol_ex"], [data-card="sh.vol_dex"]) { container: share-volume / inline-size; }
+  @container share-volume (max-width: 490px) {
+    .card > .card-head > .card-t { flex-basis: 100%; }
+  }
+}
 @media (min-width: 761px) and (max-width: 1100px) {
   .card[data-coverage-view="four-venue"] .card-ctl { gap: var(--sp-1); }
   .card[data-coverage-view="four-venue"] .ctl { padding-inline: var(--sp-2); }
