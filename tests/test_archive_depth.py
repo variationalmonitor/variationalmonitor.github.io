@@ -40,6 +40,45 @@ class DepthArchiveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'non-contiguous'):
             resumed.record(state, '2026-12-01', 110, {}, {}, set(), 0, 0)
 
+    def test_weeks_deduplicate_owners_across_days_pools_and_months_after_resume(self):
+        owners = ['wallet A', 'wallet A', 'wallet B', 'wallet C']
+        depth = D.Depth()
+        depth.begin(owners, {})
+        state = SimpleNamespace(first_dep=[-1] * 4, bal=[0] * 4, claims={})
+
+        def record(day, block, pools):
+            for pool in pools:
+                count, micro = state.claims.get(pool, (0, 0))
+                state.claims[pool] = [count + 1, micro + 1_005_100]
+            depth.record(state, day, block, {}, {}, pools, len(pools), len(pools) * 1_005_100)
+
+        record('2026-11-28', 99, {0})  # The ledger does not cover this week's Monday.
+        record('2026-11-29', 100, set())
+        record('2026-11-30', 101, {1, 2})
+        record('2026-12-01', 102, {0, 2})
+        self.assertEqual(depth.outputs()['rewards-depth.json']['weeks'], [])
+        saved = json.dumps(depth.snapshot())
+        self.assertNotIn('wallet', saved)
+        depth = D.Depth(json.loads(saved))
+        depth.begin(owners, state.claims)
+        depth.validate_pending_week(state.claims)
+        for n in range(2, 7):
+            record(f'2026-12-{n:02}', 101 + n, {3} if n == 6 else set())
+        self.assertEqual(depth.referral_weeks, [dict(week='2026-11-30', through='2026-12-06', block=107,
+                                                   distinctWallets=3, first=2, returning=1, claims=5, paid=5.03)])
+        depth.validate_pending_week(state.claims)
+        for n in range(7, 14):
+            record(f'2026-12-{n:02}', 101 + n, set())
+        self.assertEqual(depth.referral_weeks[-1], dict(week='2026-12-07', through='2026-12-13', block=114,
+                                                        distinctWallets=0, first=0, returning=0, claims=0, paid=0))
+
+    def test_legacy_checkpoint_cannot_be_mistaken_for_complete_weekly_history(self):
+        depth = D.Depth({'flows': {'2026-12-07': {}}})
+        self.assertNotIn('weeks', depth.outputs()['rewards-depth.json'])
+        self.assertNotIn('referral_weeks', depth.snapshot())
+        with self.assertRaisesRegex(ValueError, 'pending referral week'):
+            depth.validate_pending_week({})
+
     @staticmethod
     def bundle(balances, claims):
         depth = D.Depth()

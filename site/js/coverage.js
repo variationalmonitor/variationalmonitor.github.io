@@ -1,5 +1,5 @@
 import { load } from './data.js';
-import { dayNum, fmt, fmtDate, fmtDay, fmtMonth, fmtSpan, isoDay, MINUS, rangeDays } from './format.js';
+import { dayNum, fmt, fmtDate, fmtDay, fmtMonth, fmtSpan, isoDay, MINUS, rangeDays, weekStart } from './format.js';
 import { renderTable } from './table.js';
 import { h } from './ui.js';
 
@@ -51,8 +51,8 @@ export const COVERAGE = {
   },
   referrals: {
     view: 'recipients', original: 'Payouts', label: 'Recipients', title: 'Referral reward recipients',
-    files: ['rewards-depth', 'rewards-daily'], source: 'Arbitrum', controls: { coverageInterval: ['monthly', 'daily'] },
-    info: 'Distinct pool owners receiving USDC from the inferred referral reward wallet, deduplicated within each UTC period. First receipt means no payout in an earlier period. A wallet can own multiple pools. Monthly counts cover whole UTC months in range. Daily counts cover verified UTC days.',
+    files: ['rewards-depth', 'rewards-daily'], source: 'Arbitrum', controls: { coverageInterval: ['daily', 'weekly', 'monthly'] },
+    info: 'Pool owners paid in USDC by the inferred referral reward wallet. Each owner counts once per UTC period across all pools. First receipt means their first recorded payout. Complete Monday–Sunday weeks appear if their Sunday is in range. Months must fit entirely in range.',
     build: referralRecipients,
   },
 };
@@ -263,21 +263,36 @@ function poolConcentration([file], window, state) {
   };
 }
 
-function referralRecipients([monthly, daily], window, state) {
+const recipientIntervals = {
+  daily: { label: 'Daily', grain: 'd', points: rows => points(rows, 'day', true), headline: row => fmtDay(row.day) },
+  weekly: {
+    label: 'Weekly', grain: 'w',
+    points: rows => rows.map(({ week, through }) => ({ key: week, from: week, to: through, label: stamp(week, through), tick: fmtDay(week) })),
+    headline: row => fmtSpan(row.week, row.through),
+  },
+  monthly: { label: 'Monthly', grain: 'm', points: rows => points(rows, 'month', false), headline: row => fmtMonth(row.month) },
+};
+
+function referralRecipients([depth, daily], window, state) {
   const validRow = row => row && [row.distinctWallets, row.first, row.returning, row.claims].every(validMicro) && validAmount(row.paid) &&
     row.first + row.returning === row.distinctWallets && row.distinctWallets <= row.claims;
-  requireArchive(Array.isArray(monthly.rows) && monthly.rows.every(row => validRow(row) && typeof row.month === 'string' && /^\d{4}-\d{2}$/.test(row.month) && validDay(row.through)) &&
+  const weeks = Object.hasOwn(depth, 'weeks') ? depth.weeks : [];
+  requireArchive(Array.isArray(depth.rows) && depth.rows.every(row => validRow(row) && typeof row.month === 'string' && /^\d{4}-\d{2}$/.test(row.month) && validDay(row.through)) &&
     Array.isArray(daily.rows) && daily.rows.every(row => validRow(row) && validDay(row.day)) &&
-    validDay(daily.ledgerThrough) && monthly.ledgerThrough === daily.ledgerThrough);
+    validDay(daily.ledgerThrough) && depth.ledgerThrough === daily.ledgerThrough &&
+    Array.isArray(weeks) && weeks.every((row, i) => validRow(row) && validDay(row.week) && weekStart(row.week) === row.week &&
+      row.through === isoDay(dayNum(row.week) + 6) && row.through <= daily.ledgerThrough && (!i || row.week > weeks[i - 1].week)));
   const groups = {
-    monthly: monthly.rows.filter(row => inside(window, `${row.month}-01`, row.through)),
     daily: daily.rows.filter(row => inside(window, row.day)),
+    weekly: weeks.filter(row => inside(window, row.through)),
+    monthly: depth.rows.filter(row => inside(window, `${row.month}-01`, row.through)),
   };
-  const interval = intervalControl(groups, state.coverageInterval || 'monthly', { monthly: 'Monthly', daily: 'Daily' });
-  const rows = groups[interval.cur?.v];
-  if (!rows?.length) return { asOf: daily.ledgerThrough };
-  const byDay = interval.cur.v === 'daily', key = byDay ? 'day' : 'month';
-  const latest = rows.at(-1), label = byDay ? fmtDay(latest.day) : fmtMonth(latest.month);
+  const opts = Object.entries(recipientIntervals).filter(([key]) => groups[key].length).map(([key, { label }]) => choice(key, label));
+  if (!opts.length) return { asOf: daily.ledgerThrough };
+  const preferred = groups[state.coverageInterval]?.length ? state.coverageInterval : 'monthly';
+  const interval = control('coverageInterval', 'Interval', opts, preferred);
+  const rows = groups[interval.cur.v], { grain, points: chartPoints, headline } = recipientIntervals[interval.cur.v];
+  const x = chartPoints(rows), latest = rows.at(-1), label = headline(latest);
   const share = rows.map(row => row.distinctWallets ? row.returning / row.distinctWallets : null);
   const series = [
     { id: 'first', label: 'First receipt', color: 'teal' },
@@ -289,10 +304,10 @@ function referralRecipients([monthly, daily], window, state) {
   const returning = share.at(-1) == null ? fmt(latest.returning) : `${fmt(latest.returning)} (${fmt(share.at(-1), 'pct')})`;
   return {
     controls: [interval], asOf: daily.ledgerThrough,
-    details: [['Period', byDay ? fmtDate(latest.day) : label], ['First', fmt(latest.first)], ['Returning', returning]],
+    details: [['Period', x.at(-1).label], ['First', fmt(latest.first)], ['Returning', returning]],
     view: {
-      type: 'time', range: window.range, cat: true, grain: byDay ? 'd' : 'm', unit: 'count', stacked: true, unitLabel: 'Wallets',
-      x: points(rows, key, byDay), series,
+      type: 'time', range: window.range, cat: true, grain, unit: 'count', stacked: true, unitLabel: 'Wallets',
+      x, series,
       legend: series.map(item => ({ id: item.id, label: item.label, key: 'rect', color: item.color, fixed: true })),
       total: { label: 'Recipient wallets', values: rows.map(row => row.distinctWallets) },
       tipExtra: [{ label: 'Returning share', unit: 'pct', values: share }, { label: 'Payouts', unit: 'count', values: rows.map(row => row.claims) },

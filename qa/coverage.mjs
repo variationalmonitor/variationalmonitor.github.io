@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
-import { dayNum, fmtMonth, isoDay } from '../site/js/format.js';
+import { dayNum, fmtMonth, fmtSpan, isoDay } from '../site/js/format.js';
 
 const base = process.argv[2]?.replace(/\/$/, '');
 if (!base) throw new Error('Supply the URL of the running build');
@@ -46,6 +46,27 @@ async function size(section) {
 async function modelDates(section) {
   return graph(section).evaluate(el => el.__chart.model.x.map(point => point.key));
 }
+async function checkWeeks(section, weeks) {
+  const latest = weeks.at(-1), period = fmtSpan(latest.week, latest.through);
+  await section.getByText(period, { exact: true }).waitFor();
+  await section.page().waitForFunction(length => {
+    const model = document.querySelector('[data-card="rw.paid"] .plot')?.__chart?.model;
+    return model?.grain === 'w' && model.x.length === length;
+  }, weeks.length);
+  const model = await graph(section).evaluate(el => {
+    const { grain, x, series, total, tipExtra } = el.__chart.model;
+    return { grain, x, first: series[0].values, returning: series[1].values, distinct: total.values, extra: tipExtra.map(row => row.values) };
+  });
+  assert.equal(model.grain, 'w');
+  assert.deepEqual(model.x.map(({ key, from, to, label }) => [key, from, to, label]),
+    weeks.map(({ week, through }) => [week, week, through, `${fmtSpan(week, through)} UTC`]));
+  assert.deepEqual(model.first, weeks.map(row => row.first));
+  assert.deepEqual(model.returning, weeks.map(row => row.returning));
+  assert.deepEqual(model.distinct, weeks.map(row => row.distinctWallets));
+  assert.deepEqual(model.extra, [weeks.map(row => row.distinctWallets ? row.returning / row.distinctWallets : null),
+    weeks.map(row => row.claims), weeks.map(row => row.paid)]);
+  assert.equal(Number(await headline(section).getAttribute('data-value')), latest.distinctWallets);
+}
 async function sumFlow(section) {
   return section.locator('.flow-scroll').evaluate(el => ['.flow-in', '.flow-out'].map(side =>
     Array.from(el.querySelectorAll(`tbody ${side} [data-value]`)).reduce((sum, row) => sum + Math.round(Number(row.dataset.value) * 1e6), 0)));
@@ -59,7 +80,8 @@ try {
   for (const width of [1440, 1024, 390]) {
     const mobile = width < 760;
     const context = await browser.newContext({ viewport: { width, height: 940 }, isMobile: mobile, hasTouch: mobile, acceptDownloads: true });
-    const [meta, share, flows, collateral, referrals] = await Promise.all(['meta', 'fixed-basket-volume', 'flows-daily', 'collateral-depth', 'rewards-daily'].map(name => data(context, name)));
+    const [meta, share, flows, collateral, referrals, rewardDepth] = await Promise.all(
+      ['meta', 'fixed-basket-volume', 'flows-daily', 'collateral-depth', 'rewards-daily', 'rewards-depth'].map(name => data(context, name)));
     const page = await context.newPage();
     const failures = [];
     page.on('pageerror', err => failures.push(err.message));
@@ -159,13 +181,31 @@ try {
     const lastReward = referrals.rows.findLast(row => row.day <= complete);
     assert.equal((await modelDates(rewards)).at(-1), lastReward.day);
     assert.equal(Number(await headline(rewards).getAttribute('data-value')), lastReward.distinctWallets);
-    assert.equal(await ruler(rewards, 'coverageInterval').count(), 0);
-    await range(page, '90D');
-    await select(page, ruler(rewards, 'coverageInterval'), 'Daily');
+    const interval = ruler(rewards, 'coverageInterval');
+    const weeks7d = rewardDepth.weeks.filter(row => row.through >= seven && row.through <= complete);
+    const weeks90d = rewardDepth.weeks.filter(row => row.through >= isoDay(dayNum(complete) - 89) && row.through <= complete);
+    if (weeks7d.length) {
+      await interval.getByText('Daily', { exact: true }).waitFor();
+      await select(page, interval, 'Weekly');
+      await page.waitForURL('**coverageInterval=weekly');
+      await checkWeeks(rewards, weeks7d);
+      await page.reload();
+      await awaitMode(rewards, 'Referral reward recipients');
+      await checkWeeks(rewards, weeks7d);
+      await range(page, '90D');
+      await checkWeeks(rewards, weeks90d);
+    } else assert.equal(await interval.count(), 0);
+    await go(page, 'token/rewards?range=90d&card=rw.paid&view=recipients');
+    await awaitMode(rewards, 'Referral reward recipients');
+    await interval.getByText('Monthly', { exact: true }).waitFor();
+    await select(page, interval, 'Weekly');
+    await checkWeeks(rewards, weeks90d);
+    if (width === 1440) await bitmap(rewards);
+    await select(page, interval, 'Daily');
     await page.waitForURL('**coverageInterval=daily');
     await page.reload();
     await awaitMode(rewards, 'Referral reward recipients');
-    await ruler(rewards, 'coverageInterval').getByText('Daily', { exact: true }).waitFor();
+    await interval.getByText('Daily', { exact: true }).waitFor();
     if (width === 1440) await bitmap(rewards);
     await select(page, mode(rewards), 'Payouts');
     await awaitMode(rewards, 'Rewards paid, by type');

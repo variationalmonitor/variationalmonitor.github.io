@@ -186,6 +186,7 @@ def checkpoint_has_depth(path):
         day = doc["rows"][doc["day"]][0]
         depth = D.Depth(doc["depth"])
         D.validate(depth.outputs(), {"coverage": {"last_complete_day": day}, "columns": COLUMNS, "rows": doc["rows"]})
+        depth.validate_pending_week({int(pool) for pool in doc["claims"]})
         return True
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, EOFError):
         return False

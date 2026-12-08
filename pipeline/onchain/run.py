@@ -20,7 +20,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import common as C  # noqa: E402
-from aggregate import STATE_VERSION, state_version  # noqa: E402
+from aggregate import STATE_VERSION, checkpoint_has_depth  # noqa: E402
 from retention import PRIVATE_FILE  # noqa: E402
 
 PY = sys.executable or "python3"
@@ -119,8 +119,8 @@ def main():
         return 4 if code == 3 else 0
     if args.mode == "local":
         sh(PY, idx, "update", *workers)
-    # a state saved by an older state version is rebuilt from the full store rather than resumed
-    resume = state if (args.mode == "local" and os.path.exists(state) and state_version(state) == STATE_VERSION) else None
+    # A state from before the verified depth series needs a full-store rebuild.
+    resume = state if args.mode == "local" and checkpoint_has_depth(state) else None
     code = run_aggregate(agg, idx, [], args.out, resume, state, not args.no_reconcile)
     sh(PY, idx, "export-registry", "--state-dir", args.state_dir)
     return 4 if code == 3 else 0

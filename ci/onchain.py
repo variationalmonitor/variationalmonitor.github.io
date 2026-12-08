@@ -25,8 +25,9 @@ A state saved by an older aggregator (STATE_VERSION in pipeline/onchain/aggregat
 keeps that state's registry.bin.gz and anchors.json and takes agg_state.json.gz from pipeline/onchain/seed/, built from
 the full local ledger (`pipeline/onchain/run.py seed`). Bootstrapping from the seed re-reads every block after the
 seed's last complete day once, about 100 seconds per day of blocks, and the new state goes to the data branch at once.
-The optional verified depth checkpoint can be newer than the durable registry. It takes the normal bootstrap path,
-which fills the remaining factory prefix and verifies its order before reading transfers after the seeded close.
+The verified depth checkpoint can be newer than the durable registry or add a missing archive series. It takes the
+normal bootstrap path, which fills the remaining factory prefix and verifies its order before reading transfers
+after the seeded close.
 """
 import argparse
 import datetime as dt
@@ -315,6 +316,10 @@ def increment(args):
                     completed, _ = agg.State.load(state_path)
                     if completed.depth is None or completed.rows[completed.day][0] != new_day:
                         problem = "depth checkpoint and aggregate dates differ"
+                    elif completed.depth.outputs() != {name: read_json(os.path.join(run_out, name)) for name in agg.D.FILES}:
+                        problem = "depth checkpoint and aggregate files differ"
+                    else:
+                        completed.depth.validate_pending_week(completed.claims)
                 except (OSError, KeyError, ValueError, TypeError, IndexError, EOFError, agg.StateVersionError):
                     problem = "depth checkpoint is missing or damaged"
             if not problem and have and new_day == have < yesterday and not depth_stale:

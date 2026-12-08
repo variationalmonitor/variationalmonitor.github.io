@@ -2708,7 +2708,9 @@ Genesis Distribution uses confirmed transfers to the original recipient wallet. 
 - Deposits groups gross user deposits and withdrawals by month of first funding. The page range controls the
   default view. Selecting an activity month uses that month independently. Pool concentration uses day-end balances
   for the largest 10, 100 and 1,000 settlement pools. Referral reward recipients count distinct pool owners for
-  each day or complete month. A wallet's first payout determines whether it is new to that period.
+  each day, complete UTC week or complete month. Weeks run Monday through Sunday and appear in the selected
+  range by their Sunday close. Each pool owner is counted once per period, even when several pools receive
+  payouts. The owner’s first recorded referral payout determines whether they are new to that period.
 - These chain views advance together after a verified UTC close in the existing on-chain increment. The gate
   reconciles gross flows, collateral and referral payouts with Accounts and Rewards, including month-end observations.
 

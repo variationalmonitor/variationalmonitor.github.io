@@ -167,7 +167,7 @@ REQUIRED = {
     "flows-daily": ["as_of", "start", "end", "checkedDays", "days"],
     "collateral-depth": ["as_of", "ledgerThrough", "source", "ranks", "rows", "daily"],
     "rewards-daily": ["as_of", "source", "ledgerThrough", "rows"],
-    "rewards-depth": ["as_of", "source", "contract", "ledgerThrough", "rows"],
+    "rewards-depth": ["as_of", "source", "contract", "ledgerThrough", "rows", "weeks"],
     "share_levels": ["as_of", "volume_7d", "oi_exchange", "oi_dex", "peers"],
     "funding_map": ["as_of", "window_days", "groups", "tickers", "vol_window", "dates", "rate"],
     # range_end: the day every range ends on, the build's (spec 50); as_of and readings keep the newest reading apart
@@ -3350,6 +3350,59 @@ def check_coverage_views(rep, docs):
     rep.check("ties", "daily and monthly chain views reconcile to official closes, gross flows and payouts", bad)
 
 
+def check_weekly_referrals(rep, docs):
+    name = "weekly referral recipients tie to the completed UTC ledger and daily payouts"
+    depth, recipients = docs["rewards-depth"], docs["rewards-daily"]
+    fields = {"week", "through", "block", "distinctWallets", "first", "returning", "claims", "paid"}
+    weeks = depth.get("weeks")
+    if not isinstance(weeks, list) or any(not isinstance(row, dict) or set(row) != fields for row in weeks):
+        rep.check("ties", name, ["rewards-depth.json requires a weeks array with the weekly aggregate fields"])
+        return
+
+    days = [dt.date.fromisoformat(day) for day in docs["accounts"]["dates"]]
+    daily = {dt.date.fromisoformat(row["day"]): row for row in recipients["rows"]}
+    first_claim = min((day for day, row in daily.items() if row["claims"]), default=None)
+    six_days = dt.timedelta(days=6)
+    expected = []
+    if days and first_claim is not None:
+        week = first_claim - dt.timedelta(days=first_claim.weekday())
+        if week < days[0]:
+            week += dt.timedelta(days=7)
+        while week + six_days <= days[-1]:
+            expected.append((week, week + six_days))
+            week += dt.timedelta(days=7)
+    if [(row["week"], row["through"]) for row in weeks] != [(a.isoformat(), b.isoformat()) for a, b in expected]:
+        rep.check("ties", name, ["weekly referral coverage differs from the completed Monday–Sunday periods"])
+        return
+
+    bad = []
+    checked_days = set(days)
+    for row, (start, end) in zip(weeks, expected):
+        dates = [start + dt.timedelta(days=i) for i in range(7)]
+        if any(day not in checked_days or day >= first_claim and day not in daily for day in dates):
+            bad.append("weekly referral ledger has a missing day in " + row["week"])
+            continue
+        members = [daily[day] for day in dates if day in daily]
+        total, first, returning, claims, block = (row[key] for key in ("distinctWallets", "first", "returning", "claims", "block"))
+        paid = row["paid"]
+        if (any(type(n) is not int or n < 0 for n in (total, first, returning, claims, block))
+                or first + returning != total or total > claims or block != daily[end]["block"]
+                or first != sum(d["first"] for d in members) or claims != sum(d["claims"] for d in members)
+                or not max(d["distinctWallets"] for d in members) <= total <= sum(d["distinctWallets"] for d in members)
+                or returning > sum(d["returning"] for d in members)
+                or not num(paid) or not 0 <= paid < float("inf") or paid != round(paid, 2)
+                or abs(paid - sum(d["paid"] for d in members)) > .0051 * (len(members) + 1)):
+            bad.append("weekly referral counts, payouts or block fail in " + row["week"])
+    try:
+        ledger = strict_load(os.path.join(ONCHAIN_DATA, "rewards-depth.json"))
+    except (OSError, ValueError):
+        bad.append("the on-chain rewards-depth.json is unavailable or unreadable")
+    else:
+        if not isinstance(ledger, dict) or ledger.get("weeks") != weeks:
+            bad.append("published weeks differ from the on-chain rewards-depth.json")
+    rep.check("ties", name, bad, "%d completed weeks" % len(weeks))
+
+
 def check_share_levels(rep, docs):
     """share_levels.json, the figures each Market Share ratio divides: every ratio is share.json's, Omni's figure the
     site's own (volume_daily over seven days, oi_daily or the latest snapshot's on the current day, peers_oi), the
@@ -3732,7 +3785,7 @@ def compare_day(name, prev, new, prev_docs, docs, accept, now):
 
 # The files check_history compares, each by a rule: one of them that the previous deployment did not serve (ci/live.py
 # lists it under `missing`) leaves history unchecked, so it fails rather than being skipped.
-COMPARED = sorted(set(HISTORY) | {"financials", "token", "execution_venue"})
+COMPARED = sorted(set(HISTORY) | {"financials", "token", "execution_venue", "rewards-depth"})
 
 
 def check_history(rep, docs, previous, accept, now, first_deploy=False):
@@ -3841,6 +3894,22 @@ def check_history(rep, docs, previous, accept, now, first_deploy=False):
                                      {"rel": 0.0, "abs": 0.011, "recent": 1, "recent_rel": 1.0}, accept, now)
             blocking += b
             compared += 2
+        if name == "rewards-depth":
+            if not isinstance(prev, dict) or not is_date(prev.get("ledgerThrough")) or not isinstance(prev.get("rows"), list):
+                blocking.append("rewards-depth.json of the previous deployment is invalid")
+            elif "weeks" in prev:       # the established deployment has monthly rows only until its first weekly publish
+                old_weeks, new_weeks = prev["weeks"], new.get("weeks")
+                if not isinstance(old_weeks, list) or not isinstance(new_weeks, list):
+                    blocking.append("rewards-depth.json: weekly history is absent or invalid")
+                else:
+                    prior = [r for r in new_weeks if r["through"] <= prev["ledgerThrough"]]
+                    if len(old_weeks) != len(prior):
+                        blocking.append("rewards-depth.json: the number of previously published weeks changed")
+                    for was, row in zip(old_weeks, prior):
+                        if was != row:
+                            text = "rewards-depth.json: previously published week %s changed" % row["week"]
+                            (okd if accepted(accept, name, "weeks", row["week"], now) else blocking).append(text)
+                    compared += 1
         if name == "execution_venue":
             dates = prev.get("dates", [])
             for key, sizes in (prev.get("by") or {}).items():
@@ -4222,6 +4291,7 @@ def main():
         ("ties", lambda: check_depositors(rep, docs)),
         ("ties", lambda: check_share_levels(rep, docs)),
         ("ties", lambda: check_coverage_views(rep, docs)),
+        ("ties", lambda: check_weekly_referrals(rep, docs)),
         ("ties", lambda: check_days(rep, docs)),
         ("ties", lambda: check_share(rep, docs, now)),
         ("ties", lambda: check_funding_map(rep, docs)),

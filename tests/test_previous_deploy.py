@@ -97,6 +97,12 @@ class Fetch(unittest.TestCase):
         self.assertEqual((doc["state"], doc["errors"]), ("ok", []))
         self.assertIn("market/BTC-PERP", doc["fetched"])
         self.assertIn("day/2026-12-02", doc["fetched"])
+        self.assertIn("rewards-depth", doc["fetched"])
+
+    def test_unavailable_reward_history_is_a_fetch_error(self):
+        doc = self.fetch({"rewards-depth": (0, b"timed out")})
+        self.assertEqual(doc["state"], "error")
+        self.assertIn("rewards-depth: timed out", doc["errors"])
 
     def test_a_market_the_deployed_index_lists_and_that_is_not_served_is_an_error(self):
         doc = self.fetch({"market/BTC-PERP": (404, b"")})
@@ -171,6 +177,33 @@ class History(unittest.TestCase):
             rows = history(prev, {"volume_daily": VOL})
             self.assertEqual(rows[-1][1], "pass")
             self.assertRegex(rows[-1][2][0], r"^[1-9]\d* series compared across 1 files")
+
+    def test_legacy_weekly_migration_and_following_publish(self):
+        old = {"ledgerThrough": "2026-11-29", "rows": []}
+        first = {"week": "2026-11-23", "through": "2026-11-29", "distinctWallets": 4}
+        next_week = {"week": "2026-11-30", "through": "2026-12-06", "distinctWallets": 6}
+        current = dict(old, ledgerThrough="2026-12-07", weeks=[first, next_week])
+        with tempfile.TemporaryDirectory() as prev:
+            status = {"state": "ok", "missing": []}
+            new = {"volume_daily": VOL, "rewards-depth": current}
+            for prior in (old, dict(old, weeks=[first])):
+                with self.subTest(prior=prior):
+                    write_site(prev, {"_status": status, "volume_daily": VOL, "rewards-depth": prior})
+                    self.assertEqual(history(prev, new)[-1][1], "pass")
+
+            for invalid in (None, [], [dict(first, distinctWallets=3)]):
+                with self.subTest(invalid=invalid):
+                    write_site(prev, {"_status": status, "volume_daily": VOL, "rewards-depth": dict(old, weeks=invalid)})
+                    name, outcome, details = history(prev, new)[-1]
+                    self.assertEqual(outcome, "fail", name)
+                    self.assertTrue(any("rewards-depth" in d for d in details))
+
+    def test_reward_history_must_be_served_on_later_publishes(self):
+        with tempfile.TemporaryDirectory() as prev:
+            write_site(prev, {"_status": {"state": "ok", "missing": ["rewards-depth"]}, "volume_daily": VOL})
+            _, outcome, details = history(prev, {"volume_daily": VOL})[-1]
+            self.assertEqual(outcome, "fail")
+            self.assertTrue(any("rewards-depth.json was not served" in d for d in details))
 
 
 class Readers(unittest.TestCase):

@@ -16,7 +16,7 @@ TOP_LEVEL = (
     {'start', 'end', 'checkedDays', 'days', 'as_of'},
     METADATA | {'ranks', 'rows', 'daily'},
     METADATA | {'rows'},
-    METADATA | {'contract', 'rows'},
+    METADATA | {'contract', 'rows', 'weeks'},
 )
 BALANCE_KEYS = {'day', 'block', 'balance', 'fundedPools', 'amounts', 'shares'}
 RECIPIENT_KEYS = {'block', 'distinctWallets', 'first', 'returning', 'claims', 'paid'}
@@ -30,12 +30,18 @@ def month_end(day):
     return following_day(day)[:7] != day[:7]
 
 
+def week_start(day):
+    day = date.fromisoformat(day)
+    return (day - timedelta(days=day.weekday())).isoformat()
+
+
 def usd(micro):
     return round(micro / 1_000_000, 2)
 
 
 class Depth:
     def __init__(self, saved=None):
+        fresh = saved is None
         saved = saved or {}
         self.flows = saved.get('flows', {})
         self.collateral = saved.get('collateral', [])
@@ -45,11 +51,22 @@ class Depth:
         self.month_baseline = {int(pool): count for pool, count in saved.get('month_baseline', {}).items()}
         self.month_count = saved.get('month_count', 0)
         self.month_micro = saved.get('month_micro', 0)
+        self.referral_weeks = saved.get('referral_weeks', [] if fresh else None)
+        self.week_claimants = set()
+        self.week_count = self.week_micro = 0
+        if not fresh and self.referral_weeks is not None:
+            self.week_claimants = set(saved['week_claimants'])
+            self.week_count = saved['week_count']
+            self.week_micro = saved['week_micro']
 
     def snapshot(self):
-        return dict(flows=self.flows, collateral=self.collateral, referral_days=self.referral_days,
-                    referral_months=self.referral_months, month_baseline=self.month_baseline,
-                    month_count=self.month_count, month_micro=self.month_micro)
+        saved = dict(flows=self.flows, collateral=self.collateral, referral_days=self.referral_days,
+                     referral_months=self.referral_months, month_baseline=self.month_baseline,
+                     month_count=self.month_count, month_micro=self.month_micro)
+        if self.referral_weeks is not None:
+            saved.update(referral_weeks=self.referral_weeks, week_claimants=sorted(self.week_claimants),
+                         week_count=self.week_count, week_micro=self.week_micro)
+        return saved
 
     def begin(self, owners, claims):
         self.owners = owners
@@ -87,6 +104,8 @@ class Depth:
             self.referral_days.append(dict(day=day, block=block,
                                            **self.recipient_counts(wallets, self.paid_owners, claim_count, claim_micro)))
             self.paid_owners.update(wallets)
+        if self.referral_weeks is not None:
+            self.record_week(day, block, claimants, claim_count, claim_micro)
         if month_end(day):
             if self.referral_days:
                 month_wallets = {self.owners[pool] for pool, (count, _) in state.claims.items()
@@ -97,17 +116,49 @@ class Depth:
             self.month_baseline = {pool: count for pool, (count, _) in state.claims.items()}
             self.month_count = self.month_micro = 0
 
+    def record_week(self, day, block, claimants, claim_count, claim_micro):
+        # Only pool ordinals are kept across UTC closes. The owner set exists in memory when a week closes.
+        self.week_claimants.update(claimants)
+        self.week_count += claim_count
+        self.week_micro += claim_micro
+        if date.fromisoformat(day).weekday() != 6:
+            return
+        monday = week_start(day)
+        if self.referral_days and monday in self.flows:
+            distinct = len({self.owners[pool] for pool in self.week_claimants})
+            first = sum(row['first'] for row in self.referral_days[-7:])
+            self.referral_weeks.append(dict(week=monday, through=day, block=block,
+                                            distinctWallets=distinct, first=first, returning=distinct - first,
+                                            claims=self.week_count, paid=usd(self.week_micro)))
+        self.week_claimants.clear()
+        self.week_count = self.week_micro = 0
+
+    def validate_pending_week(self, claims):
+        last = next(reversed(self.flows))
+        monday = week_start(following_day(last))
+        pending = [row for row in self.referral_days[-6:] if row['day'] >= monday]
+        if (self.referral_weeks is None or type(self.week_count) is not int or type(self.week_micro) is not int or
+                self.week_micro < 0 or self.week_count != sum(row['claims'] for row in pending) or
+                not max((row['distinctWallets'] for row in pending), default=0) <= len(self.week_claimants) <= self.week_count or
+                any(type(pool) is not int or pool not in claims for pool in self.week_claimants) or
+                (self.week_count == 0 and self.week_micro != 0) or
+                abs(usd(self.week_micro) - fsum(row['paid'] for row in pending)) > 0.0051 * (len(pending) + 1)):
+            raise ValueError('invalid pending referral week in checkpoint')
+
     def outputs(self):
         if not self.flows:
             return {}
         first, last = next(iter(self.flows)), next(reversed(self.flows))
         as_of = following_day(last) + 'T00:00:00Z'
         metadata = dict(ledgerThrough=last, source=SOURCE, as_of=as_of)
+        periods = dict(metadata, contract=REFERRAL_POOL, rows=self.referral_months)
+        if self.referral_weeks is not None:
+            periods['weeks'] = self.referral_weeks
         return dict(zip(FILES, (
             dict(start=first, end=last, checkedDays=len(self.flows), days=self.flows, as_of=as_of),
             dict(metadata, ranks=list(RANKS), rows=[r for r in self.collateral if month_end(r['day'])], daily=self.collateral),
             dict(metadata, rows=self.referral_days),
-            dict(metadata, contract=REFERRAL_POOL, rows=self.referral_months),
+            periods,
         )))
 
 
@@ -173,7 +224,7 @@ def validate(outputs, daily):
     dailies = rewards['rows']
     require(all(isinstance(row, dict) and set(row) == RECIPIENT_KEYS | {'day'} for row in dailies), 'invalid public referral day keys')
     require([r['day'] for r in dailies] == days[start:], 'referral day coverage mismatch')
-    by_month = defaultdict(list)
+    by_month, by_week = defaultdict(list), defaultdict(list)
     for row in dailies:
         day = row['day']
         metrics = rows[day]
@@ -181,6 +232,7 @@ def validate(outputs, daily):
                 row['paid'] == metrics['referral_claims_usd'] and row['distinctWallets'] <= metrics['referral_unique_claimants'],
                 f'referral day does not tie on {day}')
         by_month[day[:7]].append(row)
+        by_week[week_start(day)].append(row)
     require(all(isinstance(row, dict) and set(row) == RECIPIENT_KEYS | {'month', 'through'} for row in months['rows']),
             'invalid public referral month keys')
     require([r['through'] for r in months['rows']] == [day for day in days[start:] if month_end(day)], 'referral month coverage mismatch')
@@ -192,3 +244,17 @@ def validate(outputs, daily):
                 max(r['distinctWallets'] for r in group) <= row['distinctWallets'] <= sum(r['distinctWallets'] for r in group) and
                 abs(row['paid'] - fsum(r['paid'] for r in group)) <= 0.0051 * (len(group) + 1),
                 f"invalid referral month {row['month']}")
+    weeks = months['weeks']
+    require(isinstance(weeks, list) and all(isinstance(row, dict) and set(row) == RECIPIENT_KEYS | {'week', 'through'}
+                                            for row in weeks), 'invalid public referral week keys')
+    closes = [day for day in days[start:] if date.fromisoformat(day).weekday() == 6 and week_start(day) >= days[0]]
+    require([r['through'] for r in weeks] == closes, 'referral week coverage mismatch')
+    for row in weeks:
+        require(row['week'] == week_start(row['through']), 'invalid referral week')
+        group = by_week[row['week']]
+        require(count_ok(row) and row['block'] == group[-1]['block'] and row['claims'] == sum(r['claims'] for r in group) and
+                row['first'] == sum(r['first'] for r in group) and
+                max(r['distinctWallets'] for r in group) <= row['distinctWallets'] <= sum(r['distinctWallets'] for r in group) and
+                type(row['paid']) in (int, float) and isfinite(row['paid']) and row['paid'] >= 0 and
+                abs(row['paid'] - fsum(r['paid'] for r in group)) <= 0.0051 * (len(group) + 1),
+                f"invalid referral week {row['week']}")
