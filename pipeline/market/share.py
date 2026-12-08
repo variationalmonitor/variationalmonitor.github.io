@@ -20,8 +20,8 @@ DEXs' open interest history, from DefiLlama through peers_oi.json.
 
 Ratios are written to four decimals; a venue smaller than Omni gives a ratio above 1.
 
-share_levels.json, built here beside it and read only by the drill-down panel (a click on a Market Share chart or on
-Omni's share of on-chain open interest): the figures each ratio divides, per UTC day, in USD, with the ratio itself.
+share_levels.json, built here beside it for the drill-down panel and four-venue views: the figures each ratio divides,
+per UTC day, in USD, with the ratio itself.
   volume_7d    dates (share.json's), omni (Omni's volume over the seven days to the day), venues [{key, name, values
                (the venue's over the same days), pct (share.json's volume_7d ratio)}] for every charted venue
   oi_exchange  dates, omni (oi_daily's one-sided open interest, or the latest snapshot's on the current day), venues
@@ -70,7 +70,7 @@ def chart_ids(cfg):
 
 
 def fetch(store=STORE, offline=False, log=print):
-    """The publish job's part: one venues reading (hourly) and the charted venues' daily volume (once a UTC day)."""
+    """The publish job reads current venues and refreshes daily volume, retrying missing closes."""
     if offline:
         return
     cfg = config()

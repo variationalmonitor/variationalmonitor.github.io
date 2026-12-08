@@ -71,7 +71,7 @@ try {
     const dominance = card(page, 'sh.vol_dex');
     await awaitMode(dominance, 'Volume against perp DEXs, 7-day average');
     await select(page, mode(dominance), 'Four-venue share');
-    await awaitMode(dominance, 'Omni share of four venues');
+    await awaitMode(dominance, 'Omni volume share against perp DEXs');
     await syncChart(dominance);
     assert.equal(await dominance.count(), 1);
     assert.equal(Number(await dominance.locator('.share-value').getAttribute('data-value')), latestShare[1] / latestShare[2]);
@@ -87,7 +87,7 @@ try {
       await select(page, ruler(dominance, 'compare'), '7 days earlier');
       await page.waitForURL('**compare=7');
       await page.reload();
-      await awaitMode(dominance, 'Omni share of four venues');
+      await awaitMode(dominance, 'Omni volume share against perp DEXs');
       await ruler(dominance, 'compare').getByText('7D', { exact: true }).waitFor();
     }
     await dominance.getByRole('button', { name: /^About/ }).click();
@@ -178,7 +178,7 @@ try {
   await broken.route('**/data/fixed-basket-volume.json', request => request.fulfill({ status: 404, body: '{}' }));
   await go(broken, 'omni/share?card=sh.vol_dex&view=four-venue');
   const section = card(broken, 'sh.vol_dex');
-  await awaitMode(section, 'Omni share of four venues');
+  await awaitMode(section, 'Omni volume share against perp DEXs');
   await section.getByText('No archive data in this range', { exact: true }).waitFor();
   await select(broken, mode(section), 'Per venue');
   await awaitMode(section, 'Volume against perp DEXs, 7-day average');

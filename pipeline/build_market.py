@@ -243,10 +243,10 @@ def main(argv):
         "market/index.json": index,
     }
     # Market Share: Omni against the large exchanges and the perp DEXs. CoinGecko is read here (one venues reading per
-    # publish, daily volume once a UTC day); a failed fetch keeps the store's last copy and never stops the build.
+    # publish, daily volume with missing closes retried); a failed fetch keeps the store's last copy.
     share.fetch(STORE, offline=offline, log=log)
     out["share.json"], share_notes = share.build(out["volume_daily.json"], out["oi_daily.json"], peers_out, live, STORE, log=log)
-    # the figures behind Market Share's ratios, per day, for the drill-down panel (read only when a chart is clicked)
+    # the figures behind Market Share's ratios, per day, for the drill-down panel and four-venue views
     out["share_levels.json"] = share_notes.pop("levels")
     out["fixed-basket-volume.json"] = share.fixed_basket_volume(out["share_levels.json"])
     # the majors' quoted spread from our own snapshots

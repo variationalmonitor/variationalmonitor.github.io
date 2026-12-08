@@ -77,11 +77,12 @@ class Net:
     """urlopen stub: answers by URL from a table of documents, exceptions or Seq of them, and records every call."""
 
     def __init__(self, table):
-        self.table, self.calls = table, []
+        self.table, self.calls, self.timeouts = table, [], []
 
     def __call__(self, req, timeout=None):
         url = req.full_url
         self.calls.append(url)
+        self.timeouts.append(timeout)
         for key, answers in self.table.items():
             if key in url:
                 a = answers.pop(0) if isinstance(answers, Seq) else answers
@@ -178,6 +179,13 @@ class Readings(unittest.TestCase):
 
 
 class DailyVolume(unittest.TestCase):
+    @staticmethod
+    def midnight_series(values):
+        midnight = NOW.replace(hour=0, minute=0)
+        epoch = datetime(1970, 1, 1)
+        return [[(midnight + timedelta(days=offset) - epoch) // timedelta(milliseconds=1), amount]
+                for offset, amount in values.items()]
+
     def test_once_per_utc_day_without_the_partial_oldest_point_and_without_nulls(self):
         rh = fixture("volume_chart_robinhood-chain-lighter-futures.json")
         with tempfile.TemporaryDirectory() as store, Patched({"robinhood-chain-lighter-futures/volume_chart": rh,
@@ -208,6 +216,137 @@ class DailyVolume(unittest.TestCase):
             with Patched({"/volume_chart": http_error(500), "market_chart": http_error(500)}):
                 again = coingecko.refresh_volumes(store, ["variational-omni"], now=NOW + timedelta(days=2), log=lambda *a: None)
             self.assertEqual(again["venues"]["variational-omni"]["points"], pts)
+
+    def test_intraday_retry_fills_only_the_expected_point_of_an_incomplete_feed(self):
+        btc = {"prices": self.midnight_series({-6: 10, -5: 20, -1: 30, 0: 40})}
+        first = self.midnight_series({-6: 1, -5: 2, -1: 3, 0: None})
+        stale = self.midnight_series({-6: 1, -5: 8, -2: 8, -1: 8, 0: -1})
+        complete = self.midnight_series({-6: 1, -5: 9, -2: 9, -1: 9, 0: "4"})
+        zero = self.midnight_series({-6: 1, -1: 3, 0: "0"})
+        with tempfile.TemporaryDirectory() as store, Patched({"/market_chart": btc,
+                "/binance_futures/volume_chart": Seq([first, stale, complete]), "/okex_swap/volume_chart": zero}) as p:
+            ids = ["binance_futures", "okex_swap"]
+            read = lambda offset: coingecko.refresh_volumes(store, ids, now=NOW + offset, log=lambda *a: None)
+            initial = read(timedelta(0))
+            self.assertEqual(len(p.net.calls), 3)
+            read(timedelta(minutes=59, seconds=59))
+            self.assertEqual(len(p.net.calls), 3)
+            retry = read(timedelta(hours=1))
+            self.assertEqual(p.net.calls[3:], [coingecko.VOLUME_URL % "binance_futures"])
+            self.assertEqual(retry["venues"]["binance_futures"],
+                             dict(initial["venues"]["binance_futures"], close_retry_at="2026-11-30T14:05:00Z"))
+            self.assertEqual(retry["revisions"], initial["revisions"])
+            read(timedelta(hours=1, minutes=59, seconds=59))
+            self.assertEqual(len(p.net.calls), 4)
+            caught_up = read(timedelta(hours=2))
+            self.assertEqual(p.net.calls[3:], [coingecko.VOLUME_URL % "binance_futures"] * 2)
+            self.assertEqual(caught_up["venues"]["binance_futures"]["points"],
+                             {**initial["venues"]["binance_futures"]["points"], "2026-11-30": "4"})
+            self.assertEqual(caught_up["revisions"], initial["revisions"])
+            self.assertEqual(coingecko.venue_daily_usd(caught_up, ["binance_futures"])["2026-11-29"], 160)
+            self.assertEqual(coingecko.venue_daily_usd(caught_up, ["okex_swap"])["2026-11-29"], 0)
+            read(timedelta(hours=3))
+            self.assertEqual(len(p.net.calls), 5)
+
+    def test_btc_retry_uses_real_receipt_time_and_rejects_an_invalid_close(self):
+        btc = Seq([{"prices": self.midnight_series({-6: 10, -1: 20, 0: 0})},
+                   {"prices": self.midnight_series({-6: 10, -1: 99, 0: 40})}])
+        venue = self.midnight_series({-6: 1, -1: 3, 0: 4})
+        with tempfile.TemporaryDirectory() as store, Patched({"/market_chart": btc, "/volume_chart": venue}) as p:
+            received = NOW + timedelta(seconds=12)
+            with mock.patch.object(coingecko, "_utcnow", side_effect=[NOW, received, received + timedelta(seconds=4)]):
+                initial = coingecko.refresh_volumes(store, ["binance_futures"], log=lambda *a: None)
+            self.assertEqual(initial["btc_usd"]["fetched_at"], "2026-11-30T13:05:12Z")
+            self.assertNotIn("2026-11-30", initial["btc_usd"]["points"])
+            with mock.patch.object(coingecko, "_utcnow", return_value=NOW + timedelta(hours=1)):
+                coingecko.refresh_volumes(store, ["binance_futures"], log=lambda *a: None)
+            self.assertEqual(len(p.net.calls), 2)
+            with mock.patch.object(coingecko, "_utcnow", return_value=received + timedelta(hours=1)):
+                recovered = coingecko.refresh_volumes(store, ["binance_futures"], log=lambda *a: None)
+            self.assertEqual(p.net.calls[2:], [coingecko.BTC_URL])
+            self.assertEqual(recovered["btc_usd"]["points"], {"2026-11-29": 20, "2026-11-30": 40})
+            self.assertEqual(coingecko.venue_daily_usd(recovered, ["binance_futures"])["2026-11-29"], 160)
+
+    def test_rate_limited_intraday_retry_keeps_success_and_throttles_later_publishes(self):
+        btc = {"prices": self.midnight_series({-6: 10, -1: 20, 0: 40})}
+        incomplete = self.midnight_series({-6: 1, -1: 3})
+        recovered = self.midnight_series({-6: 1, -1: 99, 0: 4})
+        venue = Seq([incomplete, *[http_error(429, 1) for _ in range(len(coingecko.BACKOFF_S) + 1)], recovered])
+        with tempfile.TemporaryDirectory() as store, Patched({"/market_chart": btc, "/volume_chart": venue}) as p:
+            read = lambda elapsed: coingecko.refresh_volumes(store, ["binance_futures"], now=NOW + elapsed, log=lambda *a: None)
+            initial = read(timedelta(0))
+            failed = read(timedelta(hours=1))
+            prior_feed = initial["venues"]["binance_futures"]
+            self.assertEqual(failed["venues"]["binance_futures"], dict(prior_feed, close_retry_at="2026-11-30T14:05:00Z"))
+            self.assertEqual(coingecko.load_volumes(store), failed)
+            self.assertEqual(initial["revisions"], failed["revisions"])
+            calls = len(p.net.calls)
+            for minutes in (61, 65, 119):
+                self.assertEqual(read(timedelta(minutes=minutes)), failed)
+                self.assertEqual(len(p.net.calls), calls)
+            final = read(timedelta(hours=2))
+            self.assertEqual(p.net.calls[calls:], [coingecko.VOLUME_URL % "binance_futures"])
+            self.assertEqual(final["venues"]["binance_futures"]["points"], {"2026-11-29": 3, "2026-11-30": 4})
+            self.assertNotIn("close_retry_at", final["venues"]["binance_futures"])
+
+    def test_daily_volume_requests_share_the_existing_deadline(self):
+        btc = {"prices": self.midnight_series({-1: 20, 0: 40})}
+        with tempfile.TemporaryDirectory() as store, Patched({"/market_chart": btc}) as p:
+            read = lambda deadline: coingecko.refresh_volumes(store, ["binance_futures"], now=NOW,
+                                                             deadline=deadline, log=lambda *a: None)
+            self.assertEqual(read(p.t)["btc_usd"]["points"], {})
+            self.assertEqual(p.net.calls, [])
+            cached = read(p.t + coingecko.CALL_GAP_S)
+            self.assertEqual(p.net.calls, [coingecko.BTC_URL])
+            self.assertEqual(p.slept, [])
+            self.assertEqual(cached["btc_usd"]["points"], {"2026-11-30": 40})
+            self.assertEqual(cached["venues"], {})
+
+    def test_retry_after_at_deadline_cannot_start_another_http_request(self):
+        with tempfile.TemporaryDirectory() as store, Patched({"/market_chart": http_error(429, 7)}) as p:
+            coingecko.refresh_volumes(store, [], now=NOW, deadline=p.t + 7, log=lambda *a: None)
+            self.assertEqual(p.net.calls, [coingecko.BTC_URL])
+            self.assertEqual(p.net.timeouts, [7])
+            self.assertEqual(p.slept, [])
+
+    def test_numeric_retry_after_is_honored_within_the_shared_budget(self):
+        with tempfile.TemporaryDirectory() as store, Patched({"/market_chart": http_error(429, 120)}) as p:
+            coingecko.refresh_volumes(store, [], now=NOW, log=lambda *a: None)
+            self.assertEqual(p.net.calls, [coingecko.BTC_URL] * 2)
+            self.assertEqual(p.slept, [120])
+
+    def test_invalid_provider_epoch_cannot_discard_other_successful_closes(self):
+        btc = Seq([{"prices": self.midnight_series({-6: 10, -1: 20})},
+                   {"prices": self.midnight_series({-6: 10, -1: 20, 0: 40})}])
+        incomplete = self.midnight_series({-6: 1, -1: 3})
+        venue = Seq([incomplete, self.midnight_series({-6: 1, -1: 3, 0: 4})])
+        with tempfile.TemporaryDirectory() as store, Patched({"/market_chart": btc, "/aster/volume_chart":
+                Seq([incomplete, [[10 ** 30, 7]]]), "/binance_futures/volume_chart": venue}):
+            ids = ["aster", "binance_futures"]
+            first = coingecko.refresh_volumes(store, ids, now=NOW, log=lambda *a: None)
+            retry = coingecko.refresh_volumes(store, ids, now=NOW + timedelta(hours=1), log=lambda *a: None)
+            self.assertEqual(coingecko.load_volumes(store), retry)
+            self.assertEqual(retry["btc_usd"]["points"]["2026-11-30"], 40)
+            self.assertEqual(retry["venues"]["aster"], dict(first["venues"]["aster"], close_retry_at="2026-11-30T14:05:00Z"))
+            self.assertEqual(coingecko.venue_daily_usd(retry, ["binance_futures"])["2026-11-29"], 160)
+
+    def test_intraday_response_crossing_midnight_preserves_the_next_full_refresh(self):
+        btc = Seq([{"prices": self.midnight_series({-6: 10, -1: 20, 0: 40})},
+                   {"prices": self.midnight_series({-6: 10, -1: 20, 0: 41, 1: 50})}])
+        venue = Seq([self.midnight_series({-6: 1, -1: 3}), self.midnight_series({-6: 1, -1: 99, 0: 4, 1: 7}),
+                     self.midnight_series({-6: 1, -1: 3, 0: 5, 1: 8})])
+        with tempfile.TemporaryDirectory() as store, Patched({"/market_chart": btc, "/volume_chart": venue}) as p:
+            ids = ["binance_futures"]
+            coingecko.refresh_volumes(store, ids, now=NOW.replace(hour=22), log=lambda *a: None)
+            start = NOW.replace(hour=23, minute=59, second=59)
+            with mock.patch.object(coingecko, "_utcnow", side_effect=[start, start + timedelta(seconds=5)]):
+                late = coingecko.refresh_volumes(store, ids, log=lambda *a: None)["venues"][ids[0]]
+            self.assertEqual(late["fetched_at"], "2026-11-30T22:05:00Z")
+            self.assertEqual(late["points"], {"2026-11-29": 3, "2026-11-30": 4})
+            daily = coingecko.refresh_volumes(store, ids, now=start + timedelta(seconds=10), log=lambda *a: None)
+            self.assertEqual(p.net.calls[-2:], [coingecko.BTC_URL, coingecko.VOLUME_URL % ids[0]])
+            self.assertEqual(daily["btc_usd"]["points"]["2026-11-30"], 41)
+            self.assertEqual(daily["venues"][ids[0]]["points"], {"2026-11-29": 3, "2026-11-30": 5, "2026-12-01": 8})
 
 
 class DayStamp(unittest.TestCase):

@@ -11,12 +11,31 @@ function requireArchive(condition) {
   if (!condition) throw new Error('Malformed coverage archive');
 }
 
+const fourVenueView = {
+  view: 'four-venue', original: 'Per venue', label: 'Four-venue share',
+  controls: { compare: ['range', '7', '30', '90'] },
+};
+const volumeLabels = { unitLabel: '7D volume', amountLabel: '7D volume', missing: 'Incomplete four-venue window' };
+const oiLabels = { unitLabel: 'Open interest', amountLabel: 'open interest', missing: 'Incomplete four-venue observation' };
+
 export const COVERAGE = {
   share: {
-    view: 'four-venue', original: 'Per venue', label: 'Four-venue share', title: 'Omni share of four venues',
-    files: ['fixed-basket-volume'], source: 'Omni API, CoinGecko', controls: { compare: ['range', '7', '30', '90'] },
+    ...fourVenueView, title: 'Omni volume share against perp DEXs', includeReferenceDay: true,
+    files: ['fixed-basket-volume'], source: 'Omni API, CoinGecko',
     info: 'Omni’s share of combined volume at Omni, Hyperliquid, Aster and Lighter over seven UTC days. Each date requires all four venues. Change is the percentage-point difference from the comparison date. Hyperliquid includes HIP-3 and Lighter includes Robinhood Chain.',
     build: marketShare,
+  },
+  exchangeVolumeShare: {
+    ...fourVenueView, title: 'Omni volume share against CEXs',
+    files: ['share_levels'], source: 'Omni API, CoinGecko',
+    info: 'Omni’s share of combined volume over seven complete UTC days. The total adds Omni’s trading volume and futures volume at Binance, OKX and Bybit. Each date requires all four venues. Change is the percentage-point difference from the comparison date.',
+    build: ([file], window, state) => marketShareLevels(file.volume_7d, ['binance', 'okx', 'bybit'], window, state, volumeLabels),
+  },
+  dexOiShare: {
+    ...fourVenueView, title: 'Omni open interest share against perp DEXs',
+    files: ['share_levels'], source: 'Omni API, DefiLlama',
+    info: 'Omni’s share of combined one-sided open interest at Omni, Hyperliquid, Aster and Lighter at each UTC day-end. Each date requires all four venues. Change is the percentage-point difference from the comparison date. Hyperliquid includes HIP-3.',
+    build: ([file], window, state) => marketShareLevels(file.oi_dex, ['hyperliquid', 'aster', 'lighter'], window, state, oiLabels),
   },
   flows: {
     view: 'funding-cohorts', original: 'Total flows', label: 'Funding cohorts', title: 'Deposits and withdrawals by first funding month',
@@ -61,7 +80,7 @@ const control = (key, label, opts, preferred, compact = false) => ({
 const choice = (v, label, extra) => ({ v, label, ...extra });
 const infoPeriod = (name, start, end) => [name, stamp(start, end)];
 
-function volumeShare([, own, total]) {
+function shareOfTotal([, own, total]) {
   return Number.isFinite(own) && Number.isFinite(total) && total > 0 ? own / total : null;
 }
 
@@ -73,32 +92,64 @@ function pointsChange(value) {
 function marketShare([file], window, state) {
   requireArchive(Array.isArray(file.rows) && file.rows.every(row => Array.isArray(row) && validDay(row[0]) &&
     ((row[1] === null && row[2] === null) || (validMicro(row[1]) && validMicro(row[2]) && row[1] <= row[2]))));
-  const taken = file.rows.filter(([day]) => inside(window, day));
-  const firstAt = taken.findIndex(row => volumeShare(row) !== null);
+  return marketShareRows(file.rows, window, state, volumeLabels);
+}
+
+function marketShareLevels(block, keys, window, state, labels) {
+  const { dates, omni, venues } = block ?? {};
+  requireArchive(Array.isArray(dates) && Array.isArray(venues) && dates.every((day, i) =>
+    validDay(day) && isoDay(dayNum(day)) === day && (!i || dayNum(day) === dayNum(dates[i - 1]) + 1)));
+  const columns = [omni, ...keys.map(key => {
+    const matches = venues.filter(venue => venue?.key === key);
+    requireArchive(matches.length === 1);
+    return matches[0].values;
+  })];
+  requireArchive(columns.every(column => Array.isArray(column) && column.length === dates.length));
+  const rows = dates.map((day, i) => {
+    const amounts = columns.map(column => {
+      const value = column[i];
+      if (value === null) return null;
+      requireArchive(validAmount(value));
+      const cents = Math.round(value * 100);
+      requireArchive(Number.isSafeInteger(cents) && cents / 100 === value);
+      return cents;
+    });
+    if (amounts.includes(null)) return [day, null, null];
+    const total = amounts.reduce((sum, amount) => sum + amount, 0);
+    requireArchive(Number.isSafeInteger(total));
+    return total > 0 ? [day, amounts[0], total] : [day, null, null];
+  });
+  return marketShareRows(rows, window, state, labels, true);
+}
+
+function marketShareRows(archive, window, state, { unitLabel, amountLabel, missing }, showIsolated = false) {
+  const taken = archive.filter(([day]) => inside(window, day));
+  const firstAt = taken.findIndex(row => shareOfTotal(row) !== null);
   if (firstAt < 0) return {};
-  const rows = taken.slice(firstAt, taken.findLastIndex(row => volumeShare(row) !== null) + 1);
+  const rows = taken.slice(firstAt, taken.findLastIndex(row => shareOfTotal(row) !== null) + 1);
   const first = rows[0], latest = rows.at(-1);
   const lastDay = dayNum(latest[0]);
   const contrasts = [choice('range', 'First date in range', { short: 'Range', row: first })];
   for (const days of [7, 30, 90]) {
     const date = isoDay(lastDay - days);
-    const row = rows.find(row => row[0] === date && volumeShare(row) !== null);
+    const row = rows.find(row => row[0] === date && shareOfTotal(row) !== null);
     if (row && row !== first) contrasts.push(choice(String(days), `${days} days earlier`, { short: `${days}D`, row }));
   }
   const compare = control('compare', 'Comparison baseline', contrasts, state.compare, true);
-  const baseline = compare.cur.row, value = volumeShare(latest);
-  const change = baseline === latest ? null : value - volumeShare(baseline);
-  const values = rows.map(volumeShare);
+  const baseline = compare.cur.row, value = shareOfTotal(latest);
+  const change = baseline === latest ? null : value - shareOfTotal(baseline);
+  const values = rows.map(shareOfTotal), breaks = values.includes(null);
   const amounts = index => rows.map(row => row[index] == null ? null : row[index] / 100);
   const period = stamp(baseline[0], latest[0]);
   return {
     controls: [compare], details: change === null ? [] : [infoPeriod('Compared', baseline[0], latest[0])], asOf: latest[0],
     view: {
-      type: 'time', range: window.range, grain: 'd', unit: 'pct', unitLabel: '7D volume', inspectMissing: true,
+      type: 'time', range: window.range, grain: 'd', unit: 'pct', unitLabel, inspectMissing: true,
       x: rows.map(([key]) => ({ key, label: fmtDate(key) })),
-      series: [{ id: 'omni-share', label: 'Omni share', color: 'blue', mark: 'line', breaks: values.includes(null), draw: values, values }],
-      tipExtra: [{ label: 'Combined 7D volume', unit: 'usd', values: amounts(2) }, { label: 'Omni 7D volume', unit: 'usd', values: amounts(1) }],
-      emptyTip: () => 'Incomplete four-venue window',
+      series: [{ id: 'omni-share', label: 'Omni share', color: 'blue', mark: 'line', breaks, draw: values, values,
+        ...(showIsolated ? { gappy: values.length === 1, path: breaks ? values : null } : {}) }],
+      tipExtra: [{ label: `Combined ${amountLabel}`, unit: 'usd', values: amounts(2) }, { label: `Omni ${amountLabel}`, unit: 'usd', values: amounts(1) }],
+      emptyTip: () => missing,
       headline: { value, unit: 'pct', text: percent.format(value), label: period, delta: change === null ? null : { v: change, unit: 'pp' } },
       plotSummary: { value, text: percent.format(value), change, changeText: change === null ? null : pointsChange(change), date: baseline[0] },
     },

@@ -1465,7 +1465,7 @@ export class Card {
     this.cfg = { source: spec.source, toggles: [] };
     this.cumOff = this.cumLock = false;
     this.watchWidth(null);
-    const window = coverageWindow(this.app.G.range, refOf(this.app), this.entry.coverage !== 'share');
+    const window = coverageWindow(this.app.G.range, refOf(this.app), !spec.includeReferenceDay);
     let result;
     try {
       result = files ? spec.build(files, window, this.st) : {};

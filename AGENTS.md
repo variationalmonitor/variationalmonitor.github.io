@@ -2698,6 +2698,13 @@ Genesis Distribution uses confirmed transfers to the original recipient wallet. 
 - Four existing cards have additional views. Market Share uses seven complete UTC days of volume from Omni,
   Hyperliquid, Aster and Lighter. A missing venue leaves a gap. The four-venue series is rebuilt from
   `share_levels.json` in the ordinary market build.
+- The Four-venue share view on **Volume against CEXs, 7-day average** divides Omni volume by the combined
+  seven-day volume of Omni, Binance, OKX and Bybit. On **Open interest against perp DEXs** it divides Omni
+  closing open interest by the combined closing open interest of Omni, Hyperliquid, Aster and Lighter. Both read
+  the matching daily levels in `share_levels.json` and require an observation from every member.
+- A successful CoinGecko daily response can arrive before it includes the latest midnight observation.
+  The existing publish retries each incomplete price or volume feed after at least an hour. A feed with the
+  required observation stays on the daily refresh.
 - Deposits groups gross user deposits and withdrawals by month of first funding. The page range controls the
   default view. Selecting an activity month uses that month independently. Pool concentration uses day-end balances
   for the largest 10, 100 and 1,000 settlement pools. Referral reward recipients count distinct pool owners for

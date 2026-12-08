@@ -521,7 +521,7 @@ export const CATALOG = [
     headline: { rule: 'value', path: 'latest.tiles.oi_binance', label: 'Latest', unit: 'pct' },
   },
   {
-    id: 'sh.vol_ex', tab: 'omni/share', span: 6, title: 'Volume against exchanges, 7-day average',
+    id: 'sh.vol_ex', tab: 'omni/share', span: 6, coverage: 'exchangeVolumeShare', title: 'Volume against CEXs, 7-day average',
     info: "Omni's volume over the trailing seven UTC days as a percentage of each exchange's futures volume over the same days. Exchange volumes are CoinGecko's daily figures in BTC, converted to USD at CoinGecko's BTC price.",
     source: 'Omni API, CoinGecko', file: 'share',
     drill: [{ k: 'venues', of: 'volume_7d', only: ['binance', 'okx', 'bybit'], name: 'Volume', sub: '7 days', pct: true }],
@@ -546,7 +546,7 @@ export const CATALOG = [
     series: [S('oi.binance', 'Binance', 'amber'), S('oi.okx', 'OKX', 'grey2'), S('oi.bybit', 'Bybit', 'coral')],
   },
   {
-    id: 'sh.oi_dex', tab: 'omni/share', span: 6, title: 'Open interest against perp DEXs',
+    id: 'sh.oi_dex', tab: 'omni/share', span: 6, coverage: 'dexOiShare', title: 'Open interest against perp DEXs',
     info: "Omni's one-sided open interest as a percentage of Hyperliquid's, Aster's and Lighter's at the end of each UTC day, per DefiLlama. Each contract is counted once; Hyperliquid's own figure counts both sides and is halved. Hyperliquid includes its HIP-3 markets.",
     source: 'Omni API, DefiLlama', file: 'share',
     drill: [{ k: 'venues', of: 'oi_dex', name: 'Open interest', sub: 'one-sided', pct: true }],

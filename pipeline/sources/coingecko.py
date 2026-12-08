@@ -18,6 +18,7 @@ The second half of this module reads the other venues for Market Share (see the 
 """
 import gzip
 import json
+import math
 import os
 import time
 import urllib.error
@@ -130,7 +131,7 @@ def as_of(cache):
 #   Saved as <store>/coingecko/derivatives/<YYYYMMDDTHHMMZ>.json.gz, every venue's entry as returned except the
 #   descriptive text fields in DROP_FIELDS (3 KB a reading against 21 KB), so open interest history accrues: CoinGecko
 #   keeps none.
-# Once per UTC day, per venue id and for the BTC price:
+# Once per UTC day, per venue id and for the BTC price, with hourly retries for a missing latest close:
 #   GET /exchanges/<id>/volume_chart?days=365      daily volume in BTC
 #   GET /coins/bitcoin/market_chart?vs_currency=usd&days=365&interval=daily
 #   Kept in <store>/coingecko/venue_volume.json, append-only like the cache above.
@@ -165,21 +166,24 @@ def _utcnow():
 def _fetch(url, deadline):
     """Parsed JSON, retrying a 429, a 5xx or a network error with backoff while the run's budget lasts."""
     for attempt in range(len(BACKOFF_S) + 1):
+        remaining = deadline - _clock()
+        if remaining <= 0:
+            raise RuntimeError("coingecko: time budget exhausted for %s" % url)
         wait = BACKOFF_S[min(attempt, len(BACKOFF_S) - 1)]
         try:
             req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
-            with urllib.request.urlopen(req, timeout=40) as r:
+            with urllib.request.urlopen(req, timeout=min(40, remaining)) as r:
                 return json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             if e.code != 429 and e.code < 500:
                 raise RuntimeError("coingecko: HTTP %d for %s" % (e.code, url))
             after = (e.headers or {}).get("Retry-After") if hasattr(e, "headers") else None
-            if after and str(after).isdigit():
-                wait = min(60, max(1, int(after)))
+            if after and str(after).isdecimal():
+                wait = max(1, float(after))
             last = "HTTP %d" % e.code
         except (urllib.error.URLError, ValueError, OSError) as e:
             last = str(e)[:80]
-        if attempt == len(BACKOFF_S) or _clock() + wait > deadline:
+        if attempt == len(BACKOFF_S) or _clock() + wait >= deadline:
             raise RuntimeError("coingecko: %s for %s" % (last, url))
         _sleep(wait)
     raise RuntimeError("coingecko: no answer for %s" % url)
@@ -294,39 +298,75 @@ def _complete_points(pairs):
 
 
 def refresh_volumes(store, ids, now=None, deadline=None, log=print):
-    """Fetch the daily volume of each id (and the BTC price series) not yet fetched on this UTC day. Returns the cache."""
-    now = now or _utcnow()
-    today = now.strftime("%Y-%m-%d")
+    """Refresh each feed daily and retry a missing UTC close at most hourly. Return the cache."""
+    read_time = _utcnow if now is None else lambda: now
+    started = read_time()
+    today = started.date().isoformat()
+    timestamp_format = "%Y-%m-%dT%H:%M:%SZ"
     cache = load_volumes(store)
-    deadline = deadline or _clock() + BUDGET_S
-    cutoff = (now - timedelta(days=FREEZE_AFTER_DAYS)).strftime("%Y-%m-%d")
-    due = [("btc", None)] if (cache["btc_usd"].get("fetched_at") or "")[:10] != today else []
-    due += [("venue", i) for i in ids if ((cache["venues"].get(i) or {}).get("fetched_at") or "")[:10] != today]
-    changed, failed = [], []
-    for kind, i in due:
-        if changed or failed:
-            _sleep(CALL_GAP_S)
+    deadline = _clock() + BUDGET_S if deadline is None else deadline
+    cutoff = (started - timedelta(days=FREEZE_AFTER_DAYS)).date().isoformat()
+
+    def usable_close(value, btc):
         try:
-            if kind == "btc":
-                ans = _fetch(BTC_URL, deadline)
-                pts = _complete_points(ans["prices"])
-                block, label = cache["btc_usd"], "btc_usd"
-            else:
-                ans = _fetch(VOLUME_URL % i, deadline)
-                pts = _complete_points(ans)
-                block, label = cache["venues"].setdefault(i, {"fetched_at": None, "points": {}}), i
+            amount = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        return not isinstance(value, bool) and math.isfinite(amount) and (amount > 0 if btc else amount >= 0)
+
+    feeds = [(None, cache["btc_usd"])] + [(i, cache["venues"].get(i)) for i in dict.fromkeys(ids)]
+    due = []
+    for i, block in feeds:
+        fetched_at = (block or {}).get("fetched_at") or ""
+        if fetched_at[:10] != today:
+            due.append((i, block, False))
+        elif not usable_close(block["points"].get(today), i is None):
+            last = max(fetched_at, block.get("close_retry_at") or "")
+            if started - datetime.strptime(last, timestamp_format) >= timedelta(hours=1):
+                due.append((i, block, True))
+
+    changed, failed = [], []
+    recorded_retry = False
+    for i, block, close_only in due:
+        if changed or failed:
+            if _clock() + CALL_GAP_S >= deadline:
+                break
+            _sleep(CALL_GAP_S)
+        if _clock() >= deadline:
+            break
+        btc = i is None
+        label = "btc_usd" if btc else i
+        try:
+            ans = _fetch(BTC_URL if btc else VOLUME_URL % i, deadline)
+            pts = _complete_points(ans["prices"] if btc else ans)
+            if today in pts and not usable_close(pts[today], btc):
+                del pts[today]
+            if close_only:
+                # Keep the whole history from the regular daily read and fill only its missing close.
+                if today not in pts:
+                    raise RuntimeError("coingecko: no usable 00:00 UTC point stamped %s" % today)
+                pts = {today: pts[today]}
             if not pts:
                 raise RuntimeError("coingecko: no 00:00 UTC points for %s" % label)
-        except (RuntimeError, KeyError, TypeError, ValueError) as e:
-            failed.append(i if kind == "venue" else "btc_usd")
+        except (RuntimeError, KeyError, TypeError, ValueError, OverflowError, OSError) as e:
+            if close_only:
+                block["close_retry_at"] = read_time().strftime(timestamp_format)
+                recorded_retry = True
+            failed.append(label)
             log("  coingecko daily volume failed for %s (%s); the last copy stays" % (i or "the BTC price", e))
-            if _clock() + CALL_GAP_S > deadline:
-                break
             continue
+
+        if block is None:
+            block = cache["venues"].setdefault(i, {"fetched_at": None, "points": {}})
+        received = read_time().strftime(timestamp_format)
         _merge(block["points"], pts, cutoff, cache["revisions"], label)
-        block["fetched_at"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        if close_only and received[:10] != today:
+            block["close_retry_at"] = received       # the new UTC day still gets its full daily read
+        else:
+            block.pop("close_retry_at", None)
+            block["fetched_at"] = received
         changed.append(label)
-    if changed:
+    if changed or recorded_retry:
         path = _volumes_path(store)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = path + ".tmp"
