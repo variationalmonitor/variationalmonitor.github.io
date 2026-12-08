@@ -163,6 +163,11 @@ REQUIRED = {
             "calc", "unlock"],
     "flow": ["as_of", "monthly"],
     # the figures behind Market Share's ratios, per day, read only by the drill-down panel (market/share.py)
+    "fixed-basket-volume": ["as_of", "venueNames", "rows"],
+    "flows-daily": ["as_of", "start", "end", "checkedDays", "days"],
+    "collateral-depth": ["as_of", "ledgerThrough", "source", "ranks", "rows", "daily"],
+    "rewards-daily": ["as_of", "source", "ledgerThrough", "rows"],
+    "rewards-depth": ["as_of", "source", "contract", "ledgerThrough", "rows"],
     "share_levels": ["as_of", "volume_7d", "oi_exchange", "oi_dex", "peers"],
     "funding_map": ["as_of", "window_days", "groups", "tickers", "vol_window", "dates", "rate"],
     # range_end: the day every range ends on, the build's (spec 50); as_of and readings keep the newest reading apart
@@ -3268,6 +3273,83 @@ def check_share(rep, docs, now):
         rep.check("freshness", "Market Share: CoinGecko copies current, its basis as checked on 30 Nov 2026", soft, warn=True)
 
 
+def check_coverage_views(rep, docs):
+    """Reconcile published chart inputs against the existing venue, accounts and reward series."""
+    volume = docs["share_levels"]["volume_7d"]
+    basket = docs["fixed-basket-volume"]
+    venues = {v["key"]: v["values"] for v in volume["venues"]}
+    bad = []
+    if basket["venueNames"] != ["Omni", "Hyperliquid", "Aster", "Lighter"] or [r[0] for r in basket["rows"]] != volume["dates"]:
+        bad.append("fixed-basket-volume: unexpected venues or dates")
+    for i, (day, omni, total) in enumerate(basket["rows"]):
+        parts = [volume["omni"][i]] + [venues[k][i] for k in ("hyperliquid", "aster", "lighter")]
+        expected = (None, None)
+        if all(v is not None for v in parts):
+            amounts = [int(round(decimal.Decimal(str(v)) * 100)) for v in parts]
+            if sum(amounts) > 0:
+                expected = amounts[0], sum(amounts)
+        if (omni, total) != expected:
+            bad.append("fixed-basket-volume: incorrect seven-day window on " + day)
+    rep.check("ties", "four-venue share uses all four volumes over the same seven UTC days", bad)
+
+    accounts, rewards = docs["accounts"], docs["rewards"]
+    flows, pools = docs["flows-daily"], docs["collateral-depth"]
+    recipients, months = docs["rewards-daily"], docs["rewards-depth"]
+    bad = []
+    dates = accounts["dates"]
+    if sorted(flows["days"]) != dates or [row["day"] for row in pools["daily"]] != dates:
+        bad.append("funding cohorts or collateral differ from the dates of accounts")
+    if not (flows["end"] == pools["ledgerThrough"] == recipients["ledgerThrough"] == months["ledgerThrough"] == dates[-1]):
+        bad.append("chain views end on different days")
+    if pools["ranks"] != [10, 100, 1000]:
+        bad.append("collateral ranks differ from the chart contract")
+    for i, row in enumerate(pools["daily"]):
+        day, balance = row["day"], row["balance"]
+        amounts, shares = row["amounts"], row["shares"]
+        if day not in flows["days"]:
+            continue
+        if (balance != accounts["pool_balance"][i] or len(amounts) != 3 or sorted(amounts) != amounts
+                or len(shares) != 3 or min(amounts) < 0 or max(amounts) > balance + .011):
+            bad.append("collateral balances or ranks fail on " + day)
+        if ((balance and any(s is None or abs(s - a / balance) > .000001 for a, s in zip(amounts, shares)))
+                or (balance == 0 and shares != [None, None, None])):
+            bad.append("collateral shares fail on " + day)
+        cohort_amounts = list(flows["days"][day].values())
+        for col, field in enumerate(("deposits", "withdrawals")):
+            raw = [v[col] for v in cohort_amounts]
+            if any(type(v) is not int or v < 0 for v in raw) or abs(sum(raw) / 1e6 - accounts[field][i]) > .005001:
+                bad.append("funding cohorts differ from " + field + " on " + day)
+    month_closes = [r for r in pools["daily"] if
+                    (dt.date.fromisoformat(r["day"]) + dt.timedelta(days=1)).day == 1]
+    if month_closes != pools["rows"]:
+        bad.append("month-end concentration differs from the daily closing observation")
+    if dates and (flows["start"] != dates[0] or flows["checkedDays"] != len(dates)):
+        bad.append("funding coverage differs from the verified dates")
+    monthly_rows = {}
+    paid = dict(zip(rewards["dates"], rewards["referral"]))
+    daily = recipients["rows"]
+    if not daily or [r["day"] for r in daily] != [d for d in dates if d >= daily[0]["day"]]:
+        bad.append("referral history has missing or repeated dates")
+    for r in daily:
+        day = r["day"]
+        if (abs(r["paid"] - paid.get(day, 0)) > .011 or r["distinctWallets"] != r["first"] + r["returning"]
+                or not 0 <= r["distinctWallets"] <= r["claims"] or min(r["first"], r["returning"]) < 0):
+            bad.append("referral payouts or recipient counts fail on " + day)
+        monthly_rows.setdefault(day[:7], []).append(r)
+    complete = [m for m, rows in monthly_rows.items() if
+                (dt.date.fromisoformat(rows[-1]["day"]) + dt.timedelta(days=1)).day == 1]
+    if [r["month"] for r in months["rows"]] != complete:
+        bad.append("monthly referral cohorts lack a complete month or include a partial month")
+    for r in months["rows"]:
+        members = monthly_rows[r["month"]]
+        if (r["through"] != members[-1]["day"] or r["first"] != sum(d["first"] for d in members)
+                or r["claims"] != sum(d["claims"] for d in members) or r["distinctWallets"] != r["first"] + r["returning"]
+                or not max(d["distinctWallets"] for d in members) <= r["distinctWallets"] <= sum(d["distinctWallets"] for d in members)
+                or abs(r["paid"] - sum(d["paid"] for d in members)) > .0051 * (len(members) + 1)):
+            bad.append("monthly referral counts or payouts fail in " + r["month"])
+    rep.check("ties", "daily and monthly chain views reconcile to official closes, gross flows and payouts", bad)
+
+
 def check_share_levels(rep, docs):
     """share_levels.json, the figures each Market Share ratio divides: every ratio is share.json's, Omni's figure the
     site's own (volume_daily over seven days, oi_daily or the latest snapshot's on the current day, peers_oi), the
@@ -4139,6 +4221,7 @@ def main():
         ("ties", lambda: check_tradfi_basis(rep, docs)),
         ("ties", lambda: check_depositors(rep, docs)),
         ("ties", lambda: check_share_levels(rep, docs)),
+        ("ties", lambda: check_coverage_views(rep, docs)),
         ("ties", lambda: check_days(rep, docs)),
         ("ties", lambda: check_share(rep, docs, now)),
         ("ties", lambda: check_funding_map(rep, docs)),

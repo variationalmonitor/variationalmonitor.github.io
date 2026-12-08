@@ -25,6 +25,8 @@ A state saved by an older aggregator (STATE_VERSION in pipeline/onchain/aggregat
 keeps that state's registry.bin.gz and anchors.json and takes agg_state.json.gz from pipeline/onchain/seed/, built from
 the full local ledger (`pipeline/onchain/run.py seed`). Bootstrapping from the seed re-reads every block after the
 seed's last complete day once, about 100 seconds per day of blocks, and the new state goes to the data branch at once.
+The optional verified depth checkpoint can be newer than the durable registry. It takes the normal bootstrap path,
+which fills the remaining factory prefix and verifies its order before reading transfers after the seeded close.
 """
 import argparse
 import datetime as dt
@@ -44,6 +46,8 @@ RETENTION_REPLAY_DAYS = 7
 TIMEOUT_S = 40 * 60
 SEED_DIR = os.path.join(ROOT, "pipeline", "onchain", "seed")
 OUTPUT_OF_VERSION = "paying.json"  # an aggregate the current state version writes and older ones did not
+DEPTH_SEED = "depth_state.json.gz"
+DEPTH_INFO = "DEPTH_INFO.json"
 
 
 def aggregator():
@@ -169,15 +173,32 @@ def prepare_retention(p, source, args, due, now, agg, token=None, cache_key=None
     return source, None, None
 
 
+def check_depth_bundle(folder, agg):
+    bundle = {name: read_json(os.path.join(folder, name)) for name in agg.D.FILES}
+    daily = read_json(os.path.join(folder, "daily.json"))
+    if not daily or not all(bundle.values()):
+        return "missing completed-day depth files"
+    try:
+        agg.D.validate(bundle, daily)
+    except (KeyError, IndexError, AttributeError, TypeError, ValueError) as exc:
+        return str(exc)
+    return None
+
+
 def increment(args):
     p = paths()
     today = dt.datetime.utcnow().date() if not args.today else dt.date.fromisoformat(args.today)
     yesterday = (today - dt.timedelta(days=1)).isoformat()
     have = last_complete_day(p["aggregates"])
+    agg = aggregator()
+    depth_seed = os.path.join(args.seed_dir, DEPTH_SEED)
+    depth_info = read_json(os.path.join(args.seed_dir, DEPTH_INFO))
+    depth_required = depth_info is not None or os.path.isfile(depth_seed)
+    depth_stale = depth_required and check_depth_bundle(p["aggregates"], agg) is not None
     # aggregates written by an older aggregator lack what the builders now read: run at once rather than at the next
     # UTC day, or every build until then would fail (the first publish after a state version change)
     stale = have is not None and not os.path.exists(os.path.join(p["aggregates"], OUTPUT_OF_VERSION))
-    due = not have or have < yesterday or args.force or stale
+    due = not have or have < yesterday or args.force or stale or depth_stale
     cache_day, branch_day = state_day(p["cache_state"]), state_day(p["branch_state"])
     if cache_day is None and branch_day is None:
         log("::warning::on-chain: no indexer state in the cache or on the data branch; the on-chain files cannot advance "
@@ -185,7 +206,10 @@ def increment(args):
         output("updated", 0)
         return 0
     source = p["cache_state"] if (cache_day or "") >= (branch_day or "") else p["branch_state"]
-    agg = aggregator()
+    if due and depth_required and not agg.checkpoint_has_depth(os.path.join(source, "agg_state.json.gz")):
+        other = p["branch_state"] if source == p["cache_state"] else p["cache_state"]
+        if state_day(other) and agg.checkpoint_has_depth(os.path.join(other, "agg_state.json.gz")):
+            source = other
     R = agg.R
     payouts = retention_seed = cache_key = None
     if not args.today:   # --today is the existing deterministic increment test clock
@@ -216,7 +240,22 @@ def increment(args):
     if retention_seed:
         shutil.copy2(retention_seed, os.path.join(run_state, "agg_state.json.gz"))
     seeded = None
-    version = agg.state_version(os.path.join(run_state, "agg_state.json.gz"))
+    recovery_block = payouts.get("recovery_block") if payouts else None
+    state_path = os.path.join(run_state, "agg_state.json.gz")
+    if depth_required and not recovery_block and not agg.checkpoint_has_depth(state_path):
+        day = (depth_info or {}).get("last_complete_day")
+        if not day or day > yesterday or agg.state_version(depth_seed) != agg.STATE_VERSION or not agg.checkpoint_has_depth(depth_seed):
+            log("::warning::on-chain: verified depth seed is unavailable for this UTC day; keeping prior aggregates")
+            output("updated", 0)
+            shutil.rmtree(p["run"], ignore_errors=True)
+            return 0
+        # The bootstrap keeps the anchored registry prefix and fetches only the uncovered factory tail before the seed.
+        shutil.copy2(depth_seed, state_path)
+        seeded = day
+        if payouts and payouts["since"] != R.midnight(day) + R.DAY - 1:
+            payouts = None  # the independent payout checkpoint retains its own replay interval
+        log("on-chain: starting daily depth from the verified UTC close of %s" % day)
+    version = agg.state_version(state_path)
     if version != agg.STATE_VERSION:
         seed = os.path.join(args.seed_dir, "agg_state.json.gz")
         seed_info = read_json(os.path.join(args.seed_dir, "SEED_INFO.json")) or {}
@@ -234,7 +273,6 @@ def increment(args):
     os.makedirs(os.path.join(ROOT, ".cache", "onchain"), exist_ok=True)   # the aggregator writes a diagnostic there
     runner = args.runner or [sys.executable or "python3", os.path.join(ROOT, "pipeline", "onchain", "run.py")]
     cmd = list(runner) + ["ci", "--state-dir", run_state, "--out", run_out]
-    recovery_block = payouts.get("recovery_block") if payouts else None
     if recovery_block:
         cmd += ["--to-block", str(recovery_block)]
     if payouts:
@@ -266,6 +304,26 @@ def increment(args):
         log("retention: private catch-up checkpoint complete through %s" % new_day)
         output("updated", 1)
         return 0
+    if depth_required:
+        problem = None
+        if code != 0:
+            problem = "increment exit %s" % code
+        else:
+            problem = check_depth_bundle(run_out, agg)
+            if not problem:
+                try:
+                    completed, _ = agg.State.load(state_path)
+                    if completed.depth is None or completed.rows[completed.day][0] != new_day:
+                        problem = "depth checkpoint and aggregate dates differ"
+                except (OSError, KeyError, ValueError, TypeError, IndexError, EOFError, agg.StateVersionError):
+                    problem = "depth checkpoint is missing or damaged"
+            if not problem and have and new_day == have < yesterday and not depth_stale:
+                problem = "the next UTC close is not indexed yet"
+        if problem:
+            log("::warning::on-chain depth not adopted (%s); keeping the files through %s" % (problem, have))
+            output("updated", 0)
+            shutil.rmtree(p["run"], ignore_errors=True)
+            return 0
     if code not in (0, 4) or not new_day or (have and new_day < have) or state_day(run_state) is None:
         log("::warning::on-chain increment failed (exit %s, last complete day %s); keeping the files through %s"
             % (code, new_day, have))

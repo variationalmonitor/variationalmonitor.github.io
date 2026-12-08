@@ -2693,6 +2693,18 @@ The Rewards section sits between Token and Research. Its Rewards link keeps the 
 Genesis Distribution uses confirmed transfers to the original recipient wallet. The five tiles, destination breakdown, recipient list, and holding chart share the verified ledger. The destination breakdown is cumulative. The holding chart separates waves only when a verified boundary is supplied. Trading retention is a separate **hourly** aggregate joined to dated Omni trades. The daily line and the trailing seven-day headline measure different periods. An unknown or changed distribution history withholds the trading result. Public token pages require the existing launch authorization.
 
 
+## Changes on 8 Dec 2026
+
+- Four existing cards have additional views. Market Share uses seven complete UTC days of volume from Omni,
+  Hyperliquid, Aster and Lighter. A missing venue leaves a gap. The four-venue series is rebuilt from
+  `share_levels.json` in the ordinary market build.
+- Deposits groups gross user deposits and withdrawals by month of first funding. The page range controls the
+  default view. Selecting an activity month uses that month independently. Pool concentration uses day-end balances
+  for the largest 10, 100 and 1,000 settlement pools. Referral reward recipients count distinct pool owners for
+  each day or complete month. A wallet's first payout determines whether it is new to that period.
+- These chain views advance together after a verified UTC close in the existing on-chain increment. The gate
+  reconciles gross flows, collateral and referral payouts with Accounts and Rewards, including month-end observations.
+
 ## Checks before a push
 
     /usr/bin/python3 -m unittest discover -s tests -p "test_*.py"

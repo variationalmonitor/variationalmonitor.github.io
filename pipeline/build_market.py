@@ -248,6 +248,7 @@ def main(argv):
     out["share.json"], share_notes = share.build(out["volume_daily.json"], out["oi_daily.json"], peers_out, live, STORE, log=log)
     # the figures behind Market Share's ratios, per day, for the drill-down panel (read only when a chart is clicked)
     out["share_levels.json"] = share_notes.pop("levels")
+    out["fixed-basket-volume.json"] = share.fixed_basket_volume(out["share_levels.json"])
     # the majors' quoted spread from our own snapshots
     out["spread_majors.json"] = outputs.spread_majors_json(days)
     outputs.add_trailing_shares(out["tradfi.json"], out["volume_daily.json"], start=first_tradfi, oj=out["oi_daily.json"])

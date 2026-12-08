@@ -1062,6 +1062,18 @@ def cmd_verify(db, args):
 REG_RECORD = 46  # pool address (20) + user address (20) + creation block (u32) + log index (u16)
 
 
+def registry_sha256(db, before):
+    """Hash the canonical registry prefix, without exposing addresses in the aggregate seed."""
+    import hashlib
+    import struct
+    digest = hashlib.sha256()
+    for pool, owner, block, lidx in db.execute(
+            "SELECT a.a, u.a, p.block, p.lidx FROM pools p JOIN addr a ON a.id=p.id JOIN addr u ON u.id=p.user "
+            "WHERE p.block<? ORDER BY p.block, p.lidx", (before,)):
+        digest.update(bytes(pool) + bytes(owner) + struct.pack(">IH", block, lidx))
+    return digest.hexdigest()
+
+
 def cmd_export_registry(db, args):
     """Write the pool registry in creation order: the only part of the store CI needs besides the aggregator state."""
     import gzip
@@ -1095,7 +1107,8 @@ def cmd_bootstrap(db, args):
     with gzip.open(os.path.join(args.state_dir, "agg_state.json.gz"), "rt") as handle:
         extra = C.json.load(handle)["extra"]
     with open(os.path.join(args.state_dir, "anchors.json")) as handle:
-        anchors = C.json.load(handle)["anchors"]
+        anchor_doc = C.json.load(handle)
+    anchors = anchor_doc["anchors"]
     next_block = extra["next_block"]
     book = AddrBook(db)
     vault = book.get(C.a2b(C.VAULT))
@@ -1111,7 +1124,8 @@ def cmd_bootstrap(db, args):
         n += 1
     db.executemany("INSERT OR REPLACE INTO anchors(day, block, ts) VALUES(?,?,?)", [tuple(a) for a in anchors])
     C.set_meta(db, "floor_block", next_block)
-    db.execute("INSERT INTO progress(stream, seg, cur) VALUES('factory', 0, ?)", (next_block,))
+    factory_next = min(next_block, int(anchor_doc["through_block"]) + 1)
+    db.execute("INSERT INTO progress(stream, seg, cur) VALUES('factory', 0, ?)", (factory_next,))
     db.commit()
     print("bootstrap: %d pools, store floor %d" % (n, next_block))
 

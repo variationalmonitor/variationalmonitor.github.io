@@ -2,7 +2,7 @@
 """On-chain adapter: data/onchain/*.json (pipeline/onchain) -> site/data/ in the site's data contract.
 
 Writes treasury.json, olp_chain.json, accounts.json, pools_snapshot.json, tvl.json, cohorts.json, cohorts_traded.json
-and rewards.json. Python standard library only.
+and rewards.json plus the validated daily-depth bundle when it is present. Python standard library only.
 
   /usr/bin/python3 pipeline/build_chain.py            rebuild the seven files (safe to re-run)
   /usr/bin/python3 pipeline/build_chain.py --check    validate them against the contract invariants and print
@@ -29,6 +29,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.environ.get("VM_ONCHAIN_DATA") or os.path.join(ROOT, "data", "onchain")
 OUT = os.environ.get("VM_SITE_DATA") or os.path.join(ROOT, "site", "data")
 STORE = os.environ.get("VM_STORE") or os.path.join(ROOT, ".cache", "store")
+sys.path.insert(0, os.path.join(ROOT, "pipeline", "onchain"))
+import archive_depth as D  # noqa: E402
+
 TIER_LABELS = ["Under $100", "$100 to $1K", "$1K to $10K", "$10K to $100K", "$100K to $1M", "Over $1M"]
 FILES = ("treasury.json", "olp_chain.json", "accounts.json", "pools_snapshot.json", "tvl.json", "cohorts.json", "cohorts_traded.json",
          "rewards.json")
@@ -131,6 +134,13 @@ def inflow_table(treasury, financials):
     return table
 
 
+def depth_outputs(folder):
+    paths = {name: os.path.join(folder, name) for name in D.FILES}
+    if not any(os.path.exists(path) for path in paths.values()):
+        return None  # older retained aggregates before the automated migration
+    return {name: load(path) for name, path in paths.items()}
+
+
 def build(args):
     daily = load(os.path.join(SRC, "daily.json"))
     cols = daily["columns"]
@@ -139,6 +149,11 @@ def build(args):
         raise SystemExit("data/onchain/daily.json has no complete day yet")
     dates = [r["date"] for r in rows]
     as_of = end_of_day(dates[-1])
+    depth = depth_outputs(SRC)
+    if depth:
+        D.validate(depth, daily)
+        for name, doc in depth.items():
+            write(name, doc)
 
     # treasury.json: starts on the first day the treasury wallet holds USDC (it was empty before)
     first = next((i for i, r in enumerate(rows) if r["treasury_balance_usd"] > 0), None)
@@ -305,8 +320,9 @@ def build(args):
                  "first_funded": row[5]} for row in snap["top_pools"][:100]],
     })
     cov = daily["coverage"]
+    written = FILES + (D.FILES if depth else ())
     print("built %s: %d complete days %s to %s, as_of %s, snapshot as_of %s, backfill_complete=%s"
-          % (", ".join(FILES), len(dates), dates[0], dates[-1], as_of, snap["as_of_utc"], cov.get("backfill_complete")))
+          % (", ".join(written), len(dates), dates[0], dates[-1], as_of, snap["as_of_utc"], cov.get("backfill_complete")))
     return 0
 
 
@@ -614,6 +630,15 @@ def check(args):
                     bad("rewards.json", "the listed claimants received more than the referral series pays out")
                 if paid and claimants[0]["share"] and abs(claimants[0]["total"] / claimants[0]["share"] / paid - 1) > 0.02:
                     bad("rewards.json", "claimant shares are not shares of the referral payouts in the series")
+    try:
+        archive = depth_outputs(SRC)
+        published = depth_outputs(OUT)
+        if (archive or published) and archive != published:
+            bad("on-chain depth", "published files differ from the indexed bundle")
+        if published and source:
+            D.validate(published, daily)
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
+        bad("on-chain depth", str(exc))
     for line in problems:
         print("FAIL", line)
     if not problems:

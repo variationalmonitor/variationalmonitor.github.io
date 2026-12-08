@@ -10,6 +10,7 @@ import { fillInfo } from './publishers.js';
 import { renderTable } from './table.js';
 import { readGenesisTrading } from './genesis.js';
 import { parseAmount, perPoint, balanceValue, fdvChoices, pointsChoices } from './calc.js';
+import { COVERAGE, coverageData, coverageWindow, flowTable } from './coverage.js';
 
 const pick = (obj, path) => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
 const hasValue = v => (Array.isArray(v) ? v.some(x => x != null) : v != null);
@@ -60,6 +61,14 @@ export function stateOf(entry) {
 }
 export function applyParams(entry, params) {
   const st = stateOf(entry);
+  const coverage = COVERAGE[entry.coverage];
+  if (coverage) {
+    st.coverageView = params.get('view') === coverage.view ? coverage.view : null;
+    if (st.coverageView) Object.entries(coverage.controls).forEach(([key, allowed]) => {
+      const value = params.get(key);
+      st[key] = value && (Array.isArray(allowed) ? allowed.includes(value) : allowed.test(value)) ? value : null;
+    });
+  }
   (entry.controls || []).forEach(c => { const v = params.get(c.key); if (v && (c.options.some(o => o.v === v) || (c.periods && /^\d{4}-\d{2}-\d{2}$/.test(v)) || (c.choices && /^[a-z0-9]{1,24}$/.test(v)))) st[c.key] = v; });
   (entry.toggles || []).forEach(k => { if (params.has(k)) st[k] = params.get(k) === '1'; });
   const iv = params.get(INTERVAL.key);
@@ -75,6 +84,10 @@ export function intervalParam(st) {
 }
 export function paramsOf(entry) {
   const st = stateOf(entry), out = [], d = entry.defaults || {};
+  const coverage = COVERAGE[entry.coverage];
+  if (coverage && st.coverageView === coverage.view) {
+    return [['view', coverage.view], ...Object.keys(coverage.controls).flatMap(key => st[key] ? [[key, st[key]]] : [])];
+  }
   (entry.controls || []).forEach(c => { if (st[c.key] != null && st[c.key] !== (c.choices ? null : c.default || c.options[0].v)) out.push([c.key, st[c.key]]); });
   const iv = intervalParam(st);
   if (iv) out.push([INTERVAL.key, iv]);
@@ -1339,6 +1352,7 @@ export class Card {
   }
   // `asOfPath`: a figure on its own clock (the treasury's inflow) names its time from the file instead of the page's
   asOf() {
+    if (this.coverageActive) return this.coverageAsOf ? fmtDate(this.coverageAsOf) : '';
     const at = this.file && (this.entry.asOfPath ? pick(this.file, this.entry.asOfPath) : this.file.as_of);
     return typeof at === 'string' && at ? fmtStamp(at) : '';
   }
@@ -1346,6 +1360,11 @@ export class Card {
   // the ⓘ: catalog text, any note the file carries for this card, then Source and As of beneath a hairline; a card with
   // a second clock (`asOfAlso`: the treasury's, beside a rehearsal's token figures) names it on its own line
   openInfo() {
+    if (this.coverageActive) {
+      const { info, source } = COVERAGE[this.entry.coverage];
+      infoPop(this.infoBtn, info, [['Source', source], ['As of', this.asOf()], ...(this.coverageDetails || [])]);
+      return;
+    }
     const also = this.entry.asOfAlso, at = also && this.file ? pick(this.file, also.path) : null;
     // the exchanges named in an info text are the config's for the token's chain (publishers.js, generated)
     const chain = this.file && this.file.token && this.file.token.chain;
@@ -1358,6 +1377,16 @@ export class Card {
     // reads its file only when it comes within a screen of the window: it counts as drawn, so the page shows without it.
     if (this.entry.lazy && !this.woken) { this.sleep(); return; }
     const seq = ++this.seq, e = this.entry, st = this.st;
+    const coverage = COVERAGE[e.coverage];
+    if (coverage) {
+      const active = st.coverageView === coverage.view;
+      if (active !== !!this.coverageActive) this.dropCharts();
+      this.coverageActive = active;
+      if (active) this.el.dataset.coverageView = coverage.view;
+      else delete this.el.dataset.coverageView;
+      this.infoBtn.setAttribute('aria-label', `About: ${active ? coverage.title : e.title}`);
+      if (active) return this.updateCoverage(coverage, seq);
+    }
     // a scoped card reads the block the page filters select (its own file); its title may follow the scope. The
     // shell's meta and events (the reference day, event rules) load beside it
     const isolatedTrading = e.form === 'tradingRetention' && (this.app.rehearsalMode || previewed('var_live'));
@@ -1426,12 +1455,59 @@ export class Card {
     this.renderTape(file);
   }
 
+  async updateCoverage(spec, seq) {
+    const [files] = await Promise.all([coverageData(spec), this.app.ready]);
+    if (this.dead || seq !== this.seq) return;
+    this.el.classList.remove('is-loading', 'is-fit', 'is-stat', 'lg-held');
+    this.el.hidden = false;
+    this.setTitle(spec.title);
+    this.file = files?.[0] ?? null;
+    this.cfg = { source: spec.source, toggles: [] };
+    this.cumOff = this.cumLock = false;
+    this.watchWidth(null);
+    const window = coverageWindow(this.app.G.range, refOf(this.app), this.entry.coverage !== 'share');
+    let result;
+    try {
+      result = files ? spec.build(files, window, this.st) : {};
+    } catch {
+      this.file = null;
+      result = { notice: 'Archive data unavailable' };
+    }
+    this.coverageAsOf = result.asOf;
+    this.coverageDetails = result.details;
+    this.drawn = null;
+    const view = this.view = result.view ?? null;
+    this.headline = view?.headline ?? null;
+    this.renderControls(this.cfg, result.controls ?? [], view);
+    if (!view) { this.empty(true, result.notice ?? 'No archive data in this range'); return; }
+    this.el.classList.remove('is-empty');
+    if (view.plotSummary) {
+      this.hlEl.hidden = true;
+      this.hlEl.replaceChildren();
+    } else this.renderHeadline(view);
+    this.renderBody(this.cfg, view);
+    this.renderNote(this.cfg, this.file, view);
+    this.renderLegend(view);
+  }
+
   /** `plotNote`: a second clock, named top right of the plot where an as-of goes, while the file carries the text (the
    *  treasury's figures, Variational's real ones, read live beside a rehearsal's token figures: `Protocol Treasury, live`). */
   renderNote(cfg, file, view) {
+    if (view.plotSummary) {
+      const { value, text, change, changeText, date } = view.plotSummary;
+      if (!this.noteEl) this.noteEl = h('div', { class: 'plot-note' });
+      this.noteEl.classList.add('coverage-note');
+      this.noteEl.replaceChildren(h('strong', { class: 'share-value', text, 'data-value': value, 'data-unit': 'pct' }),
+        changeText == null ? null : h('span', { class: `hl-d ${change === 0 ? 'flat' : change > 0 ? 'up' : 'down'}`,
+          title: `Versus ${fmtDate(date)}`, text: changeText, 'data-value': change }));
+      this.bodyEl.style.position = 'relative';
+      if (this.noteEl.parentNode !== this.bodyEl) this.bodyEl.append(this.noteEl);
+      return;
+    }
     const text = cfg.plotNote && view.type === 'time' && !this.st.table ? pick(file, cfg.plotNote) : null;
     if (typeof text !== 'string' || !text) { if (this.noteEl) { this.noteEl.remove(); this.noteEl = null; } return; }
     if (!this.noteEl) { this.noteEl = h('div', { class: 'plot-note' }); this.bodyEl.style.position = 'relative'; }
+    this.noteEl.classList.remove('coverage-note');
     this.noteEl.textContent = text;
     if (this.noteEl.parentNode !== this.bodyEl) this.bodyEl.append(this.noteEl);
   }
@@ -1621,7 +1697,7 @@ export class Card {
     this.lazyIo.observe(this.el);
   }
 
-  empty(keepControls) {
+  empty(keepControls, message = 'No data yet') {
     this.el.classList.add('is-empty');
     // a card may stay off the page until its series exists (`hideEmpty`), instead of showing an empty frame; so does every
     // card of a page's live state, which a launch fills from nothing (launch.js): a card appears when it has something true
@@ -1633,10 +1709,10 @@ export class Card {
     this.hlEl.replaceChildren(); this.hlEl.hidden = true;
     this.legendEl.replaceChildren(); this.legendEl.hidden = true;
     this.bodyEl.hidden = false;
-    this.bodyEl.replaceChildren(h('div', { class: 'nodata', text: 'No data yet' }));
+    this.bodyEl.replaceChildren(h('div', { class: 'nodata', text: message }));
   }
 
-  set(patch) { Object.assign(this.st, patch); this.app.onState(this.entry); this.update(); }
+  set(patch) { Object.assign(this.st, patch); this.app.onState(this.entry); return this.update(); }
 
   /** The width of the card's plot as drawn, less the value axis's labels; 0 while the card is not laid out. */
   plotWidth() { const w = this.bodyEl.clientWidth; return w > 0 ? Math.max(0, w - 48) : 0; }
@@ -1664,12 +1740,32 @@ export class Card {
   renderControls(cfg, shown, view) {
     const e = this.entry, st = this.st, out = [];
     const control = (ctl, opts, cur, pick) => {
+      const compact = ctl.nameOnly || ctl.compact;
       const b = h('button', { class: 'ctl', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': `${ctl.label}: ${cur.label}` },
-        h('span', { class: 'ctl-k', text: ctl.label }), ' ', h('span', { class: 'ctl-v', text: cur.label }), icon('chev'));
+        compact ? null : h('span', { class: 'ctl-k', text: ctl.label }),
+        compact ? null : ' ', h('span', { class: 'ctl-v', text: ctl.nameOnly ? ctl.label : cur.short ?? cur.label }), icon('chev'));
       b.addEventListener('click', () => menu(b, opts.map(o => ({ label: o.label, value: o.v, kind: 'radio', checked: o.v === cur.v })), it => pick(it.value), { align: 'right' }));
       return b;
     };
-    shown.forEach(({ ctl, opts, cur }) => out.push(control(ctl, opts, cur, v => this.set({ [ctl.key]: v, iso: null }))));
+    const coverage = COVERAGE[e.coverage];
+    const archiveControl = (ctl, opts, cur) => {
+      const button = control(ctl, opts, cur, async v => {
+        const hadFocus = document.activeElement === button;
+        await this.set({ [ctl.key]: v, iso: null });
+        if (hadFocus && !this.dead && document.activeElement === document.body) {
+          (this.ctlEl.querySelector(`[data-coverage-control="${ctl.key}"]`) || this.ctlEl.querySelector('[data-coverage-control]'))?.focus({ preventScroll: true });
+        }
+      });
+      button.dataset.coverageControl = ctl.key;
+      return button;
+    };
+    if (coverage) {
+      const opts = [{ v: null, label: coverage.original }, { v: coverage.view, label: coverage.label }];
+      out.push(archiveControl({ key: 'coverageView', label: 'View', nameOnly: e.span === 6 }, opts, opts[Number(!!this.coverageActive)]));
+    }
+    shown.forEach(({ ctl, opts, cur }) => {
+      if (opts.length > 1 && cur) out.push(this.coverageActive ? archiveControl(ctl, opts, cur) : control(ctl, opts, cur, v => this.set({ [ctl.key]: v, iso: null })));
+    });
     // the Interval, after the card's own controls: the intervals this range and this plot can draw, the one drawn chosen
     const iv = view && view.type === 'time' ? view.interval : null;
     if (iv && iv.offered.length > 1) {
@@ -1679,12 +1775,12 @@ export class Card {
       this.ivBtn.classList.add('is-iv');
       out.push(this.ivBtn);
     } else this.ivBtn = null;
-    togglesOf(e, cfg, view, this.cumLock, this.cumOff).forEach(key => {
+    togglesOf(this.coverageActive ? cfg : e, cfg, view, this.cumLock, this.cumOff).forEach(key => {
       out.push(h('button', { class: 'ctl tog', type: 'button', 'aria-pressed': String(!!st[key]), text: TOGGLES[key], onclick: () => this.set({ [key]: !st[key], iso: null }) }));
     });
     if (view) {
       // the camera: what Download PNG in the menu does, one press away, on every card drawn as a plot
-      if (PLOTTED.includes(view.type) && !st.table) out.push(h('button', { class: 'icon-btn cam', type: 'button', 'aria-label': `Download PNG: ${this.title()}`, title: 'Download PNG', onclick: () => exportPng(this) }, icon('camera')));
+      if (PLOTTED.includes(view.type) && (this.coverageActive || !st.table)) out.push(h('button', { class: 'icon-btn cam', type: 'button', 'aria-label': `Download PNG: ${this.title()}`, title: 'Download PNG', onclick: () => exportPng(this) }, icon('camera')));
       const more = h('button', { class: 'icon-btn more', type: 'button', 'aria-label': `More: ${this.title()}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, icon('more'));
       more.addEventListener('click', () => this.openMenu(more));
       out.push(more);
@@ -1713,9 +1809,9 @@ export class Card {
     const plotted = PLOTTED.includes(v.type);
     const items = [];
     if (plotted && v.table) items.push({ label: st.table ? 'View as chart' : 'View as table', value: 'table' });
-    if (plotted && !st.table) items.push({ label: 'Download PNG', value: 'png' });
+    if (plotted && (this.coverageActive || !st.table)) items.push({ label: 'Download PNG', value: 'png' });
     items.push({ label: 'Copy link', value: 'link' });
-    if (v.type === 'time' && !['retention', 'tradingRetention'].includes(this.entry.form) && this.app.events && this.app.events.length) items.push({ sep: true }, { label: 'Events', value: 'events', kind: 'check', checked: st.events });
+    if (!this.coverageActive && v.type === 'time' && !['retention', 'tradingRetention'].includes(this.entry.form) && this.app.events && this.app.events.length) items.push({ sep: true }, { label: 'Events', value: 'events', kind: 'check', checked: st.events });
     menu(anchor, items, it => {
       if (it.value === 'table') this.set({ table: !st.table });
       else if (it.value === 'events') this.set({ events: !st.events });
@@ -1803,6 +1899,10 @@ export class Card {
     const asTable = st.table && view.table && PLOTTED.includes(view.type);
     this.bodyEl.hidden = view.type === 'stat' || view.type === 'figure';
     if (!chartForm || asTable) this.dropCharts();
+    if (view.type === 'funding-cohorts') {
+      this.bodyEl.replaceChildren(flowTable(view.list, this.title(), view.period));
+      return;
+    }
     if (asTable) {
       const t = view.table();
       const cols = t.cols.map((c, i) => ({ label: c.label, num: c.num, cell: r => r[i] }));
@@ -1960,7 +2060,7 @@ export class Card {
 
   renderLegend(view) {
     const items = view.legend || [];
-    if (!items.length || this.st.table) { this.legendEl.replaceChildren(); this.legendEl.hidden = true; return; }
+    if (!items.length || (this.st.table && !this.coverageActive)) { this.legendEl.replaceChildren(); this.legendEl.hidden = true; return; }
     this.legendEl.hidden = false;
     this.legendEl.replaceChildren(...items.map(l => {
       const key = h('span', { class: `lg-key ${l.key}` });

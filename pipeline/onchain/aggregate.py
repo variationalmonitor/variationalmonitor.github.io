@@ -22,6 +22,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import archive_depth as D  # noqa: E402
 import common as C  # noqa: E402
 import indexer as I  # noqa: E402
 import retention as R  # noqa: E402
@@ -105,6 +106,7 @@ class State:
         self.fee_other = {}  # system id -> micro collected from pools (non treasury/referral/legacy)
         self.payout_other = {}
         self.rows = []
+        self.depth = D.Depth()
         # version 2: treasury pulls per pool. A spread pull is the treasury's share of a spread the account paid.
         self.last_paid = array.array("h")  # day index of the pool's last spread pull, -1 = never
         self.fee_due = array.array("i")    # $0.10 transfer fees charged to the pool and not yet swept
@@ -128,6 +130,8 @@ class State:
                "mo_idx": self.mo_idx, "hist_paid": self.hist_paid, "pcohort": self.pcohort,
                "rev_cohort": self.rev_cohort, "months": self.months,
                "rows": self.rows, "extra": extra}
+        if self.depth is not None:
+            doc["depth"] = self.depth.snapshot()
         tmp = path + ".tmp"
         with gzip.open(tmp, "wt", compresslevel=6) as handle:
             json.dump(doc, handle, separators=(",", ":"))
@@ -155,6 +159,7 @@ class State:
         st.mo_idx = doc["mo_idx"]
         st.totals = doc["totals"]
         st.rows = doc["rows"]
+        st.depth = D.Depth(doc["depth"]) if "depth" in doc else None
         return st, doc.get("extra", {})
 
 
@@ -170,6 +175,20 @@ def state_version(path):
         return json.loads(head[:head.index(',"day"')] + "}")["version"] if head.startswith('{"version":') else None
     except (OSError, ValueError, KeyError, EOFError):
         return None
+
+
+def checkpoint_has_depth(path):
+    try:
+        with gzip.open(path, "rt") as handle:
+            doc = json.load(handle)
+        if doc.get("version") != STATE_VERSION or not doc.get("depth") or doc["day"] < 0:
+            return False
+        day = doc["rows"][doc["day"]][0]
+        depth = D.Depth(doc["depth"])
+        D.validate(depth.outputs(), {"coverage": {"last_complete_day": day}, "columns": COLUMNS, "rows": doc["rows"]})
+        return True
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, EOFError):
+        return False
 
 
 def close_month(st):
@@ -189,7 +208,7 @@ def close_month(st):
     st.mo_pull = array.array("q", bytes(8 * len(st.mo_pull)))
 
 
-def fold_day(db, st, didx, day, lo, hi, idx_of, partial, on_spreads=None):
+def fold_day(db, st, didx, day, lo, hi, idx_of, partial, on_spreads=None, on_depth=None):
     """Fold blocks [lo, hi] (UTC day `day`) into the state and return the daily row."""
     T = st.totals
     cur_month = month_index(day)
@@ -518,6 +537,8 @@ def fold_day(db, st, didx, day, lo, hi, idx_of, partial, on_spreads=None):
         "accounts_paid": len(paid), "accounts_paid_7d": rolling(st.hist_paid, 7), "accounts_paid_30d": rolling(st.hist_paid, 30),
         "fees_to_treasury_spread_usd": usd(spread), "fees_to_treasury_transfer_fee_usd": usd(swept),
     }
+    if on_depth is not None and not partial:
+        on_depth(st, day, hi, dep, wd, claimants, m["claim_n"], m["claim"])
     return [row[c] for c in COLUMNS]
 
 
@@ -557,9 +578,10 @@ def main():
     anchors = db.execute("SELECT day, block, ts FROM anchors ORDER BY day").fetchall()
     day_names = [a[0] for a in anchors]
 
+    checkpoint = {}
     if args.state_in:
         try:
-            st, _ = State.load(args.state_in)
+            st, checkpoint = State.load(args.state_in)
         except StateVersionError as exc:
             print(exc, file=sys.stderr, flush=True)
             return 5
@@ -581,6 +603,11 @@ def main():
         idx_of[pid] = n
     if len(idx_of) != len(st.bal):
         raise SystemExit("state has %d pools but the store has %d before block %d" % (len(st.bal), len(idx_of), first_block))
+
+    if checkpoint.get("registry_sha256") and I.registry_sha256(db, first_block) != checkpoint["registry_sha256"]:
+        raise SystemExit("pool registry does not match the verified seed order")
+    if st.depth is not None:
+        st.depth.begin([owner for (owner,) in db.execute("SELECT user FROM pools ORDER BY block, lidx")], st.claims)
 
     retention = None
     previous_retention = R.read_checkpoint(args.retention_in) if args.retention_in else None
@@ -618,7 +645,8 @@ def main():
                 I.log("retention: keeping the previous reading (%s)" % exc)
                 retention = None
 
-        row = fold_day(db, st, didx, day, lo, hi, idx_of, not complete, read_retention if retention else None)
+        row = fold_day(db, st, didx, day, lo, hi, idx_of, not complete, read_retention if retention else None,
+                       st.depth.record if st.depth is not None else None)
         st.rows.append(row)
         if complete:
             st.day = didx
@@ -798,6 +826,10 @@ def main():
         "daily": [[r[ci["date"]], r[ci["referral_claims_usd"]], r[ci["referral_claims_count"]], r[ci["referral_unique_claimants"]],
                    r[ci["fees_to_referral_pool_usd"]], r[ci["referral_pool_balance_usd"]]] for r in st.rows
                   if r[ci["referral_claims_count"]] or r[ci["fees_to_referral_pool_usd"]] or r[ci["referral_pool_balance_usd"]]]}))
+
+    if st.depth is not None:
+        for name, payload in st.depth.outputs().items():
+            write_json(os.path.join(args.out, name), payload)
 
     diag = {"totals": T, "fee_other": {C.SYSTEM[k - 1]: usd(v) for k, v in st.fee_other.items()},
             "payout_other": {C.SYSTEM[k - 1]: usd(v) for k, v in st.payout_other.items()},

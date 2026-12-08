@@ -529,7 +529,7 @@ export const CATALOG = [
     series: [S('volume_7d.binance', 'Binance', 'amber'), S('volume_7d.okx', 'OKX', 'grey2'), S('volume_7d.bybit', 'Bybit', 'coral')],
   },
   {
-    id: 'sh.vol_dex', tab: 'omni/share', span: 6, title: 'Volume against perp DEXs, 7-day average',
+    id: 'sh.vol_dex', tab: 'omni/share', span: 6, coverage: 'share', title: 'Volume against perp DEXs, 7-day average',
     info: "Omni's volume over the trailing seven UTC days as a percentage of Hyperliquid's, Aster's and Lighter's over the same days. Venue volumes are from CoinGecko. Hyperliquid includes its HIP-3 markets and Lighter its Robinhood Chain markets.",
     source: 'Omni API, CoinGecko', file: 'share',
     drill: [{ k: 'venues', of: 'volume_7d', only: ['hyperliquid', 'aster', 'lighter'], name: 'Volume', sub: '7 days', pct: true }],
@@ -693,7 +693,7 @@ export const CATALOG = [
 
   // ------------------------------------------------------------------ Products · Omni · Deposits
   {
-    id: 'dp.flows', tab: 'omni/deposits', span: 12, title: 'Deposits and withdrawals',
+    id: 'dp.flows', tab: 'omni/deposits', span: 12, coverage: 'flows', title: 'Deposits and withdrawals',
     info: "USDC deposited to and withdrawn from settlement pools by users, per UTC day, excluding settlement with OLP. New accounts are those first funded that day.",
     source: 'Arbitrum', file: 'accounts',
     drill: [{ k: 'deposits', dayOnly: true }],
@@ -718,7 +718,7 @@ export const CATALOG = [
     headline: { rule: 'last', col: 'pool_balance', label: 'Latest', delta: 'pct' },
   },
   {
-    id: 'dp.tiers', tab: 'omni/deposits', span: 6, form: 'hbar', title: 'Settlement pool balances, by pool size',
+    id: 'dp.tiers', tab: 'omni/deposits', span: 6, form: 'hbar', coverage: 'collateral', title: 'Settlement pool balances, by pool size',
     info: "Settlement pools grouped by current USDC balance. The share shown is the 100 largest pools' combined balance divided by the balance of all pools.",
     source: 'Arbitrum', file: 'pools_snapshot', keys: ['tiers'], list: 'tiers', category: 'Pool size',
     controls: [{
@@ -1283,7 +1283,7 @@ export const CATALOG = [
     headline: { rule: 'last', col: 'accounts', label: 'Week {n}', unit: 'count', delta: 'pct' },
   },
   {
-    id: 'rw.paid', tab: 'token/rewards', span: 12, title: 'Rewards paid, by type',
+    id: 'rw.paid', tab: 'token/rewards', span: 12, coverage: 'referrals', title: 'Rewards paid, by type',
     info: "USDC paid to users' settlement pools from the referral reward wallet and the loss refund wallet, per UTC day. The loss refund program ended in March 2026. Wallet roles are inferred from payment patterns and reconcile with the totals Variational discloses.",
     source: 'Arbitrum', file: 'rewards',
     unit: 'usd', agg: 'sum', mark: 'bar', stack: true, valueName: 'Rewards',

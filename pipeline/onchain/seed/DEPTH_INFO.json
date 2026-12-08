@@ -1,0 +1,8 @@
+{
+  "built_from": "Verified Arbitrum ledger and anchored Nov 25 checkpoint, tied to published daily aggregates and replayed UTC closes",
+  "built_utc": "2026-12-08T03:20:01Z",
+  "last_complete_day": "2026-12-07",
+  "registry_sha256": "c9036e7d0f6d46d842afa73b49366f5cd5ad964f01b02c849701505da91a3ea4",
+  "state_version": 2,
+  "store_synced_block": 531257189
+}

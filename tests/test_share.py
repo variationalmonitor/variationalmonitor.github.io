@@ -42,6 +42,19 @@ def fixture(name):
         return json.load(fh)
 
 
+class FixedBasketTests(unittest.TestCase):
+    def test_same_four_venues_on_each_day_and_missing_peer_recovers(self):
+        levels = {"as_of": "2026-12-07", "volume_7d": {
+            "dates": ["2026-12-05", "2026-12-06", "2026-12-07"],
+            "omni": [0, 1.01, 1.01], "venues": [
+                {"key": "unrelated", "values": [99, 99, 99]},
+                {"key": "lighter", "values": [20, None, 2.22]},
+                {"key": "aster", "values": [3, 3, 3]},
+                {"key": "hyperliquid", "values": [4, 4, 4]}]}}
+        rows = share.fixed_basket_volume(levels)["rows"]
+        self.assertEqual(rows, [["2026-12-05", 0, 2700], ["2026-12-06", None, None], ["2026-12-07", 101, 1023]])
+
+
 class FakeResponse:
     def __init__(self, doc):
         self.body = json.dumps(doc).encode()

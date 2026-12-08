@@ -230,6 +230,25 @@ def build(volume, oi, peers, refs, store=STORE, log=print):
     return out, notes
 
 
+def fixed_basket_volume(levels):
+    """Seven-day USD volume in cents, only where Omni and all three peers have the same window."""
+    peers = ("hyperliquid", "aster", "lighter")
+    volume = levels["volume_7d"]
+    by_venue = {v["key"]: v["values"] for v in volume["venues"]}
+    rows = []
+    for i, day_stamp in enumerate(volume["dates"]):
+        values = [volume["omni"][i]] + [by_venue[venue][i] for venue in peers]
+        if any(value is None for value in values):
+            rows.append([day_stamp, None, None])
+            continue
+        amounts = [cents(value) for value in values]
+        if min(amounts) < 0:
+            raise ValueError("negative four-venue volume on " + day_stamp)
+        total = sum(amounts)
+        rows.append([day_stamp, amounts[0] if total else None, total or None])
+    return {"as_of": levels["as_of"], "venueNames": ["Omni", "Hyperliquid", "Aster", "Lighter"], "rows": rows}
+
+
 def levels_json(as_of, dates, charted, pairs_v, series_v, pairs_o, series_o, peers):
     """share_levels.json (see the module's note) from the pairs build() divided."""
     def block(venues, pairs, series):
