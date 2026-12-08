@@ -20,15 +20,15 @@ const oiLabels = { unitLabel: 'Open interest', amountLabel: 'open interest', mis
 
 export const COVERAGE = {
   share: {
-    ...fourVenueView, title: 'Omni volume share against perp DEXs', includeReferenceDay: true,
+    ...fourVenueView, title: 'Omni volume share against perp DEXs, 7-day average', includeReferenceDay: true,
     files: ['fixed-basket-volume'], source: 'Omni API, CoinGecko',
-    info: 'Omni’s share of combined volume at Omni, Hyperliquid, Aster and Lighter over seven UTC days. Each date requires all four venues. Change is the percentage-point difference from the comparison date. Hyperliquid includes HIP-3 and Lighter includes Robinhood Chain.',
+    info: 'Omni’s seven-day average daily volume divided by the combined average daily volume of Omni, Hyperliquid, Aster and Lighter over the same UTC days. Each date requires all four venues. Change is the percentage-point difference from the comparison date. Hyperliquid includes HIP-3 and Lighter includes Robinhood Chain.',
     build: marketShare,
   },
   exchangeVolumeShare: {
-    ...fourVenueView, title: 'Omni volume share against CEXs',
+    ...fourVenueView, title: 'Omni volume share against CEXs, 7-day average',
     files: ['share_levels'], source: 'Omni API, CoinGecko',
-    info: 'Omni’s share of combined volume over seven complete UTC days. The total adds Omni’s trading volume and futures volume at Binance, OKX and Bybit. Each date requires all four venues. Change is the percentage-point difference from the comparison date.',
+    info: 'Omni’s seven-day average daily volume divided by the combined average daily volume of Omni, Binance, OKX and Bybit over the same complete UTC days. The exchanges report futures volume. Each date requires all four venues. Change is the percentage-point difference from the comparison date.',
     build: ([file], window, state) => marketShareLevels(file.volume_7d, ['binance', 'okx', 'bybit'], window, state, volumeLabels),
   },
   dexOiShare: {

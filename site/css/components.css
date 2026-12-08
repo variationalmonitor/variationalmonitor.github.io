@@ -668,6 +668,9 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
 /* Keep both volume plots aligned when the title and comparison controls need separate rows. */
 @media (min-width: 761px) {
   .card:is([data-card="sh.vol_ex"], [data-card="sh.vol_dex"]) { container: share-volume / inline-size; }
+  @container share-volume (max-width: 620px) {
+    .card-head > .card-t { min-height: calc(2 * var(--lh-13)); }
+  }
   @container share-volume (max-width: 490px) {
     .card > .card-head > .card-t { flex-basis: 100%; }
   }

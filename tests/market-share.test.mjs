@@ -69,8 +69,8 @@ test('volume titles distinguish per-venue and combined shares', () => {
   const cex = cards.find(c => c.id === 'sh.vol_ex');
   const dex = cards.find(c => c.id === 'sh.vol_dex');
   assert.equal(cex.title, 'Volume against CEXs, 7-day average');
-  assert.equal(COVERAGE[cex.coverage].title, 'Omni volume share against CEXs');
-  assert.equal(COVERAGE[dex.coverage].title, 'Omni volume share against perp DEXs');
+  assert.equal(COVERAGE[cex.coverage].title, 'Omni volume share against CEXs, 7-day average');
+  assert.equal(COVERAGE[dex.coverage].title, 'Omni volume share against perp DEXs, 7-day average');
 });
 
 function shareLevels() {
