@@ -538,7 +538,7 @@ export const CATALOG = [
   },
   {
     // read hourly from 30 Nov 2026: until 14 day ends exist the card draws the latest reading as one bar per exchange
-    id: 'sh.oi_ex', tab: 'omni/share', span: 6, title: 'Open interest against exchanges',
+    id: 'sh.oi_ex', tab: 'omni/share', span: 6, title: 'Open interest against CEXs',
     info: "Omni's one-sided open interest as a percentage of each exchange's at the end of each UTC day, with the latest hourly value for the current day. Exchange figures are as reported to CoinGecko, collected since 30 Nov 2026. Bybit's is its single-sided figure.",
     source: 'Omni API, CoinGecko', file: 'share',
     drill: [{ k: 'venues', of: 'oi_exchange', name: 'Open interest', sub: 'one-sided', pct: true }],
