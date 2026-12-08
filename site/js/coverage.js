@@ -211,7 +211,8 @@ export function flowTable(list, caption, period) {
     { label: 'Deposits', cls: 'flow-in', num: true, cell: ([, [amount]]) => amountCell(amount) },
   ] });
   table.classList.add('flow-table');
-  return h('div', { class: 'tview flow-scroll', tabindex: '0', role: 'region', 'aria-label': caption, 'data-start': period.start, 'data-end': period.end }, table);
+  table.tBodies[0].tabIndex = 0;
+  return h('div', { class: 'tview flow-scroll', role: 'region', 'aria-label': caption, 'data-start': period.start, 'data-end': period.end }, table);
 }
 
 function intervalControl(byInterval, preferred, labels, compact) {

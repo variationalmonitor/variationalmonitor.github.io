@@ -679,24 +679,35 @@ a.method-row:hover { background: var(--fill); text-decoration: none; }
   .card[data-coverage-view="four-venue"] .card-ctl { gap: var(--sp-1); }
   .card[data-coverage-view="four-venue"] .ctl { padding-inline: var(--sp-2); }
 }
-.flow-scroll { flex: 0 0 var(--plot-12); scrollbar-gutter: stable; }
-.flow-table { table-layout: fixed; }
-.flow-table .flow-cohort { position: sticky; left: 0; width: 152px; background: var(--card-solid); }
-.flow-table tbody .flow-cohort { z-index: 1; }
-.flow-table thead .flow-cohort { z-index: 3; }
-.flow-table .flow-in { border-left: 1px solid var(--line-strong); text-align: left; }
-.flow-table .cell-share { display: block; position: relative; }
-.flow-table .cell-bar { display: block; position: absolute; top: calc(100% + 2px); width: 100%; height: 5px; }
-.flow-table .flow-out .cell-bar { right: 0; }
-.flow-table .flow-in .cell-bar { left: 0; }
-.flow-table .flow-out .cell-fill { margin-left: auto; background: var(--s-amber); }
-.flow-table .flow-in .cell-fill { background: var(--s-blue); }
+/* Funding cohorts share the waterfall's type, series colours and 12px bar height.
+   Both amounts sit beside the centre; both bars use the same dollar scale. */
+.flow-scroll { flex: 0 0 var(--plot-12); overflow: hidden; border: 0; border-radius: 0; }
+.flow-table { display: block; }
+.flow-table thead, .flow-table tbody { display: block; overflow-y: auto; scrollbar-gutter: stable; }
+.flow-table tbody { max-height: calc(var(--plot-12) - 28px); scrollbar-width: thin; }
+.flow-table thead { scrollbar-width: thin; }
+.flow-table tr { display: grid; grid-template-columns: clamp(66px, 10%, 120px) repeat(2, minmax(0, 1fr)); }
+.flow-table th, .flow-table td { display: grid; align-content: center; padding: 0; height: 40px; border: 0; }
+.flow-table thead th { position: static; height: 28px; background: transparent; color: var(--text-3); }
+.flow-table tbody th { font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--sans); }
+.flow-table tbody td { font-weight: var(--fw-label); }
+.flow-table tbody tr:hover > * { background: transparent; }
+.flow-table .flow-out { padding-right: var(--sp-2); }
+.flow-table .flow-in { padding-left: var(--sp-2); text-align: left; }
+.flow-table .cell-share { display: grid; grid-template-columns: minmax(0, 1fr) 7ch; align-items: center; column-gap: var(--sp-2); justify-content: stretch; }
+.flow-table .flow-in .cell-share { grid-template-columns: 7ch minmax(0, 1fr); }
+.flow-table .flow-in .cell-bar { grid-column: 2; grid-row: 1; }
+.flow-table .flow-in .cell-share > :last-child { grid-column: 1; grid-row: 1; }
+.flow-table .cell-bar { display: block; width: 100%; height: 12px; background: transparent; border-radius: 0; }
+.flow-table .flow-out .cell-fill { margin-left: auto; background: var(--s-grey); border-radius: 2px 0 0 2px; }
+.flow-table .flow-in .cell-fill { background: var(--s-blue); border-radius: 0 2px 2px 0; }
+@media (max-width: 600px) {
+  .flow-table .cell-share { display: flex; flex-direction: column-reverse; align-items: stretch; gap: 2px; }
+}
 @media (max-width: 760px) {
   .card-ctl [data-coverage-control="coverageView"]:has(.ctl-k) .ctl-v { display: none; }
   .card-ctl [data-coverage-control="coverageView"] .ctl-k { color: var(--text); }
   .card-ctl [data-coverage-control="month"] .ctl-k { display: none; }
-  .flow-table th, .flow-table td { padding-inline: var(--sp-2); }
-  .flow-table .flow-cohort { width: 92px; }
 }
 .tape-t { margin: 0; font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); color: var(--text-2); }
 .tape-rows { margin: 0; padding: 0; list-style: none; }

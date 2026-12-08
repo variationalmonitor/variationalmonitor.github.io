@@ -132,7 +132,7 @@ try {
       return [left.width, right.width, left.height, right.height, el.scrollWidth - el.clientWidth];
     });
     assert.ok(Math.abs(geometry[0] - geometry[1]) < 2);
-    assert.deepEqual(geometry.slice(2), [5, 5, 0]);
+    assert.deepEqual(geometry.slice(2), [12, 12, 0]);
     // A complete archive month predating the selected 7D stays selectable and survives changes to the top-level range.
     const fullMonth = isoDay(dayNum(`${complete.slice(0, 7)}-01`) - 33).slice(0, 7);
     const monthStart = `${fullMonth}-01`;
