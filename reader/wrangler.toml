@@ -1,0 +1,14 @@
+name = "variational-monitor-backup-reader"
+main = "worker.js"
+compatibility_date = "2025-11-01"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "varmonitor.xyz/internal/backup-recovery/*", zone_name = "varmonitor.xyz" }]
+
+# Existing recorder namespace. This Worker only lists and reads timestamped records.
+[[kv_namespaces]]
+binding = "RECORDS"
+id = "9508966733b94faea667ada896e0091c"
+
+[observability]
+enabled = false
