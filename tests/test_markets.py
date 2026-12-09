@@ -1,4 +1,5 @@
 import copy
+from contextlib import redirect_stderr
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import importlib.util
@@ -50,6 +51,26 @@ class FakeClock:
 
 
 class MarketTests(unittest.TestCase):
+    def test_legacy_cli_requires_a_private_output_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            symlink = Path(temp) / "indirect-output"
+            symlink.symlink_to(markets.ROOT / "tests/fixtures")
+            with patch.object(markets, "update") as update, redirect_stderr(io.StringIO()):
+                for args in ([], ["--output-dir", str(markets.ROOT / "public/data"), "--seed-only"],
+                             ["--output-dir", str(markets.ROOT / "site/data"), "--seed-only"],
+                             ["--output-dir", str(markets.ROOT / "tests/fixtures"), "--seed-only"],
+                             ["--output-dir", str(symlink), "--seed-only"],
+                             ["--output-dir", temp]):
+                    with self.subTest(args=args), self.assertRaises(SystemExit) as error:
+                        markets.main(args)
+                    self.assertEqual(error.exception.code, 2)
+                update.assert_not_called()
+
+    def test_unconfigured_legacy_market_library_cannot_make_a_live_request(self):
+        with tempfile.TemporaryDirectory() as temp, self.assertRaisesRegex(
+                markets.DataError, "explicit_fetcher_required"):
+            markets.update(Path(temp))
+
     def normalize(self, data=None, when="2026-11-20T07:01:00Z"):
         return markets.normalize_snapshot(encoded(data), when)
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Collect public Omni v2 observations; never invent missing daily history.
+"""Import saved Omni v2 observations or repack existing private history.
 
-Default: python3 tools/markets.py
-Historical import: --seed PATH UTC_TIMESTAMP TIMESTAMP_BASIS (repeatable).
-Only allowlisted public API fields enter generated files; local paths are omitted.
+Historical import: --output-dir PRIVATE_PATH --seed-only --seed PATH UTC_TIMESTAMP TIMESTAMP_BASIS.
+The --seed option can be repeated. Use --repack instead to repack an existing store.
+The generated files retain exact source quotes and are for private use.
 """
 from __future__ import annotations
 
@@ -39,6 +39,7 @@ REQUEST_TIMEOUT_SECONDS = 25
 MAX_SAME_JOB_RETRY_SECONDS = 30
 RETRY_RUNNER_BUDGET_SECONDS = 60
 QUOTE_KEYS = ("base", "size_1k", "size_100k", "size_1m")
+ROOT = Path(__file__).resolve().parents[1]
 SOURCE = {
     "name": "Variational Omni public statistics API",
     "url": API_URL,
@@ -654,7 +655,9 @@ def repack(output_dir: Path) -> dict:
     return latest
 
 
-def update(output_dir: Path, seeds=(), *, collect=True, fetcher=fetch_public, now=None, clock=None, sleeper=None, monotonic=None) -> dict:
+def update(output_dir: Path, seeds=(), *, collect=True, fetcher=None, now=None, clock=None, sleeper=None, monotonic=None) -> dict:
+    if collect and fetcher is None:
+        raise DataError("explicit_fetcher_required")
     clock = clock or ((lambda: now) if now is not None else utc_now)
     sleeper = sleeper or time.sleep
     monotonic = monotonic or time.monotonic
@@ -708,17 +711,25 @@ def update(output_dir: Path, seeds=(), *, collect=True, fetcher=fetch_public, no
     return latest
 
 
+def is_repository_path(path: Path) -> bool:
+    return path.resolve().is_relative_to(ROOT)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output-dir", type=Path, default=Path(__file__).resolve().parents[1] / "public" / "data")
+    parser.add_argument("--output-dir", type=Path, required=True, help="Private destination for market observations")
     parser.add_argument("--seed", nargs=3, action="append", default=[], metavar=("PATH", "UTC_TIMESTAMP", "TIMESTAMP_BASIS"))
-    parser.add_argument("--seed-only", action="store_true", help="Import public historical observations without making a network request")
+    parser.add_argument("--seed-only", action="store_true", help="Import saved observations without making a network request")
     parser.add_argument("--repack", action="store_true", help="Migrate existing storage without a source request or timestamp/status change")
     args = parser.parse_args(argv)
+    if is_repository_path(args.output_dir) or any(is_repository_path(Path(path)) for path, _, _ in args.seed):
+        parser.error("Market observations must stay outside this checkout")
     if args.repack and (args.seed or args.seed_only):
         parser.error("--repack cannot be combined with import arguments")
+    if not (args.repack or args.seed_only):
+        parser.error("Select --seed-only or --repack. Live readings belong to the collector.")
     try:
-        result = repack(args.output_dir) if args.repack else update(args.output_dir, args.seed, collect=not args.seed_only)
+        result = repack(args.output_dir) if args.repack else update(args.output_dir, args.seed, collect=False)
     except (DataError, SourceError, OSError, json.JSONDecodeError, KeyError) as exc:
         print(f"Market update stopped; existing files retained: {type(exc).__name__}", file=sys.stderr)
         return 1

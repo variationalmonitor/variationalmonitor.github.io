@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from arbitrum_index import validate_public as validate_arbitrum_index
 from chain_history import validate as validate_chain_history
 from execution_study import validate as validate_execution_study
-from multi_venue import validate as validate_multi_venue
+from multi_venue import validate_public as validate_multi_venue
 from official_activity import validate as validate_official_activity
 from market_classifications import validate as validate_market_classifications
 from markets import load_partition, read_existing

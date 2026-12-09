@@ -13,7 +13,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 
 from execution import COINS, HL_API, HL_DOCS, FEE_DOCS, MAX_AGE_SECONDS, MAX_SKEW_SECONDS
-from markets import atomic_json
+from markets import atomic_json, is_repository_path
 from sources import get_json, now_utc, parse_time, positive
 
 SIZES = {"size_1k": 1000, "size_100k": 100000, "size_1m": 1000000}
@@ -28,6 +28,12 @@ VENUES = {
 }
 PUBLISH_VENUES = ("hyperliquid", "lighter", "binance")
 FAILURES = {"permission_required", "not_sampled", "stale_source", "insufficient_depth", "source_unavailable", "market_unavailable", "no_omni_quote", "invalid_data"}
+DATASET_FIELDS = {"schema_version", "venues", "attempted_at", "coverage", "rows"}
+COVERAGE_FIELDS = {"venue", "market", "status", "qualifying_sizes"}
+PUBLIC_ROW_FIELDS = {
+    "venue", "market", "symbol", "currency", "notional_usd", "omni_bps", "book_bps", "fee_bps",
+    "total_bps", "quote_time", "book_time", "observed_at", "captured_at", "book_sha256",
+}
 def stamp(value):
     return value.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00","Z")
 def epoch(value):
@@ -166,11 +172,15 @@ def collect(snapshot, enabled=PUBLISH_VENUES, evidence_dir=None):
         {"venue":venue,"market":coin,"status":outcomes[(venue,coin)][1],"qualifying_sizes":len(outcomes[(venue,coin)][0])}
         for venue,coin in requested]
 
-def validate(dataset):
-    if dataset.get("schema_version")!=1 or dataset.get("venues")!=VENUES or len(dataset["rows"])>90*60:
+def validate(dataset, *, with_pricing_inputs=True):
+    if (set(dataset) != DATASET_FIELDS or dataset["schema_version"] != 1
+            or dataset["venues"] != VENUES or len(dataset["rows"]) > 90 * 60):
         raise ValueError("Unexpected execution schema or source")
+    fields = PUBLIC_ROW_FIELDS | ({"pricing_inputs"} if with_pricing_inputs else set())
     seen=set()
     for row in dataset["rows"]:
+        if set(row) != fields:
+            raise ValueError("Unexpected execution observation fields")
         venue,market=row["venue"],row["market"]
         if venue not in PUBLISH_VENUES or market not in COINS or row["notional_usd"] not in SIZES.values() or row["currency"]!=VENUES[venue]["currency"]:
             raise ValueError("Unknown venue, market, currency or size")
@@ -183,13 +193,14 @@ def validate(dataset):
         values=[Decimal(str(row[key])) for key in ("omni_bps","book_bps","fee_bps","total_bps")]
         if any(not value.is_finite() or not 0<=value<10000 for value in values) or abs(values[1]+values[2]-values[3])>Decimal(".000002"):
             raise ValueError("Invalid execution arithmetic")
-        inputs=row["pricing_inputs"]
-        bid,ask,mid,buy,sell=(positive(inputs[key]) for key in ("omni_bid","omni_ask","book_mid","buy_vwap","sell_vwap"))
-        with localcontext() as ctx:
-            ctx.prec=40
-            estimate=[(ask-bid)*20000/(ask+bid),(buy-sell)/mid*10000,(buy+sell)/mid*Decimal(VENUES[venue]["fee"])]
-        if bid>ask or not sell<=mid<=buy or any(abs(declared-computed)>Decimal(".000001") for declared,computed in zip(values,estimate)):
-            raise ValueError("Execution values differ from pricing inputs")
+        if with_pricing_inputs:
+            inputs = row["pricing_inputs"]
+            bid,ask,mid,buy,sell=(positive(inputs[key]) for key in ("omni_bid","omni_ask","book_mid","buy_vwap","sell_vwap"))
+            with localcontext() as ctx:
+                ctx.prec=40
+                estimate=[(ask-bid)*20000/(ask+bid),(buy-sell)/mid*10000,(buy+sell)/mid*Decimal(VENUES[venue]["fee"])]
+            if bid>ask or not sell<=mid<=buy or any(abs(declared-computed)>Decimal(".000001") for declared,computed in zip(values,estimate)):
+                raise ValueError("Execution values differ from pricing inputs")
         fingerprint=row["book_sha256"]
         if len(fingerprint)!=64 or any(c not in "0123456789abcdef" for c in fingerprint):
             raise ValueError("Invalid depth provenance")
@@ -198,37 +209,50 @@ def validate(dataset):
         seen.add(key)
     parse_time(dataset["attempted_at"])
     statuses=dataset["coverage"]
+    if any(set(row) != COVERAGE_FIELDS for row in statuses):
+        raise ValueError("Unexpected execution coverage fields")
     if {(row["venue"],row["market"]) for row in statuses}!={(venue,coin) for venue in VENUES for coin in COINS} or len(statuses)!=len(VENUES)*len(COINS):
         raise ValueError("Incomplete execution status table")
     if any(row["status"] not in {"ok",*FAILURES} or not 0<=row["qualifying_sizes"]<=3 or (row["status"]=="ok")!=bool(row["qualifying_sizes"]) for row in statuses):
         raise ValueError("Invalid execution status")
 
-def main():
+def validate_public(dataset):
+    validate(dataset, with_pricing_inputs=False)
+
+
+def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode",choices=("refresh","verify"))
     parser.add_argument("--data",type=Path,default=Path("public/data"))
+    parser.add_argument("--market-input", type=Path, help="Private markets.json input for refresh")
     parser.add_argument("--venues",nargs="+",choices=PUBLISH_VENUES,default=PUBLISH_VENUES)
     parser.add_argument("--evidence-dir",type=Path)
-    args=parser.parse_args()
+    args=parser.parse_args(argv)
+    if args.mode == "refresh" and (args.market_input is None or is_repository_path(args.market_input)):
+        parser.error("Refresh requires --market-input outside this checkout")
     if args.evidence_dir:
-        public=(Path(__file__).resolve().parents[1]/"public")
-        if args.evidence_dir.resolve().is_relative_to(public): parser.error("Raw evidence must stay outside the public directory")
+        if is_repository_path(args.evidence_dir):
+            parser.error("Raw evidence must stay outside this checkout")
         args.evidence_dir.mkdir(parents=True,exist_ok=True)
     target=args.data/"multi-venue.json"
     existing=json.loads(target.read_text()) if target.exists() else {}
-    if existing: validate(existing)
     if args.mode=="verify":
-        validate(existing)
+        validate_public(existing)
         print(f"{len(existing['rows'])} validated execution observations")
         return
-    snapshot=json.loads((args.data/"markets.json").read_text())["latest"]
+    if existing:
+        validate_public(existing)
+    snapshot=json.loads(args.market_input.read_text())["latest"]
     rows,status=collect(snapshot,args.venues,args.evidence_dir)
-    merged={(row["venue"], row["market"], row["notional_usd"],row["quote_time"],row["book_time"]):row for row in [*existing.get("rows",[]),*rows]}
-    last = {(row["venue"],row["market"]):row for row in existing.get("coverage",[])}
-    status = [last.get((row["venue"],row["market"]),row) if row["status"]=="not_sampled" else row for row in status]
-    dataset={"schema_version":1,"venues":VENUES,"attempted_at":stamp(now_utc()),"coverage":status,
-        "rows":sorted(merged.values(),key=lambda row:row["observed_at"])[-5400:]}
+    dataset = {"schema_version": 1, "venues": VENUES, "attempted_at": stamp(now_utc()),
+               "coverage": status, "rows": rows}
     validate(dataset)
+    public_rows = [{key: value for key, value in row.items() if key in PUBLIC_ROW_FIELDS} for row in rows]
+    merged={(row["venue"], row["market"], row["notional_usd"],row["quote_time"],row["book_time"]):row for row in [*existing.get("rows",[]),*public_rows]}
+    last = {(row["venue"],row["market"]):row for row in existing.get("coverage",[])}
+    dataset["coverage"] = [last.get((row["venue"],row["market"]),row) if row["status"]=="not_sampled" else row for row in status]
+    dataset["rows"] = sorted(merged.values(),key=lambda row:row["observed_at"])[-5400:]
+    validate_public(dataset)
     atomic_json(target,dataset)
     print(json.dumps({"accepted":len(rows),"history":len(dataset["rows"]),"venues":{v:sum(row["venue"]==v for row in rows) for v in VENUES}}))
 
