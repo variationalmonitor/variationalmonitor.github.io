@@ -26,7 +26,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def read(opener, url, bearer, accept, limit, purpose):
     request = urllib.request.Request(url, headers={"Authorization": "Bearer " + bearer, "Accept": accept,
-                                                    "Cache-Control": "no-store"})
+                                                    "Cache-Control": "no-store",
+                                                    "User-Agent": "VariationalMonitor-Recovery/1.0"})
     try:
         with opener.open(request, timeout=20) as response:
             body = response.read(limit + 1)

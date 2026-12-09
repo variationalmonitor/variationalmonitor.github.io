@@ -80,7 +80,7 @@ class BackupRecovery(unittest.TestCase):
 
         class Server(BaseHTTPRequestHandler):
             def do_GET(self):
-                requested.append(self.path)
+                requested.append((self.path, self.headers.get("User-Agent")))
                 self.send_response(302)
                 self.send_header("Location", "/other")
                 self.end_headers()
@@ -98,4 +98,4 @@ class BackupRecovery(unittest.TestCase):
         url = "http://127.0.0.1:%d/start" % server.server_address[1]
         with self.assertRaisesRegex(RuntimeError, r"^backup reading refused the read \(HTTP 302\)$"):
             reader.read(opener, url, "fixture-bearer", "application/octet-stream", 100, "backup reading")
-        self.assertEqual(requested, ["/start"])
+        self.assertEqual(requested, [("/start", "VariationalMonitor-Recovery/1.0")])

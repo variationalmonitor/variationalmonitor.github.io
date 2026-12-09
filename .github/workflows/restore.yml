@@ -54,7 +54,12 @@ jobs:
           result=0
           python3 ci/recorder.py restore --store .store --backup-reader --dry-run > "$restore_log" 2>&1 || result=$?
           tail -n 1 "$restore_log" | grep -E '^would write [0-9]+, left alone [0-9]+, rejected [0-9]+, failed [0-9]+, sampled [0-9]+$' || true
-          if [ "$result" -ne 0 ]; then echo "::error::Recorder backup validation failed"; exit "$result"; fi
+          if [ "$result" -ne 0 ]; then
+            # Only a predefined failure stage and HTTP status may leave the runner.
+            grep -E '^FAILED: ((GitHub Actions OIDC|backup index) (refused the read \(HTTP [1-5][0-9]{2}\)|could not be read)|GitHub Actions OIDC credentials are unavailable or invalid|GitHub Actions OIDC returned an invalid or expiring token|backup index returned an invalid page)$' "$restore_log" || true
+            echo "::error::Recorder backup validation failed"
+            exit "$result"
+          fi
       - name: Restore what the recorder holds and the store lacks
         if: inputs.dry_run == false
         env:
