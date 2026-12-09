@@ -31,6 +31,7 @@ def read(opener, url, bearer, accept, limit, purpose):
         with opener.open(request, timeout=20) as response:
             body = response.read(limit + 1)
     except urllib.error.HTTPError as exc:
+        exc.close()
         raise RuntimeError("%s refused the read (HTTP %d)" % (purpose, exc.code)) from None
     except (OSError, ValueError, HTTPException):
         raise RuntimeError("%s could not be read" % purpose) from None
