@@ -73,7 +73,7 @@ test("only the signed direct restore job can list or read recorder bytes", async
   t.mock.method(globalThis, "fetch", async (url, init) => {
     jwksCalls++;
     assert.equal(url, issuer + "/.well-known/jwks");
-    assert.equal(init.redirect, "error");
+    assert.equal(init.redirect, "manual");
     assert.equal(init.cache, "no-store");
     assert.equal(init.headers, undefined);
     return Response.json({ keys: [{ ...publicKey, kid: "local-signer", use: "sig", alg: "RS256" }] });

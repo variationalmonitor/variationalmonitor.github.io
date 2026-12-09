@@ -39,9 +39,9 @@ function decodeJSON(value) {
 async function refreshKeys(now) {
   try {
     const response = await fetch(JWKS, {
-      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(3000),
+      cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(3000),
     });
-    if (!response.ok) return;
+    if (response.status !== 200) return;
     const body = await response.text();
     if (body.length > 100_000) return;
     const doc = JSON.parse(body);
