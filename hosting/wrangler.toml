@@ -1,8 +1,7 @@
 # The site on Cloudflare: an assets-only Worker. There is no script, so no request runs code and every request is a
 # free static asset request.
 #
-# Deployed only by .github/workflows/publish.yml (ci/cf_deploy.py), with the folder packaged for GitHub Pages plus the
-# store copy under store/:
+# Deployed by .github/workflows/publish.yml and the standby (ci/cf_deploy.py), using the public site package:
 #     wrangler deploy --config hosting/wrangler.toml --assets <folder> --domain <VM_DOMAIN>
 # The domain is the repository variable VM_DOMAIN and the account id comes from CLOUDFLARE_ACCOUNT_ID; neither is
 # written here. Do not deploy from a working copy: its site/ has no data files.

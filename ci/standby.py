@@ -16,8 +16,8 @@ correct when awake and silent otherwise.
 
 Where it lives ($VM_STANDBY_HOME, default ~/variational-monitor-standby): code/ (a clone of main, moved to origin/main
 at the start of each run when GitHub answers; never the owner's working checkout), store/ (a depth-1 clone of the data
-branch), mode, state.json, lock, standby.log (rotated at 2 MB, one line per event, UTC), output/ (the last full output
-of each step), onchain/ (the on-chain state between builds, which the Actions cache keeps on GitHub).
+branch in the private archive), mode, state.json, lock, standby.log (rotated at 2 MB, one line per event, UTC),
+and output/ (the last full output of each step).
 
 NORMAL (the default). A run 8 to 26 minutes after a :00 or :30 boundary (the :08 and :38 runs) judges that boundary.
 GitHub is quiet when ALL of these hold:
@@ -37,7 +37,7 @@ TAKEOVER.
     (in progress or completed); if so it does nothing. Otherwise it runs tick.yml's two steps with the workflow's
     entry points (ci/tick_mode.sh, then ci/capture.py once), and after an on-the-hour reading publish.yml's hourly
     build: build, gate against the live site with the page render (--no-shift only for code with a recorded pass of the
-    full page check in store/, ci/full_check.py), deploy to Cloudflare with the store copy only on a pass. After a :30 reading it builds only when the site is behind.
+    full page check in store/, ci/full_check.py), deploy the public site to Cloudflare only on a pass. After a :30 reading it builds only when the site is behind.
   - :08 and :38: back to NORMAL, with a second notification, when GitHub's own tick runs succeeded for the last two
     boundaries. Otherwise a catch-up when the site is behind (its build is older than the last hour, 12 minutes after
     the hour) or the boundary just passed has no snapshot and passed less than 10 minutes ago.
@@ -90,6 +90,7 @@ import xml.sax.saxutils
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import archive  # noqa: E402  (private archive remote and credential helper)
 import capture  # noqa: E402  (boundary_stamp, stored_names: the collector's own rule for a boundary's snapshot)
 import hosting  # noqa: E402  (domain_of)
 import live     # noqa: E402  (live_meta: reads the deployed site)
@@ -142,24 +143,33 @@ WORKFLOW_STEPS = {
     ("tick.yml", "tick"): [
         {"name": "Check out the code", "if": None, "run": None, "env": [],
          "standby": "skipped: code/, the standby's own clone, is moved to origin/main (refresh_code)"},
-        {"name": "Check out the data branch", "if": None, "run": None, "env": [],
-         "standby": "skipped: store/, the standby's own depth-1 clone of data (refresh_store)"},
+        {'name': 'Check out the private archive',
+         'if': None,
+         'run': 'python3 ci/archive.py clone .store',
+         'env': ['VM_ARCHIVE_WRITE_TOKEN'],
+         'standby': "standby uses store/, a shallow private archive clone via the Mac's gh credential helper"},
         {"name": "Capture for real or as a shadow", "if": None, "run": "bash ci/tick_mode.sh", "env": ["VM_CAPTURE"],
          "standby": "capture(): the same script, VM_CAPTURE from the repository variable (last value read, else tick)"},
-        {"name": "Capture the boundary that is due", "if": None,
-         "run": 'if [ "$SHADOW" = "0" ]; then python3 ci/capture.py once --store .store else python3 ci/capture.py '
-                'once --store .store --shadow fi',
-         "env": ["SHADOW", "VM_COMPARE"],
-         "standby": "capture(): the same command with --no-push (push_pending pushes), VM_PUBLISH off and VM_COMPARE off "
-                    "(its children get an allow-listed environment without it: the comparison read runs on GitHub only)"},
+        {'name': 'Capture the boundary that is due',
+         'if': None,
+         'run': 'if [ "$SHADOW" = "0" ]; then python3 ci/archive.py run .store python3 ci/capture.py once '
+                '--store .store > "$RUNNER_TEMP/archive-tick.log" 2>&1 || { echo "::error::The collector did not '
+                'save its reading"; exit 1; } echo "Collector completed" else python3 ci/archive.py run .store '
+                'python3 ci/capture.py once --store .store --shadow fi',
+         'env': ['SHADOW', 'VM_COMPARE', 'VM_ARCHIVE_WRITE_TOKEN'],
+         'standby': 'capture(): the same command with --no-push (push_pending pushes), VM_PUBLISH off and '
+                    'VM_COMPARE off (its children get an allow-listed environment without it: the comparison '
+                    'read runs on GitHub only)'},
     ],
     ("publish.yml", "hosting"): [
         {"name": "Check out the code", "if": None, "run": None, "env": [], "standby": "skipped: code/"},
-        {"name": "Read where to deploy", "if": None, "run": "python3 ci/hosting.py route",
-         "env": ["VM_DOMAIN", "VM_HOST", "EVENT", "FIRST_DEPLOY"],
-         "standby": "not run: the standby deploys to Cloudflare only and gates https://<VM_DOMAIN> (the variable read "
-                    "with gh and kept, checked by hosting.domain_of); a first deployment there only by rehearse "
-                    "--deploy --first-deploy"},
+        {'name': 'Read where to deploy',
+         'if': None,
+         'run': 'python3 ci/hosting.py route',
+         'env': ['VM_HOST', 'VM_DOMAIN', 'EVENT', 'FIRST_DEPLOY'],
+         'standby': 'not run: the standby deploys to Cloudflare only and gates https://<VM_DOMAIN> (the variable '
+                    'read with gh and kept, checked by hosting.domain_of); a first deployment there only by '
+                    'rehearse --deploy --first-deploy'},
     ],
     ("publish.yml", "deploy"): [
         {"name": "Deploy to GitHub Pages", "if": None, "run": None, "env": [],
@@ -171,73 +181,87 @@ WORKFLOW_STEPS = {
          "run": 'if [ "${{ github.event_name }}" = "schedule" ]; then python3 ci/live.py age --fresh-minutes 50 else '
                 'echo "fresh=0" >> "$GITHUB_OUTPUT" fi',
          "env": [], "standby": "skipped: the standby's builds are never scheduled runs"},
-        {"name": "Check out the data branch", "if": "steps.due.outputs.fresh != '1'", "run": None, "env": [],
-         "standby": "skipped: store/"},
-        {"name": "Set the paths", "if": "steps.due.outputs.fresh != '1'",
-         "run": ". ci/env.sh .store python3 ci/datastore.py status --dir .store", "env": [],
-         "standby": "build(): ci/env.sh's exports for store/, then the same status"},
-        {"name": "Restore the on-chain state", "if": "steps.due.outputs.fresh != '1'", "run": None, "env": [],
-         "standby": "build(): onchain/state is copied into the run's VM_ONCHAIN_WORK"},
-        {"name": "On-chain increment", "if": "steps.due.outputs.fresh != '1'", "run": "python3 ci/onchain.py increment",
-         "env": [], "standby": "build(): the same command; a failure goes on, as continue-on-error"},
-        {"name": "Build the data files", "if": "steps.due.outputs.fresh != '1'",
-         "run": "set -o pipefail mkdir -p qa/out python3 pipeline/build.py --verbose 2>&1 | tee qa/out/build.log",
-         "env": ["VM_SUPPLIED_KEY"],
-         "standby": "build(): the same command, its output in qa/out/build.log; the key for the sealed supplied file "
-                    "from the Mac's key file (VM_SUPPLIED_KEY_FILE's default), never in a child's environment"},
+        {'name': 'Check out the private archive',
+         'if': "steps.due.outputs.fresh != '1'",
+         'run': 'python3 ci/archive.py clone .store',
+         'env': ['VM_ARCHIVE_WRITE_TOKEN'],
+         'standby': "standby uses store/, a shallow private archive clone via the Mac's gh credential helper"},
+        {'name': 'Set the paths',
+         'if': "steps.due.outputs.fresh != '1'",
+         'run': '. ci/env.sh .store',
+         'env': [],
+         'standby': "build(): exports the private store's paths using ci/env.sh"},
+        {'name': 'On-chain increment',
+         'if': "steps.due.outputs.fresh != '1'",
+         'run': 'if { python3 ci/onchain.py restore-checkpoint && python3 ci/onchain.py increment; } > '
+                '"$RUNNER_TEMP/archive-onchain.log" 2>&1; then echo "On-chain increment completed" else echo '
+                '"::warning::On-chain increment failed" exit 1 fi',
+         'env': [],
+         'standby': 'build(): restore the archive checkpoint and try the same increment, then continue to the '
+                    'gate'},
+        {'name': 'Build the data files',
+         'if': "steps.due.outputs.fresh != '1'",
+         'run': 'mkdir -p qa/out python3 pipeline/build.py --verbose > qa/out/build.log 2>&1',
+         'env': ['VM_SUPPLIED_KEY'],
+         'standby': 'build(): the same command, its output in qa/out/build.log; the key for the sealed supplied '
+                    "file from the Mac's key file (VM_SUPPLIED_KEY_FILE's default), never in a child's "
+                    'environment'},
         {"name": "Prepare the page checks", "if": "steps.due.outputs.fresh != '1'",
          "run": "npm ci --no-audit --no-fund node render.mjs --probe || npx playwright install --with-deps "
                 "chromium-headless-shell",
          "env": ["PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD"],
          "standby": "refresh_code() runs npm ci in qa/ when its lock changes; build() runs the probe with the installed "
                     "Chrome and downloads no browser"},
-        {"name": "Gate", "if": "steps.due.outputs.fresh != '1'",
-         "run": 'python3 ci/live.py fetch --out qa/out/previous case "$EVENT:$FIRST_DEPLOY" in workflow_dispatch:true) '
-                'FIRST=" --first-deploy" ;; *) FIRST="" ;; esac case "$EVENT:$REASON" in '
-                'push:*|workflow_dispatch:manual|workflow_dispatch:) SHIFT="" ;; *) if python3 ci/full_check.py passed '
-                '--store .store; then SHIFT=" --no-shift"; else SHIFT=""; fi ;; esac python3 '
-                'qa/gate.py --previous qa/out/previous$FIRST --render --render-args "--shots qa/out/shots$SHIFT" --out qa/out '
-                '\\ --build-outcome "${{ steps.build.outcome }}" --build-log qa/out/build.log if [ -z "$SHIFT" ]; then '
-                'python3 ci/full_check.py record --store .store || echo "::warning title=Full check::the pass could not be '
-                'recorded; the next hourly run runs the full check"; fi',
-         "env": ["VM_SUPPLIED_KEY", "EVENT", "REASON", "FIRST_DEPLOY"],
-         "standby": "build(): the same commands as an hourly run: ci/full_check.py passed on store/ decides --no-shift, "
-                    "a full pass is recorded in store/ (gate_render_args, record_full_pass); --first-deploy only from "
-                    "rehearse --deploy --first-deploy (gate_command); the key from the Mac's key file"},
-        {"name": "Read the verdict", "if": "always() && steps.due.outputs.fresh != '1'",
-         "run": "numbers=$(python3 -c \"import json; print(int(json.load(open('qa/out/report.json'))['numbers_ok']))\" "
-                "2>/dev/null || echo 0) deploy=0; [ \"${{ steps.gate.outcome }}\" = \"success\" ] && deploy=1 echo "
-                "\"numbers=$numbers\" >> \"$GITHUB_OUTPUT\" echo \"deploy=$deploy\" >> \"$GITHUB_OUTPUT\" rm -rf "
-                "qa/out/previous { echo '### Gate'; cat qa/out/report.md 2>/dev/null || echo 'no report'; } >> "
-                "\"$GITHUB_STEP_SUMMARY\"",
-         "env": [], "standby": "build(): numbers_ok from qa/out/report.json, deploy only when the gate exited 0"},
+        {'name': 'Gate',
+         'if': "steps.due.outputs.fresh != '1'",
+         'run': 'python3 ci/live.py fetch --out qa/out/previous first=() case "$EVENT:$FIRST_DEPLOY" in '
+                'workflow_dispatch:true) first+=(--first-deploy) ;; esac case "$EVENT:$REASON" in '
+                'push:*|workflow_dispatch:manual|workflow_dispatch:) SHIFT="" ;; *) if python3 ci/full_check.py '
+                'passed --store .store; then SHIFT=" --no-shift"; else SHIFT=""; fi ;; esac python3 qa/gate.py '
+                '--previous qa/out/previous "${first[@]}" --render --render-args "--shots qa/out/shots$SHIFT" '
+                '--out qa/out \\ --build-outcome "${{ steps.build.outcome }}" --build-log qa/out/build.log > '
+                'qa/out/gate.log 2>&1 if [ -z "$SHIFT" ]; then python3 ci/full_check.py record --store .store || '
+                'echo "::warning title=Full check::the pass could not be recorded; the next hourly run runs the '
+                'full check"; fi',
+         'env': ['VM_SUPPLIED_KEY', 'EVENT', 'REASON', 'FIRST_DEPLOY'],
+         'standby': 'build(): the same commands as an hourly run: ci/full_check.py passed on store/ decides '
+                    '--no-shift, a full pass is recorded in store/ (gate_render_args, record_full_pass); '
+                    '--first-deploy only from rehearse --deploy --first-deploy (gate_command); the key from the '
+                    "Mac's key file"},
+        {'name': 'Read the verdict',
+         'if': "always() && steps.due.outputs.fresh != '1'",
+         'run': 'numbers=$(python3 -c "import json; '
+                'print(int(json.load(open(\'qa/out/report.json\'))[\'numbers_ok\']))" 2>/dev/null || echo 0) '
+                'deploy=0; [ "${{ steps.gate.outcome }}" = "success" ] && deploy=1 echo "numbers=$numbers" >> '
+                '"$GITHUB_OUTPUT" echo "deploy=$deploy" >> "$GITHUB_OUTPUT" rm -rf qa/out/previous python3 '
+                'ci/public_report.py qa/out/report.json > qa/out/public-report.md cat qa/out/public-report.md >> '
+                '"$GITHUB_STEP_SUMMARY"',
+         'env': [],
+         'standby': 'build(): numbers_ok from qa/out/report.json, deploy only when the gate exited 0'},
         {"name": "Keep the gate report", "if": "always() && steps.due.outputs.fresh != '1'", "run": None, "env": [],
          "standby": "skipped: qa/out stays in code/ until the next build"},
-        {"name": "Open, update or close the gate issue",
-         "if": "always() && steps.due.outputs.fresh != '1' && (steps.gate.outcome == 'success' || steps.gate.outcome == "
-               "'failure')",
-         "run": 'bash ci/gate_issue.sh "$([ "${{ steps.gate.outcome }}" = "success" ] && echo pass || echo fail)" '
-                'qa/out/report.md',
-         "env": ["GH_TOKEN"], "standby": "skipped: a failed gate is logged here, no issue is opened"},
+        {'name': 'Open, update or close the gate issue',
+         'if': "always() && steps.due.outputs.fresh != '1' && (steps.gate.outcome == 'success' || "
+               "steps.gate.outcome == 'failure')",
+         'run': 'bash ci/gate_issue.sh "$([ "${{ steps.gate.outcome }}" = "success" ] && echo pass || echo '
+                'fail)" qa/out/public-report.md',
+         'env': ['GH_TOKEN'],
+         'standby': 'skipped: a failed gate is logged here, no issue is opened'},
         {"name": "Open, update or close the report alert issue", "if": "always() && steps.due.outputs.fresh != '1'",
          "run": "python3 ci/report_alert.py issue --store .store", "env": ["GH_TOKEN"],
          "standby": "skipped: issues stay with GitHub's runs"},
-        {"name": "Save the store to the data branch", "if": "always() && steps.verdict.outputs.numbers == '1'",
-         "run": 'auth=$(printf \'x-access-token:%s\' "$GH_TOKEN" | base64 | tr -d \'\\n\') echo "::add-mask::$auth" '
-                'export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader '
-                'GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" '
-                'python3 ci/datastore.py prune --dir .store case "$REASON" in hourly|report|manual) WHY="$REASON" ;; *) '
-                'WHY="$EVENT" ;; esac python3 ci/datastore.py commit-push --dir .store -m "publish '
-                '$(date -u +%Y-%m-%dT%H:%MZ) ($WHY)" --daily-if-new days/ '
-                '--squash-if-due size_kb=$(gh api "repos/$GITHUB_REPOSITORY" --jq .size 2>/dev/null || echo 0) echo '
-                '"repository size: $((size_kb / 1024)) MB" if [ "$size_kb" -gt 1500000 ]; then echo "::warning::the '
-                'repository is over 1.5 GB; see the growth budget in ci/datastore.py"; fi',
-         "env": ["EVENT", "REASON", "GH_TOKEN"],
-         "standby": "build(): the same prune and commit-push with --no-push, then push_pending() with the Mac's own git "
-                    "login (no token, no header); no size line"},
-        {"name": "Save the on-chain state",
-         "if": "always() && steps.verdict.outputs.numbers == '1' && steps.onchain.outputs.updated == '1'", "run": None,
-         "env": [], "standby": "build(): the run's state is copied back to onchain/state on the same condition"},
+        {'name': 'Save the private archive',
+         'if': "always() && steps.verdict.outputs.numbers == '1'",
+         'run': 'if [ "$CHECKPOINT_UPDATED" = "1" ]; then python3 ci/onchain.py save-checkpoint fi python3 '
+                'ci/datastore.py prune --dir .store > "$RUNNER_TEMP/archive-save.log" 2>&1 case "$REASON" in '
+                'hourly|report|manual) WHY="$REASON" ;; *) WHY="$EVENT" ;; esac python3 ci/archive.py run .store '
+                'python3 ci/datastore.py commit-push --dir .store \\ -m "publish $(date -u +%Y-%m-%dT%H:%MZ) '
+                '($WHY)" --daily-if-new days/ --squash-if-due \\ >> "$RUNNER_TEMP/archive-save.log" 2>&1 || { '
+                'echo "::error::The private archive was not saved"; exit 1; } echo "Private archive save '
+                'completed"',
+         'env': ['EVENT', 'REASON', 'VM_ARCHIVE_WRITE_TOKEN', 'CHECKPOINT_UPDATED'],
+         'standby': 'build(): stage the checkpoint, prune and commit on a numbers pass, then push_pending() '
+                    'sends the result'},
         {"name": "Draw the link-preview images", "if": "steps.verdict.outputs.deploy == '1'",
          "run": "node qa/og/pages.mjs --site site --budget 30", "env": [],
          "standby": "build(): the same command once the gate passed (preview_images), installed Chrome; best effort, the "
@@ -246,6 +270,11 @@ WORKFLOW_STEPS = {
          "run": "python3 ci/live.py og --site site", "env": [],
          "standby": "build(): the same command after it (SITE_URL https://<VM_DOMAIN>); an image this Mac drew in an earlier "
                     "build also stays, as site/og/ is kept between builds"},
+        {'name': 'Verify the public package',
+         'if': "steps.verdict.outputs.deploy == '1'",
+         'run': 'python3 ci/public_site.py site',
+         'env': [],
+         'standby': 'deploy(): cf_deploy.py validates the prepared public package before invoking Wrangler'},
         {"name": "Package the site", "if": "steps.verdict.outputs.deploy == '1'", "run": None, "env": [],
          "standby": "deploy(): site/ is copied without dot files, as the Pages package"},
     ],
@@ -259,15 +288,13 @@ WORKFLOW_STEPS = {
          "env": [], "standby": "skipped: deploy() copies site/"},
         {"name": "Install the pinned wrangler", "if": None, "run": "npm ci --prefix hosting --no-audit --no-fund",
          "env": [], "standby": "refresh_code(): the same command when hosting/package-lock.json changes"},
-        {"name": "Check out the data branch for the store copy", "if": None, "run": None, "env": [],
-         "standby": "skipped: store/, after the build's commit"},
-        {"name": "Deploy to Cloudflare", "if": None,
-         "run": 'python3 ci/cf_deploy.py --site "$RUNNER_TEMP/site" --domain "${{ needs.hosting.outputs.domain }}" '
-                '--store "${{ steps.store.outcome == \'success\' && \'.store\' || \'\' }}" --message "publish run ${{ '
-                'github.run_id }}"',
-         "env": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
-         "standby": "deploy(): the same command with --login (wrangler's own login, no token), the account id from "
-                    "`wrangler whoami`"},
+        {'name': 'Deploy to Cloudflare',
+         'if': None,
+         'run': 'python3 ci/cf_deploy.py --site "$RUNNER_TEMP/site" --domain "${{ needs.hosting.outputs.domain '
+                '}}" --message "publish run ${{ github.run_id }}"',
+         'env': ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID'],
+         'standby': "deploy(): the same command with --login (wrangler's own login, no token), the account id "
+                    'from `wrangler whoami`'},
     ],
 }
 
@@ -612,7 +639,11 @@ class Standby(object):
         anything of it that is logged passes hide() in log(). The run's first one in each clone clears its locks."""
         where = where or self.store
         self.clear_git_locks(where)
-        return self.sh(["git", "-C", where] + list(args), timeout, raw=True)
+        env = self.env()
+        if where == self.store and args[0] in ("fetch", "push"):
+            env = archive.git_env(env)
+            archive.verify_remote(self.store, env)
+        return self.sh(["git", "-C", where] + list(args), timeout, env=env, raw=True)
 
     def clear_git_locks(self, where):
         """Once a run, before its first git command in code/ or store/: remove the lock files a git process cut short
@@ -792,14 +823,16 @@ class Standby(object):
             self.log("code/ cloned from main")
 
     def ensure_store(self):
+        """Clone the private archive. An existing store must have been migrated explicitly."""
+        env = archive.git_env(self.env())
         if not os.path.isdir(os.path.join(self.store, ".git")):
-            os.makedirs(self.home, exist_ok=True)
-            code, out = self.sh(["git", "clone", "-q", "--depth", "1", "--branch", "data", "--single-branch",
-                                 self.origin_url(), self.store], 1200)
-            if code != 0:
-                raise RuntimeError("store/ could not be cloned: %s" % last_line(out))
+            archive.require_private(self.env())
+            code, out = self.sh(archive.clone_args(self.store), 1200, env=env)
+            if code:
+                raise RuntimeError("store/ could not be cloned from the private archive: %s" % last_line(out))
             self.git("update-ref", BASE_REF, "HEAD")
-            self.log("store/ cloned from data")
+            self.log("store/ cloned from the private archive")
+        archive.verify_remote(self.store, env)
 
     def refresh_code(self, deps=True):
         """code/ moved to origin/main when GitHub answers; npm ci in qa/ and hosting/ when their lock files changed."""
@@ -844,9 +877,10 @@ class Standby(object):
         return present, deleted
 
     def datastore(self, *args, timeout=600, name="commit"):
-        """ci/datastore.py from code/ with these arguments: the store's commit path."""
-        return self.sh(self.py(os.path.join(self.code, "ci", "datastore.py"), *args), timeout, cwd=self.code,
-                       name=name)
+        script = os.path.join(self.code, "ci", "datastore.py")
+        env = archive.git_env(self.env())
+        archive.verify_remote(self.store, env)
+        return self.sh(self.py(script, *args), timeout, cwd=self.code, env=env, name=name)
 
     def commit_local(self, message):
         """ci/datastore.py commit-push --no-push: the store's commit path, committed in store/ only."""
@@ -917,6 +951,11 @@ class Standby(object):
         base, head = self.rev(BASE_REF), self.rev("HEAD")
         if not base or not head or head == base:
             return "nothing"
+        try:
+            archive.require_private(self.env())
+        except ValueError as exc:
+            self.decide("store: %s; pending commits kept on this Mac" % exc)
+            return "kept"
         code, out = self.git("fetch", "-q", "--depth", "1", "origin", "data", timeout=300)
         if code != 0:
             self.decide("store: commits kept on this Mac, origin/data could not be fetched (%s)" % last_line(out))
@@ -1018,10 +1057,7 @@ class Standby(object):
         change in store/ is discarded afterwards."""
         started_at = self.clock()
         work = self.path("onchain-run")
-        cache = self.path("onchain", "state")
         shutil.rmtree(work, ignore_errors=True)
-        if os.path.isdir(cache):
-            shutil.copytree(cache, os.path.join(work, "state"))
         for rel in (os.path.join("site", "data"), os.path.join("qa", "out"), ".cache"):
             shutil.rmtree(os.path.join(self.code, rel), ignore_errors=True)     # a runner starts without them
         os.makedirs(os.path.join(self.code, "qa", "out"), exist_ok=True)
@@ -1033,16 +1069,14 @@ class Standby(object):
             os.remove(onchain_out)
         budget = min(40 * 60, self.left() - ONCHAIN_RESERVE_S)
         if budget >= 60:
-            code, out = self.sh(self.py("ci/onchain.py", "increment"), budget, cwd=self.code,
-                                env=dict(env, GITHUB_OUTPUT=onchain_out), name="onchain")
+            code, out = self.sh(self.py("ci/onchain.py", "restore-checkpoint"), 60, cwd=self.code, env=env,
+                                name="onchain-checkpoint")
+            if code == 0:
+                code, out = self.sh(self.py("ci/onchain.py", "increment"), budget, cwd=self.code,
+                                    env=dict(env, GITHUB_OUTPUT=onchain_out), name="onchain")
             self.log("on-chain increment: %s (exit %s)" % (last_line(out), code))
         else:
             self.log("on-chain increment skipped: no time left; the next build tries again")
-        try:
-            with open(onchain_out) as fh:
-                updated = "updated=1" in fh.read()
-        except OSError:
-            updated = False
         code, out = self.sh(self.py("pipeline/build.py", "--verbose"), min(30 * 60, self.left()), cwd=self.code,
                             env=env, name="build")
         with open(os.path.join(self.code, "qa", "out", "build.log"), "w") as fh:
@@ -1073,15 +1107,19 @@ class Standby(object):
         if gate == 0:
             self.preview_images(env)
         if commit and result["numbers"]:
+            if os.path.isfile(onchain_out):
+                with open(onchain_out) as fh:
+                    updated = "updated=1" in fh.read().splitlines()
+                if updated:
+                    checkpoint_code, checkpoint_out = self.sh(self.py("ci/onchain.py", "save-checkpoint"), 120,
+                                                               cwd=self.code, env=env, name="save-checkpoint")
+                    if checkpoint_code != 0:
+                        raise RuntimeError("could not stage the on-chain checkpoint: %s" % last_line(checkpoint_out))
             self.datastore("prune", "--dir", self.store, timeout=300, name="prune")
             code, out = self.datastore("commit-push", "--dir", self.store, "-m",
                                        "publish %s (standby %s)" % (utc(self.clock())[:16] + "Z", reason),
                                        "--daily-if-new", "days/", "--squash-if-due", "--no-push")
             self.log("store: %s" % last_line(out))
-            if updated:
-                shutil.rmtree(cache, ignore_errors=True)
-                shutil.copytree(os.path.join(work, "state"), cache)
-                self.log("on-chain state kept for the next build")
         else:
             self.discard()
             if commit:
@@ -1149,7 +1187,7 @@ class Standby(object):
         return target
 
     def deploy(self, label, dry_run=False):
-        """publish.yml's cloudflare job: ci/cf_deploy.py with the store copy, wrangler's own login (--login)."""
+        """Deploy only the generated site with wrangler's own login."""
         if not dry_run and self.left() < DEPLOY_MIN_S:
             self.decide("deploy skipped: no time left before the next reading; the next run builds again")
             return False
@@ -1157,7 +1195,7 @@ class Standby(object):
         if not dry_run and not account:
             self.decide("deploy skipped: %s" % why)
             return False
-        cmd = self.py("ci/cf_deploy.py", "--site", self.site_copy(), "--domain", self.domain, "--store", self.store,
+        cmd = self.py("ci/cf_deploy.py", "--site", self.site_copy(), "--domain", self.domain,
                       "--message", "standby %s" % label)
         cmd.append("--dry-run" if dry_run else "--login")
         code, out = self.sh(cmd, min(30 * 60, self.left()), cwd=self.code, env=self.env(CLOUDFLARE_ACCOUNT_ID=account),

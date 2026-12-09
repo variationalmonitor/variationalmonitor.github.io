@@ -1,7 +1,0 @@
-{
- "built_from": "the full local store, read-only (pipeline/onchain/run.py seed)",
- "built_utc": "2026-11-30T04:58:38Z",
- "last_complete_day": "2026-11-25",
- "state_version": 2,
- "store_synced_block": 527635785
-}

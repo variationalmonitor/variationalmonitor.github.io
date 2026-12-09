@@ -109,7 +109,7 @@ def load_check(site_data):
         return None
 
 
-def alerts(records, now, check=None):
+def alerts(records, now, check=None, public=False):
     """One line per condition that holds (an empty list: nothing to report). `now` is UTC; `check` is
     revenue_check.json, whose latest closed period alerts past RECONCILE_ALERT."""
     now = _naive_utc(now)
@@ -121,14 +121,17 @@ def alerts(records, now, check=None):
         if r["published_at"] <= last["published_at"] or r.get("full") is True:
             continue
         missing = [f for f in FULL_REPORT_FIELDS if r.get(f) is None]
-        out.append("Incomplete: the report posted %s (%s) is not a full update, so Operating Results stays on the "
-                   "period ending %s. Core lines missing: %s. Warnings: %s."
-                   % (_stamp(r["published_at"]), r.get("source_url"), last["published_at"][:10],
-                      ", ".join(missing) or "none", "; ".join(r.get("warnings") or []) or "none"))
+        source = "" if public else " (%s)" % r.get("source_url")
+        warning = "" if public else " Warnings: %s." % ("; ".join(r.get("warnings") or []) or "none")
+        out.append("Incomplete: the report posted %s%s is not a full update, so Operating Results stays on the "
+                   "period ending %s. Core lines missing: %s.%s"
+                   % (_stamp(r["published_at"]), source, parse_time(last["published_at"]).date(),
+                      ", ".join(missing) or "none", warning))
     age = now - parse_time(last["published_at"])
     if age > dt.timedelta(days=OVERDUE_DAYS):
-        out.append("Overdue: %d days since the newest full report, posted %s (%s); the limit is %d days."
-                   % (age.days, _stamp(last["published_at"]), last.get("source_url"), OVERDUE_DAYS))
+        source = "" if public else " (%s)" % last.get("source_url")
+        out.append("Overdue: %d days since the newest full report, posted %s%s; the limit is %d days."
+                   % (age.days, _stamp(last["published_at"]), source, OVERDUE_DAYS))
     return out + reconcile(check, RECONCILE_ALERT)
 
 
@@ -200,9 +203,10 @@ def main(argv=None):
     now = parse_time(args.now) if args.now else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None, microsecond=0)
     try:
         records = load_records(args.store)
-        lines = alerts(records, now, load_check(args.site_data))
+        lines = alerts(records, now, load_check(args.site_data), public=args.command == "issue")
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        print("the report store is unreadable (%s): %s" % (args.store, str(exc)[:200]))
+        print("the report store is unreadable" if args.command == "issue" else
+              "the report store is unreadable (%s): %s" % (args.store, str(exc)[:200]))
         return 2
     print("\n\n".join(lines) if lines else "Nothing to report: %s." % status_note(records, now))
     if args.command == "check":

@@ -2,6 +2,7 @@
 writes, the job token and each secret only in the steps that use them, and no checkout that leaves the token in a
 clone's git config for the steps after it (npm ci, the builders and Chrome run third-party code). Read from the file:
 the triggers, versions and inputs are not judged here. Branch protection is the owner's setting, outside the file."""
+import json
 import os
 from pathlib import Path
 import re
@@ -9,6 +10,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+from ci import archive
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "publish.yml"
@@ -69,7 +73,7 @@ W = blocks(WORKFLOW.read_text())
 class Permissions(unittest.TestCase):
     def test_the_default_is_read_only_and_each_job_names_its_own(self):
         self.assertEqual(W["<top>"], {"contents": "read"})
-        want = {"hosting": {"contents": "read"}, "build": {"contents": "write", "issues": "write", "id-token": "write"},
+        want = {"hosting": {"contents": "read"}, "build": {"contents": "read", "issues": "write", "id-token": "write"},
                 "deploy": {"pages": "write", "id-token": "write"}, "cloudflare": {"contents": "read"}}
         self.assertEqual({j: W[j]["permissions"] for j in want}, want)
         self.assertEqual(sorted(j for j in W if j != "<top>"), sorted(want), "a new job declares its own permissions here")
@@ -78,8 +82,7 @@ class Permissions(unittest.TestCase):
         token = {(j, s["name"]) for j in W if j != "<top>" for s in W[j]["steps"]
                  if any("github.token" in v for v in s["env"].values())}
         self.assertEqual(token, {("build", "Open, update or close the gate issue"),
-                                 ("build", "Open, update or close the report alert issue"),
-                                 ("build", "Save the store to the data branch")})
+                                 ("build", "Open, update or close the report alert issue")})
         self.assertFalse(any("github.token" in v or "secrets." in v for j in W if j != "<top>" for v in W[j]["env"].values()),
                          "no token or secret at job level")
 
@@ -92,40 +95,58 @@ class Permissions(unittest.TestCase):
                 for k, v in list(s["env"].items()) + list(s["with"].items()):
                     for name in re.findall(r"secrets\.([A-Z_]+)", v):
                         where.setdefault(name, set()).add(s["name"])
-        self.assertEqual(where, {"VM_SUPPLIED_KEY": {"Build the data files", "Gate"},
+        self.assertEqual(where, {"VM_ARCHIVE_WRITE_TOKEN": {"Check out the private archive", "Save the private archive"},
+                                 "VM_SUPPLIED_KEY": {"Build the data files", "Gate"},
                                  "CLOUDFLARE_API_TOKEN": {"Deploy to Cloudflare"},
                                  "CLOUDFLARE_ACCOUNT_ID": {"Deploy to Cloudflare"}})
 
     def test_no_checkout_keeps_the_token_in_a_clone(self):
         for j in W:
-            if j == "<top>" or j == "hosting":
+            if j == "<top>":
                 continue
             for s in W[j]["steps"]:
-                if s["name"] and s["name"].startswith("Check out"):
+                if s["name"] and s["name"] == "Check out the code":
                     self.assertEqual(s["with"].get("persist-credentials"), "false", "%s, %s" % (j, s["name"]))
 
-    def test_the_store_push_authenticates_in_its_own_step_and_masks_the_header(self):
-        body = wi.script_of("Save the store to the data branch")
-        text = "\n".join(body)
-        self.assertIn('echo "::add-mask::$auth"', text)
-        self.assertIn("GIT_CONFIG_KEY_0=http.https://github.com/.extraheader", text)
-        self.assertLess(text.index("::add-mask::"), text.index("commit-push"))
-        # the header is git's environment for this step only: nothing is written to a git config file
-        self.assertNotIn("git config", text)
-        self.assertNotIn("remote set-url", text)
+    def test_archive_secrets_require_main_only_environment_and_public_raw_cache_is_absent(self):
+        workflows = ROOT / ".github" / "workflows"
+        for name in ("publish.yml", "tick.yml", "capture.yml", "restore.yml"):
+            with self.subTest(name=name):
+                text = (workflows / name).read_text()
+                self.assertIn("environment: private-archive", text)
+                self.assertIn("github.ref == 'refs/heads/main'", text)
+                self.assertIn("python3 ci/archive.py clone .store", text)
+                self.assertIn("python3 ci/archive.py run .store", text)
+                self.assertNotIn("contents: write", text)
+                self.assertNotIn("actions/cache/", text)
+        self.assertIn("path: qa/out/public-report.md", WORKFLOW.read_text())
 
-    def test_the_header_is_what_git_sends_and_nothing_is_written(self):
-        body = wi.script_of("Save the store to the data branch")
-        a = next(i for i, l in enumerate(body) if l.startswith("auth="))
-        b = next(i for i, l in enumerate(body) if l.startswith("export GIT_CONFIG_COUNT"))
-        script = "\n".join(body[a:b + 1]) + "\ngit config --get http.https://github.com/.extraheader"
+    def test_archive_http_header_is_scoped_and_not_written_to_the_checkout(self):
+        env = archive.git_env(os.environ, "stand-in-token")
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(["git", "init", "-q", tmp], check=True)
-            out = subprocess.run(["bash", "-c", script], cwd=tmp, env=dict(os.environ, GH_TOKEN="stand-in-token"),
-                                 capture_output=True, text=True, check=True).stdout.strip().splitlines()
-            self.assertEqual(out[-1], "AUTHORIZATION: basic eC1hY2Nlc3MtdG9rZW46c3RhbmQtaW4tdG9rZW4=")
-            with open(os.path.join(tmp, ".git", "config")) as fh:
-                self.assertNotIn("extraheader", fh.read())
+            for url, code in ((archive.URL + "/info/refs", 0),
+                              ("https://github.com/variationalmonitor/variationalmonitor.github.io.git/info/refs", 1)):
+                proc = subprocess.run(["git", "config", "--get-urlmatch", "http.extraHeader", url],
+                                      cwd=tmp, env=env, capture_output=True, text=True)
+                self.assertEqual(proc.returncode, code)
+                self.assertEqual("eC1hY2Nlc3MtdG9rZW46c3RhbmQtaW4tdG9rZW4=" in proc.stdout, code == 0)
+            self.assertNotIn("extraheader", (Path(tmp) / ".git" / "config").read_text())
+
+    def test_private_archive_identity_and_visibility_must_both_match(self):
+        expected = dict(id=archive.REPOSITORY_ID, private=True, full_name=archive.REPOSITORY)
+        for doc, valid in ((expected, True), (dict(expected, private=False), False),
+                           (dict(expected, id=1), False), (dict(expected, full_name="other/repository"), False),
+                           (None, False)):
+            with self.subTest(doc=doc):
+                result = subprocess.CompletedProcess([], 0, json.dumps(doc))
+                with patch.object(archive.subprocess, "run", return_value=result) as mocked:
+                    if valid:
+                        archive.require_private({}, "stand-in-token")
+                    else:
+                        with self.assertRaisesRegex(ValueError, "repository identity and visibility"):
+                            archive.require_private({}, "stand-in-token")
+                    self.assertEqual(mocked.call_args.kwargs["env"]["GH_TOKEN"], "stand-in-token")
 
 
 if __name__ == "__main__":

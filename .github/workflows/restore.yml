@@ -21,7 +21,7 @@ on:
         default: false
 
 permissions:
-  contents: write   # push the restored snapshots to the data branch
+  contents: read
 
 concurrency:
   group: restore
@@ -29,29 +29,32 @@ concurrency:
 
 jobs:
   restore:
+    environment: private-archive
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Check out the code
         uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
         with:
+          persist-credentials: false
           sparse-checkout: |
             ci
             recorder
-      - name: Check out the data branch
-        uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
-        with:
-          ref: data
-          path: .store
-          fetch-depth: 1
+      - name: Check out the private archive
+        env:
+          VM_ARCHIVE_WRITE_TOKEN: ${{ secrets.VM_ARCHIVE_WRITE_TOKEN }}
+        run: python3 ci/archive.py clone .store
       - name: Restore what the recorder holds and the store lacks
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VM_ARCHIVE_WRITE_TOKEN: ${{ secrets.VM_ARCHIVE_WRITE_TOKEN }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          if [ "$DRY_RUN" = "true" ]; then
-            python3 ci/recorder.py restore --store .store --dry-run
-          else
-            python3 ci/recorder.py restore --store .store --commit
-          fi
+          case "$DRY_RUN" in
+            true) mode=--dry-run ;;
+            *) mode=--commit ;;
+          esac
+          python3 ci/archive.py run .store python3 ci/recorder.py restore --store .store "$mode" > "$RUNNER_TEMP/archive-restore.log" 2>&1 || { echo "::error::Recorder restore failed"; exit 1; }
+          echo "Recorder restore completed ($mode)"

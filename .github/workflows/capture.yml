@@ -26,7 +26,7 @@ on:
     - cron: "7,22,37,52 * * * *"
 
 permissions:
-  contents: write   # push snapshots to the data branch
+  contents: read
   actions: write    # dispatch the next loop (and publish.yml when VM_PUBLISH is on)
 
 jobs:
@@ -48,8 +48,9 @@ jobs:
         run: bash ci/guard.sh capture.yml
 
   loop:
+    environment: private-archive
     needs: guard
-    if: needs.guard.outputs.run == '1'
+    if: github.ref == 'refs/heads/main' && needs.guard.outputs.run == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 350
     concurrency:
@@ -62,18 +63,20 @@ jobs:
       - name: Check out the code
         uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
         with:
+          persist-credentials: false
           sparse-checkout: |
             ci
             pipeline
-      - name: Check out the data branch
-        uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
-        with:
-          ref: data
-          path: .store
-          fetch-depth: 1
+      - name: Check out the private archive
+        env:
+          VM_ARCHIVE_WRITE_TOKEN: ${{ secrets.VM_ARCHIVE_WRITE_TOKEN }}
+        run: python3 ci/archive.py clone .store
       - name: Capture on every half hour for a bit over five hours
         id: loop
-        run: python3 ci/capture.py loop --store .store
+        env:
+          VM_ARCHIVE_WRITE_TOKEN: ${{ secrets.VM_ARCHIVE_WRITE_TOKEN }}
+        run: |
+          python3 ci/archive.py run .store python3 ci/capture.py loop --store .store > "$RUNNER_TEMP/archive-loop.log" 2>&1 || { echo "::error::The capture loop failed"; exit 1; }
       - name: Hand over to the next loop
         if: always()
         env:

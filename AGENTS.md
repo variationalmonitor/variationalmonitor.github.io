@@ -11,8 +11,32 @@ description of the site; this file is for whoever changes the code.
 - `site/` is the page (plain ES modules, ECharts, cards driven by `site/js/catalog.js`). `pipeline/` builds the data
   files. `qa/gate.py` checks them and the rendered page. `ci/` holds the logic of the jobs.
 - `public/`, `tools/`, `config/` and `data/` belong to the first version. Nothing live reads them. Do not build on them.
-- Branch `main` is the code. Branch `data` is the store (raw readings, sealed days, source caches) and is written
-  only by the jobs.
+- The public repository's `main` is the code. Private repository `variationalmonitor/monitor-archive`, branch
+  `data`, is the store (raw readings, sealed days, source caches and on-chain state). Only jobs write it. Both hosts
+  serve the same generated public package.
+
+## Private archive access
+
+The public repository's `private-archive` Actions environment allows `main` only. Its secret
+`VM_ARCHIVE_WRITE_TOKEN` is a fine-grained token with Contents read/write on the private archive only.
+`ci/archive.py` scopes it to the archive HTTPS URL in the Git child environment and verifies the exact
+fetch and push destination. Keep Actions disabled on the private repository. The standby's Mac Git credential
+and the recorder's read token are independent. Rotate them through their own credential stores.
+
+`onchain/checkpoint/` holds the latest resumable index state after a passing numbers gate; `onchain/state/`
+holds the periodic fallback and `onchain/seed/` the verified version and depth bootstrap files. The publishing
+job restores checkpoint state from the private checkout. The public Actions cache is for dependencies.
+Public gate artifacts and issues contain verdicts and counts. Detailed gate diagnostics stay in job scratch or
+in the standby's local logs. The same public package is checked for both hosts, including the Mac path. Legacy
+snapshots and state may remain in public Git history or old downloads. Recover an archive from an authenticated
+clone and never restore from an old public deployment for a rollback.
+
+During the cutover, drain old collector, publisher and restore runs through a recorded final UTC boundary and stop
+the old Mac standby. Run the one-time authenticated import while those writers are quiet. Compare the final public
+branch tip with the import marker and verify every boundary before enabling private writers. Check one captured
+boundary, one publish, one recorder lookup and an authenticated restore on the private store. After those checks,
+prevent creation of the old public ref, delete it, retire old public cache and artifact copies, and check that the
+old Cloudflare archive URLs no longer serve data. Roll back to a site-only deployment if a site release fails.
 
 ## The jobs
 
@@ -43,8 +67,7 @@ description of the site; this file is for whoever changes the code.
 4. No figures, series or names taken from another analytics provider's dashboard. Rebuild from primary sources.
    The one exception is files Variational's own team gives the owner: they are the venue's own data, not another
    provider's. This never extends to a third party's dashboard, even one built on Variational's data.
-   The team's files are never published in clear: not in the repository, on `data`, in the site's `/store/` copy or
-   behind a download. `main` holds them sealed (`pipeline/supplied/<source>/*.enc`, `pipeline/supplied/seal.py`) with
+   The team's files remain sealed everywhere, including in the private archive and public site package. `main` holds them sealed (`pipeline/supplied/<source>/*.enc`, `pipeline/supplied/seal.py`) with
    a note in clear that holds no value from them; the clear copy is git-ignored. The key is the repository secret
    `VM_SUPPLIED_KEY` (the publish job's build and gate steps only) and, on the owner's Mac, the file
    `~/.config/variational-monitor/supplied.key` (mode 600; `VM_SUPPLIED_KEY_FILE` names another). Never print, log or
@@ -190,7 +213,8 @@ effort: a laptop sleeps for hours, so it is correct while awake and silent other
 
 What it is: `ci/standby.py`, started by a launchd agent at minutes 8, 27, 38 and 57 (local time, the same minutes in
 UTC on a whole-hour time zone). Everything lives in `~/variational-monitor-standby`: `code/` (its own clone of `main`,
-moved to `origin/main` at the start of each run), `store/` (its own depth-1 clone of `data`), `mode`, `state.json`,
+moved to `origin/main` at the start of each run), `store/` (a depth-1 clone of the private archive's `data`),
+`mode`, `state.json`,
 `standby.log` (plain lines with UTC times, rotated at 2 MB) and `output/` (the last full output of each step). It
 never touches the owner's working checkout.
 
@@ -221,6 +245,12 @@ When it acts:
   `publish.yml` and what the standby does with it, and `tests/test_standby.py` fails when a workflow changes without
   it. Change the standby only with its tests and a `rehearse`.
 
+The standby uses the Mac's `gh` login through Git's credential helper for archive fetches and pushes.
+Keep `code/` on the public repository. Before switching an existing standby, stop its launchd agent and check
+`ci/standby.py status` for pending commits. Preserve the current store and its `refs/standby/base`; change only the
+store clone's origin fetch URL and remove any separate push URL after verifying the private archive. Start the
+revised standby in SHADOW, check archive access, rehearse the build without deploy, then arm it.
+
 Commands, from a checkout of `main` that has it:
 
     bash ci/standby/install.sh                    folders, clones, the agent loaded in SHADOW mode
@@ -247,15 +277,13 @@ not, on Cloudflare's Free plan, and touches none of the collector's files.
 
 How it works:
 - A Cloudflare Worker named `variational-monitor-recorder` (`recorder/worker.js`, `recorder/wrangler.toml`) fires at
-  minutes 6 and 36. It has no public address: no route, no workers.dev address, every request gets 404. For the :00
-  or :30 boundary just passed it asks raw.githubusercontent.com, without a token, for `snapshots/<stamp>.json.gz` on
-  `data`, under every stamp from the boundary's minute to the current one (the collector stamps the minute its
-  response ended). Only a 200 counts as present: a 404, any other status, a rate limit, a timeout or an error count
-  as missing. Not the GitHub API: without a token it allows 60 requests an hour per address, shared with every other
-  Worker on Cloudflare's addresses. Minute 6: the collector's commit lands 2 to 52 seconds after the boundary
-  (48 readings, 1 Dec 2026), and raw.githubusercontent.com served the 06:30 and 07:00 UTC snapshots of 1 Dec 2026 at
-  its first look, 30 seconds after each boundary. Raw caches a 404 too and ignores a query string, so nothing else
-  should ask for a snapshot's address before it exists.
+  minutes 6 and 36. It has no public address. It uses the Worker secret `VM_ARCHIVE_READ_TOKEN`, a fine-grained
+  GitHub token with Contents read on `variationalmonitor/monitor-archive` only, to check each candidate snapshot
+  with an authenticated HEAD request. A present reading suppresses the backup. After all candidates return 404 it
+  checks the authenticated `data` ref. An accessible ref with no reading, a network timeout, rate limit or server
+  failure allows one backup reading. A missing, rejected or unauthorized credential or a hidden `data` ref fails
+  the run before any Omni call. A GitHub outage reported as a 404 for the ref also stops the backup until access
+  returns. The Worker downloads no archived readings.
 - When missing: one GET of `STATS_URL`, under its own name (`User-Agent: variational-monitor-recorder
   (+https://varmonitor.xyz)`). It never passes for the collector's curl or for a browser: if the API refuses it, it is
   not to be disguised (rule 3), and the owner asks the team. A 200 body is kept as it came (no parsing, no compression)
@@ -264,7 +292,7 @@ How it works:
 - A call from the Worker carries Cloudflare's `CF-Worker` header, which names the zone that owns the Worker, so the
   API's operator can see where it comes from (Cloudflare documents the value for a Worker on a route, `varmonitor.xyz`
   here, but not for one without a route, as this one is).
-- Its log lines are in the dashboard (Workers Logs, 3 days); a failed KV write fails the run. No secret.
+- Its log lines are in the dashboard (Workers Logs, 3 days); a failed KV write fails the run.
 - Cost on the Free plan: the account's third cron trigger of five; at most 48 KV writes a day of 1,000, and one KV
   read a run for the probe flag; a reading is about 400 KB unpacked, so 30 days without the collector would hold
   about 580 MB of the 1 GB.
@@ -298,13 +326,14 @@ State: deployed on 1 Dec 2026 at 07:15 UTC from the owner's Mac; the KV namespac
 JSON, the collector's 07:30 snapshot was seen on the branch, and nothing was recorded. No real recording yet. After a change to `recorder/`, from that folder, logged in to the account whose id is the
 secret `CLOUDFLARE_ACCOUNT_ID`:
 
+    wrangler secret put VM_ARCHIVE_READ_TOKEN
     wrangler deploy
     wrangler kv key list --binding RECORDS --remote          # what it holds
 
 Not done yet: the token behind `CLOUDFLARE_API_TOKEN` does not have the account permission "Workers KV Storage:
 Read", so `restore.yml` fails with one line saying so until the owner adds it. A restore from the Mac (wrangler's own
 login) works without it. A local run
-against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_URL:<stub> --var RAW_BASE:<stub>
+against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_URL:<stub> --var ARCHIVE_API_STUB:<loopback-stub>
 --persist-to <dir>`, then `/cdn-cgi/handler/scheduled?cron=6,36+*+*+*+*`, and `ci/recorder.py restore --kv-local
 <dir>` reads what it stored. Every named export of `worker.js` must be a function, or workerd will not start it.
 
@@ -1705,9 +1734,7 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
   only, `both` deploys to Pages and Cloudflare, `cloudflare` deploys to Cloudflare only and the gate reads
   `https://<VM_DOMAIN>` (`ci/hosting.py`, `ci/cf_deploy.py`, `hosting/`). The gate reads only the run's own deploy
   target; a first deployment there is said by a person (see "Changes on 5 Dec 2026").
-- The Cloudflare deploy also carries the store's files under `/store/` (`ci/store_copy.py`), and
-  `ci/store_copy.py restore` rebuilds a store folder from the site. A store copy problem is a warning and never
-  holds the site.
+- Cloudflare previously carried a public `/store/` mirror. The private archive cutover retired that mirror.
 - `watch/` is a Cloudflare Worker that sends the owner a Telegram message when the site's data is stale or cannot
   be read. `forward/` and `forward.yml` forward the old address once the switch is done.
 - `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are repository secrets. Neither is written in this repository.
@@ -1777,7 +1804,7 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
 - The treasury began pulling at about 02:00 UTC on 23 Jan 2026. `traded_*` start on 24 Jan 2026 (7 and 30 days once
   the window is whole, null before), `cohorts_traded.json` with accounts first funded in February 2026.
 - The aggregator's state is version 2 (`STATE_VERSION`): per pool, the last spread day, the fees not yet swept and the
-  month's spread pulls. A version 1 state is never resumed; `ci/onchain.py` starts from `pipeline/onchain/seed/`, built
+  month's spread pulls. A version 1 state is never resumed; `ci/onchain.py` starts from the private archive's `onchain/seed/`, built
   from the full ledger with `pipeline/onchain/run.py seed`, and saves the result to the data branch at once.
 - `revenue_accounts.json` (built by `pipeline/reports/account_revenue.py`, after financials): per calendar month, the
   largest accounts' share of gross revenue, gross revenue by month first funded and per paying account, from

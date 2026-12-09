@@ -7,7 +7,7 @@
 #   ci/seed_data_branch.sh --replace     overwrite an existing local branch `data` (never the remote one)
 #   ci/seed_data_branch.sh --keep        leave the assembled folder in place and print where it is
 #
-# Then, at cutover:   git push origin data
+# Push a seed only to the separately verified private archive as part of an authorized migration.
 #
 # Layout of the branch (its root is the store, VM_STORE):
 #   snapshots/         raw Omni stats snapshots from the capture loop, kept 14 days      (capture writes)

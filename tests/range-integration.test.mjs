@@ -5,12 +5,13 @@ import vm from 'node:vm';
 import {buildOperatingResults,OperatingResultsError} from '../public/assets/operating-results.js';
 import {waterfallBody,waterfallExportRows,allocationBody} from '../public/assets/results-chart.js';
 import {frozenOperatingReports} from './fixtures/operating-reports.mjs';
+import {marketFile as markets, history} from './fixtures/legacy-market-stats.mjs';
 import {buildProtocolMetrics} from '../public/assets/protocol-metrics.js';
 
 const asset=path=>readFile(new URL('../public/assets/'+path,import.meta.url),'utf8');
 const [utils,ranges,app]=await Promise.all([asset('utils.js'),asset('ranges.js'),asset('app.js')]);
 const fixture=async name=>JSON.parse(await readFile(new URL('../public/data/'+name,import.meta.url),'utf8'));
-const [financials,markets,history,supplement]=await Promise.all(['financials.json','markets.json','market-history.json','supplement.json'].map(fixture));
+const [financials,supplement]=await Promise.all(['financials.json','supplement.json'].map(fixture));
 const archivedFinancials={...financials,reports:financials.reports.filter(report=>Date.parse(report.published_at)<=Date.parse('2026-11-13T23:59:59Z'))};
 
 function harness(hash='#/financials?range=all',financialFixture=archivedFinancials){

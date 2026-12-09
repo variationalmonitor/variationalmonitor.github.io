@@ -8,7 +8,7 @@
                            into the saved aggregator state, write data/onchain/*.json and the new state
   python3 run.py rebuild   full rebuild of outputs + state from the local store (no indexing)
   python3 run.py seed      full rebuild from the local store opened read-only, saved as the seed state in
-                           pipeline/onchain/seed/ (what CI starts from when its own state predates a state version)
+                           <private archive>/onchain/seed/ (for an older aggregator version)
 """
 import argparse
 import json
@@ -24,7 +24,6 @@ from aggregate import STATE_VERSION, checkpoint_has_depth  # noqa: E402
 from retention import PRIVATE_FILE  # noqa: E402
 
 PY = sys.executable or "python3"
-SEED_DIR = os.path.join(HERE, "seed")
 
 
 def sh(*cmd):
@@ -73,6 +72,7 @@ def main():
     parser.add_argument("--state-dir", default=os.path.join(C.CACHE_DIR, "state"))
     parser.add_argument("--out", default=C.DATA_DIR)
     parser.add_argument("--db", default=None, help="seed: the full store to read (default: the local store)")
+    parser.add_argument("--seed-dir", default=os.path.join(os.environ.get("VM_STORE", os.path.join(C.ROOT, ".cache", "store")), "onchain", "seed"))
     parser.add_argument("--tenderly", default="3")
     parser.add_argument("--arbitrum", default="2")
     parser.add_argument("--sequence", default="1")
@@ -84,21 +84,21 @@ def main():
 
     if args.mode == "seed":
         # The store is only read: the seed is the state at its last complete UTC day, in the current state version.
-        for folder in (SEED_DIR, args.out, C.CACHE_DIR):  # the aggregator writes a diagnostic to the cache folder
+        for folder in (args.seed_dir, args.out, C.CACHE_DIR):  # the aggregator writes a diagnostic to the cache folder
             os.makedirs(folder, exist_ok=True)
-        tmp = os.path.join(SEED_DIR, "agg_state.json.gz.next")
+        tmp = os.path.join(args.seed_dir, "agg_state.json.gz.next")
         sh(PY, agg, "--db", args.db or C.DB_PATH, "--read-only", "--out", args.out, "--state-out", tmp)
         with open(os.path.join(args.out, "daily.json")) as handle:
             daily = json.load(handle)
-        os.replace(tmp, os.path.join(SEED_DIR, "agg_state.json.gz"))
+        os.replace(tmp, os.path.join(args.seed_dir, "agg_state.json.gz"))
         info = {"state_version": STATE_VERSION, "last_complete_day": daily["coverage"]["last_complete_day"],
                 "store_synced_block": daily["as_of_block"], "built_utc": C.utc_iso(time.time()),
                 "built_from": "the full local store, read-only (pipeline/onchain/run.py seed)"}
-        with open(os.path.join(SEED_DIR, "SEED_INFO.json"), "w") as handle:
+        with open(os.path.join(args.seed_dir, "SEED_INFO.json"), "w") as handle:
             json.dump(info, handle, indent=1, sort_keys=True)
             handle.write("\n")
-        print("seed: state version %d at %s -> %s (%d bytes)" % (STATE_VERSION, info["last_complete_day"], SEED_DIR,
-                                                                os.path.getsize(os.path.join(SEED_DIR, "agg_state.json.gz"))))
+        size = os.path.getsize(os.path.join(args.seed_dir, "agg_state.json.gz"))
+        print("seed: state version %d at %s -> %s (%d bytes)" % (STATE_VERSION, info["last_complete_day"], args.seed_dir, size))
         return 0
 
     os.makedirs(args.state_dir, exist_ok=True)

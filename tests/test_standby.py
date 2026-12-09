@@ -673,6 +673,12 @@ class Store(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.remote = os.path.join(self.tmp.name, "remote.git")
+        archive_remote = mock.patch.object(sb.archive, "URL", "file://" + self.remote)
+        archive_remote.start()
+        self.addCleanup(archive_remote.stop)
+        private_check = mock.patch.object(sb.archive, "require_private")
+        private_check.start()
+        self.addCleanup(private_check.stop)
         subprocess.run(["git", "init", "-q", "--bare", "-b", "data", self.remote], check=True)
         seed = os.path.join(self.tmp.name, "seed")
         subprocess.run(["git", "init", "-q", "-b", "data", seed], check=True)
@@ -792,6 +798,32 @@ class Store(unittest.TestCase):
         self.assertEqual(self.s.push_pending(), "pushed")
         self.assertIn("snapshots/20261201T1000Z.json.gz", self.remote_files())
 
+    def test_onchain_checkpoint_and_aggregates_survive_an_overlapping_pending_mac_build(self):
+        other = os.path.join(self.tmp.name, "github")
+        subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", "data", "file://" + self.remote, other],
+                       check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        checkpoint = "onchain/checkpoint/STATE_INFO.json"
+        encrypted = "onchain/checkpoint/retention-base/owners.enc"
+        aggregate = "onchain/aggregates/daily.json"
+        for path in (checkpoint, encrypted, aggregate):
+            write(other, path, "previous verified copy")
+        git(other, "add", "-A")
+        git(other, "commit", "-qm", "previous copy")
+        git(other, "push", "-q", "origin", "HEAD:data")
+        self.s.refresh_store()
+        write(self.s.store, checkpoint, "stale Mac result")
+        write(self.s.store, aggregate, "stale Mac aggregate")
+        os.remove(os.path.join(self.s.store, encrypted))
+        self.capture_locally("20261201T1000Z")
+        for path in (checkpoint, encrypted, aggregate):
+            write(other, path, "new verified copy")
+        git(other, "commit", "-qam", "latest verified copy")
+        git(other, "push", "-q", "origin", "HEAD:data")
+        self.assertEqual(self.s.push_pending(), "pushed")
+        self.assertIn("snapshots/20261201T1000Z.json.gz", self.remote_files())
+        for path in (checkpoint, encrypted, aggregate):
+            self.assertEqual(git(self.s.store, "show", "HEAD:" + path).strip(), "new verified copy")
+
     def test_a_run_cut_short_leaves_its_reading_committed_and_its_build_discarded(self):
         write(self.s.store, "snapshots/20261201T1000Z.json.gz", "1000")
         write(self.s.store, "days/2026-11-30.json", "{}")                 # an unchecked build's file
@@ -819,6 +851,12 @@ class GitLocks(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.remote = os.path.join(self.tmp.name, "remote.git")
+        archive_remote = mock.patch.object(sb.archive, "URL", "file://" + self.remote)
+        archive_remote.start()
+        self.addCleanup(archive_remote.stop)
+        private_check = mock.patch.object(sb.archive, "require_private")
+        private_check.start()
+        self.addCleanup(private_check.stop)
         subprocess.run(["git", "init", "-q", "--bare", "-b", "data", self.remote], check=True)
         self.seed = {}
         for branch, rel in (("main", "ci/standby.py"), ("data", "snapshots/20261201T1000Z.json.gz")):

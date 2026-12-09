@@ -75,6 +75,10 @@ INCOMPLETE_LINE = ("Incomplete: the report posted 2026-11-27 17:02 UTC (https://
 OVERDUE_LINE = ("Overdue: 17 days since the newest full report, posted 2026-11-13 18:51 UTC "
                 "(https://t.me/variational_io/459); the limit is 16 days.")
 
+PUBLIC_INCOMPLETE = ("Incomplete: the report posted 2026-11-27 17:02 UTC is not a full update, so Operating Results "
+                     "stays on the period ending 2026-11-13. Core lines missing: olp_pnl, lifetime_olp_pnl.")
+PUBLIC_OVERDUE = ("Overdue: 17 days since the newest full report, posted 2026-11-13 18:51 UTC; the limit is 16 days.")
+
 
 class Conditions(unittest.TestCase):
     def test_nothing_to_report(self):
@@ -275,28 +279,31 @@ class Issue(unittest.TestCase):
                                             "--json", "number,body", "--limit", "20"])
         create = calls[2]
         self.assertEqual(create["args"][create["args"].index("--label") + 1], "report-alert")
-        self.assertEqual(create["stdin"], INCOMPLETE_LINE + "\n")
+        self.assertEqual(create["stdin"], PUBLIC_INCOMPLETE + "\n")
+        for text in (create["stdin"], res.stdout, res.stderr):
+            self.assertNotIn(NOT_READ, text)
+            self.assertNotIn(INCOMPLETE["source_url"], text)
 
     def test_both_conditions_make_one_body(self):
         res, calls = self.run_issue(today() + [INCOMPLETE], "2026-11-30T18:51:03Z")
-        self.assertEqual(calls[-1]["stdin"], INCOMPLETE_LINE + "\n\n" + OVERDUE_LINE + "\n")
+        self.assertEqual(calls[-1]["stdin"], PUBLIC_INCOMPLETE + "\n\n" + PUBLIC_OVERDUE + "\n")
 
     def test_body_unchanged_means_no_edit(self):
         # GitHub may hand the body back with CRLF line ends and without the final newline
-        self.open_issues([{"number": 12, "body": (INCOMPLETE_LINE + "\n\n" + OVERDUE_LINE).replace("\n", "\r\n")}])
+        self.open_issues([{"number": 12, "body": (PUBLIC_INCOMPLETE + "\n\n" + PUBLIC_OVERDUE).replace("\n", "\r\n")}])
         res, calls = self.run_issue(today() + [INCOMPLETE], "2026-11-30T20:00:00Z")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual(self.verbs(calls), [["issue", "list"]])
 
     def test_changed_text_edits_the_open_issue(self):
-        self.open_issues([{"number": 12, "body": INCOMPLETE_LINE + "\n"}])
+        self.open_issues([{"number": 12, "body": PUBLIC_INCOMPLETE + "\n"}])
         res, calls = self.run_issue(today() + [INCOMPLETE], "2026-11-30T18:51:03Z")
         self.assertEqual(self.verbs(calls), [["issue", "list"], ["issue", "edit"]])
         self.assertEqual(calls[1]["args"][:3], ["issue", "edit", "12"])
-        self.assertEqual(calls[1]["stdin"], INCOMPLETE_LINE + "\n\n" + OVERDUE_LINE + "\n")
+        self.assertEqual(calls[1]["stdin"], PUBLIC_INCOMPLETE + "\n\n" + PUBLIC_OVERDUE + "\n")
 
     def test_resolved_means_close(self):
-        self.open_issues([{"number": 12, "body": OVERDUE_LINE + "\n"}])
+        self.open_issues([{"number": 12, "body": PUBLIC_OVERDUE + "\n"}])
         nxt = record("2026-11-27T17:02:11Z", 470)
         res, calls = self.run_issue(today() + [nxt], "2026-11-27T18:00:00Z")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)

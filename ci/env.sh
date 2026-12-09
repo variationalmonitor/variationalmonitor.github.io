@@ -4,8 +4,8 @@
 #   VM_STORE          the store: the data branch checkout itself
 #   VM_SNAPSHOTS      raw Omni snapshots (seed folder, then the live folder), separated by ":"
 #   VM_ONCHAIN_DATA   the indexer's daily aggregates that build_chain.py adapts
-#   VM_ONCHAIN_WORK   scratch for the on-chain increment, outside the checkout (its state subfolder is what
-#                     the Actions cache keeps, and what `run.py ci --state-dir` is given)
+#   VM_ONCHAIN_WORK   scratch for the on-chain increment, outside the checkout
+#   VM_ONCHAIN_STATE  the run's private working copy of the archive checkpoint
 _vm_dir="${1:-${VM_STORE:-$PWD/.store}}"
 VM_STORE="$(cd "$_vm_dir" 2>/dev/null && pwd || echo "$_vm_dir")"
 VM_SNAPSHOTS="$VM_STORE/snapshots_seed:$VM_STORE/snapshots"

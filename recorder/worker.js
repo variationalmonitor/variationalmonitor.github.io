@@ -3,10 +3,12 @@
 // reading the KV namespace through Cloudflare's API or wrangler. The Worker has no public address.
 //
 // Cron, minutes 6 and 36 of every hour. For the :00 or :30 boundary just passed it looks for the collector's snapshot
-// on the data branch, snapshots/<stamp>.json.gz on raw.githubusercontent.com (HEAD, no token), under every stamp the
+// on the private archive's data branch, with an authenticated GitHub API HEAD under every stamp the
 // collector can have given it by now: its stamp is the UTC minute its response ended, so the boundary's minute up to
-// the minute of this check. Only an HTTP 200 counts as present; a 404, any other status, a timeout or an error count
-// as missing. When missing: one GET of the stats API (ci/capture.py STATS_URL) under the recorder's own name (HEADERS),
+// the minute of this check. Only an HTTP 200 counts as present. One final HEAD of the data ref distinguishes an
+// absent reading from an inaccessible archive. Missing credentials, explicit denial, or an archive ref that returns
+// 404 fail the event. If the snapshot is absent or a transient failure interrupts the check, make one GET of the
+// stats API (ci/capture.py STATS_URL) under the recorder's own name (HEADERS),
 // and a 200 body is stored as it came (no parsing, no compression: the Free plan allows 10 ms of CPU) in the KV
 // namespace RECORDS, keyed by the UTC minute its response ended (the collector's stamp rule), with its metadata and a
 // 30-day expiry. Any other answer stores nothing and logs one line. Nothing is retried, so the API is asked at most
@@ -17,8 +19,8 @@
 // content-type and content-encoding; never the body). A missing reading is still recorded from that same call. The
 // flag is cleared before the call so that a run that fails halfway can never lead to a second probe call.
 //
-// Config (wrangler.toml): REPO and the KV binding RECORDS. STATS_URL and RAW_BASE may be set only for a local run
-// against stubs (wrangler dev --var); the deployed Worker uses the constants below.
+// Config (wrangler.toml): ARCHIVE_REPO and the KV binding RECORDS. VM_ARCHIVE_READ_TOKEN is a Worker secret
+// limited to Contents read on the private archive. STATS_URL and ARCHIVE_API_STUB are for local stub runs only.
 
 const STATS_URL = "https://omni-client-api.prod.ap-northeast-1.variational.io/metadata/v2/stats";
 // The recorder names itself and the site it works for: it does not pass for the collector's curl. If the API refuses
@@ -27,7 +29,7 @@ const STATS_URL = "https://omni-client-api.prod.ap-northeast-1.variational.io/me
 // (brotli only with a compatibility flag) and decodes the body when it is read, as the collector's curl --compressed
 // does; it is not documented to decode zstd or deflate, which curl also offers.
 const HEADERS = { "User-Agent": "variational-monitor-recorder (+https://varmonitor.xyz)", Accept: "*/*" };
-const RAW_BASE = "https://raw.githubusercontent.com";
+const GITHUB_API = "https://api.github.com";
 const BRANCH = "data";
 const PERIOD_MS = 30 * 60e3;
 const TTL_S = 30 * 86400;
@@ -42,7 +44,7 @@ const pad = (n) => String(n).padStart(2, "0");
 // workerd takes every named export of this module for an entrypoint, which must be a function: constants are
 // exported through this one, for the tests
 export function constants() {
-  return { STATS_URL, HEADERS, RAW_BASE, BRANCH, PERIOD_MS, TTL_S, CHECK_TIMEOUT_MS, FETCH_TIMEOUT_MS, KEY_RE, PROBE,
+  return { STATS_URL, HEADERS, GITHUB_API, BRANCH, PERIOD_MS, TTL_S, CHECK_TIMEOUT_MS, FETCH_TIMEOUT_MS, KEY_RE, PROBE,
     PROBE_RESULT };
 }
 
@@ -69,29 +71,43 @@ export function candidates(boundary, now) {
   return out.length ? out : [stampOf(boundary)];
 }
 
-export function snapshotUrl(rawBase, repo, stamp) {
-  return `${rawBase}/${repo}/${BRANCH}/snapshots/${stamp}.json.gz`;
+async function archiveHead(url, token, signal) {
+  try {
+    const res = await fetch(url, {
+      method: "HEAD",
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${token}`,
+        "User-Agent": "variational-monitor-recorder",
+        "X-GitHub-Api-Version": "2026-03-10",
+      },
+      cache: "no-store",
+      redirect: "manual",
+      signal,
+    });
+    if (res.status === 403 && (res.headers.has("retry-after") || res.headers.get("x-ratelimit-remaining") === "0")) {
+      return "rate-limited";
+    }
+    return res.status;
+  } catch (err) {
+    return err && err.name === "TimeoutError" ? "timeout" : "error";
+  }
 }
 
-// {present: stamp or null, seen: ["1000:404", ...]}: HEAD each candidate in order, stop at the first 200
-export async function collectorHas(repo, stamps, rawBase = RAW_BASE) {
+// Contents HEAD returns the status without downloading a snapshot or listing the growing archive directory.
+async function collectorHas(api, repo, token, stamps) {
+  const base = `${api}/repos/${repo}`;
   const seen = [];
+  const signal = AbortSignal.timeout(CHECK_TIMEOUT_MS);
   for (const stamp of stamps) {
-    let status;
-    try {
-      const res = await fetch(snapshotUrl(rawBase, repo, stamp), {
-        method: "HEAD",
-        headers: { "User-Agent": "variational-monitor-recorder" },
-        signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
-      });
-      status = res.status;
-    } catch (err) {
-      status = err && err.name === "TimeoutError" ? "timeout" : "error";
-    }
+    const status = await archiveHead(`${base}/contents/snapshots/${stamp}.json.gz?ref=${BRANCH}`, token, signal);
     seen.push(`${stamp.slice(9, 13)}:${status}`);
     if (status === 200) return { present: stamp, seen };
+    if (status !== 404) return { present: null, seen, unavailable: status };
   }
-  return { present: null, seen };
+  const status = await archiveHead(`${base}/git/ref/heads/${BRANCH}`, token, signal);
+  seen.push(`${BRANCH}:${status}`);
+  return { present: null, seen, unavailable: status === 200 ? undefined : status };
 }
 
 // the one call of the stats API: {status, body, bytes, contentType, contentEncoding, started, ended} or, when it could
@@ -127,17 +143,33 @@ export async function takeProbe(kv) {
 export async function record(env, scheduledTime, clock = Date.now) {
   const boundary = boundaryOf(scheduledTime);
   const at = iso(boundary).slice(11, 16);
-  if (!env.REPO) return { line: "REPO is not set in wrangler.toml", error: true };
+  const repo = env.ARCHIVE_REPO;
+  if (!repo || !/^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9_.-]*$/i.test(repo)) {
+    return { line: "ARCHIVE_REPO must name the private archive in wrangler.toml", error: true };
+  }
+  const stub = env.ARCHIVE_API_STUB;
+  if (stub && !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(stub)) {
+    return { line: "ARCHIVE_API_STUB must be a local IPv4 loopback origin", error: true };
+  }
+  const token = stub ? "local-test-token" : env.VM_ARCHIVE_READ_TOKEN?.trim();
+  if (!token || /\s/.test(token)) return { line: "VM_ARCHIVE_READ_TOKEN is missing or invalid", error: true };
+  const check = await collectorHas(stub || GITHUB_API, repo, token, candidates(boundary, clock()));
+  const checked = check.seen.join(" ");
+  if (check.unavailable === 401 || check.unavailable === 403) {
+    return { line: `${at} UTC: archive rejected VM_ARCHIVE_READ_TOKEN (checked ${checked})`, error: true };
+  }
+  if (check.unavailable === 404) {
+    return { line: `${at} UTC: private archive data ref was not found with VM_ARCHIVE_READ_TOKEN (checked ${checked})`, error: true };
+  }
   const kv = env.RECORDS;
   const probe = await takeProbe(kv);
   const note = probe.note ? `; ${probe.note}` : "";
-  const check = await collectorHas(env.REPO, candidates(boundary, clock()), env.RAW_BASE || RAW_BASE);
-  const checked = check.seen.join(" ");
   if (check.present && !probe.probing) {
-    return { line: `${at} UTC: the collector's ${check.present} is on the branch, nothing to do${note}` };
+    return { line: `${at} UTC: the collector's ${check.present} is on the private archive, nothing to do${note}` };
   }
   const call = await callApi(env.STATS_URL || STATS_URL, clock);
   const parts = [];
+  if (check.unavailable !== undefined) parts.push("archive could not confirm the reading");
   let error = false;
   let recorded;
   if (probe.probing) {
@@ -155,7 +187,7 @@ export async function record(env, scheduledTime, clock = Date.now) {
     }
   }
   if (check.present) {
-    parts.push(`the collector's ${check.present} is on the branch, nothing recorded`);
+    parts.push(`the collector's ${check.present} is on the private archive, nothing recorded`);
   } else if (call.error) {
     parts.push(`not recorded, the stats API could not be read: ${call.error}`);
   } else if (call.status !== 200) {

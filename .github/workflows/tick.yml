@@ -39,11 +39,13 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write   # push snapshots to the data branch
+  contents: read
   actions: write    # read the loop's runs; dispatch publish.yml (and re-enable it) when VM_PUBLISH is on
 
 jobs:
   tick:
+    environment: private-archive
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     concurrency:
@@ -56,15 +58,14 @@ jobs:
       - name: Check out the code
         uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
         with:
+          persist-credentials: false
           sparse-checkout: |
             ci
             pipeline
-      - name: Check out the data branch
-        uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
-        with:
-          ref: data
-          path: .store
-          fetch-depth: 1
+      - name: Check out the private archive
+        env:
+          VM_ARCHIVE_WRITE_TOKEN: ${{ secrets.VM_ARCHIVE_WRITE_TOKEN }}
+        run: python3 ci/archive.py clone .store
       - name: Capture for real or as a shadow
         id: mode
         env:
@@ -74,9 +75,11 @@ jobs:
         env:
           SHADOW: ${{ steps.mode.outputs.shadow }}
           VM_COMPARE: ${{ vars.VM_COMPARE }}
+          VM_ARCHIVE_WRITE_TOKEN: ${{ secrets.VM_ARCHIVE_WRITE_TOKEN }}
         run: |
           if [ "$SHADOW" = "0" ]; then
-            python3 ci/capture.py once --store .store
+            python3 ci/archive.py run .store python3 ci/capture.py once --store .store > "$RUNNER_TEMP/archive-tick.log" 2>&1 || { echo "::error::The collector did not save its reading"; exit 1; }
+            echo "Collector completed"
           else
-            python3 ci/capture.py once --store .store --shadow
+            python3 ci/archive.py run .store python3 ci/capture.py once --store .store --shadow
           fi

@@ -109,13 +109,13 @@ class AWayThrough(unittest.TestCase):
     def first(self, event, value):
         body = wi.script_of("Gate")
         line = next(l for l in body if l.startswith("case \"$EVENT:$FIRST_DEPLOY\""))
-        out, ran, left = wi.bash(line + "\nprintf '%s' \"$FIRST\"", EVENT=event, FIRST_DEPLOY=value)
+        out, ran, left = wi.bash("first=()\n" + line + "\nprintf '%s' \"${first[@]}\"", EVENT=event, FIRST_DEPLOY=value)
         return out, ran, left
 
     def test_publish_by_hand_with_first_deploy_checked_gates_with_the_flag(self):
-        self.assertEqual(self.first("workflow_dispatch", "true")[:2], (" --first-deploy", False))
+        self.assertEqual(self.first("workflow_dispatch", "true")[:2], ("--first-deploy", False))
         body = "\n".join(wi.script_of("Gate"))
-        self.assertRegex(body, r"python3 qa/gate\.py --previous qa/out/previous\$FIRST ")
+        self.assertIn('python3 qa/gate.py --previous qa/out/previous "${first[@]}"', body)
 
     def test_nothing_else_sets_it(self):
         for event, value in (("workflow_dispatch", "false"), ("workflow_dispatch", ""), ("schedule", "true"), ("push", "true"),

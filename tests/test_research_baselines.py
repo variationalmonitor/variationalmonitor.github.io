@@ -22,10 +22,14 @@ def article(**changes):
 
 
 def snapshot(when="2026-11-23T19:15:00Z", **changes):
-    value = copy.deepcopy(json.loads((DATA / "markets.json").read_text())["latest"])
-    value["observed_at"] = when
-    value["date"] = when[:10]
-    value["provenance"].update(kind="live_public_api", retrieved_at=when, timestamp_basis="http_retrieval")
+    value = {
+        "observed_at": when, "date": when[:10],
+        "provenance": {"kind": "live_public_api", "retrieved_at": when, "timestamp_basis": "http_retrieval",
+                       "source_url": b.markets.API_URL, "raw_sha256": "1" * 64},
+        "totals": {"volume_24h_usdc": "1000", "trader_open_interest_usdc": "17000",
+                   "num_markets_observed": 3, "num_markets_reported": 3},
+        "by_contract_type": [{"contract_type": "swap", "volume_24h_usdc": "200"}],
+    }
     value.update(changes)
     return value
 

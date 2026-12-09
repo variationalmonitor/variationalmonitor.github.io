@@ -1,5 +1,4 @@
-"""The Cloudflare deploy (ci/cf_deploy.py) against a stand-in wrangler: the site always goes out, the store copy rides
-along only when it is small, goes second when it is large or new, and a store problem is a warning, never a failure."""
+"""The generated site package is validated before the Cloudflare upload."""
 import contextlib
 import importlib.util
 import io
@@ -51,9 +50,6 @@ class DeployTests(unittest.TestCase):
         self.site = root / "site"
         write(self.site / "index.html", "<!doctype html>")
         write(self.site / "data" / "meta.json", "{}")
-        self.store = root / "store"
-        write(self.store / "reports.json", '{"reports": []}')
-        write(self.store / "days" / "2026-11-29.json", "{}")
         self.bin = root / "bin"
         self.bin.mkdir()
         self.wrangler = self.bin / "wrangler"
@@ -65,31 +61,25 @@ class DeployTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.addCleanup(self.tmp.cleanup)
 
-    def run_deploy(self, plan, live="same", store=True, dry=False, login=None):
+    def run_deploy(self, plan, dry=False, login=None):
         (self.bin / "plan.json").write_text(json.dumps(plan))
-        args = types.SimpleNamespace(site=str(self.site), domain="example.com", store=str(self.store) if store else "",
+        args = types.SimpleNamespace(site=str(self.site), domain="example.com",
                                      message="publish run 1", dry_run=dry, wrangler=str(self.wrangler),
                                      config=str(ROOT / "hosting" / "wrangler.toml"))
         if login is not None:
             args.login = login
 
-        def fetch_live(domain):
-            self.assertEqual(domain, "example.com")
-            if live == "same":     # the live copy already holds these files: nothing to upload
-                return json.loads((self.site / "store" / "manifest.json").read_text())
-            return live
-
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = cf.deploy(args, fetch_live=fetch_live)
+            code = cf.deploy(args)
         calls_path = self.bin / "calls.jsonl"
         calls = [json.loads(line) for line in calls_path.read_text().splitlines()] if calls_path.exists() else []
         return code, calls, out.getvalue()
 
-    def test_a_small_store_change_rides_along_in_one_deploy(self):
+    def test_the_public_site_goes_out_in_one_deploy(self):
         code, calls, out = self.run_deploy([0])
         self.assertEqual(code, 0)
-        self.assertEqual([c["store"] for c in calls], [True])
+        self.assertEqual([c["store"] for c in calls], [False])
         args = calls[0]["args"]
         self.assertEqual(args[:2], ["deploy", "--config"])
         self.assertEqual(args[args.index("--assets") + 1], str(self.site))
@@ -97,47 +87,41 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(args[args.index("--message") + 1], "publish run 1")
         self.assertNotIn("--dry-run", args)
 
-    def test_no_live_copy_deploys_the_site_first_then_the_store(self):
-        code, calls, out = self.run_deploy([0, 0], live=None)
-        self.assertEqual(code, 0)
-        self.assertEqual([c["store"] for c in calls], [False, True])
-        self.assertEqual(calls[0]["files"], 2)          # exactly the Pages folder
-        self.assertTrue((self.site / "store" / "manifest.json").is_file())
-
-    def test_a_large_store_change_also_goes_second(self):
-        with mock.patch.object(cf, "INLINE_LIMIT", 1):
-            code, calls, _ = self.run_deploy([0, 0], live={"files": []})
-        self.assertEqual([c["store"] for c in calls], [False, True])
-
-    def test_a_failed_deploy_with_the_store_is_retried_without_it_and_is_only_a_warning(self):
-        code, calls, out = self.run_deploy([1, 0])
-        self.assertEqual(code, 0)
-        self.assertEqual([c["store"] for c in calls], [True, False])
-        self.assertIn("::warning", out)
-
-    def test_the_site_failing_alone_is_a_failure(self):
-        code, calls, out = self.run_deploy([1, 1])
+    def test_a_failed_site_deploy_is_a_failure(self):
+        code, calls, _ = self.run_deploy([1, 0])
         self.assertEqual(code, 1)
-        code, calls, out = self.run_deploy([1], live=None)
-        self.assertEqual(code, 1)
+        self.assertEqual(len(calls), 1)
 
-    def test_the_store_failing_after_the_site_went_out_is_a_warning(self):
-        code, calls, out = self.run_deploy([0, 1], live=None)
-        self.assertEqual(code, 0)
-        self.assertEqual([c["store"] for c in calls], [False, True])
-        self.assertIn("::warning title=Cloudflare deploy::the site is deployed but its store copy is not", out)
+    def test_a_store_copy_or_raw_checkpoint_never_reaches_wrangler(self):
+        for rel in ("store/manifest.json", ".store/snapshots/a.json", "data/anchors.bin", "data/coingecko/a.json"):
+            with self.subTest(rel=rel):
+                path = self.site / rel
+                write(path, "raw")
+                code, calls, out = self.run_deploy([0])
+                self.assertEqual((code, calls), (1, []))
+                self.assertIn("private or unsupported path", out)
+                path.unlink()
+                if path.parent != self.site / "data":
+                    path.parent.rmdir()
+                if (self.site / ".store").is_dir():
+                    (self.site / ".store").rmdir()
 
-    def test_a_store_that_cannot_be_packed_means_the_site_alone(self):
-        write(self.store / "manifest.json", "{}")       # clashes with the copy's manifest
+    def test_symlinks_never_reach_wrangler(self):
+        (self.site / "data" / "external.json").symlink_to(self.site / "index.html")
+        code, calls, _ = self.run_deploy([0])
+        self.assertEqual((code, calls), (1, []))
+
+    def test_only_intended_data_paths_and_contents_reach_wrangler(self):
+        write(self.site / "data" / "market_detail.csv", "raw,source,columns\n")
         code, calls, out = self.run_deploy([0])
-        self.assertEqual(code, 0)
-        self.assertEqual([c["store"] for c in calls], [False])
-        self.assertFalse((self.site / "store").exists())
-        self.assertIn("the store copy was left out of this deploy", out)
-
-    def test_without_a_store_checkout_the_site_goes_out_alone(self):
-        code, calls, _ = self.run_deploy([0], store=False)
-        self.assertEqual((code, [c["store"] for c in calls]), (0, [False]))
+        self.assertEqual((code, calls), (1, []))
+        self.assertIn("unrecognized data output", out)
+        (self.site / "data" / "market_detail.csv").unlink()
+        # A valid public path alone cannot grant permission to release a secret file's contents.
+        write(self.site / "data" / "omni-points-history.csv", "f" * 64 + "\n")
+        code, calls, out = self.run_deploy([0])
+        self.assertEqual((code, calls), (1, []))
+        self.assertIn("confidential input", out)
 
     def test_wrangler_output_never_shows_an_email_address(self):
         _, _, out = self.run_deploy([0])
@@ -157,7 +141,7 @@ class DeployTests(unittest.TestCase):
         # the standby on the owner's Mac: wrangler's own login, the account id from `wrangler whoami`
         with mock.patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": ""}):
             code, calls, _ = self.run_deploy([0], login=True)
-        self.assertEqual((code, [c["store"] for c in calls]), (0, [True]))
+        self.assertEqual((code, [c["store"] for c in calls]), (0, [False]))
 
     def test_login_still_needs_the_account(self):
         with mock.patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": "", "CLOUDFLARE_ACCOUNT_ID": ""}):

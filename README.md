@@ -70,18 +70,18 @@ Every card carries its own definition, source and time in its info popover.
 | `qa/` | The gate that every build must pass |
 | `ci/`, `.github/workflows/` | The jobs: take a reading, build, check, publish |
 | `timer/` | The timer that starts each reading |
-| branch `data` | The store: raw readings, sealed days and source caches, written only by the jobs |
+| Private archive | Raw readings, sealed days and source caches used by the data jobs |
 | `AGENTS.md` | How the system runs and the rules for changing it |
 
 `public/`, `tools/`, `config/` and `data/` belong to the first version of the site and are not used.
 
 ## Run it locally
 
-Python 3.9 or later and Node 18 or later.
+Python 3.9 or later and Node 18 or later. An offline site build needs authorized access to the private archive. The test suites run from this public checkout.
 
     git clone https://github.com/variationalmonitor/variationalmonitor.github.io.git
     cd variationalmonitor.github.io
-    git clone --depth 1 --branch data https://github.com/variationalmonitor/variationalmonitor.github.io.git .store
+    gh repo clone variationalmonitor/monitor-archive .store -- --depth 1 --branch data
     . ci/env.sh .store
     python3 pipeline/build.py --offline
     python3 -m http.server 8900 --directory site

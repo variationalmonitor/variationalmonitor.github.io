@@ -94,7 +94,7 @@ class TheReasonIsData(unittest.TestCase):
         return bash(stub + "\n".join(body[a:b + 1]) + "\nrm -rf ci\nprintf '%s' \"$SHIFT\"", EVENT=event, REASON=reason)
 
     def why(self, event, reason):
-        body = script_of("Save the store to the data branch")
+        body = script_of("Save the private archive")
         line = next(l for l in body if l.startswith("case "))
         return bash(line + "\nprintf '%s' \"$WHY\"", EVENT=event, REASON=reason)
 
@@ -117,11 +117,11 @@ class TheReasonIsData(unittest.TestCase):
     def first(self, event, value):
         body = script_of("Gate")
         line = next(l for l in body if l.startswith('case "$EVENT:$FIRST_DEPLOY"'))
-        return bash(line + "\nprintf '%s' \"$FIRST\"", EVENT=event, FIRST_DEPLOY=value)
+        return bash("first=()\n" + line + "\nprintf '%s' \"${first[@]}\"", EVENT=event, FIRST_DEPLOY=value)
 
     def test_first_deploy_is_honoured_on_a_run_by_hand_only_and_hostile_text_runs_nothing(self):
         # the boolean dispatch input `first_deploy` (second review of 5 Dec 2026) reaches the script as a variable
-        for event, value, want in [("workflow_dispatch", "true", " --first-deploy"), ("workflow_dispatch", "false", ""),
+        for event, value, want in [("workflow_dispatch", "true", "--first-deploy"), ("workflow_dispatch", "false", ""),
                                    ("workflow_dispatch", "", ""), ("schedule", "true", ""), ("push", "true", "")]:
             out, ran, _ = self.first(event, value)
             self.assertEqual((out, ran), (want, False), "%s:%s" % (event, value))

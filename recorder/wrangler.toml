@@ -4,7 +4,8 @@
 # namespace once:
 #     wrangler kv namespace create variational-monitor-recorder
 # and putting the id it prints in `id` below (the id names the namespace; it is not a secret). Then `wrangler deploy`.
-# No secret: the reading and the branch are public.
+# Before deployment, provision VM_ARCHIVE_READ_TOKEN with `wrangler secret put VM_ARCHIVE_READ_TOKEN`.
+# Use a fine-grained GitHub token with Contents read on the private archive only.
 name = "variational-monitor-recorder"
 main = "worker.js"
 compatibility_date = "2025-11-01"
@@ -16,7 +17,7 @@ preview_urls = false
 crons = ["6,36 * * * *"]
 
 [vars]
-REPO = "variationalmonitor/variationalmonitor.github.io"
+ARCHIVE_REPO = "variationalmonitor/monitor-archive"
 
 [[kv_namespaces]]
 binding = "RECORDS"

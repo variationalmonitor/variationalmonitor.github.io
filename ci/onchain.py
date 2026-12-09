@@ -2,18 +2,18 @@
 """The on-chain increment for the publish job. Python standard library only.
 
     ci/onchain.py increment     run the indexer's CI increment when a new UTC day is complete, adopt its outputs
-    ci/onchain.py status        where the aggregates and the two copies of the state stand
+    ci/onchain.py status        where the aggregates and the state copies stand
 
 Paths come from ci/env.sh: VM_STORE (data branch checkout), VM_ONCHAIN_DATA (= <store>/onchain/aggregates),
-VM_ONCHAIN_STATE (working state, outside the checkout, kept by the Actions cache).
+VM_ONCHAIN_STATE (working state restored from and saved to the private archive).
 
 What lives where
   <store>/onchain/aggregates/*.json   the indexer's daily aggregates (about 0.4 MB). Committed with every
                                       successful increment, so any publish run can build the on-chain files.
-  $VM_ONCHAIN_STATE                   registry.bin.gz, agg_state.json.gz, anchors.json (about 12 MB). Saved to
-                                      the Actions cache after every increment: the fast path.
+  <store>/onchain/checkpoint/         registry.bin.gz, agg_state.json.gz, anchors.json and STATE_INFO.json
+                                      (about 12 MB). Updated after each increment when the numbers gate passes.
   <store>/onchain/state/              the same three files on the data branch, rewritten once every
-                                      STATE_SAVE_DAYS: the durable copy. If the cache is lost the increment
+                                      STATE_SAVE_DAYS: the durable copy. If the checkpoint is lost the increment
                                       starts from here and re-reads at most that many days of blocks.
 
 The increment runs at most once per UTC day: only when the aggregates' last complete day is before yesterday, or
@@ -22,7 +22,7 @@ A failed run changes nothing; the next hourly publish tries again. The indexer's
 reconciled after repair) still adopts the outputs: the gate reads the reconciliation and decides.
 
 A state saved by an older aggregator (STATE_VERSION in pipeline/onchain/aggregate.py) cannot be resumed. The run then
-keeps that state's registry.bin.gz and anchors.json and takes agg_state.json.gz from pipeline/onchain/seed/, built from
+keeps that state's registry.bin.gz and anchors.json and takes agg_state.json.gz from <store>/onchain/seed/, built from
 the full local ledger (`pipeline/onchain/run.py seed`). Bootstrapping from the seed re-reads every block after the
 seed's last complete day once, about 100 seconds per day of blocks, and the new state goes to the data branch at once.
 The verified depth checkpoint can be newer than the durable registry or add a missing archive series. It takes the
@@ -45,7 +45,6 @@ INFO = "STATE_INFO.json"
 STATE_SAVE_DAYS = 7
 RETENTION_REPLAY_DAYS = 7
 TIMEOUT_S = 40 * 60
-SEED_DIR = os.path.join(ROOT, "pipeline", "onchain", "seed")
 OUTPUT_OF_VERSION = "paying.json"  # an aggregate the current state version writes and older ones did not
 DEPTH_SEED = "depth_state.json.gz"
 DEPTH_INFO = "DEPTH_INFO.json"
@@ -98,11 +97,25 @@ def paths():
         "store": store,
         "aggregates": os.environ.get("VM_ONCHAIN_DATA") or os.path.join(store, "onchain", "aggregates"),
         "branch_state": os.path.join(store, "onchain", "state"),
+        "checkpoint": os.path.join(store, "onchain", "checkpoint"),
         "retention_base": os.path.join(os.environ.get("VM_ONCHAIN_STATE") or os.path.join(work, "state"), "retention-base"),
         "retention_origin": os.path.join(store, "onchain", "retention-origin"),
         "cache_state": os.environ.get("VM_ONCHAIN_STATE") or os.path.join(work, "state"),
         "run": os.path.join(work, "run"),
     }
+
+
+def copy_checkpoint(source, target):
+    """Copy resumable state, including encrypted retention only. Ignore scratch and unknown files."""
+    sealed = aggregator().R.SEALED_FILE
+    for sub in ("", "retention-base"):
+        current = os.path.join(source, sub)
+        if state_day(current):
+            dest = os.path.join(target, sub)
+            copy_state(current, dest)
+            secret = os.path.join(current, sealed)
+            if os.path.isfile(secret):
+                shutil.copy2(secret, os.path.join(dest, sealed))
 
 
 def output(key, value):
@@ -404,10 +417,27 @@ def main():
     p.add_argument("--force", action="store_true", help="run even if the aggregates are complete through yesterday")
     p.add_argument("--today", help="UTC date to plan against (testing)")
     p.add_argument("--runner", nargs="+", help="command to run instead of pipeline/onchain/run.py (testing)")
-    p.add_argument("--seed-dir", default=SEED_DIR, help="where the seed state lives (testing)")
+    p.add_argument("--seed-dir", help="where the seed state lives (testing)")
+    sub.add_parser("restore-checkpoint", help="copy the private archive checkpoint to scratch")
+    sub.add_parser("save-checkpoint", help="stage the completed scratch checkpoint in the private archive")
     sub.add_parser("status")
     args = parser.parse_args()
-    return increment(args) if args.cmd == "increment" else status(args)
+    if args.cmd == "status":
+        return status(args)
+    p = paths()
+    if args.cmd == "increment":
+        if args.seed_dir is None:
+            args.seed_dir = os.path.join(p["store"], "onchain", "seed")
+            if not all(os.path.isfile(os.path.join(args.seed_dir, name)) for name in
+                       ("agg_state.json.gz", "SEED_INFO.json", DEPTH_SEED, DEPTH_INFO)):
+                raise SystemExit("verified on-chain seeds are missing from the private archive")
+        return increment(args)
+    if args.cmd == "restore-checkpoint":
+        copy_checkpoint(p["checkpoint"], p["cache_state"])
+    else:
+        shutil.rmtree(p["checkpoint"], ignore_errors=True)
+        copy_checkpoint(p["cache_state"], p["checkpoint"])
+    return 0
 
 
 if __name__ == "__main__":

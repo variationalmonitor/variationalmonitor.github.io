@@ -123,6 +123,16 @@ def _read(path):
 
 def reapply(d, stash, present, deleted, old_base):
     """After a reset to the new remote tip, write this job's changes again."""
+    onchain = "onchain/"
+    if any(path.startswith(onchain) for path in present + deleted):
+        old_tree = git(d, "rev-parse", "--verify", old_base + ":onchain", check=False).stdout
+        new_tree = git(d, "rev-parse", "--verify", "HEAD:onchain", check=False).stdout
+        if old_tree != new_tree:
+            # The aggregates, checkpoints and encrypted sidecars belong to one indexed state. Keep the
+            # version that reached the archive first, including its deletions, and let the next run catch up.
+            present[:] = [path for path in present if not path.startswith(onchain) and path != HOUSEKEEPING]
+            deleted[:] = [path for path in deleted if not path.startswith(onchain) and path != HOUSEKEEPING]
+            log("  the on-chain state changed on the branch; its full version is kept")
     for path in present:
         src, dst = os.path.join(stash, path), os.path.join(d, path)
         theirs_then, theirs_now = blob_at(d, old_base, path), blob_at(d, "HEAD", path)
