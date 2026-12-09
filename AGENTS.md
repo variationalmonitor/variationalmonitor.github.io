@@ -303,13 +303,15 @@ That run clears the flag, then makes its one call whether or not the collector's
 time, status, byte count, content-type and content-encoding (never the body). A missing reading is still recorded
 from that call.
 
-Bringing readings home: after an outage, `gh workflow run restore.yml` (`-f dry_run=true` to look first), between
-minutes 06 and 22 or 36 and 52. It reads the namespace through Cloudflare's API with the repository secrets
-`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`; the token needs the account permission "Workers KV Storage: Read",
-and without it the run fails with one line saying so. For every recorded reading whose boundary has no snapshot on
+Bringing readings home: after an outage, `gh workflow run restore.yml` between minutes 06 and 22 or 36 and 52.
+The backup reader accepts the main-only restore workflow's short-lived GitHub Actions identity and reads saved
+Recorder backups from its sole KV binding. `-f dry_run=true` reads and validates missing backups without touching
+the archive. When every saved reading is already covered, it validates one retained body if there is one. The
+public workflow shows counts only. A zero `would write` and zero `sampled` run did not validate any body.
+For every recorded reading whose boundary has no snapshot on
 `data` it writes the snapshot as `tick()` writes it, under the recorder's minute, and a capture log line marked
 `"source": "recorder"`, and commits through `ci/datastore.py`. A boundary that has a snapshot is left alone. Locally,
-without those two variables, `ci/recorder.py` reads through wrangler and its own login: `ci/recorder.py list --store
+`ci/recorder.py` reads through wrangler and its own login: `ci/recorder.py list --store
 <checkout>`, `ci/recorder.py restore --store <folder>`. The account id is never printed. The venue order-book samples
 a collector run takes (`exec/`, `books/`, `panel/`) cannot be recovered after an outage: only the Omni reading is.
 
@@ -330,9 +332,7 @@ secret `CLOUDFLARE_ACCOUNT_ID`:
     wrangler deploy
     wrangler kv key list --binding RECORDS --remote          # what it holds
 
-Not done yet: the token behind `CLOUDFLARE_API_TOKEN` does not have the account permission "Workers KV Storage:
-Read", so `restore.yml` fails with one line saying so until the owner adds it. A restore from the Mac (wrangler's own
-login) works without it. A local run
+Recovery from the Mac uses Wrangler's own login. A local run
 against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_URL:<stub> --var ARCHIVE_API_STUB:<loopback-stub>
 --persist-to <dir>`, then `/cdn-cgi/handler/scheduled?cron=6,36+*+*+*+*`, and `ci/recorder.py restore --kv-local
 <dir>` reads what it stored. Every named export of `worker.js` must be a function, or workerd will not start it.

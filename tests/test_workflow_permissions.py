@@ -121,6 +121,22 @@ class Permissions(unittest.TestCase):
                 self.assertNotIn("actions/cache/", text)
         self.assertIn("path: qa/out/public-report.md", WORKFLOW.read_text())
 
+    def test_restore_only_exposes_oidc_to_backup_reads_and_writer_to_archive_operations(self):
+        path = WORKFLOW.with_name("restore.yml")
+        text = path.read_text()
+        job = blocks(text)["restore"]
+        self.assertEqual(job["permissions"], {"contents": "read", "id-token": "write"})
+        self.assertNotIn("CLOUDFLARE_API_TOKEN", text)
+        self.assertNotIn("CLOUDFLARE_ACCOUNT_ID", text)
+        self.assertEqual(job["env"], {})
+        writer_steps = {step["name"] for step in job["steps"] if "VM_ARCHIVE_WRITE_TOKEN" in step["env"]}
+        self.assertEqual(writer_steps, {"Check out the private archive", "Restore what the recorder holds and the store lacks"})
+        scripts = dict(wi.run_blocks(path))
+        dry = scripts["Validate the Recorder's backups without saving"]
+        self.assertTrue(any("--backup-reader --dry-run >" in line for line in dry))
+        self.assertFalse(any("--commit" in line or "archive.py run" in line for line in dry))
+        self.assertIn("--backup-reader --commit", scripts["Restore what the recorder holds and the store lacks"][0])
+
     def test_archive_http_header_is_scoped_and_not_written_to_the_checkout(self):
         env = archive.git_env(os.environ, "stand-in-token")
         with tempfile.TemporaryDirectory() as tmp:

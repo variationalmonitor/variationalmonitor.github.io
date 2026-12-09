@@ -1,9 +1,8 @@
 name: Restore recorded readings
 
 # Brings home the readings the recorder took while the collector could not (recorder/worker.js, a Cloudflare Worker
-# with no public address that keeps them 30 days in a KV namespace). It reads the namespace through Cloudflare's API
-# with the repository secrets CLOUDFLARE_API_TOKEN (which needs the account permission "Workers KV Storage: Read") and
-# CLOUDFLARE_ACCOUNT_ID, and the namespace id in recorder/wrangler.toml. For every recorded reading whose :00 or :30
+# with no public address that keeps them 30 days in a KV namespace). The backup-only reader accepts this workflow's
+# short-lived GitHub OIDC identity and can read only saved Recorder backups. For every recorded reading whose :00 or :30
 # boundary has no snapshot on the data branch, it writes the snapshot as the collector writes it, under the minute
 # the recorder's response ended, and commits through ci/datastore.py commit_push, the store's normal path. A boundary
 # that already has a snapshot is left alone, so a second run changes nothing. All logic is in ci/recorder.py.
@@ -16,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "say what would be written, write nothing"
+        description: "validate saved backups without writing to the archive"
         type: boolean
         default: false
 
@@ -31,6 +30,9 @@ jobs:
   restore:
     environment: private-archive
     if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -45,16 +47,18 @@ jobs:
         env:
           VM_ARCHIVE_WRITE_TOKEN: ${{ secrets.VM_ARCHIVE_WRITE_TOKEN }}
         run: python3 ci/archive.py clone .store
-      - name: Restore what the recorder holds and the store lacks
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          VM_ARCHIVE_WRITE_TOKEN: ${{ secrets.VM_ARCHIVE_WRITE_TOKEN }}
-          DRY_RUN: ${{ inputs.dry_run }}
+      - name: Validate the Recorder's backups without saving
+        if: inputs.dry_run == true
         run: |
-          case "$DRY_RUN" in
-            true) mode=--dry-run ;;
-            *) mode=--commit ;;
-          esac
-          python3 ci/archive.py run .store python3 ci/recorder.py restore --store .store "$mode" > "$RUNNER_TEMP/archive-restore.log" 2>&1 || { echo "::error::Recorder restore failed"; exit 1; }
-          echo "Recorder restore completed ($mode)"
+          restore_log="$RUNNER_TEMP/archive-restore.log"
+          result=0
+          python3 ci/recorder.py restore --store .store --backup-reader --dry-run > "$restore_log" 2>&1 || result=$?
+          tail -n 1 "$restore_log" | grep -E '^would write [0-9]+, left alone [0-9]+, rejected [0-9]+, failed [0-9]+, sampled [0-9]+$' || true
+          if [ "$result" -ne 0 ]; then echo "::error::Recorder backup validation failed"; exit "$result"; fi
+      - name: Restore what the recorder holds and the store lacks
+        if: inputs.dry_run == false
+        env:
+          VM_ARCHIVE_WRITE_TOKEN: ${{ secrets.VM_ARCHIVE_WRITE_TOKEN }}
+        run: |
+          python3 ci/archive.py run .store python3 ci/recorder.py restore --store .store --backup-reader --commit > "$RUNNER_TEMP/archive-restore.log" 2>&1 || { echo "::error::Recorder restore failed"; exit 1; }
+          echo "Recorder restore completed"

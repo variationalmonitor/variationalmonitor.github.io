@@ -4,11 +4,10 @@
     ci/recorder.py list [--store DIR]                       what the recorder holds; with --store, which the store lacks
     ci/recorder.py restore --store DIR [--commit] [--dry-run]
 
-The recorder has no public address. Its KV namespace (the id in recorder/wrangler.toml, binding RECORDS) is read one
-of two ways, chosen by the environment:
-  - Cloudflare's REST API when CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are set (restore.yml, from the
-    repository secrets). The token needs the account permission "Workers KV Storage: Read".
-  - otherwise the wrangler CLI with its own login: `wrangler kv key list` and `wrangler kv key get --remote`.
+The recorder has no public address. The restore workflow uses --backup-reader to read saved backups through a
+dedicated service authenticated with GitHub Actions OIDC. Local recovery uses the Recorder's KV namespace through
+the Wrangler CLI with its own login, or directly through Cloudflare's REST API when CLOUDFLARE_API_TOKEN and
+CLOUDFLARE_ACCOUNT_ID are set locally.
 The account id is never printed: errors name the API, not the address, and wrangler's output is passed on with ids
 and e-mail addresses hidden. --kv-local DIR reads a local wrangler store instead (wrangler dev --persist-to DIR), for
 a run against stubs.
@@ -23,11 +22,14 @@ true time, a few minutes after the boundary (never moved to the boundary). The b
 is left alone. With --commit, what was written goes to the data branch through ci/datastore.py commit_push, the
 store's normal commit path. Exit 1 when the list, a needed body or the commit could not be had; a body that fails
 validate() is reported and skipped, as the collector would have dropped it.
+With --dry-run, read and validate each needed body without writing files or committing. A failed or rejected body
+makes the dry run fail. With --backup-reader and no needed body, validate one retained backup if available.
 """
 import argparse
 import calendar
 import datetime as dt
 import gzip
+import io
 import json
 import os
 import re
@@ -37,10 +39,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+import backup_recovery  # noqa: E402  (the GitHub Actions backup-only reader)
 import capture        # noqa: E402  (validate, boundary_stamp, stored_names, write_log: the collector's own)
 import datastore      # noqa: E402  (commit_push: the store's commit path)
 
@@ -208,10 +212,11 @@ class WranglerKV:
         return self._call(["get", key], "value %s" % key)
 
 
-def source(env=None, config=CONFIG, local=None, wrangler="wrangler"):
-    """RestKV when CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are set (and no local store is asked for), else
-    WranglerKV."""
+def source(env=None, config=CONFIG, local=None, wrangler="wrangler", backup_reader=False):
+    """Use the explicit GitHub reader or the existing local REST/Wrangler options."""
     env = os.environ if env is None else env
+    if backup_reader:
+        return backup_recovery.BackupReader(env)
     namespace = namespace_id(config)
     if not local and env.get("CLOUDFLARE_API_TOKEN") and env.get("CLOUDFLARE_ACCOUNT_ID"):
         return RestKV(env["CLOUDFLARE_API_TOKEN"], env["CLOUDFLARE_ACCOUNT_ID"], namespace)
@@ -255,40 +260,55 @@ def write_snapshot(store, stamp, raw):
     return os.path.getsize(path)
 
 
-def restore(store, kv, dry_run=False, now=None):
-    """Bring every needed recorded reading into store. Returns {"written": [stamps], "kept": n, "rejected": [...],
-    "failed": [...]}; raises RuntimeError when the list cannot be had."""
-    out = {"written": [], "kept": 0, "rejected": [], "failed": []}
+def read_backup(kv, item):
+    """Read and check one saved response with the collector's normal validation."""
+    try:
+        raw = kv.get(item["key"])
+    except Exception as exc:     # noqa: BLE001  (a failed read need not stop the other backups)
+        raise RuntimeError(str(exc)) from None
+    if isinstance(item.get("bytes"), int) and len(raw) != item["bytes"]:
+        raise RuntimeError("%d bytes, the list says %d" % (len(raw), item["bytes"]))
+    cap = backup_recovery.MAX_READING_BYTES
+    if raw[:2] == b"\x1f\x8b":
+        try:
+            with gzip.GzipFile(fileobj=io.BytesIO(raw)) as compressed:
+                raw = compressed.read(cap + 1)
+        except (OSError, EOFError, zlib.error):
+            raise ValueError("invalid gzip body") from None
+    if len(raw) > cap:
+        raise ValueError("backup body exceeds the size limit")
+    _, summary = capture.validate(raw)
+    return raw, summary
+
+
+def restore(store, kv, dry_run=False, now=None, verify_sample=False):
+    """Restore needed readings, or validate them in memory for a dry run. Returns counts and validated stamps."""
+    out = {"written": [], "kept": 0, "rejected": [], "failed": [], "sampled": 0}
     readings, _ = read_index(kv)
     log("the recorder holds %d reading%s (read through %s)" % (len(readings), "" if len(readings) == 1 else "s", kv.via))
     for item in readings:
         key = item["key"]
-        boundary, why = plan(item, capture.stored_names(store))
+        names = capture.stored_names(store)
+        if dry_run:
+            names.extend(out["written"])
+        boundary, why = plan(item, names)
         if why:
             out["kept"] += 1
             log("  %s: left alone, %s" % (key, why))
             continue
-        if dry_run:
-            out["written"].append(key)
-            log("  %s: would be written for the %s UTC boundary" % (key, capture.hhmm(boundary)))
-            continue
         try:
-            raw = kv.get(key)
-        except Exception as exc:     # noqa: BLE001  (every failure is reported, none stops the others)
+            raw, summary = read_backup(kv, item)
+        except RuntimeError as exc:
             out["failed"].append("%s: %s" % (key, exc))
             log("  %s: FAILED, %s" % (key, exc))
             continue
-        if isinstance(item.get("bytes"), int) and len(raw) != item["bytes"]:
-            out["failed"].append("%s: %d bytes, the list says %d" % (key, len(raw), item["bytes"]))
-            log("  %s: FAILED, %d bytes, the list says %d" % (key, len(raw), item["bytes"]))
-            continue
-        if raw[:2] == b"\x1f\x8b":
-            raw = gzip.decompress(raw)  # a body the runtime did not decode; curl --compressed would have
-        try:
-            _, summary = capture.validate(raw)
         except ValueError as exc:
             out["rejected"].append("%s: %s" % (key, exc))
             warn("%s not restored: %s (the collector would have dropped it too)" % (key, exc))
+            continue
+        if dry_run:
+            out["written"].append(key)
+            log("  %s: validated for the %s UTC boundary" % (key, capture.hhmm(boundary)))
             continue
         size = write_snapshot(store, key, raw)
         ended = item.get("ended")
@@ -301,6 +321,14 @@ def restore(store, kv, dry_run=False, now=None):
         out["written"].append(key)
         log("  %s: written for the %s UTC boundary, %d bytes (%d listings)" % (
             key, capture.hhmm(boundary), size, summary["listings"]))
+    if dry_run and verify_sample and readings and not (out["written"] or out["failed"] or out["rejected"]):
+        try:
+            read_backup(kv, readings[-1])
+            out["sampled"] = 1
+        except RuntimeError as exc:
+            out["failed"].append(str(exc))
+        except ValueError as exc:
+            out["rejected"].append(str(exc))
     return out
 
 
@@ -336,22 +364,28 @@ def main():
         p.add_argument("--config", default=CONFIG, help="the recorder's wrangler.toml (its KV namespace id)")
         p.add_argument("--kv-local", metavar="DIR", help="read a local wrangler store (wrangler dev --persist-to DIR)")
         p.add_argument("--wrangler", default="wrangler", help="the wrangler command, when the API is not used")
+        p.add_argument("--backup-reader", action="store_true", help="read through the GitHub Actions backup service")
         if name == "restore":
             p.add_argument("--commit", action="store_true", help="commit and push what was written (ci/datastore.py)")
-            p.add_argument("--dry-run", action="store_true", help="say what would be written, write nothing")
+            p.add_argument("--dry-run", action="store_true", help="read and validate needed bodies without writing")
     args = parser.parse_args()
+    if args.backup_reader and args.kv_local:
+        parser.error("--backup-reader cannot be combined with --kv-local")
     try:
-        kv = source(config=args.config, local=args.kv_local, wrangler=args.wrangler)
+        kv = source(config=args.config, local=args.kv_local, wrangler=args.wrangler, backup_reader=args.backup_reader)
         if args.cmd == "list":
             list_readings(kv, args.store)
             return 0
-        result = restore(args.store, kv, dry_run=args.dry_run)
+        result = restore(args.store, kv, dry_run=args.dry_run, verify_sample=args.backup_reader)
     except RuntimeError as exc:
         log("FAILED: %s" % exc)
         return 1
-    log("%s %d, left alone %d, rejected %d, failed %d" % ("would write" if args.dry_run else "written",
-        len(result["written"]), result["kept"], len(result["rejected"]), len(result["failed"])))
-    code = 1 if result["failed"] else 0
+    counts = "%s %d, left alone %d, rejected %d, failed %d" % ("would write" if args.dry_run else "written",
+        len(result["written"]), result["kept"], len(result["rejected"]), len(result["failed"]))
+    if args.dry_run and args.backup_reader:
+        counts += ", sampled %d" % result["sampled"]
+    log(counts)
+    code = 1 if result["failed"] or (args.dry_run and result["rejected"]) else 0
     if args.commit and result["written"] and not args.dry_run:
         try:
             commit(args.store, result["written"])

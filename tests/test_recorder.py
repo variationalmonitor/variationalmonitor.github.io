@@ -224,12 +224,28 @@ class Restore(unittest.TestCase):
         with gzip.open(os.path.join(self.store, "snapshots", "20261201T1006Z.json.gz"), "rb") as fh:
             self.assertEqual(fh.read(), body)
 
-    def test_dry_run_writes_nothing(self):
-        a = stats()
-        kv = MemoryKV([("20261201T1006Z", meta("20261201T1006Z", "2026-12-01T10:00:00.000Z", a), a)])
-        self.assertEqual(self.restore(kv, dry_run=True)["written"], ["20261201T1006Z"])
-        self.assertEqual(os.listdir(self.store), [])
-        self.assertEqual(kv.asked, [])
+    def test_dry_run_validates_only_the_needed_body_without_writing(self):
+        body = gzip.compress(stats())
+        boundary = "2026-12-01T10:00:00.000Z"
+        put(self.store, "snapshots/20261201T0930Z.json.gz", b"collector")
+        kv = MemoryKV([("20261201T0936Z", meta("20261201T0936Z", "2026-12-01T09:30:00.000Z", body), None),
+                       ("20261201T1006Z", meta("20261201T1006Z", boundary, body), body),
+                       ("20261201T1007Z", meta("20261201T1007Z", boundary, body), None)])
+        result = self.restore(kv, dry_run=True, verify_sample=True)
+        self.assertEqual((result["written"], result["kept"], result["sampled"]), (["20261201T1006Z"], 2, 0))
+        self.assertEqual(kv.asked, ["20261201T1006Z"])
+        self.assertEqual(os.listdir(self.store), ["snapshots"])
+        self.assertEqual(self.snapshots(), ["20261201T0930Z.json.gz"])
+
+    def test_matching_archive_dry_run_samples_one_retained_body(self):
+        body = stats()
+        put(self.store, "snapshots/20261201T1000Z.json.gz", b"collector")
+        key = "20261201T1006Z"
+        kv = MemoryKV([(key, meta(key, "2026-12-01T10:00:00.000Z", body), body)])
+        result = self.restore(kv, dry_run=True, verify_sample=True)
+        self.assertEqual((result["written"], result["kept"], result["sampled"]), ([], 1, 1))
+        self.assertEqual(kv.asked, [key])
+        self.assertEqual(self.snapshots(), ["20261201T1000Z.json.gz"])
 
 
 class Plan(unittest.TestCase):
@@ -481,6 +497,11 @@ class ChoosePath(unittest.TestCase):
         self.assertIsInstance(rec.source(both, cfg, local="/tmp/state"), rec.WranglerKV)
         self.assertEqual(rec.source({}, cfg).namespace, NAMESPACE)
 
+    def test_explicit_github_path_has_no_alternate_credentials(self):
+        env = {"CLOUDFLARE_API_TOKEN": TOKEN, "CLOUDFLARE_ACCOUNT_ID": ACCOUNT}
+        with self.assertRaisesRegex(RuntimeError, "OIDC credentials are unavailable"):
+            rec.source(env, backup_reader=True)
+
     def test_the_namespace_id_comes_from_wrangler_toml_and_the_placeholder_is_refused(self):
         with self.assertRaisesRegex(RuntimeError, "has no KV namespace id yet"):
             rec.namespace_id(self.config("put-the-namespace-id-here"))
@@ -542,6 +563,25 @@ class Commit(unittest.TestCase):
         code, out = self.main("restore", "--store", self.store, "--commit")
         self.assertEqual(code, 0, out)
         self.assertIn("written 0, left alone 2", out)
+
+    def test_dry_run_rejects_invalid_bodies_and_never_calls_commit(self):
+        key = "20261201T1006Z"
+        boundary = "2026-12-01T10:00:00.000Z"
+        opts = ("restore", "--store", self.store, "--backup-reader", "--commit", "--dry-run")
+        with mock.patch.object(rec, "commit") as commit:
+            for body in (b"{}", b"\x1f\x8b", None):
+                with self.subTest(body=body):
+                    kv = MemoryKV([(key, meta(key, boundary, body or b""), body)])
+                    code, out = self.main(*opts, kv=kv)
+                    self.assertEqual(code, 1, out)
+                    self.assertEqual(kv.asked, [key])
+                    self.assertIn("would write 0", out)
+            code, out = self.main(*opts)
+            self.assertEqual(code, 0, out)
+            self.assertIn("would write 1, left alone 1, rejected 0, failed 0, sampled 0", out)
+            commit.assert_not_called()
+        status = subprocess.check_output(["git", "-C", self.store, "status", "--porcelain"], text=True)
+        self.assertEqual(status, "")
 
     def test_list_marks_what_the_store_lacks(self):
         code, out = self.main("list", "--store", self.store)
