@@ -20,7 +20,11 @@ description of the site; this file is for whoever changes the code.
 The public repository's `private-archive` Actions environment allows `main` only. Its secret
 `VM_ARCHIVE_WRITE_TOKEN` is a fine-grained token with Contents read/write on the private archive only.
 `ci/archive.py` scopes it to the archive HTTPS URL in the Git child environment and verifies the exact
-fetch and push destination. Keep Actions disabled on the private repository. The standby's Mac Git credential
+fetch and push destination. The GitHub metadata check requires the exact repository ID and name and private
+visibility. Temporary transport errors and HTTP 408, 500, 502, 503 and 504 can retry up to three metadata requests
+within 30 seconds. A rate limit waits for GitHub's retry or reset hint only if it fits that budget. Confirmed
+identity, visibility and access failures stop the operation. Failure diagnostics include the check stage, safe
+status and attempt count. Keep Actions disabled on the private repository. The standby's Mac Git credential
 and the recorder's read token are independent. Rotate them through their own credential stores.
 
 `onchain/checkpoint/` holds the latest resumable index state after a passing numbers gate; `onchain/state/`

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Use a repository-scoped GitHub credential for one private archive operation."""
 import argparse
+import base64
+from email.utils import parsedate_to_datetime
 import json
 import os
-import base64
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -13,6 +16,18 @@ URL = "https://github.com/variationalmonitor/monitor-archive.git"
 REPOSITORY = "variationalmonitor/monitor-archive"
 REPOSITORY_ID = 1489400303
 BRANCH = "data"
+METADATA_BUDGET_S = 30
+METADATA_TIMEOUT_S = 8
+METADATA_ATTEMPTS = 3
+TRANSIENT_HTTP = {408, 500, 502, 503, 504}
+HTTP_STATUS = re.compile(r"HTTP/[0-9.]+ ([1-5][0-9]{2})(?:[ \t].*)?")
+TRANSIENT_TRANSPORT = re.compile(
+    r"context deadline exceeded|i/o timeout|TLS handshake timeout|connection (?:reset by peer|refused|timed out)|"
+    r"temporary failure in name resolution|server misbehaving|http2: (?:client connection lost|server sent GOAWAY)|"
+    r"unexpected EOF|: EOF\s*$", re.IGNORECASE,
+)
+
+
 def git_env(env, token=None):
     """Disable prompts, scope authentication to the archive, and avoid persisting it in git config."""
     settings = [(f"credential.{URL}.helper", ""),
@@ -43,20 +58,106 @@ def verify_remote(path, env=None):
             raise ValueError("the store's origin must point only to the private archive for fetch and push")
 
 
+def metadata_response(stdout):
+    """Split gh api --include output without exposing headers or body to diagnostics."""
+    header_block, _, body = stdout.replace("\r\n", "\n").partition("\n\n")
+    first, *lines = header_block.split("\n")
+    status = HTTP_STATUS.fullmatch(first)
+    headers = {}
+    for line in lines:
+        key, _, value = line.partition(":")
+        if key.lower() in {"retry-after", "x-ratelimit-remaining", "x-ratelimit-reset"}:
+            headers[key.lower()] = value.strip()
+    return int(status[1]) if status else None, headers, body
+
+
+def retry_hint(headers):
+    """Wait for both GitHub limits when supplied. Missing or invalid limits get no early retry."""
+    delays = []
+    now = time.time()
+    retry_after = headers.get("retry-after", "")
+    if re.fullmatch(r"[0-9]{1,20}", retry_after):
+        delays.append(int(retry_after))
+    elif "retry-after" in headers:
+        try:
+            date = parsedate_to_datetime(retry_after)
+            if date.tzinfo is None:
+                return None
+            delays.append(date.timestamp() - now)
+        except (TypeError, ValueError, OverflowError, OSError):
+            return None
+    if headers.get("x-ratelimit-remaining") == "0":
+        reset = headers.get("x-ratelimit-reset", "")
+        if not re.fullmatch(r"[0-9]{1,20}", reset):
+            return None
+        delays.append(int(reset) - now + 1)
+    return max(0, *delays) if delays else None
+
+
+def check_metadata(env, timeout):
+    """Return the safe failure reason and minimum retry delay, or (None, None) on success."""
+    try:
+        result = subprocess.run(["gh", "api", "--include", "--hostname", "github.com", "repos/" + REPOSITORY],
+                                env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return "timed out", 0
+    except OSError:
+        return "GitHub CLI unavailable", None
+
+    status, headers, body = metadata_response(result.stdout)
+    if status is None:
+        if TRANSIENT_TRANSPORT.search(result.stderr):
+            return "transport error", 0
+        return "GitHub CLI returned no HTTP status", None
+    if status == 200 and result.returncode == 0:
+        try:
+            repo = json.loads(body)
+        except (ValueError, RecursionError):
+            return "HTTP 200 invalid metadata", None
+        if (not isinstance(repo, dict) or type(repo.get("id")) is not int or repo["id"] != REPOSITORY_ID
+                or repo.get("full_name") != REPOSITORY or repo.get("private") is not True
+                or repo.get("visibility") != "private"):
+            return "HTTP 200 identity or visibility mismatch", None
+        return None, None
+
+    reason = "HTTP %d" % status
+    if status == 403 and "resource not accessible by" in body.lower():
+        return reason, None
+    rate_limited = status == 429 or (status == 403 and ("retry-after" in headers
+                   or headers.get("x-ratelimit-remaining") == "0" or "rate limit" in body.lower()))
+    if rate_limited or status in TRANSIENT_HTTP:
+        delay = retry_hint(headers)
+        # GitHub asks for at least a minute without a usable rate-limit hint, outside this capture budget.
+        if delay is None:
+            delay = 60 if rate_limited or "retry-after" in headers or headers.get("x-ratelimit-remaining") == "0" else 0
+        return reason + (" rate limited" if rate_limited else ""), delay
+    return reason, None
+
+
 def require_private(env, token=None):
     """Confirm the archive's immutable identity and visibility before moving private data."""
     metadata_env = dict(env, GH_PROMPT_DISABLED="1")
     if token is not None:
         metadata_env["GH_TOKEN"] = token
-    try:
-        result = subprocess.run(["gh", "api", "--hostname", "github.com", "repos/" + REPOSITORY],
-                                env=metadata_env, capture_output=True, text=True, timeout=20)
-        repo = json.loads(result.stdout) if result.returncode == 0 else None
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        repo = None
-    if (not isinstance(repo, dict) or repo.get("id") != REPOSITORY_ID or repo.get("private") is not True
-            or repo.get("full_name") != REPOSITORY):
-        raise ValueError("could not verify the private archive's repository identity and visibility")
+    deadline = time.monotonic() + METADATA_BUDGET_S
+    reason, attempts = "lookup budget elapsed", 0
+    for attempt in range(1, METADATA_ATTEMPTS + 1):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        attempts = attempt
+        reason, delay = check_metadata(metadata_env, min(METADATA_TIMEOUT_S, remaining))
+        if reason is None:
+            return
+        if delay is None or attempt == METADATA_ATTEMPTS:
+            break
+        delay = max(delay, 2 ** (attempt - 1))
+        if delay >= deadline - time.monotonic():
+            break
+        time.sleep(delay)
+    raise ValueError("could not verify the private archive's repository identity and visibility "
+                     "(repository metadata: %s after %d attempt%s)" % (reason, attempts, "" if attempts == 1 else "s"))
 
 
 def main():

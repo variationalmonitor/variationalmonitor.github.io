@@ -150,12 +150,15 @@ class Permissions(unittest.TestCase):
             self.assertNotIn("extraheader", (Path(tmp) / ".git" / "config").read_text())
 
     def test_private_archive_identity_and_visibility_must_both_match(self):
-        expected = dict(id=archive.REPOSITORY_ID, private=True, full_name=archive.REPOSITORY)
+        expected = dict(id=archive.REPOSITORY_ID, private=True, visibility="private", full_name=archive.REPOSITORY)
         for doc, valid in ((expected, True), (dict(expected, private=False), False),
+                           (dict(expected, visibility="internal"), False), (dict(expected, visibility="public"), False),
+                           (dict(expected, visibility=None), False), (dict(expected, visibility=["private"]), False),
+                           ({k: v for k, v in expected.items() if k != "visibility"}, False),
                            (dict(expected, id=1), False), (dict(expected, full_name="other/repository"), False),
                            (None, False)):
             with self.subTest(doc=doc):
-                result = subprocess.CompletedProcess([], 0, json.dumps(doc))
+                result = subprocess.CompletedProcess([], 0, "HTTP/2.0 200 OK\n\n" + json.dumps(doc), "")
                 with patch.object(archive.subprocess, "run", return_value=result) as mocked:
                     if valid:
                         archive.require_private({}, "stand-in-token")
@@ -163,6 +166,7 @@ class Permissions(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "repository identity and visibility"):
                             archive.require_private({}, "stand-in-token")
                     self.assertEqual(mocked.call_args.kwargs["env"]["GH_TOKEN"], "stand-in-token")
+                    self.assertEqual(mocked.call_count, 1)
 
 
 if __name__ == "__main__":
