@@ -117,7 +117,7 @@ export const CARD_ALIAS = {
   'fin.treasury': 'tr.holdings', 'var.points': 'rw.points',
   // removed by the owner on 3 Dec 2026: Markets listed, Active accounts (and its Overview copy), the treasury share line,
   // and the live strip, which stood above Overview's tiles
-  'mk.listed': 'mk.flow', 'ac.active': 'ac.traded', 'ov.active': 'ov.traded', 'tr.share': 'tr.t_share', 'ov.live': 'ov.t_volume',
+  'mk.listed': 'mk.flow', 'ac.active': 'ac.traded', 'ac.cohorts': 'ac.trader_cohorts', 'ov.active': 'ov.traded', 'tr.share': 'tr.t_share', 'ov.live': 'ov.t_volume',
 };
 
 // Asset classes, base to top, in Variational's own names. Class keys are read from the files;
@@ -150,6 +150,11 @@ export const VENUE_COLOR = { hl: 'teal', lighter: 'sky' };
 export const INTERVAL = { key: 'interval', label: 'Interval', options: [{ v: 'd', label: 'Daily' }, { v: 'w', label: 'Weekly' }, { v: 'm', label: 'Monthly' }] };
 
 const S = (col, label, color, extra) => ({ col, label, color, ...extra });
+const WEEKLY_TRADER_RETENTION = {
+  form: 'weeklyRetention', title: 'Weekly trader retention',
+  info: "Share of traders charged a spread in the prior week who were charged a spread again the following week. A trade is identified on-chain from the Protocol Treasury’s share of the spread. Only complete UTC weeks, Monday through Sunday, are shown.",
+  source: 'Arbitrum', file: 'weekly-trader-retention', keys: ['rows'], siteEvents: false,
+};
 // The same destination labels and colours on the Genesis chart, recipients table and wallet panel.
 export const GENESIS_DESTINATIONS = [['held', 'Held by recipient', 'blue'], ['exchange', 'Sent to an exchange', 'amber'],
   ['pool', 'Into DEX pools', 'coral'], ['elsewhere', 'Moved elsewhere', 'grey']];
@@ -281,8 +286,11 @@ export const CATALOG = [
     headline: { rule: 'last', label: 'Within {window}', delta: 'pct' },
   },
   {
+    id: 'ov.weekly_retention', tab: 'overview', span: 6, pointer: 'ac.weekly_retention', ...WEEKLY_TRADER_RETENTION,
+  },
+  {
     // Variational among other venues: a platform-level chart, so it lives here rather than on a product page
-    id: 'mk.peers', tab: 'overview', span: 6, title: "Omni’s share of OI across 7 venues",
+    id: 'mk.peers', tab: 'overview', span: 12, title: "Omni’s share of OI across 7 venues",
     info: "Omni's one-sided open interest as a share of the combined total for Omni and the six largest other on-chain derivatives venues, per DefiLlama. Hyperliquid includes its HIP-3 markets, such as trade[XYZ], which DefiLlama reports from 26 Jan 2026, the start of the chart.",
     source: 'Omni API, DefiLlama', file: 'peers_oi', shape: 'peers',
     drill: [{ k: 'venues', of: 'peers', name: 'Open interest', sub: 'one-sided', head: 'card' }],
@@ -627,6 +635,20 @@ export const CATALOG = [
     headline: { rule: 'last', label: 'Within {window}', delta: 'pct' },
   },
   {
+    id: 'ac.weekly_retention', tab: 'omni/accounts', span: 12, ...WEEKLY_TRADER_RETENTION,
+  },
+  {
+    id: 'ac.trader_cohorts', tab: 'omni/accounts', span: 12, form: 'heatmap', heat: 'firstTrade', title: 'Trader retention by first-trade month',
+    info: "For each first-trade month, each cell shows returning traders as a share of traders with a complete UTC age week. Week 1 covers days 1–7 after first trade. Recent cells can use part of a cohort. Blank cells have no eligible traders.",
+    source: 'Arbitrum', file: 'first-trade-retention', also: 'first-trade-revenue', keys: ['cohorts'],
+    controls: [{ key: 'measure', label: 'Measure', default: 'retention', options: [
+      { v: 'retention', label: 'Retention' },
+      { v: 'revenue', label: 'Implied gross revenue', set: { title: 'Implied gross revenue by first-trade month', asOfPath: '@first-trade-revenue.as_of',
+        source: 'Arbitrum, Variational reports',
+        info: "USDC collected from each cohort’s spreads divided by the Treasury’s reported share in force each day. Transfer fees are excluded. Week 1 covers UTC days 1–7 after first observed trade. The latest reported share applies until the next report. Blank cells have no complete weeks. Hatched cells lack revenue coverage." } },
+    ] }],
+  },
+  {
     id: 'ac.new', tab: 'omni/accounts', span: 6, title: 'Newly funded accounts',
     info: "Accounts receiving their first deposit, per UTC day. Each Omni account holds its funds in its own settlement pool on Arbitrum.",
     source: 'Arbitrum', file: 'accounts',
@@ -685,12 +707,6 @@ export const CATALOG = [
     series: [S('age_12', '12 or more months before', 'sky'), S('age_6_11', '6 to 11 months before', 'coral'), S('age_3_5', '3 to 5 months before', 'amber'),
       S('age_1_2', '1 to 2 months before', 'teal'), S('age_0', 'Same month', 'blue')],
   },
-  {
-    id: 'ac.cohorts', tab: 'omni/accounts', span: 12, form: 'heatmap', title: 'Active account share by funding cohort',
-    info: "Of the accounts first funded in each month, the percentage with any USDC movement in their settlement pool in each subsequent month.",
-    source: 'Arbitrum', file: 'cohorts', keys: ['cohorts'],
-  },
-
   // ------------------------------------------------------------------ Products · Omni · Deposits
   {
     id: 'dp.flows', tab: 'omni/deposits', span: 12, coverage: 'flows', title: 'Deposits and withdrawals',

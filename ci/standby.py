@@ -183,7 +183,7 @@ WORKFLOW_STEPS = {
          "env": [], "standby": "skipped: the standby's builds are never scheduled runs"},
         {'name': 'Check out the private archive',
          'if': "steps.due.outputs.fresh != '1'",
-         'run': 'python3 ci/archive.py clone .store',
+         'run': 'python3 ci/archive.py clone .store --with-first-trade-seed',
          'env': ['VM_ARCHIVE_WRITE_TOKEN'],
          'standby': "standby uses store/, a shallow private archive clone via the Mac's gh credential helper"},
         {'name': 'Set the paths',
@@ -1069,8 +1069,11 @@ class Standby(object):
             os.remove(onchain_out)
         budget = min(40 * 60, self.left() - ONCHAIN_RESERVE_S)
         if budget >= 60:
-            code, out = self.sh(self.py("ci/onchain.py", "restore-checkpoint"), 60, cwd=self.code, env=env,
-                                name="onchain-checkpoint")
+            code, out = self.sh(self.py("ci/archive.py", "standby-seed", self.store), 120,
+                                cwd=self.code, env=env, name="first-trade-seed")
+            if code == 0:
+                code, out = self.sh(self.py("ci/onchain.py", "restore-checkpoint"), 60, cwd=self.code, env=env,
+                                    name="onchain-checkpoint")
             if code == 0:
                 code, out = self.sh(self.py("ci/onchain.py", "increment"), budget, cwd=self.code,
                                     env=dict(env, GITHUB_OUTPUT=onchain_out), name="onchain")

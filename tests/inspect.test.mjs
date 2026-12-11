@@ -42,7 +42,8 @@ test('a panel only where a point has something inside it we publish: the third p
   // nor anything a page does not show already: the Markets table again (turnover), the statement by period and the
   // daily chart again (Operating Results, the cumulative OLP PnL)
   const none = ['ov.tvl', 'ov.traded', 'ac.traded', 'ac.new', 'ac.states', 'ov.treasury', 'tr.holdings', 'tr.inflow', 'ov.vault', 'olp.vault', 'dp.balances',
-    'fin.daily', 'rw.paid', 'ac.rev_top', 'ac.rev_age', 'var.fdv', 'var.launch', 'var.multiples', 'rw.points', 'olp.offset', 'ac.cohorts',
+    'fin.daily', 'rw.paid', 'ac.rev_top', 'ac.rev_age', 'var.fdv', 'var.launch', 'var.multiples', 'rw.points', 'olp.offset',
+    'ac.weekly_retention', 'ov.weekly_retention', 'ac.trader_cohorts',
     'mk.turnover', 'fin.waterfall', 'fin.cumulative', 'fin.statement', 'fin.margins', 'fin.perdollar', 'olp.cum',
     // Overview's Gross revenue is the daily figure since 4 Dec 2026: a day of revenue has nothing inside we publish
     'ov.revenue'];

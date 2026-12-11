@@ -2745,6 +2745,23 @@ Genesis Distribution uses confirmed transfers to the original recipient wallet. 
 - These chain views advance together after a verified UTC close in the existing on-chain increment. The gate
   reconciles gross flows, collateral and referral payouts with Accounts and Rewards, including month-end observations.
 
+## Weekly trader retention and first-trade cohorts (11 Dec 2026)
+
+Accounts and Overview use the same Monday–Sunday series of distinct wallet owners returning from the previous
+week. The first-trade heatmap groups wallet owners by the month of their first observed trading spread. W1 is days
+1–7 after that observation. Only wallets that have completed the entire age week enter the cell. A wallet with
+more than one settlement pool counts once. The complete-day index updates the counts and dated spread amounts;
+each publish prices those amounts from the applicable Treasury shares. From 24 Jan to 20 Feb the seven affected
+cells use the 10% test share announced on 23 Jan with continuity assumed. New days beyond the latest report use its
+share provisionally. The public package carries only the three aggregated display files; the per-day inputs and
+restart checkpoint stay private.
+
+The initial 10 Dec checkpoint is pinned by digest in `pipeline/onchain/first_trade.py`. A publish checkout or
+standby without the seed fetches the fixed asset from the private archive release `first-trade-bootstrap-2026-12-10`,
+verifies it, and the publishing job saves it with the private seeds. Subsequent advances use the existing daily
+index and scheduled publish. The gate compares all three outputs with the account close, private inputs and current
+reports on every build.
+
 ## Checks before a push
 
     /usr/bin/python3 -m unittest discover -s tests -p "test_*.py"

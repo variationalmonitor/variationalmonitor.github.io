@@ -71,6 +71,10 @@ export function parse(raw = routeOf()) {
   try { path = decodeURIComponent(path); } catch { /* keep the raw path */ }
   // presets carried by an old card id or an old route (`#/omni/tradfi` is Markets with asset=tradfi); the link's own params win
   const preset = q => new URLSearchParams(q).forEach((v, k) => { if (!params.has(k)) params.set(k, v); });
+  if (params.get('card') === 'ac.weekly_retention' && params.get('view') === 'cohorts') {
+    params.set('card', 'ac.trader_cohorts');
+    params.delete('view');
+  }
   // a card link always lands on the card's own page, whatever route it was written for
   const target = byId(params.get('card') || '');
   if (target) { preset(aliasQuery(params.get('card'))); return { tab: target.tab, sub: '', params, target }; }

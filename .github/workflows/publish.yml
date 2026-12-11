@@ -116,7 +116,7 @@ jobs:
         if: steps.due.outputs.fresh != '1'
         env:
           VM_ARCHIVE_WRITE_TOKEN: ${{ secrets.VM_ARCHIVE_WRITE_TOKEN }}
-        run: python3 ci/archive.py clone .store
+        run: python3 ci/archive.py clone .store --with-first-trade-seed
       # The market builder reads the last seven days of archived snapshots through VM_SNAPSHOTS.
       - name: Set the paths
         if: steps.due.outputs.fresh != '1'

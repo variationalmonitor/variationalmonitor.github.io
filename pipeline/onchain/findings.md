@@ -40,6 +40,20 @@ Inferred from amounts: paired fee pulls from one pool are exactly 4 : 1, treasur
 
 An account paid a spread on a day when the treasury pulled from its pool that day other than a transfer fee sweep (`aggregate.py`, step 5b). On 25 Nov 2026: 17,728 pools had any USDC movement, 13,054 a treasury pull, 12,629 a spread pull. Before 23 Jan 2026 fees went to the legacy fee wallet and the referral pool in other proportions, and the treasury share is not reported before 21 Feb 2026: no per-account spread is read before the treasury's pulls.
 
+## First-trade cohorts
+
+The first reliable complete UTC day for spread collections is 24 Jan 2026. A wallet enters its first observed
+spread-paying month once even if it owns several pools. A wallet is eligible for an age week once all seven days
+have closed. Age week 1 starts the day after its first spread payment. Weekly trader retention compares distinct
+wallets in consecutive complete Monday–Sunday weeks.
+
+The on-chain checkpoint keeps wallet membership by the creation-order index of each owner's first pool. Its
+factory registry prefix is verified before replay. The archived aggregates contain only cohort counts and
+Treasury spread micro-USDC by collection date, cohort month, and completed age week. The reports builder applies
+the share in force on each collection day. It uses the 10% directly stated in the 23 Jan testing announcement as
+a continuity estimate through 20 Feb, corroborated by paired Treasury and loss-refund legs. The one-time verified
+10 Dec checkpoint is a pinned private seed. The normal daily increment writes later checkpoints and aggregates.
+
 ## Genesis Distribution trading retention
 
 When the public launch is armed, the relay serves verified claim payouts only to the OIDC-authenticated publish job. The on-chain

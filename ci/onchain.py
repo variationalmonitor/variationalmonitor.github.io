@@ -27,10 +27,14 @@ the full local ledger (`pipeline/onchain/run.py seed`). Bootstrapping from the s
 seed's last complete day once, about 100 seconds per day of blocks, and the new state goes to the data branch at once.
 The verified depth checkpoint can be newer than the durable registry or add a missing archive series. It takes the
 normal bootstrap path, which fills the remaining factory prefix and verifies its order before reading transfers
-after the seeded close.
+after the seeded close. First-trade cohorts likewise start from the pinned private seed only when a checkpoint
+has no usable cohort history. The seed uses the normal registry and anchor paths and persists with the checkpoint
+only after the matching aggregates pass the build's numbers gate.
 """
 import argparse
 import datetime as dt
+import hashlib
+import io
 import json
 import os
 import shutil
@@ -48,6 +52,7 @@ TIMEOUT_S = 40 * 60
 OUTPUT_OF_VERSION = "paying.json"  # an aggregate the current state version writes and older ones did not
 DEPTH_SEED = "depth_state.json.gz"
 DEPTH_INFO = "DEPTH_INFO.json"
+FIRST_TRADE_SEED = "first-trade-seed.json.gz"
 
 
 def aggregator():
@@ -199,6 +204,66 @@ def check_depth_bundle(folder, agg):
     return None
 
 
+def load_first_trade_seed(path, latest_day, agg):
+    """Authenticate the private seed before parsing it or replacing a checkpoint."""
+    import gzip
+    try:
+        with open(path, "rb") as fh:
+            body = fh.read(8 * 1024 * 1024 + 1)
+        if hashlib.sha256(body).hexdigest() != agg.F.SEED_SHA256:
+            return None
+        with gzip.GzipFile(fileobj=io.BytesIO(body)) as handle:
+            state = json.load(handle)
+        values = state["rows"][state["day"]]
+        if len(values) != len(agg.COLUMNS):
+            return None
+        row = dict(zip(agg.COLUMNS, values))
+        day = row["date"]
+        extra = state["extra"]
+        if (state["version"] != agg.STATE_VERSION or state["day"] < 0 or not state.get("depth")
+                or row["partial"] or row["last_block"] + 1 != extra["next_block"]
+                or extra["last_block"] != row["last_block"] or day > latest_day
+                or extra.get("registry_sha256", "").strip("0123456789abcdef")
+                or len(extra.get("registry_sha256", "")) != 64
+                or agg.F.FirstTrade.as_date(state["first_trade"]["day"]).isoformat() != day):
+            return None
+        return body, day
+    except (OSError, EOFError, KeyError, IndexError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def first_trade_stale(folder, agg, through):
+    try:
+        day = dt.date.fromisoformat(through)
+    except (TypeError, ValueError):
+        return True
+    for name in (agg.F.RETENTION, agg.F.PULLS):
+        doc = read_json(os.path.join(folder, name))
+        if not isinstance(doc, dict) or doc.get("as_of") != through:
+            return True
+    doc = read_json(os.path.join(folder, agg.F.WEEKLY))
+    rows = doc.get("rows") if isinstance(doc, dict) else None
+    expected = (day - dt.timedelta(days=(day.weekday() + 1) % 7)).isoformat()
+    return (not isinstance(rows, list) or not rows or not isinstance(rows[-1], dict)
+            or doc.get("as_of") != expected or rows[-1].get("through") != expected)
+
+
+def validate_first_trade_out(folder, checkpoint, agg, through):
+    try:
+        completed, _ = agg.State.load(checkpoint)
+        if completed.first_trade is None:
+            return "missing completed-day first-trade state"
+        if first_trade_stale(folder, agg, through):
+            return "missing or stale first-trade aggregate files"
+        expected = completed.first_trade.outputs()
+        actual = {name: read_json(os.path.join(folder, name)) for name in agg.F.FILES}
+        if expected != actual or expected[agg.F.RETENTION]["as_of"] != completed.rows[completed.day][0]:
+            return "first-trade checkpoint and aggregate files differ"
+    except (OSError, EOFError, KeyError, IndexError, ValueError, TypeError, AttributeError, agg.StateVersionError):
+        return "first-trade checkpoint is missing or damaged"
+    return None
+
+
 def increment(args):
     p = paths()
     today = dt.datetime.utcnow().date() if not args.today else dt.date.fromisoformat(args.today)
@@ -212,14 +277,22 @@ def increment(args):
     # aggregates written by an older aggregator lack what the builders now read: run at once rather than at the next
     # UTC day, or every build until then would fail (the first publish after a state version change)
     stale = have is not None and not os.path.exists(os.path.join(p["aggregates"], OUTPUT_OF_VERSION))
-    due = not have or have < yesterday or args.force or stale or depth_stale
+    seed_path = os.path.join(args.seed_dir, FIRST_TRADE_SEED)
     cache_day, branch_day = state_day(p["cache_state"]), state_day(p["branch_state"])
+    cohort_sources = [folder for folder, day in ((p["cache_state"], cache_day), (p["branch_state"], branch_day))
+                      if day and agg.checkpoint_first_trade_day(os.path.join(folder, "agg_state.json.gz")) == day]
+    cohorts_expected = bool(cohort_sources or os.path.isfile(seed_path)
+                            or os.path.isfile(os.path.join(p["aggregates"], agg.F.RETENTION)))
+    cohorts_stale = cohorts_expected and first_trade_stale(p["aggregates"], agg, have)
+    due = not have or have < yesterday or args.force or stale or depth_stale or cohorts_stale
     if cache_day is None and branch_day is None:
         log("::warning::on-chain: no indexer state in the cache or on the data branch; the on-chain files cannot advance "
             "(seed <data>/onchain/state from .cache/onchain/state)")
         output("updated", 0)
         return 0
     source = p["cache_state"] if (cache_day or "") >= (branch_day or "") else p["branch_state"]
+    if cohort_sources:
+        source = max(cohort_sources, key=state_day)
     if due and depth_required and not agg.checkpoint_has_depth(os.path.join(source, "agg_state.json.gz")):
         other = p["branch_state"] if source == p["cache_state"] else p["cache_state"]
         if state_day(other) and agg.checkpoint_has_depth(os.path.join(other, "agg_state.json.gz")):
@@ -283,6 +356,19 @@ def increment(args):
         seeded = seed_day
         log("on-chain: the state is version %s; starting from the seed of %s (state version %d) with the state's registry "
             "and anchors, so the blocks after %s are read again" % (version, seed_day, agg.STATE_VERSION, seed_day))
+    if cohorts_expected and not recovery_block and not agg.checkpoint_first_trade_day(state_path):
+        verified_seed = load_first_trade_seed(seed_path, yesterday, agg)
+        if verified_seed is None:
+            log("::warning::first-trade seed missing or invalid; keeping the published on-chain files")
+            output("updated", 0)
+            shutil.rmtree(p["run"], ignore_errors=True)
+            return 0
+        body, seeded = verified_seed
+        with open(state_path, "wb") as fh:
+            fh.write(body)
+        if payouts and payouts["since"] != R.midnight(seeded) + R.DAY - 1:
+            payouts = None
+        log("on-chain: initializing first-trade cohorts at the verified UTC close of %s" % seeded)
     os.makedirs(run_out, exist_ok=True)
     os.makedirs(os.path.join(ROOT, ".cache", "onchain"), exist_ok=True)   # the aggregator writes a diagnostic there
     runner = args.runner or [sys.executable or "python3", os.path.join(ROOT, "pipeline", "onchain", "run.py")]
@@ -348,9 +434,18 @@ def increment(args):
         output("updated", 0)
         shutil.rmtree(p["run"], ignore_errors=True)
         return 0
+    if cohorts_expected:
+        problem = validate_first_trade_out(run_out, state_path, agg, new_day)
+        if not problem and have and new_day == have < yesterday:
+            problem = "the next UTC close is not indexed yet"
+        if problem:
+            log("::warning::on-chain first-trade aggregates not adopted (%s); keeping the files through %s" % (problem, have))
+            output("updated", 0)
+            shutil.rmtree(p["run"], ignore_errors=True)
+            return 0
     if code == 4:
         log("::warning::on-chain balances did not reconcile after repair; outputs adopted, the gate reads the reconciliation")
-    # Only encrypted owner-level state can leave scratch. Public branch copies use the index's original whitelist.
+    # The payout join leaves scratch only encrypted. The on-chain checkpoint remains in the private archive.
     recovery = os.path.join(p["run"], "retention-base")
     if not encrypted:
         hold = source if source == p["cache_state"] and os.path.isfile(os.path.join(source, sealed)) else p["retention_base"]

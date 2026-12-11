@@ -24,6 +24,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import archive_depth as D  # noqa: E402
 import common as C  # noqa: E402
+import first_trade as F  # noqa: E402
 import indexer as I  # noqa: E402
 import retention as R  # noqa: E402
 
@@ -107,6 +108,7 @@ class State:
         self.payout_other = {}
         self.rows = []
         self.depth = D.Depth()
+        self.first_trade = None
         # version 2: treasury pulls per pool. A spread pull is the treasury's share of a spread the account paid.
         self.last_paid = array.array("h")  # day index of the pool's last spread pull, -1 = never
         self.fee_due = array.array("i")    # $0.10 transfer fees charged to the pool and not yet swept
@@ -132,6 +134,8 @@ class State:
                "rows": self.rows, "extra": extra}
         if self.depth is not None:
             doc["depth"] = self.depth.snapshot()
+        if self.first_trade is not None:
+            doc["first_trade"] = self.first_trade.snapshot()
         tmp = path + ".tmp"
         with gzip.open(tmp, "wt", compresslevel=6) as handle:
             json.dump(doc, handle, separators=(",", ":"))
@@ -160,6 +164,7 @@ class State:
         st.totals = doc["totals"]
         st.rows = doc["rows"]
         st.depth = D.Depth(doc["depth"]) if "depth" in doc else None
+        st.first_trade = F.FirstTrade.load(doc["first_trade"]) if "first_trade" in doc else None
         return st, doc.get("extra", {})
 
 
@@ -175,6 +180,22 @@ def state_version(path):
         return json.loads(head[:head.index(',"day"')] + "}")["version"] if head.startswith('{"version":') else None
     except (OSError, ValueError, KeyError, EOFError):
         return None
+
+
+def checkpoint_first_trade_day(path):
+    """Return the complete UTC close if the checkpoint has aligned first-trade state."""
+    try:
+        with gzip.open(path, "rt") as handle:
+            doc = json.load(handle)
+        if doc.get("version") != STATE_VERSION or doc["day"] < 0 or not doc.get("first_trade"):
+            return None
+        day = doc["rows"][doc["day"]][0]
+        cohort_day = F.FirstTrade.as_date(doc["first_trade"]["day"]).isoformat()
+        if day == cohort_day and not doc["rows"][doc["day"]][COLUMNS.index("partial")]:
+            return day
+    except (OSError, ValueError, KeyError, IndexError, TypeError, EOFError):
+        return None
+    return None
 
 
 def checkpoint_has_depth(path):
@@ -477,6 +498,8 @@ def fold_day(db, st, didx, day, lo, hi, idx_of, partial, on_spreads=None, on_dep
         raise SystemExit("%s: treasury pulls %d + fee sweeps %d do not sum to pool -> treasury transfers %d" % (day, spread, swept, m["fee_tre"]))
     if on_spreads is not None:
         on_spreads(spreads)
+    if st.first_trade is not None and not partial:
+        st.first_trade.record(day, paid)
     touch(paid, st.last_paid, st.hist_paid)
     mo, seen_paid = st.mo_pull, st.paid_seen
     by_cohort = st.rev_cohort.setdefault(cur_month, {}) if paid else None
@@ -589,10 +612,16 @@ def main():
         first_day = st.day + 1
         if floor > anchors[first_day][1]:
             raise SystemExit("store floor %d is above the first block needed %d" % (floor, anchors[first_day][1]))
+        if st.first_trade is not None:
+            cohort_day = st.first_trade.as_date(st.first_trade.day)
+            expected = anchors[st.day][0] if st.day >= 0 else C.START_DAY
+            if expected >= F.FIRST.isoformat() and cohort_day.isoformat() != expected:
+                raise SystemExit("first-trade checkpoint and indexer use different UTC closes")
         # truncate anything after the saved complete day (previous partial rows are recomputed)
         st.rows = [r for r in st.rows if not r[COLUMNS.index("partial")]]
     else:
         st = State()
+        st.first_trade = F.FirstTrade()
         first_day = 0
         if floor != C.START_BLOCK:
             raise SystemExit("a full rebuild needs a store that starts at the factory deployment")
@@ -607,8 +636,12 @@ def main():
 
     if checkpoint.get("registry_sha256") and I.registry_sha256(db, first_block) != checkpoint["registry_sha256"]:
         raise SystemExit("pool registry does not match the verified seed order")
-    if st.depth is not None:
-        st.depth.begin([owner for (owner,) in db.execute("SELECT user FROM pools ORDER BY block, lidx")], st.claims)
+    if st.depth is not None or st.first_trade is not None:
+        owners = [owner for (owner,) in db.execute("SELECT user FROM pools ORDER BY block, lidx")]
+        if st.depth is not None:
+            st.depth.begin(owners, st.claims)
+        if st.first_trade is not None:
+            st.first_trade.begin(owners)
 
     retention = None
     previous_retention = R.read_checkpoint(args.retention_in) if args.retention_in else None
@@ -622,7 +655,10 @@ def main():
                 I.log("retention: saved on-chain state and payout range do not start together")
 
     def save_checkpoint(last, next_block):
-        st.save(args.state_out, {"last_block": last, "next_block": next_block, "saved_utc": C.utc_iso(time.time())})
+        extra = {"last_block": last, "next_block": next_block, "saved_utc": C.utc_iso(time.time())}
+        if st.first_trade is not None:
+            extra["registry_sha256"] = I.registry_sha256(db, next_block)
+        st.save(args.state_out, extra)
         if args.retention_out and previous_retention:
             R.write_checkpoint(args.retention_out, previous_retention)
 
@@ -692,6 +728,9 @@ def main():
     recon = json.dumps(recon_doc) if recon_doc else C.get_meta(db, "last_reconcile")
     head["reconciliation"] = json.loads(recon) if recon else None
     os.makedirs(args.out, exist_ok=True)
+    if st.first_trade is not None:
+        for name, document in st.first_trade.outputs().items():
+            write_json(os.path.join(args.out, name), document)
     if retention and (result := retention.result()) and R.validate_public(result["public"]):
         write_json(os.path.join(args.out, R.FILE), result)
 

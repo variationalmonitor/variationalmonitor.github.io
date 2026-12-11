@@ -34,6 +34,21 @@ test('a path is its page, with its parameters', () => {
   assert.equal(route('/financials/results').tab, 'financials/results');
 });
 
+test('accounts retention links retain the requested card, range, and measure', () => {
+  const weekly = route('/omni/accounts?range=7d&card=ac.weekly_retention');
+  assert.equal(weekly.target.id, 'ac.weekly_retention');
+  assert.equal(weekly.params.get('range'), '7d');
+
+  const cohort = route('/omni/accounts?range=all&card=ac.trader_cohorts&measure=revenue');
+  assert.equal(cohort.target.id, 'ac.trader_cohorts');
+  assert.equal(cohort.params.get('measure'), 'revenue');
+
+  const formerView = route('/omni/accounts?range=90d&card=ac.weekly_retention&view=cohorts');
+  assert.equal(formerView.target.id, 'ac.trader_cohorts');
+  assert.deepEqual(q(formerView), { range: '90d', card: 'ac.trader_cohorts' });
+  assert.equal(route('/omni/accounts?card=ac.cohorts').target.id, 'ac.trader_cohorts');
+});
+
 test('an old #/ link names the same page as its path, its own parameters kept', () => {
   for (const [old, path] of [
     ['/#/omni/markets?range=30d', '/omni/markets?range=30d'],

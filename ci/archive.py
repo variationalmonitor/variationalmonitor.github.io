@@ -2,6 +2,8 @@
 """Use a repository-scoped GitHub credential for one private archive operation."""
 import argparse
 import base64
+import hashlib
+import tempfile
 from email.utils import parsedate_to_datetime
 import json
 import os
@@ -160,13 +162,49 @@ def require_private(env, token=None):
                      "(repository metadata: %s after %d attempt%s)" % (reason, attempts, "" if attempts == 1 else "s"))
 
 
+FIRST_TRADE_ASSET = "first-trade-seed.json.gz"
+FIRST_TRADE_RELEASE = "first-trade-bootstrap-2026-12-10"
+
+
+def prepare_first_trade_seed(store, env, token=None):
+    """Recover the initial trader checkpoint from a fixed asset in the verified private archive."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pipeline" / "onchain"))
+    from first_trade import SEED_SHA256
+    dest = Path(store) / "onchain" / "seed" / FIRST_TRADE_ASSET
+    if dest.resolve() != Path(store).resolve() / "onchain" / "seed" / FIRST_TRADE_ASSET:
+        raise ValueError("invalid seed destination")
+    def check(path):
+        if hashlib.sha256(path.read_bytes()).hexdigest() != SEED_SHA256:
+            raise ValueError("unexpected first-trade seed digest")
+    if dest.is_file():
+        check(dest)
+        return
+    verify_remote(store, git_env(env, token))
+    require_private(env, token)
+    dest.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
+    auth = dict(env, GH_PROMPT_DISABLED="1")
+    if token:
+        auth["GH_TOKEN"] = token
+    with tempfile.TemporaryDirectory(dir=dest.parent) as folder:
+        subprocess.run(["gh", "release", "download", FIRST_TRADE_RELEASE,
+                        "--repo", "github.com/" + REPOSITORY, "--pattern", FIRST_TRADE_ASSET, "--dir", folder],
+                       env=auth, check=True, timeout=90, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        source = Path(folder) / FIRST_TRADE_ASSET
+        check(source)
+        source.chmod(0o600)
+        os.replace(source, dest)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("clone", "run"))
+    parser.add_argument("mode", choices=("clone", "run", "standby-seed"))
     parser.add_argument("store", type=Path)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     secret = os.environ.pop("VM_ARCHIVE_WRITE_TOKEN", "")
+    if args.mode == "standby-seed":
+        prepare_first_trade_seed(args.store, os.environ)
+        return 0
     if not secret.strip():
         parser.error("VM_ARCHIVE_WRITE_TOKEN is required for the private archive")
     if args.mode == "run" and not args.command:
@@ -175,7 +213,12 @@ def main():
     try:
         require_private(os.environ, secret.strip())
         if args.mode == "clone":
-            return subprocess.call(clone_args(args.store), env=env)
+            if args.command not in ([], ["--with-first-trade-seed"]):
+                parser.error("unexpected clone arguments")
+            status = subprocess.call(clone_args(args.store), env=env)
+            if status == 0 and args.command:
+                prepare_first_trade_seed(args.store, os.environ, secret.strip())
+            return status
         verify_remote(args.store, env)
         return subprocess.call(args.command, env=env)
     except (OSError, ValueError) as exc:

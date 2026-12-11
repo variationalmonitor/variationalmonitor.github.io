@@ -659,6 +659,37 @@ function buildTradingRetention(cfg, file) {
   };
 }
 
+const retentionThrough = file => file?.through || file?.as_of?.slice(0, 10);
+
+function buildWeeklyRetention(cfg, file, st, app) {
+  if (!file.rows?.length) return null;
+  const dates = file.rows.map(row => row.through);
+  const observedThrough = retentionThrough(file) || dates.at(-1);
+  const { idx } = periodsIn(dates, app.G.range, observedThrough);
+  const rows = idx.map(i => file.rows[i]);
+  if (!rows.length) return { type: 'notice', fit: true, legend: [], message: 'No complete weeks in this range' };
+
+  const unit = 'pct';
+  const label = 'Retention';
+  const counts = [['returned', 'Returning traders'], ['prior', 'Prior-week traders']];
+  const values = rows.map(row => row.share);
+  const x = rows.map(({ week, through }, i) => ({
+    key: through, from: week, to: through, label: fmtSpan(week, through),
+    tick: i === 0 || i === rows.length - 1 ? fmtDate(through) : fmtDay(through),
+  }));
+  const latest = rows.at(-1);
+  return {
+    type: 'time', grain: 'wk', cat: rows.length > 1, unit, range: app.G.range, x, legend: [], observedThrough,
+    series: [{ id: 'share', label, color: 'blue', mark: 'line', values, draw: values, gappy: rows.length < 14 }],
+    tipExtra: counts.map(([key, label]) => ({ label, unit: 'count', values: rows.map(row => row[key]), plain: true })),
+    headline: { value: latest.share, unit, label: `Week ended ${fmtDate(latest.through)}` },
+    table: () => ({
+      cols: [{ label: 'Week ended (UTC)' }, { label, num: true }, ...counts.map(([, label]) => ({ label, num: true }))],
+      rows: rows.slice().reverse().map(row => [fmtDate(row.through), fmt(row.share, unit), ...counts.map(([key]) => fmt(row[key], 'count'))]),
+    }),
+  };
+}
+
 // ---------- the token's price since launch: the close as a line, the volume of each interval as bars beneath ----------
 // The candles are the reader's (var_live.json `candles`: five-minute for the first seven days of trading, hourly
 // throughout). The card takes the finest block that runs to the as-of time and holds no more than PRICE_MAX candles in
@@ -983,9 +1014,47 @@ function buildFundingHeat(cfg, file, st, app) {
   };
 }
 
-// Cohort heatmap: rows are first-funded months, columns months since, cells the share still active.
+function buildFirstTradeHeat(cfg, file, app) {
+  const isRevenue = cfg.measure === 'revenue', revenue = file['@first-trade-revenue'];
+  const notice = message => ({ type: 'notice', fit: true, legend: [], message });
+  if (!file.cohorts?.length) return notice('First-trade cohort data unavailable');
+  if (isRevenue && (!revenue?.cohorts?.length || revenue.as_of !== file.as_of || retentionThrough(revenue) !== retentionThrough(file))) {
+    return notice('Cohort revenue data unavailable');
+  }
+  const dollars = new Map((revenue?.cohorts || []).map(row => [row.month, row]));
+  const ref = retentionThrough(file) || refOf(app), days = rangeDays(app.G.range, ref);
+  const from = Number.isFinite(days) ? isoDay(dayNum(ref) - days + 1).slice(0, 7) : '';
+  const first = file.first_reliable, partial = first && first.slice(8) !== '01' ? first.slice(0, 7) : null;
+  const partialSpan = partial && fmtSpan(first, new Date(Date.UTC(+first.slice(0, 4), +first.slice(5, 7), 0)).toISOString().slice(0, 10));
+  const rows = file.cohorts.filter(row => row.month >= from && row.month <= ref.slice(0, 7)).map(row => {
+    const month = fmtMonth(row.month + '-01'), initial = row.month === partial;
+    // The original snapshot contains a count only where the whole cohort had enough time to complete the week.
+    const eligible = row.eligible || row.returned.map(count => count == null ? 0 : row.size);
+    const dollarRow = isRevenue ? dollars.get(row.month) : null;
+    const active = isRevenue ? dollarRow?.revenue || [] : row.returned.map((count, age) => count == null || !eligible[age] ? null : count / eligible[age]);
+    return { ...row, label: month, tooltip: initial ? partialSpan : month,
+      eligible, active, estimated: dollarRow?.estimated || [] };
+  });
+  if (!rows.length) return notice('No first-trade cohorts in this range');
+  const observed = Math.max(...rows.map(row => row.active.findLastIndex(value => value != null))) + 1;
+  const weeks = Math.max(observed, ...rows.map(row => row.eligible.findLastIndex(count => count > 0) + 1));
+  const notes = partialSpan ? [`The ${partialSpan} cohort is partial and may include traders active before coverage began.`] : [];
+  const historicalRate = isRevenue ? revenue.historical_rate : null;
+  if (historicalRate?.method === 'assumed_continuity') {
+    const span = fmtSpan(historicalRate.start, historicalRate.end), share = fmt(historicalRate.share, 'pct', { axis: true });
+    notes.push(`${span} uses the ${share} Treasury share Variational announced on 23 Jan 2026 during testing. Daily rates were not published.`);
+  } else if (isRevenue && revenue.coverage_start) notes.push(`Verified revenue coverage starts ${fmtDate(revenue.coverage_start)}.`);
+  const hasMatureGap = isRevenue && rows.some(row => row.eligible.some((count, i) => count > 0 && row.active[i] == null));
+  return {
+    type: 'heatmap', rows, width: Math.max(1, weeks), legend: [], fit: true, firstTrade: true, isRevenue, hasMatureGap, historicalRate, notes, observedThrough: ref,
+    message: observed ? null : isRevenue ? 'No complete revenue windows in this range' : 'No traders in this range have completed week 1',
+  };
+}
+
+// Cohort heatmap: rows are cohort months, columns the time since then, cells the share still active.
 function buildHeatmap(cfg, file, st, app) {
   if (cfg.heat === 'funding') return buildFundingHeat(cfg, file, st, app);
+  if (cfg.heat === 'firstTrade') return buildFirstTradeHeat(cfg, file, app);
   const rows = (file.cohorts || []).filter(c => c && Array.isArray(c.active));
   if (!rows.length) return null;
   const width = Math.max(...rows.map(c => c.active.length));
@@ -1143,7 +1212,7 @@ function buildUnlock(cfg, file) {
 
 // `days`: a time chart's periods as a table (renderDays)
 const buildDays = (cfg, file, st, app) => { const v = buildTime({ ...cfg, form: 'time' }, file, { ...st, cum: false }, app); return v && v.type === 'time' ? { type: 'days', grain: v.grain, unit: v.unit, x: v.x, series: v.series, legend: [], fit: true } : null; };
-const BUILD = { netbars: buildNet, days: buildDays, time: buildTime, retention: buildRetention, tradingRetention: buildTradingRetention, price: buildPrice, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
+const BUILD = { netbars: buildNet, days: buildDays, time: buildTime, retention: buildRetention, tradingRetention: buildTradingRetention, weeklyRetention: buildWeeklyRetention, price: buildPrice, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
 
 // what a view's model holds for its layout or its look, not its figures
 const NOT_FIGURES = new Set(['legend', 'plotH', 'fit', 'colors', 'color', 'notes', 'pager', 'interval', 'pick', 'missing', 'unitLabel']);
@@ -1353,7 +1422,8 @@ export class Card {
   // `asOfPath`: a figure on its own clock (the treasury's inflow) names its time from the file instead of the page's
   asOf() {
     if (this.coverageActive) return this.coverageAsOf ? fmtDate(this.coverageAsOf) : '';
-    const at = this.file && (this.entry.asOfPath ? pick(this.file, this.entry.asOfPath) : this.file.as_of);
+    const path = this.cfg?.asOfPath || this.entry.asOfPath;
+    const at = this.view?.observedThrough || (this.file && (path ? pick(this.file, path) : this.file.as_of));
     return typeof at === 'string' && at ? fmtStamp(at) : '';
   }
 
@@ -1368,7 +1438,7 @@ export class Card {
     const also = this.entry.asOfAlso, at = also && this.file ? pick(this.file, also.path) : null;
     // the exchanges named in an info text are the config's for the token's chain (publishers.js, generated)
     const chain = this.file && this.file.token && this.file.token.chain;
-    infoPop(this.infoBtn, [fillInfo(this.entry.info, chain)].concat((this.view && this.view.notes) || []),
+    infoPop(this.infoBtn, [fillInfo(this.cfg?.info || this.entry.info, chain)].concat((this.view && this.view.notes) || []),
       [['Source', this.source()], ['As of', this.asOf()]].concat(typeof at === 'string' && at ? [[also.label, fmtStamp(at)]] : []));
   }
 
@@ -1411,6 +1481,7 @@ export class Card {
     this.cumOff = cumOff;
     // a title that says what the chosen view draws (`set: { title }` on a control's option: Funding on ex.venue)
     if (title !== e.title) this.setTitle(title);
+    this.infoBtn.setAttribute('aria-label', `About: ${this.title()}`);
     this.cfg = cfg;
     // the market map's code loads with the first map drawn (treemap.js)
     if (cfg.form === 'treemap' && !BUILD.treemap) BUILD.treemap = (await import('./treemap.js')).buildTreemap;
@@ -1816,7 +1887,7 @@ export class Card {
     if (plotted && v.table) items.push({ label: st.table ? 'View as chart' : 'View as table', value: 'table' });
     if (plotted && (this.coverageActive || !st.table)) items.push({ label: 'Download PNG', value: 'png' });
     items.push({ label: 'Copy link', value: 'link' });
-    if (!this.coverageActive && v.type === 'time' && !['retention', 'tradingRetention'].includes(this.entry.form) && this.app.events && this.app.events.length) items.push({ sep: true }, { label: 'Events', value: 'events', kind: 'check', checked: st.events });
+    if (!this.coverageActive && v.type === 'time' && !['retention', 'tradingRetention', 'weeklyRetention'].includes(this.entry.form) && this.app.events && this.app.events.length) items.push({ sep: true }, { label: 'Events', value: 'events', kind: 'check', checked: st.events });
     menu(anchor, items, it => {
       if (it.value === 'table') this.set({ table: !st.table });
       else if (it.value === 'events') this.set({ events: !st.events });
@@ -1900,6 +1971,7 @@ export class Card {
 
   renderBody(cfg, view) {
     const st = this.st;
+    this.bodyEl.classList.toggle('hm-retention', !!view.firstTrade);
     const chartForm = ['time', 'hbar', 'dots', 'waterfall', 'treemap'].includes(view.type);
     const asTable = st.table && view.table && PLOTTED.includes(view.type);
     this.bodyEl.hidden = view.type === 'stat' || view.type === 'figure';
@@ -1960,7 +2032,7 @@ export class Card {
     } else if (view.type === 'unlock') {
       this.bodyEl.replaceChildren(unlockChart(view));
     } else if (view.type === 'heatmap') {
-      this.bodyEl.replaceChildren(...(view.heat === 'funding' ? fundingHeat(view, this.title()) : [heatTable(view, this.title())]));
+      this.bodyEl.replaceChildren(...(view.heat === 'funding' ? fundingHeat(view, this.title()) : heatTable(view, this.title(), this.bodyEl)));
     } else if (view.type === 'statement') {
       this.bodyEl.replaceChildren(statementTable(view, this.title()));
     } else if (view.type === 'rows') {
@@ -2320,22 +2392,163 @@ function fundingHeat(view, caption) {
 }
 // an annualised rate to two decimals, with the page's minus sign
 const rate2 = v => `${v < 0 ? '−' : ''}${Math.abs(v * 100).toFixed(2)}%`;
+// Fixed 0–100% scale, with wider steps through the middle of the range.
+const TRADER_HEAT = [
+  '#edf7ff', '#e0f1ff', '#b9d9f7', '#86b5e2', '#548bc6', '#386fab',
+  '#2d5e98', '#234e86', '#1b4073', '#12305e', '#0a2049',
+];
+function traderHeatColor(v) {
+  const point = v * (TRADER_HEAT.length - 1);
+  const band = Math.min(TRADER_HEAT.length - 2, Math.floor(point));
+  return mixHex(TRADER_HEAT[band], TRADER_HEAT[band + 1], point - band);
+}
+const TRADER_NAVY = '#010612';
+const traderHeatInk = background => (lum(background) + 0.05) / (lum(TRADER_NAVY) + 0.05) >= 4.5 ? TRADER_NAVY : '#ffffff';
+const REVENUE_BANDS = [
+  { min: 0, label: '<$100K', color: '#daeaf9' },
+  { min: 100000, label: '$100K', color: '#aacbed' },
+  { min: 200000, label: '$200K', color: '#739ece' },
+  { min: 400000, label: '$400K', color: '#4475ac' },
+  { min: 800000, label: '$800K+', color: '#224577' },
+];
+const cohortUSD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+const compactCohortUSD = digits => new Intl.NumberFormat('en-US', {
+  style: 'currency', currency: 'USD', notation: 'compact', minimumFractionDigits: 0, maximumFractionDigits: digits,
+});
+const wholeCohortUSD = compactCohortUSD(0);
+const decimalCohortUSD = compactCohortUSD(1);
+function cohortRevenueLabel(amount) {
+  if (amount > 0 && amount < 1) return '<$1';
+  return (amount >= 1e6 ? decimalCohortUSD : wholeCohortUSD).format(amount);
+}
+const cohortHeatColor = (view, value) => view.isRevenue ? REVENUE_BANDS.findLast(band => value >= band.min).color : traderHeatColor(value);
+const noCohortReading = unavailable => unavailable ? 'Revenue coverage unavailable for this week' : 'No traders have completed this week';
 
-function heatTable(view, caption) {
+function cohortObservation(view, row, age) {
+  const value = row.active[age], eligible = row.eligible?.[age] || 0;
+  const estimated = view.isRevenue && value != null && row.estimated[age] === true;
+  return { value, eligible, estimated, unavailable: view.isRevenue && value == null && eligible > 0 };
+}
+
+const cohortEstimate = view => view.historicalRate ?
+  `Uses the announced ${fmt(view.historicalRate.share, 'pct', { axis: true })} share where daily rates were unavailable.` :
+  'Uses an assumed Treasury share where daily rates were unavailable.';
+
+function cohortScale(view) {
+  if (!view.isRevenue) {
+    const colors = TRADER_HEAT.map((color, i) => `${color} ${i * 10}%`).join(', ');
+    const ramp = h('div', { class: 'hm-cohort-key', role: 'img', 'aria-label': 'Retention color scale from 0% to 100%' },
+      h('span', { class: 'hm-cohort-swatch', style: { background: `linear-gradient(90deg in srgb, ${colors})` } }),
+      h('span', { class: 'hm-cohort-ticks', 'aria-hidden': 'true' }, [0, 25, 50, 75, 100].map(value => h('span', { text: `${value}%` }))));
+    return h('div', { class: 'hm-cohort-scale' }, ramp);
+  }
+  const bands = h('ul', { class: 'hm-cohort-key hm-cohort-bands', 'aria-label': 'Revenue bands in US dollars' }, REVENUE_BANDS.map((band, i) => {
+    const upper = REVENUE_BANDS[i + 1]?.min, lower = fmt(band.min, 'usd', { axis: true });
+    const range = upper == null ? `${lower} and above` : `${lower} to under ${fmt(upper, 'usd', { axis: true })}`;
+    return h('li', { 'aria-label': range, title: range }, h('span', { class: 'hm-cohort-swatch hm-revenue-swatch', style: { background: band.color }, 'aria-hidden': 'true' }), band.label);
+  }));
+  const unavailable = view.hasMatureGap ? h('span', { class: 'hm-revenue-state' }, h('span', { class: 'hm-unavailable', 'aria-hidden': 'true' }), 'Coverage unavailable') : null;
+  return h('div', { class: 'hm-cohort-scale hm-revenue-scale' }, bands, unavailable);
+}
+
+function heatTable(view, caption, box) {
+  const trader = view.firstTrade;
+  const cohortCount = value => h('span', { class: 'hm-cohort-count', text: value });
   const head = h('tr', null,
-    h('th', { scope: 'col', text: 'First funded' }), h('th', { scope: 'col', class: 'num', text: 'Accounts' }),
-    Array.from({ length: view.width }, (_, i) => h('th', { scope: 'col', class: 'hm-c', text: i === 0 ? 'Month 0' : String(i) })));
-  const body = view.rows.map(c => h('tr', null,
-    h('th', { scope: 'row', text: fmtMonth(String(c.month) + '-01') }),
-    h('td', { class: 'num', text: fmt(c.size, 'count') }),
+    h('th', { scope: 'col', text: trader ? 'First traded' : 'First funded' }),
+    h('th', { scope: 'col', class: trader ? 'num hm-total' : 'num' }, trader ? cohortCount('Traders') : 'Accounts'),
+    Array.from({ length: view.width }, (_, i) => h('th', { scope: 'col', class: 'hm-c', text: trader ? `W${i + 1}` : i === 0 ? 'Month 0' : String(i) })));
+  const body = view.rows.map((c, ri) => h('tr', null,
+    h('th', { scope: 'row', text: trader ? c.label : fmtMonth(String(c.month) + '-01') }),
+    h('td', { class: trader ? 'num hm-total' : 'num' }, trader ? cohortCount(fmt(c.size, 'count')) : fmt(c.size, 'count')),
     Array.from({ length: view.width }, (_, i) => {
-      const v = c.active[i];
-      if (v == null) return h('td', { class: 'hm-c is-none' });
-      const bg = rampAt(v);
-      return h('td', { class: 'hm-c', title: `${fmt(v, 'pct')} of ${fmt(c.size, 'count')} accounts first funded in ${fmtMonth(String(c.month) + '-01')}, month ${i}` },
-        h('span', { class: 'hm-v', style: { background: bg, color: ink(bg) }, text: fmt(v, 'pct').replace(/\.\d%$/, '%') }));
+      const { value: v, eligible, estimated, unavailable } = cohortObservation(view, c, i);
+      const bg = v == null ? null : trader ? cohortHeatColor(view, v) : rampAt(v);
+      const props = { class: 'hm-c' + (bg || unavailable ? '' : ' is-none') };
+      if (trader) {
+        const detail = v == null ? noCohortReading(unavailable) : view.isRevenue ? `${cohortUSD.format(v)} implied gross revenue` :
+            `${fmt(v, 'pct')}, ${fmt(c.returned[i], 'count')} of ${fmt(eligible, 'count')} eligible traders returned`;
+        Object.assign(props, { 'data-row': ri, 'data-week': i, tabindex: ri === 0 && i === 0 ? '0' : '-1',
+          'aria-label': `${c.tooltip}, week ${i + 1}, ${detail}${estimated ? `. ${cohortEstimate(view)}` : ''}` });
+      } else if (bg) props.title = `${fmt(v, 'pct')} of ${fmt(c.size, 'count')} accounts first funded in ${fmtMonth(String(c.month) + '-01')}, month ${i}`;
+      let tile;
+      if (bg) {
+        const text = view.isRevenue ? cohortRevenueLabel(v) : trader ? `${Math.round(v * 100)}%` : fmt(v, 'pct').replace(/\.\d%$/, '%');
+        tile = h('span', { class: 'hm-v', style: { background: bg, color: trader ? traderHeatInk(bg) : ink(bg) }, text,
+          'aria-hidden': trader ? 'true' : null });
+      } else if (unavailable) tile = h('span', { class: 'hm-v hm-unavailable', 'aria-hidden': 'true' });
+      return h('td', props, tile);
     })));
-  return h('div', { class: 'tscroll hscroll' }, h('table', { class: 'tbl hm' }, h('caption', { class: 'sr', text: caption }), h('thead', null, head), h('tbody', null, body)));
+  const table = h('div', { class: 'tscroll hscroll' }, h('table', { class: view.isRevenue ? 'tbl hm hm-revenue' : 'tbl hm', role: trader ? 'grid' : null },
+    h('caption', { class: 'sr', text: caption }), h('thead', null, head), h('tbody', null, body)));
+  if (!trader) return [table];
+  const guide = h('div', { class: 'hm-mobile-guide', hidden: true }, h('span', { text: 'Swipe for more weeks' }), h('span', { 'aria-hidden': 'true', text: ' →' }));
+  const size = new ResizeObserver(() => {
+    if (!table.isConnected) { size.disconnect(); return; }
+    guide.hidden = table.scrollWidth <= table.clientWidth + 1;
+  });
+  size.observe(table);
+  size.observe(table.firstElementChild);
+  const tip = h('div', { class: 'tip hm-tip', role: 'status', 'aria-hidden': 'true' });
+  wireTraderHeat(view, box, table, tip);
+  return [guide, ...(!view.message ? [cohortScale(view)] : []), table, tip,
+    ...(view.message ? [h('div', { class: 'hm-empty', text: view.message })] : [])];
+}
+
+function wireTraderHeat(view, box, table, tip) {
+  const cellOf = e => e.target.closest('td[data-week]');
+  const hide = () => { tip.style.opacity = '0'; tip.setAttribute('aria-hidden', 'true'); };
+  const show = td => {
+    const row = view.rows[Number(td.dataset.row)], age = Number(td.dataset.week);
+    const { value, eligible, estimated, unavailable } = cohortObservation(view, row, age), count = row.returned[age];
+    const key = h('span', { class: 'tip-key sq', style: value == null ? { visibility: 'hidden' } : { background: cohortHeatColor(view, value) } });
+    const number = value == null ? '—' : view.isRevenue ? cohortUSD.format(value) : fmt(value, 'pct');
+    const name = value == null ? noCohortReading(unavailable) : view.isRevenue ? 'Implied gross revenue' : `${fmt(count, 'count')} of ${fmt(eligible, 'count')} eligible traders`;
+    const margin = estimated ? cohortEstimate(view) :
+      !view.isRevenue && eligible > 0 && eligible < row.size ? `${fmt(eligible, 'count')} of ${fmt(row.size, 'count')} cohort traders are eligible` : null;
+    tip.replaceChildren(h('div', { class: 'tip-d', text: `${row.tooltip}, week ${age + 1}` }),
+      h('div', { class: 'tip-rows' }, key, h('span', { class: 'tip-v', text: number }), h('span', { class: 'tip-n', text: name })),
+      ...(margin ? [h('div', { class: 'hm-tip-meta', text: margin })] : []));
+    const b = box.getBoundingClientRect(), c = td.getBoundingClientRect();
+    const left = c.right - b.left + 8;
+    const x = Math.max(0, Math.min(left + tip.offsetWidth <= b.width ? left : c.left - b.left - tip.offsetWidth - 8, b.width - tip.offsetWidth));
+    const middle = c.top - b.top + (c.height - tip.offsetHeight) / 2;
+    const bottom = Math.min(b.bottom, window.innerHeight) - b.top - tip.offsetHeight - 8;
+    const y = Math.max(0, -b.top, Math.min(middle, bottom));
+    tip.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+    tip.style.opacity = '1';
+    tip.setAttribute('aria-hidden', 'false');
+  };
+  const focusCell = td => {
+    const previous = table.querySelector('td[tabindex="0"]');
+    if (previous && previous !== td) previous.tabIndex = -1;
+    td.tabIndex = 0;
+    td.focus({ preventScroll: true });
+    show(td);
+  };
+  table.addEventListener('mouseover', e => { const td = cellOf(e); if (td) show(td); else hide(); });
+  table.addEventListener('mouseleave', () => { if (!table.contains(document.activeElement)) hide(); });
+  table.addEventListener('focusin', e => { const td = cellOf(e); if (td) show(td); });
+  table.addEventListener('focusout', e => { if (!table.contains(e.relatedTarget)) hide(); });
+  table.addEventListener('click', e => { const td = cellOf(e); if (td) focusCell(td); });
+  table.addEventListener('scroll', hide, { passive: true });
+  table.addEventListener('keydown', e => {
+    const td = cellOf(e);
+    if (!td) return;
+    let row = Number(td.dataset.row), age = Number(td.dataset.week);
+    if (e.key === 'ArrowLeft') age--; else if (e.key === 'ArrowRight') age++;
+    else if (e.key === 'ArrowUp') row--; else if (e.key === 'ArrowDown') row++;
+    else if (e.key === 'Home') age = 0; else if (e.key === 'End') age = view.width - 1;
+    else if (e.key === 'Escape') { hide(); return; } else return;
+    e.preventDefault();
+    row = Math.max(0, Math.min(view.rows.length - 1, row));
+    age = Math.max(0, Math.min(view.width - 1, age));
+    const next = table.querySelector(`td[data-row="${row}"][data-week="${age}"]`);
+    if (!next) return;
+    next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (age === 0) table.scrollLeft = 0;
+    requestAnimationFrame(() => focusCell(next));
+  });
 }
 
 // ---------- PNG export: title, headline, plot, legend, source ----------

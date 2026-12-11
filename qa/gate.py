@@ -56,6 +56,7 @@ Warnings: word budgets, banned words, colons in titles, non-monotone Polymarket 
 
 Paths: VM_SITE_DATA, VM_STORE, VM_SNAPSHOTS, VM_ONCHAIN_DATA (see ci/env.sh), with the local layout as default.
 """
+from pathlib import Path
 import argparse
 import calendar
 import csv
@@ -151,6 +152,9 @@ REQUIRED = {
     "token": ["as_of", "fdv", "launch", "points", "allocation"],
     "research": ["as_of", "pieces"],
     "tvl": ["as_of", "dates", "total"],
+    "weekly-trader-retention": ["as_of", "through", "rows"],
+    "first-trade-retention": ["as_of", "through", "first_reliable", "cohorts"],
+    "first-trade-revenue": ["as_of", "through", "coverage_start", "historical_rate", "cohorts"],
     "cohorts": ["as_of", "cohorts"],
     "cohorts_traded": ["as_of", "cohorts"],
     "revenue_accounts": ["as_of", "monthly", "left_out"],
@@ -3273,6 +3277,19 @@ def check_share(rep, docs, now):
         rep.check("freshness", "Market Share: CoinGecko copies current, its basis as checked on 30 Nov 2026", soft, warn=True)
 
 
+def check_trader_cohorts(rep, docs):
+    from pipeline.reports import trader_cohorts
+    problems = []
+    try:
+        outputs = trader_cohorts.build(Path(ONCHAIN_DATA), docs["financials"], docs["accounts"]["dates"][-1])
+        for name, expected in outputs.items():
+            if docs.get(name) != expected:
+                problems.append(name + " differs from its private aggregate rebuild")
+    except (OSError, KeyError, TypeError, ValueError, IndexError) as exc:
+        problems.append(str(exc))
+    rep.check("ties", "weekly traders and first-trade cohorts match the latest indexed close", problems)
+
+
 def check_coverage_views(rep, docs):
     """Reconcile published chart inputs against the existing venue, accounts and reward series."""
     volume = docs["share_levels"]["volume_7d"]
@@ -4291,6 +4308,7 @@ def main():
         ("ties", lambda: check_depositors(rep, docs)),
         ("ties", lambda: check_share_levels(rep, docs)),
         ("ties", lambda: check_coverage_views(rep, docs)),
+        ("ties", lambda: check_trader_cohorts(rep, docs)),
         ("ties", lambda: check_weekly_referrals(rep, docs)),
         ("ties", lambda: check_days(rep, docs)),
         ("ties", lambda: check_share(rep, docs, now)),

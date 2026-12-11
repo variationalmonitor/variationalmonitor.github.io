@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Refuse private archive paths and symlinks before publishing generated assets."""
+import json
 import os
 import re
 import sys
 from pathlib import Path
 
 import confidential
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from pipeline.reports import trader_cohorts
 
 
 PRIVATE_PATHS = frozenset({
@@ -15,7 +19,7 @@ PRIVATE_PATHS = frozenset({
 })
 PRIVATE_EXTENSIONS = frozenset({".gz", ".bin", ".db", ".sqlite", ".sqlite3", ".jsonl", ".enc", ".key"})
 DATA_FILES = frozenset("""
-    accounts.json cohorts.json cohorts_traded.json collateral-depth.json concentration.json events.json
+    accounts.json weekly-trader-retention.json first-trade-retention.json first-trade-revenue.json cohorts.json cohorts_traded.json collateral-depth.json concentration.json events.json
     execution_compare.json execution_venue.json financials.json fixed-basket-volume.json flow.json flows-daily.json
     funding_map.json index.html markets_latest.json markets_listed.json markets_scope.json meta.json oi_daily.json
     olp_chain.json olp_market.json omni-points-history.csv peers_oi.json pools_snapshot.json research.json
@@ -30,6 +34,13 @@ DATA_PARTITIONS = {
     "market_cost": re.compile(r"(?:index|[A-Za-z0-9_.-]+-(?:PERP|SWAP))\.json"),
     "markets_scope": re.compile(r"(?:all|crypto|tradfi)\.(?:all|perp|swap)\.json"),
 }
+
+
+def unique_fields(pairs):
+    document = dict(pairs)
+    if len(document) != len(pairs):
+        raise ValueError("duplicate public cohort field")
+    return document
 
 
 def public_data(path):
@@ -60,6 +71,11 @@ def verify(site):
                 raise ValueError("public package contains an unrecognized data output")
             if relative.parts[0] != "data" and relative.suffix in {".json", ".csv"} and relative != Path("og/index.json"):
                 raise ValueError("public package contains data outside the designated output paths")
+            if relative.parent == Path("data") and relative.stem in trader_cohorts.FILES:
+                try:
+                    trader_cohorts.check_public(relative.stem, json.loads((base / name).read_text(), object_pairs_hook=unique_fields))
+                except (KeyError, ValueError, TypeError, OverflowError) as exc:
+                    raise ValueError("invalid public trader cohort payload") from exc
             rels.append(str(relative))
     if confidential.screen(site, rels):
         raise ValueError("public package contains a confidential input")
