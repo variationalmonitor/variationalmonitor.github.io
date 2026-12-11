@@ -2748,7 +2748,8 @@ Genesis Distribution uses confirmed transfers to the original recipient wallet. 
 ## Weekly trader retention and first-trade cohorts (11 Dec 2026)
 
 Accounts and Overview use the same Monday–Sunday series of distinct wallet owners returning from the previous
-week. The first-trade heatmap groups wallet owners by the month of their first observed trading spread. W1 is days
+week. The weekly line follows the page date range. Both heatmap measures always include every observed first-trade month.
+The first-trade heatmap groups wallet owners by the month of their first observed trading spread. W1 is days
 1–7 after that observation. Only wallets that have completed the entire age week enter the cell. A wallet with
 more than one settlement pool counts once. The complete-day index updates the counts and dated spread amounts;
 each publish prices those amounts from the applicable Treasury shares. From 24 Jan to 20 Feb the seven affected

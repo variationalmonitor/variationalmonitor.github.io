@@ -54,13 +54,19 @@ test('Overview links to the same weekly series and puts it beside Accounts that 
   assert.deepEqual(week.tipExtra.map(series => series.values[0]), [150, 200]);
 });
 
-test('cohort ranges use the closed day and retention keeps the eligible denominator', () => {
-  const last = view('ac.trader_cohorts', cohorts, '24h');
-  assert.deepEqual(last.rows.map(row => row.month), ['2026-11']);
-  assert.deepEqual(last.rows[0].active, [0.4, 0.5, null]);
-  assert.deepEqual(last.rows[0].eligible, [10, 2, 0]);
-  assert.equal(last.rows[0].size, 20);
-  assert.equal(last.observedThrough, '2026-11-30');
+test('both cohort measures show every observed month at every page range', () => {
+  const future = { month: '2026-12', size: 1, eligible: [], returned: [] };
+  const file = { ...cohorts, cohorts: [...cohorts.cohorts, future], '@first-trade-revenue': revenue };
+  for (const range of ['7d', '30d', '90d', '180d', 'ytd', '1y', 'all']) {
+    for (const measure of ['retention', 'revenue']) {
+      const grid = view('ac.trader_cohorts', file, range, { measure });
+      assert.deepEqual(grid.rows.map(row => row.month), ['2026-01', '2026-11']);
+      assert.deepEqual(grid.rows[1].active, measure === 'retention' ? [0.4, 0.5, null] : [458393.22, null, null]);
+      assert.deepEqual(grid.rows[1].eligible, [10, 2, 0]);
+      assert.equal(grid.rows[1].size, 20);
+      assert.equal(grid.observedThrough, '2026-11-30');
+    }
+  }
 });
 
 test('matching revenue keeps exact amounts, measured zeros, coverage gaps and historical assumptions', () => {

@@ -1022,11 +1022,10 @@ function buildFirstTradeHeat(cfg, file, app) {
     return notice('Cohort revenue data unavailable');
   }
   const dollars = new Map((revenue?.cohorts || []).map(row => [row.month, row]));
-  const ref = retentionThrough(file) || refOf(app), days = rangeDays(app.G.range, ref);
-  const from = Number.isFinite(days) ? isoDay(dayNum(ref) - days + 1).slice(0, 7) : '';
+  const ref = retentionThrough(file) || refOf(app);
   const first = file.first_reliable, partial = first && first.slice(8) !== '01' ? first.slice(0, 7) : null;
   const partialSpan = partial && fmtSpan(first, new Date(Date.UTC(+first.slice(0, 4), +first.slice(5, 7), 0)).toISOString().slice(0, 10));
-  const rows = file.cohorts.filter(row => row.month >= from && row.month <= ref.slice(0, 7)).map(row => {
+  const rows = file.cohorts.filter(row => row.month <= ref.slice(0, 7)).map(row => {
     const month = fmtMonth(row.month + '-01'), initial = row.month === partial;
     // The original snapshot contains a count only where the whole cohort had enough time to complete the week.
     const eligible = row.eligible || row.returned.map(count => count == null ? 0 : row.size);
@@ -1035,7 +1034,7 @@ function buildFirstTradeHeat(cfg, file, app) {
     return { ...row, label: month, tooltip: initial ? partialSpan : month,
       eligible, active, estimated: dollarRow?.estimated || [] };
   });
-  if (!rows.length) return notice('No first-trade cohorts in this range');
+  if (!rows.length) return notice('No first-trade cohorts observed');
   const observed = Math.max(...rows.map(row => row.active.findLastIndex(value => value != null))) + 1;
   const weeks = Math.max(observed, ...rows.map(row => row.eligible.findLastIndex(count => count > 0) + 1));
   const notes = partialSpan ? [`The ${partialSpan} cohort is partial and may include traders active before coverage began.`] : [];
@@ -1047,7 +1046,7 @@ function buildFirstTradeHeat(cfg, file, app) {
   const hasMatureGap = isRevenue && rows.some(row => row.eligible.some((count, i) => count > 0 && row.active[i] == null));
   return {
     type: 'heatmap', rows, width: Math.max(1, weeks), legend: [], fit: true, firstTrade: true, isRevenue, hasMatureGap, historicalRate, notes, observedThrough: ref,
-    message: observed ? null : isRevenue ? 'No complete revenue windows in this range' : 'No traders in this range have completed week 1',
+    message: observed ? null : isRevenue ? 'No complete revenue windows' : 'No traders have completed week 1',
   };
 }
 
