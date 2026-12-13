@@ -112,26 +112,32 @@ def compare(line, listings, pairs, tolerance):
     return out
 
 
-def build(store=None):
-    store = store or STORE
-    with open(PAIRS) as fh:
-        cfg = json.load(fh)
-    pairs, tol = cfg["pairs"], cfg["price_tolerance"]
-    latest = {}
-    try:
-        with open(os.path.join(OUT, "markets_latest.json")) as fh:
-            latest = {r["ticker"]: r for r in json.load(fh)["rows"]}
-    except (OSError, ValueError, KeyError):
-        pass
+def matched_readings(store, cfg):
     readings = []
     for line in panel_lines(store):
         snap = snapshot(line["snap"])
         if not snap:
             continue
         listings = {it.get("ticker"): it for it in snap.get("listings") or []}
-        got = compare(line, listings, pairs, tol)
+        got = compare(line, listings, cfg["pairs"], cfg["price_tolerance"])
         if got:
             readings.append((line["snap"], got, listings))
+    return readings
+
+
+def build(store=None, *, readings=None):
+    store = store or STORE
+    with open(PAIRS) as fh:
+        cfg = json.load(fh)
+    pairs = cfg["pairs"]
+    if readings is None:
+        readings = matched_readings(store, cfg)
+    latest = {}
+    try:
+        with open(os.path.join(OUT, "markets_latest.json")) as fh:
+            latest = {r["ticker"]: r for r in json.load(fh)["rows"]}
+    except (OSError, ValueError, KeyError):
+        pass
     if not readings:
         return None, "no reading with Hyperliquid's panel and its Omni snapshot"
     snap, got, listings = readings[-1]
@@ -193,7 +199,9 @@ def check():
         return 0
     with open(path) as fh:
         doc = json.load(fh)
-    want, why = build()
+    with open(PAIRS) as fh:
+        readings = matched_readings(STORE, json.load(fh))
+    want, why = build(readings=readings)
     bad = []
     if want is None:
         bad.append("venues.json exists but its sources give none: %s" % why)
@@ -201,15 +209,18 @@ def check():
         diff = [k for k in want if doc.get(k) != want[k]] + [k for k in doc if k not in want]
         bad.append("venues.json differs from a rebuild from the store in %s" % ", ".join(diff))
     else:
+        # The API can report fractions of a cent. Check ratios at source precision, even when a
+        # nonzero denominator displays as $0.00. Only the published ratio is rounded to six decimals.
+        raw = readings[-1][1]
         for r in doc["rows"]:
-            if r["ratio"] is not None and abs(r["ratio"] - r["omni_vol"] / r["hl_vol"]) > 1e-5 * max(1, r["ratio"]):
-                bad.append("%s: ratio is not omni_vol / hl_vol" % r["ticker"])
+            ov, hv, ooi, hoi = raw[r["ticker"]]
+            for key, numerator, denominator in (("ratio", ov, hv), ("oi_ratio", ooi, hoi)):
+                expected = round(numerator / denominator, 6) if numerator is not None and denominator else None
+                if r[key] != expected:
+                    bad.append("%s: %s differs from the source amounts" % (r["ticker"], key))
         if doc["won"] != sum(1 for r in doc["rows"] if r["omni_vol"] > r["hl_vol"]) or doc["of"] != len(doc["rows"]):
             bad.append("won / of do not count the rows")
         hist, ho = doc["history"], doc["history_oi"]
-        for r in doc["rows"]:
-            if r["oi_ratio"] is not None and abs(r["oi_ratio"] - r["omni_oi"] / r["hl_oi"]) > 1e-5 * max(1, r["oi_ratio"]):
-                bad.append("%s: oi_ratio is not omni_oi / hl_oi" % r["ticker"])
         both = [r for r in doc["rows"] if r["hl_vol"]]
         if both and abs(doc["share"] - sum(r["omni_vol"] for r in both) / sum(r["hl_vol"] for r in both)) > 1e-6:
             bad.append("share is not the shared markets' volumes divided")

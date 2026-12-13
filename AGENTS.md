@@ -2763,6 +2763,17 @@ verifies it, and the publishing job saves it with the private seeds. Subsequent 
 index and scheduled publish. The gate compares all three outputs with the account close, private inputs and current
 reports on every build.
 
+## Changes on 13 Dec 2026
+
+- Execution fees are verified against the Hyperliquid instrument on each counted quote. A missing fee can use
+  another reading of that instrument only. When a counted instrument has no verified fee, the book cost remains
+  available and its all-in cost is withheld. The independent gate checks the same rule against the saved quotes.
+- The shared-market volume and open-interest ratios are checked against the unrounded source amounts. Rounding
+  the displayed dollars to cents must not change whether an otherwise correct ratio passes.
+- For CEX open interest, Market Share uses the observation covering the most exchanges each UTC day. Ties
+  prefer the close, then the latest paired intraday observation. The inspector shows the intraday source times.
+  A day with no usable observation remains empty.
+
 ## Checks before a push
 
     /usr/bin/python3 -m unittest discover -s tests -p "test_*.py"

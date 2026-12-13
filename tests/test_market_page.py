@@ -89,11 +89,12 @@ class Facts(unittest.TestCase):
 
 
 def sample(snap, key, size, omni, hb=None, hl_gap=5.0, lt=None, lt_gap=5.0, hl_fee=4.5, lt_fee=0.0, **kw):
+    symbol = key.rsplit("-", 1)[0]
     row = {"snap": snap, "key": key, "size": size, "omni_bps": omni, "omni_at": "2026-12-02T06:59:30.000Z",
-           "hl_book_bps": hb, "gap_s": hl_gap if hb is not None else None, "hl_at": "2026-12-02T06:59:40.000Z",
+           "hl": symbol, "hl_book_bps": hb, "gap_s": hl_gap if hb is not None else None, "hl_at": "2026-12-02T06:59:40.000Z",
            "hl_fee_side_bps": hl_fee, "matched": omni is not None and hb is not None and abs(hl_gap) <= 45}
     if lt is not None:
-        row.update({"lighter": "X", "lighter_book_bps": lt, "lighter_gap_s": lt_gap, "lighter_fee_side_bps": lt_fee,
+        row.update({"lighter": symbol, "lighter_book_bps": lt, "lighter_gap_s": lt_gap, "lighter_fee_side_bps": lt_fee,
                     "lighter_at": "2026-12-02T06:59:41.000Z"})
     row.update(kw)
     return row

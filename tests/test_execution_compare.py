@@ -25,11 +25,13 @@ with open(os.path.join(ROOT, "pipeline", "config", "venues.json")) as fh:
 
 
 def cost(snap, key, size, omni, hl=None, hl_gap=5.0, lt=None, lt_gap=5.0, hl_fee=4.5, lt_fee=0.0, **kw):
+    pair = next((m for m in CONFIG["markets"] if key in (m["key"], m["omni"])), {})
+    symbol = key.rsplit("-", 1)[0]
     row = {"snap": snap, "src": "live", "key": key, "size": size, "omni_bps": omni, "omni_at": "2026-12-02T06:59:30.000Z",
-           "hl_book_bps": hl, "gap_s": hl_gap if hl is not None else None, "hl_at": "2026-12-02T06:59:40.000Z",
+           "hl": pair.get("hl", symbol), "hl_book_bps": hl, "gap_s": hl_gap if hl is not None else None, "hl_at": "2026-12-02T06:59:40.000Z",
            "hl_fee_side_bps": hl_fee, "matched": omni is not None and hl is not None and abs(hl_gap) <= 45}
     if lt is not None or "lighter" in kw:
-        row.update({"lighter": kw.get("lighter", "X"), "lighter_book_bps": lt, "lighter_gap_s": lt_gap if lt is not None else None,
+        row.update({"lighter": kw.get("lighter", (pair.get("lighter") or {}).get("symbol", symbol)), "lighter_book_bps": lt, "lighter_gap_s": lt_gap if lt is not None else None,
                     "lighter_fee_side_bps": lt_fee, "lighter_at": "2026-12-02T06:59:41.000Z"})
     return row
 
@@ -102,10 +104,10 @@ class Compare(unittest.TestCase):
         rows = [dict(cost("20261111T0600Z", "XAU", "100k", 2.0, hl=3.0, hl_fee=None), omni="XAU-SWAP"),
                 dict(cost("20261111T0630Z", "XAU", "100k", 2.0, hl=3.0, hl_fee=9.0), omni="XAU-SWAP"),
                 dict(cost("20261202T0700Z", "XAU", "100k", 2.0, hl=3.0, hl_fee=9.0), omni="XAU-SWAP")]
-        sp = C.spec(CONFIG, "XAU-SWAP")
-        self.assertEqual(C.fee(sp, "hl", rows), 18.0)
-        self.assertIsNone(C.fee(sp, "hl", rows[:1]))                 # no reading at all: no fee
-        self.assertIsNone(C.fee(sp, "hl", rows + [dict(rows[1], hl_fee_side_bps=5.0)]))   # an unverified reading still withholds
+        rates = C.fee_rates(CONFIG, "XAU-SWAP")
+        self.assertEqual(C.fee(rates, "hl", rows), 18.0)
+        self.assertIsNone(C.fee(rates, "hl", rows[:1]))                 # no reading at all: no fee
+        self.assertIsNone(C.fee(rates, "hl", rows + [dict(rows[1], hl_fee_side_bps=5.0)]))   # an unverified reading still withholds
 
     def test_unverified_fee_is_withheld_and_cap(self):
         rows = [cost("20261202T0700Z", "AAA-PERP", "100k", 3.0, hl=2.0, hl_fee=5.0)]
@@ -139,8 +141,10 @@ class Compare(unittest.TestCase):
         self.assertEqual(C.check(CONFIG, self.store, doc, latest), [])
 
     def test_compare_pairs_extend_the_reviewed_swaps(self):
-        sp = C.spec(CONFIG, "UKOIL-SWAP", "xyz:BRENTOIL")
-        self.assertEqual((sp["hl"], sp["hl_rates"], sp["lighter"]), (0.9, CONFIG["hyperliquid"]["verified_taker_bps"]["xyz"], 0.0))
+        rates = C.fee_rates(CONFIG, "UKOIL-SWAP")
+        self.assertEqual(rates("hl", "xyz:BRENTOIL"), CONFIG["hyperliquid"]["verified_taker_bps"]["xyz"])
+        self.assertEqual(rates("lighter", "BRENTOIL"), [0.0])
+        self.assertFalse(rates("hl", "xyz:OTHER"))
         self.assertEqual({m["omni"] for m in C.reviewed(CONFIG)} - {m["omni"] for m in CONFIG["markets"]},
                          {"UKOIL-SWAP", "COPP-SWAP", "HOIL-SWAP"})
         self.assertTrue(all(m["underlying"].get("match") for m in C.reviewed(CONFIG)))

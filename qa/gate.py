@@ -56,6 +56,7 @@ Warnings: word budgets, banned words, colons in titles, non-monotone Polymarket 
 
 Paths: VM_SITE_DATA, VM_STORE, VM_SNAPSHOTS, VM_ONCHAIN_DATA (see ci/env.sh), with the local layout as default.
 """
+from bisect import bisect_right
 from pathlib import Path
 import argparse
 import calendar
@@ -2179,9 +2180,7 @@ def compare_obs(lines, win):
 
 
 def compare_rates(cfg):
-    """(ticker, venue, rows) -> the verified per-side taker rates that venue's fee may take in the market: a reviewed pair's
-    (venues.json, compare_pairs.json; none when its fee is null there); else Hyperliquid's by the dex of the market priced,
-    Lighter's Standard account."""
+    """Verified per-side taker rates for the individual instrument a sample priced."""
     try:
         extra = strict_load(os.path.join(ROOT, "pipeline", "config", "compare_pairs.json")).get("markets", [])
     except (OSError, ValueError):
@@ -2190,33 +2189,46 @@ def compare_rates(cfg):
     reviewed.update({m["omni"]: m for m in cfg["markets"]})
     hl_ok, lt_ok = cfg["hyperliquid"]["verified_taker_bps"], list(cfg["lighter"]["verified_taker_bps"])
 
-    def rates(t, v, rs):
+    def rates(t, v, instrument):
         m = reviewed.get(t)
         if v == "lighter":
-            return [] if m and (m.get("lighter") or {}).get("taker_fee_bps") is None else lt_ok
-        if m:
-            return [] if m.get("taker_fee_bps") is None else hl_ok[m.get("hl_dex") or "core"]
-        coin = next((r.get("hl") for r in rs if r.get("hl")), "") or ""
-        return hl_ok["core"] if ":" not in coin else hl_ok.get(coin.split(":", 1)[0], [])
+            lt = (m.get("lighter") or {}) if m else None
+            return lt_ok if lt is None or (lt.get("taker_fee_bps") is not None and lt.get("symbol") == instrument) else []
+        if m and (m.get("taker_fee_bps") is None or m.get("hl") != instrument):
+            return []
+        parts = instrument.split(":")
+        if len(parts) == 1:
+            return hl_ok["core"]
+        if len(parts) == 2 and parts[0] and parts[0] != "core" and parts[1]:
+            return hl_ok.get(parts[0], [])
+        return []
     return rates
 
 
-def compare_fees(rates, v, rows):
-    """Each row's own per-side fee (rows in time order), or None where it cannot be stated: no verified rate for the market,
-    no reading, a reading that is not a verified rate, or for Lighter a row without one (its capture writes none only where
-    the venue's list gave a fee other than zero). A row without a Hyperliquid reading takes the one before it, else after."""
-    if not rates or not rows:
+def compare_fees(rates, t, v, rows):
+    """Verify and fill fee readings independently within each recorded instrument, then restore the time order."""
+    if not rows:
         return None
-    raw = [r.get(v + "_fee_side_bps") for r in rows]
-    if v == "lighter" and None in raw:
-        return None
-    got = [f for f in raw if f is not None]
-    if not got or any(not any(abs(f - x) < 1e-6 for x in rates) for f in got):
-        return None
-    out, last = [], got[0]
-    for f in raw:
-        last = last if f is None else f
-        out.append(last)
+    by_instrument = {}
+    fee_field = v + "_fee_side_bps"
+    for i, row in enumerate(rows):
+        instrument = row.get(v)
+        if not isinstance(instrument, str) or instrument.split() != [instrument]:
+            return None
+        by_instrument.setdefault(instrument, []).append((i, row.get(fee_field)))
+    out = [None] * len(rows)
+    for instrument, indexed in by_instrument.items():
+        verified = rates(t, v, instrument)
+        read = [f for _, f in indexed if f is not None]
+        if not read or (v == "lighter" and len(read) != len(indexed)):
+            return None
+        if any(type(f) not in (int, float) or not any(abs(f - x) < 1e-6 for x in verified) for f in read):
+            return None
+        last = read[0]
+        for i, f in indexed:
+            if f is not None:
+                last = f
+            out[i] = last
     return out
 
 
@@ -2290,7 +2302,7 @@ def check_execution_compare(rep, docs):
                             continue
                         book = [r[v + "_book_bps"] for r in vr]
                         rnd = [(r.get("hl_round_bps") or 0.0) if v == "hl" else 0.0 for r in vr]
-                        fees = compare_fees(rates(t, v, vr), v, vr)
+                        fees = compare_fees(rates, t, v, vr)
                         allin = [b + 2 * f for b, f in zip(book, fees)] if fees else None
                         exp[v] = med(book)
                         exp[v + "_all"] = med(allin) if allin else None
@@ -2367,12 +2379,16 @@ def check_market_cost(rep, docs):
             continue
         for size, rows in sized.items():
             cols = doc["cost"][size]
+            day_fees = {v: {d: compare_fees(rates, t, v, [o[v] for o in os_ if o[v]]) for d, os_ in rows.items()}
+                        for v in ("hl", "lighter")}
             for v in ("hl", "lighter"):
-                # a day carries the fee where its counted samples' fees can be stated, each reading checked on its own
-                feed = [d for d, os_ in rows.items() if compare_fees(rates(t, v, [o[v] for o in os_ if o[v]]), v, [o[v] for o in os_ if o[v]])]
-                if (v in cols) != bool(feed) and (v in cols or v + "_book" in cols):
-                    bad.append("market_cost/%s %s: %s carried %s fees, the store has a verified fee on %d days"
-                               % (t, size, v, "with" if v in cols else "without", len(feed)))
+                # A fee column takes the place of the book column if any counted day has a verified all-in figure.
+                column = v if any(fees is not None for fees in day_fees[v].values()) else v + "_book"
+                expected = {column} if any(o[v] is not None for os_ in rows.values() for o in os_) else set()
+                published = {v, v + "_book"} & cols.keys()
+                if published != expected:
+                    bad.append("market_cost/%s %s: %s columns %s, the store gives %s"
+                               % (t, size, v, sorted(published), sorted(expected)))
             for i, d in enumerate(days):
                 os_ = rows.get(d, [])
                 omni = [o["omni"] for o in os_ if o["omni"] is not None]
@@ -2381,7 +2397,7 @@ def check_market_cost(rep, docs):
                     vr = [o[v] for o in os_ if o[v] is not None]
                     cnt.append(len(vr))
                     book = med([r[v + "_book_bps"] for r in vr])
-                    fees = compare_fees(rates(t, v, vr), v, vr)
+                    fees = day_fees[v].get(d)
                     if v in cols:
                         exp[v] = round(med([r[v + "_book_bps"] + 2 * f for r, f in zip(vr, fees)]), 2) if book is not None and fees else None
                     elif v + "_book" in cols:
@@ -3148,6 +3164,81 @@ def share_ratio(a, b):
     return None if a is None or not b else round(a / b, 4)
 
 
+def share_exchange_oi(readings, venues, oi_at):
+    """Recompute each exchange OI observation directly from the stored CoinGecko and Omni copies."""
+    ends = {}
+    same_day = {}
+    for stamp, reading in sorted(readings.items()):
+        if not reading["px"]:
+            continue
+        at = parse_time(stamp)
+        if at.hour == 0:
+            ends.setdefault((at.date() - dt.timedelta(days=1)).isoformat(), reading)
+        else:
+            same_day.setdefault(at.date().isoformat(), []).append((at, reading))
+    pairs, intraday = {}, {}
+    for d, rd in ends.items():
+        if d not in oi_at:
+            continue
+        for v in venues:
+            ob = share_btc(rd, v["cg"], "open_interest_btc")
+            if ob:
+                pairs.setdefault(d, {})[v["key"]] = (oi_at[d], round(ob * rd["px"], 2))
+    pending = {d for d in same_day if len(pairs.get(d, {})) < len(venues)}
+    if not pending:
+        return pairs, intraday
+
+    # The build uses the same nonduplicate captures as the latest market table.
+    duplicates = set()
+    index = Path(STORE, "platform.jsonl")
+    if index.is_file():
+        with index.open(encoding="utf-8") as fh:
+            for line in fh:
+                if line.strip():
+                    capture = json.loads(line)
+                    if capture.get("dup"):
+                        duplicates.add(capture["t"])
+    paths = {}
+    for folder in SNAPSHOT_DIRS:
+        for path in glob.glob(os.path.join(folder, "*.json.gz")):
+            try:
+                at = dt.datetime.strptime(os.path.basename(path)[:14], "%Y%m%dT%H%MZ")
+            except ValueError:
+                continue
+            if at.date().isoformat() in pending and at.strftime("%Y-%m-%dT%H:%M:%SZ") not in duplicates:
+                paths.setdefault(at, path)
+    snap_times = sorted(paths)
+    for d in sorted(pending):
+        best_count = len(pairs.get(d, {}))
+        candidate = None
+        for at, rd in reversed(same_day[d]):
+            i = bisect_right(snap_times, at) - 1
+            if i < 0 or snap_times[i].date() != at.date() or at - snap_times[i] > dt.timedelta(minutes=SHARE_PAIR_MIN):
+                continue
+            levels = {}
+            for v in venues:
+                ob = share_btc(rd, v["cg"], "open_interest_btc")
+                if ob:
+                    levels[v["key"]] = round(ob * rd["px"], 2)
+            if len(levels) <= best_count:
+                continue
+            candidate = at, snap_times[i], levels
+            best_count = len(levels)
+            if best_count == len(venues):
+                break
+        if candidate is None:
+            continue
+        at, snapshot, levels = candidate
+        with gzip.open(paths[snapshot], "rt", encoding="utf-8") as fh:
+            raw = json.load(fh)
+        omni_cents = sum(round(decimal.Decimal(str(oi.get(leg) or 0)) * 100)
+                         for listing in raw["listings"] for oi in [listing.get("open_interest") or {}]
+                         for leg in ("long_open_interest", "short_open_interest"))
+        pairs[d] = {key: (omni_cents / 100, level) for key, level in levels.items()}
+        intraday[d] = {"at": at.strftime("%Y-%m-%dT%H:%M:%SZ"), "omni_at": snapshot.strftime("%Y-%m-%dT%H:%M:%SZ")}
+    return pairs, intraday
+
+
 def share_daily(cache, ids):
     """{UTC day: USD}: a point stamped 00:00 of day D is day D-1; an id whose first point comes after another id's
     first point counts as zero before it; a null point is no point."""
@@ -3187,11 +3278,9 @@ def check_share(rep, docs, now):
     codes = [(vol.get("sources") or []).index(x) for x in ("omni", "variational") if x in (vol.get("sources") or [])]
     omni_vol = {d: t for d, t, c in zip(vol.get("dates", []), vol.get("total", []), vol.get("src", [])) if t is not None and c in codes}
     oi_at = {d: t for d, t in zip(oi.get("dates", []), oi.get("total", [])) if t is not None}
-    ends = {}
-    for at in sorted(readings):
-        t = parse_time(at)
-        if readings[at]["px"] and t.hour == 0:
-            ends.setdefault((t.date() - dt.timedelta(days=1)).isoformat(), readings[at])
+    exchange_pairs, intraday = share_exchange_oi(readings, [v for v in charted if v["kind"] == "exchange"], oi_at)
+    if s.get("oi_exchange_intraday") != intraday:
+        bad.append("intraday exchange OI timestamps differ from the stored pairs")
     lt = s.get("latest")
     for v in charted:
         k = v["key"]
@@ -3211,12 +3300,8 @@ def check_share(rep, docs, now):
             if v["kind"] == "dex":
                 j = pidx.get(d)
                 want = share_ratio(peers["variational"][j], pv[j]) if j is not None and pv else None
-            elif d in ends and d in oi_at and share_btc(ends[d], v["cg"], "open_interest_btc"):
-                want = share_ratio(oi_at[d], round(share_btc(ends[d], v["cg"], "open_interest_btc") * ends[d]["px"], 2))
-            elif lt and d == lt["at"][:10] and parse_time(lt["at"]).hour != 0:
-                want = next((r["oi_pct"] for r in lt.get("rows", []) if r.get("key") == k), None)
             else:
-                want = None
+                want = share_ratio(*exchange_pairs.get(d, {}).get(k, (None, None)))
             if got_o[i] != want and not (got_o[i] is not None and want is not None and abs(got_o[i] - want) <= 1.0001e-4):
                 bad.append("oi.%s %s: %s, recomputed %s" % (k, d, got_o[i], want))
     if lt:
@@ -3422,7 +3507,7 @@ def check_weekly_referrals(rep, docs):
 
 def check_share_levels(rep, docs):
     """share_levels.json, the figures each Market Share ratio divides: every ratio is share.json's, Omni's figure the
-    site's own (volume_daily over seven days, oi_daily or the latest snapshot's on the current day, peers_oi), the
+    site's own (volume_daily over seven days, oi_daily or a paired same-day snapshot, peers_oi), the
     venue's recomputed from the stored CoinGecko copies or peers_oi, and the ratio is the one over the other."""
     name = "share_levels: the figures behind each Market Share ratio, from the site's files and the stored CoinGecko copies"
     lv, s = docs.get("share_levels"), docs.get("share")
@@ -3434,15 +3519,7 @@ def check_share_levels(rep, docs):
     codes = [(vol.get("sources") or []).index(x) for x in ("omni", "variational") if x in (vol.get("sources") or [])]
     omni_vol = {d: t for d, t, c in zip(vol.get("dates", []), vol.get("total", []), vol.get("src", [])) if t is not None and c in codes}
     oi_at = {d: t for d, t in zip(oi.get("dates", []), oi.get("total", [])) if t is not None}
-    ends = {}
-    for at in sorted(readings):
-        t = parse_time(at)
-        if readings[at]["px"] and t.hour == 0:
-            ends.setdefault((t.date() - dt.timedelta(days=1)).isoformat(), readings[at])
-    lt = s.get("latest") or {}
-    lt_rows = {r.get("key"): r for r in lt.get("rows") or []}
-    lt_omni = next((r.get("oi") for r in lt.get("rows") or [] if r.get("omni")), None)
-    live_day = lt["at"][:10] if lt and is_time(lt.get("at")) and parse_time(lt["at"]).hour != 0 else None
+    exchange_pairs, _ = share_exchange_oi(readings, [v for v in cfg["venues"] if v.get("chart") and v["kind"] == "exchange"], oi_at)
     pidx = {d: i for i, d in enumerate(peers.get("dates", []))}
     bad, n = [], 0
     for blk, of, kinds in (("volume_7d", "volume_7d", ("exchange", "dex")), ("oi_exchange", "oi", ("exchange",)), ("oi_dex", "oi", ("dex",))):
@@ -3469,11 +3546,7 @@ def check_share_levels(rep, docs):
                     want = (round(sum(omni_vol[w] for w in win), 2), round(sum(vd[w] for w in win), 2)) \
                         if all(w in omni_vol for w in win) and all(w in vd for w in win) else (None, None)
                 elif blk == "oi_exchange":
-                    if d == live_day:
-                        want = (lt_omni, (lt_rows.get(x["key"]) or {}).get("oi"))
-                    else:
-                        ob = share_btc(ends[d], v["cg"], "open_interest_btc") if d in ends else None
-                        want = (oi_at.get(d), round(ob * ends[d]["px"], 2) if ob else None)
+                    want = exchange_pairs.get(d, {}).get(x["key"], (None, None))
                 else:
                     j = pidx.get(d)
                     want = (peers["variational"][j], pv[j]) if j is not None and pv else (None, None)

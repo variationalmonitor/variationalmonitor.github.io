@@ -38,8 +38,9 @@ instead of filling it with old samples), market and size
   the ask, pipeline/market/common.py spread_bps) and at least one venue counts.
   omni, hl, lighter     medians over the samples each counts in (bps of mid, round trip, full bid-ask)
   hl_all, lighter_all   with fees: the median of the counted samples' own all-in costs, each its book cost plus two of
-                        its own fee reading (own_fees); null where the fee cannot be stated for the range (the page draws
-                        the book cost, "fee not included"). Equal to the venue's median plus hl_fee while the fee holds.
+                        its own fee reading, verified for the instrument priced (own_fees); null where the fee cannot be
+                        stated for the range (the page draws the book cost, "fee not included"). Equal to the venue's
+                        median plus hl_fee while the fee holds.
   hl_fee, lighter_fee   two base taker fees in bps at the range's newest counted sample (the rate in force), null where
                         the venue's _all is null
   hl_round              the median of the samples' hl_round_bps over the same counted samples, 0 where the finest book
@@ -252,51 +253,65 @@ def observations(held):
     return [observe(held[snap]) for snap in sorted(held)]
 
 
-def spec(config, ticker, coin=None):
-    """Fee settings for one market: a reviewed pair (venues.json, compare_pairs.json); else by the Hyperliquid market
-    priced (`coin`): a validator-operated perpetual at the base rate, a builder dex whose rates venues.json has verified
-    (the documented formula on the dex's live settings, checked against them), or no fee for any other dex. Lighter: the
-    Standard account."""
-    for m in reviewed(config):
-        if m["omni"] == ticker:
-            return {"hl": m.get("taker_fee_bps"), "hl_rates": config["hyperliquid"]["verified_taker_bps"][m["hl_dex"] or "core"],
-                    "lighter": (m.get("lighter") or {}).get("taker_fee_bps"), "lighter_rates": config["lighter"]["verified_taker_bps"]}
-    rates = config["hyperliquid"]["verified_taker_bps"]
-    dex = coin.split(":", 1)[0] if coin and ":" in coin else None
-    hl, hl_rates = ((config["hyperliquid"]["base_taker_bps"], rates["core"]) if dex is None
-                    else ("formula", rates[dex]) if dex in rates else (None, []))
-    return {"hl": hl, "hl_rates": hl_rates, "lighter": config["lighter"]["taker_fee_bps"], "lighter_rates": config["lighter"]["verified_taker_bps"]}
+def fee_rates(config, ticker):
+    """Verified per-side rates for a recorded (venue, instrument) in this market."""
+    pair = next((m for m in reviewed(config) if m["omni"] == ticker), None)
+    lighter_pair = (pair or {}).get("lighter") or {}
+    hl_rates = config["hyperliquid"]["verified_taker_bps"]
+    lighter_rates = config["lighter"]["verified_taker_bps"]
+
+    def rates(venue, instrument):
+        if not isinstance(instrument, str) or not instrument or any(ch.isspace() for ch in instrument):
+            return ()
+        if venue == "lighter":
+            if pair and (lighter_pair.get("taker_fee_bps") is None or lighter_pair.get("symbol") != instrument):
+                return ()
+            return lighter_rates
+        if pair and (pair.get("taker_fee_bps") is None or pair.get("hl") != instrument):
+            return ()
+        dex, sep, coin = instrument.partition(":")
+        if not sep:
+            return hl_rates["core"]
+        if not dex or dex == "core" or not coin or ":" in coin:
+            return ()
+        return hl_rates.get(dex, ())
+
+    return rates
 
 
-def own_fees(sp, venue, rows):
-    """Each sample's own taker fee per side, `rows` in time order, or None where the fee cannot be stated for them: the
-    market's fee is not verified for this venue, no sample read one, or a reading says the verified rate no longer applies
-    (a rate venues.json has not verified; for a venue in UNREAD_IS_CHANGED, no reading). Each reading is checked on its
-    own, so two verified rates in one range stand (a fee change: spec 50, B11). A sample that read none (missing: two of
-    each swap's first twelve, 11 Nov 2026, priced the book without reading the fee) takes the reading nearest before it,
-    else after it: the rate in force."""
-    if sp[venue] is None or not rows:
+def own_fees(rates, venue, rows):
+    """Each sample's own per-side fee in time order, or None if any cannot be verified. For missing Hyperliquid fees,
+    take the nearest earlier reading for the same instrument, or its earliest later reading if there is none."""
+    if not rows:
         return None
-    raw = [row.get(FEE[venue]) for row in rows]
-    if venue in UNREAD_IS_CHANGED and any(f is None for f in raw):
-        return None
-    read = [f for f in raw if f is not None]
-    if not read or any(not any(abs(f - r) < 1e-6 for r in sp[venue + "_rates"]) for f in read):
-        return None
-    out, last = [], read[0]
-    for f in raw:
-        last = last if f is None else f
-        out.append(last)
+    raw, last = [], {}
+    for row in rows:
+        instrument, value = row.get(venue), row.get(FEE[venue])
+        verified = rates(venue, instrument)
+        if not verified or (value is None and venue in UNREAD_IS_CHANGED):
+            return None
+        if value is not None:
+            if type(value) not in (int, float) or not any(abs(value - rate) < 1e-6 for rate in verified):
+                return None
+            last.setdefault(instrument, value)
+        raw.append((instrument, value))
+    out = []
+    for instrument, value in raw:
+        if value is not None:
+            last[instrument] = value
+        if instrument not in last:
+            return None
+        out.append(last[instrument])
     return out
 
 
-def fee(sp, venue, rows):
+def fee(rates, venue, rows):
     """Two taker fees in bps at the newest of `rows` (time order), the rate in force; None where own_fees is None."""
-    fees = own_fees(sp, venue, rows)
+    fees = own_fees(rates, venue, rows)
     return None if fees is None else 2 * fees[-1]
 
 
-def cell(sp, obs, floor=0):
+def cell(rates, obs, floor=0):
     """The figures of one market and size over observations (oldest first), each median from `floor` samples, and the
     verdict on the unrounded figures (module text)."""
     out = {}
@@ -314,7 +329,7 @@ def cell(sp, obs, floor=0):
             continue
         book = [r[BOOK[v]] for r in vr]
         rnd = [(r.get(ROUND[v]) or 0.0) if v in ROUND else 0.0 for r in vr]
-        fees = own_fees(sp, v, vr)
+        fees = own_fees(rates, v, vr)
         allin = None if fees is None else [b + 2 * f for b, f in zip(book, fees)]
         out[v] = r2(median(book))
         out[v + "_all"] = None if allin is None else r2(median(allin))
@@ -372,7 +387,7 @@ def build(config, store, latest, samples=None):
     stamps = [s.get(k) for s in every for k in ("omni_at", "hl_at", "lighter_at") if s.get(k)]
     stamps += [f.get(k) for d in funding.values() for f in d.values() for k in ("omni_at", "hl_at", "lighter_at") if f.get(k)]
     doc = {"as_of": (max(stamps)[:19] + "Z") if stamps else latest.get("as_of"), "window_s": WINDOW_S, "sizes": SIZES,
-           "venues": notes(config, ranked, cost, pairing), "markets": [], "range": {label: {} for label, _ in RANGES},
+           "venues": notes(config, ranked, cost), "markets": [], "range": {label: {} for label, _ in RANGES},
            "readings": dict(n_snaps, first=days[0] if days else None, last=days[-1] if days else None),
            "range_end": range_end(latest, days[-1]) if days else None}
     for tk in ranked:
@@ -384,14 +399,14 @@ def build(config, store, latest, samples=None):
         return doc
     last = date.fromisoformat(doc["range_end"])
     obs = {(tk, size): observations(cost.get((tk, size)) or {}) for tk in ranked for size in SIZES}
+    rates = {tk: fee_rates(config, tk) for tk in ranked}
     for label, span in RANGES:
         start = start_of(label, span, last)
         block = doc["range"][label]
         for tk in ranked:
-            sp = spec(config, tk, pairing.get(tk, {}).get("hl"))
             m = {}
             for size in SIZES:
-                m[size] = cell(sp, [o for o in obs[(tk, size)] if start is None or o["day"] >= start], FLOOR)
+                m[size] = cell(rates[tk], [o for o in obs[(tk, size)] if start is None or o["day"] >= start], FLOOR)
             m["funding"] = fund([f for f in (funding.get(tk) or {}).values() if start is None or f["day"] >= start])
             block[tk] = m
     return doc
@@ -409,7 +424,7 @@ def daily(config, store, tickers, as_of=None, samples=None):
                               market at that size (a builder dex venues.json has not verified)
       cost.<size>.n           the samples behind the day: the most any of Omni and the venues counts in
     A size is carried when a venue counts at it on some day; a venue column when it has a figure on some day."""
-    cost, _, pairing, _ = samples or read(store, config)
+    cost, _, _, _ = samples or read(store, config)
     per = {}
     for (tk, size), held in cost.items():
         if tk in tickers:
@@ -417,8 +432,8 @@ def daily(config, store, tickers, as_of=None, samples=None):
                 per.setdefault(tk, {}).setdefault(size, {}).setdefault(o["day"], []).append(o)
     out = {}
     for tk in sorted(per):
-        sp = spec(config, tk, pairing.get(tk, {}).get("hl"))
-        cells = {size: {day: cell(sp, rows) for day, rows in per[tk][size].items()} for size in SIZES if size in per[tk]}
+        rates = fee_rates(config, tk)
+        cells = {size: {day: cell(rates, rows) for day, rows in per[tk][size].items()} for size in SIZES if size in per[tk]}
         cells = {size: by for size, by in cells.items() if any(c[v + "_n"] for c in by.values() for v in VENUES)}
         days = sorted({day for by in cells.values() for day, c in by.items() if any(c[v + "_n"] for v in VENUES)})
         if not days:
@@ -466,7 +481,7 @@ def check_daily(config, store, docs, index, tickers, as_of=None):
     return errors
 
 
-def notes(config, ranked, cost, pairing):
+def notes(config, ranked, cost):
     """[{key, label, fee_note}]: the fee each venue's dots carry, in one sentence each."""
     core, dexes, unverified = False, {}, []
     for tk in ranked:
@@ -475,15 +490,14 @@ def notes(config, ranked, cost, pairing):
         rows.sort(key=lambda r: r["snap"])          # the rate in force: the newest reading's
         if not rows:
             continue
-        coin = pairing.get(tk, {}).get("hl") or ""
-        if ":" not in coin:
-            core = True
-            continue
-        rate = fee(spec(config, tk, coin), "hl", rows)
+        coin = rows[-1].get("hl")
+        rate = fee(fee_rates(config, tk), "hl", [r for r in rows if r.get("hl") == coin])
         label = next((m["label"] for m in reviewed(config) if m["omni"] == tk), None)
         name = label or tk.rsplit("-", 1)[0]
         if rate is None:
             unverified.append(name)
+        elif ":" not in coin:
+            core = True
         else:
             dexes.setdefault(coin.split(":")[0], {}).setdefault(rate / 2, []).append(name)
     names = lambda xs: ", ".join(xs[:6]) + (" and %d more" % (len(xs) - 6) if len(xs) > 6 else "")
@@ -528,6 +542,10 @@ def check(config, store, doc, latest):
         errors.append("execution_compare: markets are not ranked by 24-hour volume")
     if sorted(doc["range"]) != sorted(label for label, _ in RANGES):
         errors.append("execution_compare: range keys")
+    # A range can price multiple instruments. Check that the fee is a configured rate here and tie it to the
+    # newest counted sample via the rebuild below.
+    verified = {"hl": [rate for rates in config["hyperliquid"]["verified_taker_bps"].values() for rate in rates],
+                "lighter": config["lighter"]["verified_taker_bps"]}
     for label, block in doc["range"].items():
         for tk, m in block.items():
             for size in SIZES:
@@ -543,10 +561,9 @@ def check(config, store, doc, latest):
                     if ((n or 0) < FLOOR) != (v is None) or (v is not None and (v < 0 or round(v, 2) != v)):
                         errors.append("execution_compare %s %s %s: %s_round must be a non-negative bps figure exactly where "
                                       "its count reaches %d" % (label, tk, size, k, FLOOR))
-                coin = next((m.get("hl") for m in doc["markets"] if m["key"] == tk), None)
                 for v in VENUES:
                     f = c.get(v + "_fee")
-                    if f is not None and ((c.get(v + "_n") or 0) < FLOOR or not any(abs(f - 2 * r) < 0.005 for r in spec(config, tk, coin)[v + "_rates"])):
+                    if f is not None and ((c.get(v + "_n") or 0) < FLOOR or not any(abs(f - 2 * r) < 0.005 for r in verified[v])):
                         errors.append("execution_compare %s %s %s: %s fee is not two verified taker fees" % (label, tk, size, v))
                     a = c.get(v + "_all")
                     if (a is None) != (f is None) or (a is not None and (c.get(v) is None or a < 0 or round(a, 2) != a)):

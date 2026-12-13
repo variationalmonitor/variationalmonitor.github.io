@@ -75,6 +75,23 @@ class Build(unittest.TestCase):
         self.assertEqual(doc["top"], [{"label": "A", "ratio": 1.5}])
         self.assertEqual((doc["history"]["tickers"], doc["history"]["series"]), (["A-PERP"], {"A-PERP": [0.1]}))
 
+    def test_check_uses_source_precision_for_small_volume_and_open_interest(self):
+        stamp = "20261201T0100Z"
+        line = panel(stamp, {"A": (270.283524, 10)}, {}, {})
+        line["hl"][""]["rows"]["A"][0] = "0.0004"
+        gz(os.path.join(self.store, "panel", "extra.jsonl.gz"), json.dumps(line))
+        gz(os.path.join(self.store, "snapshots", stamp + ".json.gz"),
+           json.dumps({"listings": [listing("A-PERP", 48570.914, 10)]}))
+        doc, _ = V.build(self.store)
+        row = doc["rows"][0]
+        self.assertEqual((row["hl_vol"], row["ratio"]), (270.28, 179.703569))
+        self.assertEqual((row["hl_oi"], row["oi_ratio"]), (0.0, 5000.0))
+        V.write(doc)
+        self.assertEqual(V.check(), 0)
+        row["ratio"] = round(row["omni_vol"] / row["hl_vol"], 6)
+        V.write(doc)
+        self.assertEqual(V.check(), 1)
+
     def test_check_rebuilds_and_compares(self):
         doc, _ = V.build(self.store)
         V.write(doc)

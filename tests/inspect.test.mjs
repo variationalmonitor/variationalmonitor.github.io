@@ -170,6 +170,15 @@ test('ten largest and the month\'s listings each show what is inside', () => {
   assert.deepEqual(lists[1].rows[0].open, { market: 'D-PERP' });
 });
 
+test('intraday CEX open interest identifies the source time for each displayed venue', () => {
+  const key = '2026-12-12';
+  const levels = { oi_exchange: { dates: [key], omni: [100], venues: [{ key: 'binance', name: 'Binance', values: [200] }] } };
+  const sources = { oi_exchange_intraday: { [key]: { omni_at: key + 'T20:00:00Z', at: key + 'T20:12:30Z' } } };
+  const rows = share => run('sh.oi_ex', { key, file: n => n === 'share_levels' ? levels : share })[0].rows;
+  assert.deepEqual(rows(sources).map(r => r.sub), ['20:00 UTC', '20:12 UTC']);
+  assert.deepEqual(rows({}).map(r => r.sub), [null, null]);
+});
+
 test('Market Share: how far Omni and each venue moved, in percent against each venue, the levels without a change', () => {
   const levels = { volume_7d: { dates: ['2026-11-22', '2026-11-23'], omni: [1.6e10, 2.0e10], venues: [{ key: 'binance', name: 'Binance', values: [5.0e11, 4.0e11], pct: [1, 0.05] }, { key: 'hyperliquid', name: 'Hyperliquid', values: [1, 5e10], pct: [1, 0.4] }] } };
   const [chg, t] = run('sh.vol_ex', { cmpKey: '2026-11-22', cmpName: '7 days to 22 Nov', file: n => (n === 'share_levels' ? levels : null), colors: { binance: 'amber' } });

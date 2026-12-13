@@ -15,8 +15,10 @@ DEXs' open interest history, from DefiLlama through peers_oi.json.
               over the same days. Omni's days must be daily figures (Omni API or DefiLlama, not a two-week average)
               and the venue's must all be known.
   oi          per charted venue and UTC day. Exchanges: Omni's one-sided open interest at the end of the day
-              (oi_daily) divided by the venue's from the reading taken in the first hour of the next day; the current
-              day, until it ends, takes the latest reading. Perp DEXs: peers_oi's Omni over peers_oi's venue.
+              (oi_daily) divided by the venue's from the reading taken in the first hour of the next day. When an
+              intraday observation covers more exchanges, use that pair instead. Intraday readings are from after
+              the midnight window, paired with a same-day Omni snapshot. `oi_exchange_intraday` names both timestamps.
+              Perp DEXs: peers_oi's Omni over peers_oi's venue.
 
 Ratios are written to four decimals; a venue smaller than Omni gives a ratio above 1.
 
@@ -24,8 +26,8 @@ share_levels.json, built here beside it for the drill-down panel and four-venue 
 per UTC day, in USD, with the ratio itself.
   volume_7d    dates (share.json's), omni (Omni's volume over the seven days to the day), venues [{key, name, values
                (the venue's over the same days), pct (share.json's volume_7d ratio)}] for every charted venue
-  oi_exchange  dates, omni (oi_daily's one-sided open interest, or the latest snapshot's on the current day), venues
-               [{key, name, values (the day-end reading's open interest in USD), pct (share.json's oi ratio)}]
+  oi_exchange  dates, omni (one-sided open interest from oi_daily or the paired same-day snapshot), venues
+               [{key, name, values (the CoinGecko reading's open interest in USD), pct (share.json's oi ratio)}]
   oi_dex       the same for the perp DEXs from peers_oi (Omni's and the venue's, DefiLlama)
   peers        dates (peers_oi's), omni (peers_oi's Omni), venues [{key, name, values, pct}] for every venue of
                peers_oi, pct Omni's open interest over the venue's
@@ -33,6 +35,7 @@ Each figure is null where its ratio is.
 """
 import json
 import os
+from bisect import bisect_right
 from datetime import datetime, timedelta
 
 from .common import CONFIG, STORE, cents
@@ -162,6 +165,54 @@ def day_end_readings(readings):
     return out
 
 
+def exchange_oi_pairs(venues, readings, refs, oi_at, ends):
+    """Use the widest exchange coverage, preferring the close on a tie, then the latest same-day pair."""
+    pairs = {v["key"]: {} for v in venues}
+    intraday = {}
+
+    def venue_levels(rd):
+        levels = {}
+        for v in venues:
+            amount = coingecko.venue_btc(rd, v["cg"], "open_interest_btc")
+            if amount:
+                levels[v["key"]] = usd(amount * rd["btc_usd"])
+        return levels
+
+    coverage = {}
+    for d in ends.keys() & oi_at.keys():
+        levels = venue_levels(ends[d])
+        coverage[d] = len(levels)
+        for key, level in levels.items():
+            pairs[key][d] = (oi_at[d], level)
+
+    selected = {}
+    ref_times = [ref.t for ref in refs]
+    for rd in reversed(readings):
+        at = rd["fetched_at"]
+        d = day(at)
+        seen = coverage.get(d, 0)
+        if seen == len(venues) or at.hour == 0 or not rd["btc_usd"]:
+            continue
+        i = bisect_right(ref_times, at) - 1
+        if i < 0 or day(ref_times[i]) != d or at - ref_times[i] > timedelta(minutes=PAIR_MIN):
+            continue
+        levels = venue_levels(rd)
+        if len(levels) <= seen:
+            continue
+        coverage[d] = len(levels)
+        selected[d] = (at, refs[i], levels)
+
+    for d, (at, ref, levels) in selected.items():
+        _, omni = omni_at(ref)
+        ref.drop()
+        for values in pairs.values():
+            values.pop(d, None)
+        for key, level in levels.items():
+            pairs[key][d] = (omni, level)
+        intraday[d] = {"at": iso(at), "omni_at": iso(ref.t)}
+    return pairs, intraday
+
+
 def build(volume, oi, peers, refs, store=STORE, log=print):
     cfg = config()
     venues = cfg["venues"]
@@ -178,6 +229,8 @@ def build(volume, oi, peers, refs, store=STORE, log=print):
     peer_at = {v["name"]: dict(zip(peers["dates"], v["values"])) for v in peers["venues"]}
     peer_omni = dict(zip(peers["dates"], peers["variational"]))
     ends = day_end_readings(readings)
+    exchange_pairs, intraday = exchange_oi_pairs(
+        [v for v in charted if v["kind"] == "exchange"], readings, refs, oi_at, ends)
 
     series_v, series_o = {}, {}
     # the figures behind each ratio, for share_levels.json: {key: {day: (Omni's, the venue's)}}
@@ -187,23 +240,12 @@ def build(volume, oi, peers, refs, store=STORE, log=print):
         vd = coingecko.venue_daily_usd(cache, v["cg"])
         pairs_v[v["key"]] = window_sums(omni_vol, vd, sorted(set(omni_vol) & set(vd)))
         series_v[v["key"]] = {d: ratio(a, b) for d, (a, b) in pairs_v[v["key"]].items()}
-        po = {}
         if v["kind"] == "exchange":
-            for d, rd in ends.items():
-                ob = coingecko.venue_btc(rd, v["cg"], "open_interest_btc")
-                if d in oi_at and ob:
-                    po[d] = (oi_at[d], usd(ob * rd["btc_usd"]))
-            o = {d: ratio(a, b) for d, (a, b) in po.items()}
-            if latest and reading["fetched_at"] - reading["fetched_at"].replace(hour=0, minute=0, second=0) >= timedelta(minutes=DAY_END_WINDOW_MIN):
-                row = next((r for r in latest["rows"] if r["key"] == v["key"]), None)
-                om = next((r for r in latest["rows"] if r["omni"]), None)
-                if row and row["oi_pct"] is not None:
-                    o[day(reading["fetched_at"])] = row["oi_pct"]
-                    po[day(reading["fetched_at"])] = (om["oi"] if om else None, row["oi"])
+            po = exchange_pairs[v["key"]]
         else:
             pv = peer_at.get(v.get("defillama"), {})
             po = {d: (peer_omni.get(d), x) for d, x in pv.items() if x and peer_omni.get(d) is not None}
-            o = {d: ratio(a, b) for d, (a, b) in po.items()}
+        o = {d: ratio(a, b) for d, (a, b) in po.items()}
         series_o[v["key"]] = o
         pairs_o[v["key"]] = po
         cal |= set(series_v[v["key"]]) | set(o)
@@ -223,6 +265,7 @@ def build(volume, oi, peers, refs, store=STORE, log=print):
         "dates": dates,
         "volume_7d": {v["key"]: [series_v[v["key"]].get(d) for d in dates] for v in charted},
         "oi": {v["key"]: [series_o[v["key"]].get(d) for d in dates] for v in charted},
+        "oi_exchange_intraday": intraday,
     }
     notes = {"readings": len(readings), "day_ends": sorted(ends), "missing": missing,
              "reading": iso(reading["fetched_at"]) if reading else None, "snapshot": iso(ref.t) if ref else None}

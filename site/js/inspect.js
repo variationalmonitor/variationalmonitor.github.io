@@ -290,7 +290,7 @@ const CLASS_LABEL = Object.fromEntries(CLASSES.map(([k, l]) => [k, l]));
 // a column of a drill's table (inspect-core) as the Markets table draws it: the market, a figure in Geist Mono, the long
 // share with its bar, a class or a label in the text face, a change with its sign
 const CELL = {
-  market: (v, r) => mkt(String(v), r.sub), label: v => mkt(String(v)), class: v => CLASS_LABEL[v] || String(v || '—'), day: v => (v ? fmtDate(v) : '—'),
+  market: (v, r) => mkt(String(v), r.sub), label: (v, r) => mkt(String(v), r.sub), class: v => CLASS_LABEL[v] || String(v || '—'), day: v => (v ? fmtDate(v) : '—'),
   long: longCell, usd: v => fmt(v, 'usd'), pct: v => fmt(v, 'pct'), times: v => fmt(v, 'times'), count: v => fmt(v, 'count'),
   chg: v => (v == null ? '—' : fmt(v, 'usd', { sign: true })),
   // a day's price: the close, and beneath it in the class line's muted style the day's change in percent

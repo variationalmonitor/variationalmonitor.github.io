@@ -391,6 +391,9 @@ class FakeRef:
     def load(self):
         return self.snap
 
+    def drop(self):
+        pass
+
 
 def reading(t, px, venues):
     return {"fetched_at": t, "btc_usd": px, "venues": {i: {"id": i, "open_interest_btc": o, "trade_volume_24h_btc": v} for i, (o, v) in venues.items()}}
@@ -448,6 +451,26 @@ class Ratios(unittest.TestCase):
         ends = share.day_end_readings(rs)
         self.assertEqual(list(ends), ["2026-11-30"])
         self.assertIs(ends["2026-11-30"], rs[2])
+
+    def test_a_fuller_same_day_pair_takes_precedence_over_partial_readings(self):
+        d = "2026-11-30"
+        venues = [{"key": key, "cg": [key]} for key in ("binance", "okx", "bybit")]
+        refs = [FakeRef(datetime(2026, 11, 30, hour)) for hour in (20, 21)]
+        full = reading(datetime(2026, 11, 30, 20, 5), 100, {"binance": (10, 1), "okx": (8, 1), "bybit": (6, 1)})
+        partial = reading(datetime(2026, 11, 30, 21, 5), 100, {"binance": (9, 1)})
+        close = reading(datetime(2026, 12, 1, 0, 5), 100, {"binance": (7, 1)})
+        closes = {d: close}
+        oi_at = {d: 100.0}
+
+        pairs, intraday = share.exchange_oi_pairs(venues, [full, partial, close], refs, oi_at, closes)
+        self.assertEqual({key: pairs[key][d] for key in pairs}, {
+            "binance": (500000010.0, 1000.0), "okx": (500000010.0, 800.0), "bybit": (500000010.0, 600.0),
+        })
+        self.assertEqual(intraday, {d: {"at": "2026-11-30T20:05:00Z", "omni_at": "2026-11-30T20:00:00Z"}})
+
+        pairs, intraday = share.exchange_oi_pairs(venues, [partial, close], refs, oi_at, closes)
+        self.assertEqual(pairs, {"binance": {d: (100.0, 700.0)}, "okx": {}, "bybit": {}})
+        self.assertEqual(intraday, {})
 
 
 class Build(unittest.TestCase):
@@ -516,6 +539,31 @@ class Build(unittest.TestCase):
             pb = lv["peers"]
             self.assertEqual((pb["dates"], pb["omni"]), (days[-3:], [1e8] * 3))
             self.assertEqual(pb["venues"][0], {"key": "hyperliquid", "name": "Hyperliquid", "values": [4e9, None, 5e9], "pct": [0.025, None, 0.02]})
+
+            # The next publish has no midnight reading. Keep 30 Nov's observed pair and leave 1 Dec unfilled.
+            oi["dates"] = days + ["2026-11-30"]
+            oi["total"].append(2e8)
+            venues = {"binance_futures": (500000.0, 1000000.0), "hyperliquid": (100000.0, 160000.0)}
+            put(datetime(2026, 11, 30, 14, 5), 60000.0, venues)  # the nearest earlier Omni snapshot is 65 minutes old
+            put(datetime(2026, 12, 1, 2, 5), 60000.0, venues)
+            put(datetime(2026, 12, 2, 2, 5), 60000.0, venues)
+            refs.append(FakeRef(datetime(2026, 12, 2, 2, 0), longs=("200000000.00", "20.00")))
+            rollover, notes = share.build(volume, oi, peers, refs, store, log=lambda *a: None)
+            self.assertEqual(rollover["as_of"], "2026-12-02T02:05:00Z")
+            self.assertEqual(rollover["oi_exchange_intraday"], {
+                "2026-11-30": {"at": "2026-11-30T13:05:00Z", "omni_at": "2026-11-30T13:00:00Z"},
+                "2026-12-02": {"at": "2026-12-02T02:05:00Z", "omni_at": "2026-12-02T02:00:00Z"},
+            })
+            i = rollover["dates"].index("2026-11-30")
+            self.assertEqual(rollover["oi"]["binance"][i:i + 2], [bn["oi_pct"], None])
+            exchange_levels = notes["levels"]["oi_exchange"]
+            self.assertEqual((exchange_levels["omni"][i], exchange_levels["venues"][0]["values"][i]), (om["oi"], bn["oi"]))
+
+            # A genuine midnight reading takes precedence over the retained intraday pair.
+            put(datetime(2026, 12, 1, 0, 6), 40000.0, venues)
+            closed, _ = share.build(volume, oi, peers, refs, store, log=lambda *a: None)
+            self.assertNotIn("2026-11-30", closed["oi_exchange_intraday"])
+            self.assertEqual(closed["oi"]["binance"][i], 0.01)
 
 
 if __name__ == "__main__":

@@ -2,8 +2,11 @@
 seven-day sums and share_levels.json, each held by the gate to the files it comes from. Small invented inputs, no
 network; the stored CoinGecko copies are stood in for."""
 import copy
+import gzip
 import importlib.util
+import json
 from pathlib import Path
+import tempfile
 import unittest
 from unittest import mock
 
@@ -112,6 +115,42 @@ class ShareLevels(unittest.TestCase):
             docs = copy.deepcopy(self.docs())
             edit(docs)
             self.assertEqual(self.check(docs)[name][0], "fail")
+
+    def test_intraday_source_pairs_with_the_latest_nonduplicate_capture(self):
+        venues = self.CFG["venues"][:1]
+        at = "2026-11-30T20:34:59Z"
+        readings = {at: {"px": 100.0, "venues": {"bf": {"open_interest_btc": 4.0}}}}
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            for minute, oi in (("00", "120.005"), ("30", "140")):
+                with gzip.open(folder / ("20261130T20" + minute + "Z.json.gz"), "wt") as fh:
+                    json.dump({"listings": [{"open_interest": {"long_open_interest": oi}}]}, fh)
+            (folder / "platform.jsonl").write_text('{"t":"2026-11-30T20:30:00Z","dup":true}\n')
+            with mock.patch.object(gate, "STORE", temp), mock.patch.object(gate, "SNAPSHOT_DIRS", [temp]):
+                pairs, sources = gate.share_exchange_oi(readings, venues, {})
+        self.assertEqual(pairs, {"2026-11-30": {"binance": (120.0, 400.0)}})
+        self.assertEqual(sources, {"2026-11-30": {"at": at, "omni_at": "2026-11-30T20:00:00Z"}})
+
+    def test_a_partial_close_keeps_a_fuller_intraday_basket_when_observed(self):
+        d = "2026-11-30"
+        venues = [{"key": key, "cg": [key]} for key in ("binance", "okx", "bybit")]
+        at = d + "T20:05:00Z"
+        readings = {
+            at: {"px": 100.0, "venues": {v["key"]: {"open_interest_btc": n} for v, n in zip(venues, (4, 2, 1))}},
+            "2026-12-01T00:05:00Z": {"px": 100.0, "venues": {"binance": {"open_interest_btc": 3}}},
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp, "20261130T2000Z.json.gz")
+            with gzip.open(path, "wt") as fh:
+                json.dump({"listings": [{"open_interest": {"long_open_interest": 120.0}}]}, fh)
+            with mock.patch.object(gate, "STORE", temp), mock.patch.object(gate, "SNAPSHOT_DIRS", [temp]):
+                pairs, sources = gate.share_exchange_oi(readings, venues, {d: 140.0})
+                self.assertEqual(pairs, {d: {"binance": (120.0, 400.0), "okx": (120.0, 200.0), "bybit": (120.0, 100.0)}})
+                self.assertEqual(sources, {d: {"at": at, "omni_at": d + "T20:00:00Z"}})
+                del readings[at]
+                pairs, sources = gate.share_exchange_oi(readings, venues, {d: 140.0})
+                self.assertEqual(pairs, {d: {"binance": (140.0, 300.0)}})
+                self.assertEqual(sources, {})
 
 
 if __name__ == "__main__":

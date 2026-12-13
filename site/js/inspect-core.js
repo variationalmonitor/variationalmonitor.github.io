@@ -3,7 +3,7 @@
 // the day files' and the card's own figures, adds a week's or a month's days as the card's bars add them, divides a
 // market's figure by its point's markets for its share, and takes one point's figure from another's for a change.
 
-import { fmtDate, fmtDay, fmtSpan, dayNum, isoDay, rangeDays } from './format.js';
+import { fmtDate, fmtDay, fmtSpan, fmtTime, dayNum, isoDay, rangeDays } from './format.js';
 import { CLASSES } from './catalog.js';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -263,13 +263,15 @@ export const DRILLS = {
       const f = c.file('share_levels'), blk = f && f[a.of], ds = blk && Array.isArray(blk.dates) ? blk.dates : [];
       const i = ds.indexOf(String(c.key).slice(0, 10)), j = ds.indexOf(String(c.cmpKey || '').slice(0, 10));
       if (i < 0) return null;
+      const intraday = a.of === 'oi_exchange' && c.file('share')?.oi_exchange_intraday?.[ds[i]];
       const at = (vals, x) => (x >= 0 && vals ? vals[x] : null);
       const rows = [{ k: 'omni', label: 'Omni', vals: blk.omni, color: 'blue', self: true }]
         .concat((blk.venues || []).filter(v => !a.only || a.only.includes(v.key)).map(v => ({ k: v.key, label: String(v.name), vals: v.values, color: (c.colors || {})[v.key] || 'grey' })))
         .map(r => {
           const now = at(r.vals, i), was = at(r.vals, j);
           const chg = !has(now) || !has(was) ? null : a.pct ? (was > 0 ? now / was - 1 : null) : now - was;
-          return { k: r.k, label: r.label, color: r.color, self: r.self, value: now, chg };
+          const stamp = intraday && (r.self ? intraday.omni_at : intraday.at);
+          return { k: r.k, label: r.label, color: r.color, self: r.self, value: now, chg, sub: stamp ? fmtTime(stamp) : null };
         })
         .filter(r => has(r.value));
       const moved = rows.filter(r => has(r.chg)).map(r => ({ k: r.k, label: r.label, value: r.chg, color: r.color })).sort((x, y) => y.value - x.value);

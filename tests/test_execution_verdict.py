@@ -30,11 +30,13 @@ with open(os.path.join(ROOT, "pipeline", "config", "venues.json")) as fh:
 def cost(snap, key, size, omni, hl=None, hl_gap=5.0, lt=None, lt_gap=5.0, hl_fee=4.5, lt_fee=0.0, **kw):
     """A stored sample as pipeline/capture_hl.py build_samples writes it, with the capture's own flags."""
     at = "%s-%s-%sT%s:%s:30.000Z" % (snap[:4], snap[4:6], snap[6:8], snap[9:11], snap[11:13])
+    pair = next((m for m in CONFIG["markets"] if key in (m["key"], m["omni"])), {})
+    symbol = key.rsplit("-", 1)[0]
     row = {"snap": snap, "src": "live", "key": key, "size": size, "omni_bps": omni, "omni_at": at,
-           "hl_book_bps": hl, "gap_s": hl_gap if hl is not None else None, "hl_at": at, "hl_fee_side_bps": hl_fee,
+           "hl": pair.get("hl", symbol), "hl_book_bps": hl, "gap_s": hl_gap if hl is not None else None, "hl_at": at, "hl_fee_side_bps": hl_fee,
            "matched": omni is not None and hl is not None and abs(hl_gap) <= 45}
     if lt is not None or "lighter" in kw:
-        row.update({"lighter": kw.pop("lighter", "X"), "lighter_book_bps": lt, "lighter_gap_s": lt_gap if lt is not None else None,
+        row.update({"lighter": kw.pop("lighter", (pair.get("lighter") or {}).get("symbol", symbol)), "lighter_book_bps": lt, "lighter_gap_s": lt_gap if lt is not None else None,
                     "lighter_fee_side_bps": lt_fee, "lighter_at": at, "lighter_status": "ok" if lt is not None else "insufficient_depth",
                     "lighter_matched": omni is not None and lt is not None and abs(lt_gap) <= 45})
     row.update(kw)
@@ -74,6 +76,16 @@ class Base(unittest.TestCase):
     def gate_problems(self, doc):
         rep = gate.Report()
         gate.check_execution_compare(rep, {"execution_compare": doc, "markets_latest": self.latest})
+        return rep.rows[-1][3] if rep.rows[-1][2] == "fail" else []
+
+    def daily_documents(self, ticker):
+        docs = C.daily(CONFIG, self.store, {ticker}, self.latest["as_of"])
+        return {"market/index": {"tickers": [ticker]}, "market_cost/index": {"tickers": sorted(docs)},
+                **{"market_cost/" + t: doc for t, doc in docs.items()}}
+
+    def daily_gate_problems(self, docs):
+        rep = gate.Report()
+        gate.check_market_cost(rep, docs)
         return rep.rows[-1][3] if rep.rows[-1][2] == "fail" else []
 
     def build(self):
@@ -166,10 +178,72 @@ class Fees(Base):
         # missing (the settings could not be read) is not "not verified": the reading nearest before it, else after it
         rows = [cost("20261202T0000Z", "XAU", "100k", 2.0, hl=3.0, hl_fee=None), cost("20261202T0030Z", "XAU", "100k", 2.0, hl=3.0, hl_fee=9.0),
                 cost("20261202T0100Z", "XAU", "100k", 2.0, hl=3.0, hl_fee=None), cost("20261202T0130Z", "XAU", "100k", 2.0, hl=3.0, hl_fee=0.9)]
-        sp = C.spec(CONFIG, "XAU-SWAP")
-        self.assertEqual(C.own_fees(sp, "hl", rows), [9.0, 9.0, 9.0, 0.9])
-        self.assertIsNone(C.own_fees(sp, "hl", rows[:1]))                          # no reading at all
-        self.assertIsNone(C.own_fees(sp, "hl", rows + [dict(rows[1], hl_fee_side_bps=5.0)]))   # a rate not verified
+        rates = C.fee_rates(CONFIG, "XAU-SWAP")
+        self.assertEqual(C.own_fees(rates, "hl", rows), [9.0, 9.0, 9.0, 0.9])
+        self.assertIsNone(C.own_fees(rates, "hl", rows[:1]))                          # no reading at all
+        self.assertIsNone(C.own_fees(rates, "hl", rows + [dict(rows[1], hl_fee_side_bps=5.0)]))   # a rate not verified
+
+    def test_a_rate_matching_another_dex_does_not_verify_a_sample(self):
+        t = "AAA-PERP"
+        write(self.store, "compare", "2026-12-01", [
+            dict(cost(s, t, "100k", 2.0, hl=3.0, hl_fee=0.9), hl="xyz:AAA")
+            for s in snaps("2026-12-01", 8)])
+        write(self.store, "compare", "2026-12-02", [
+            dict(cost(s, t, size, 2.0, hl=5.0, hl_fee=0.9), hl="para:AAA")
+            for size in ("100k", "1m") for s in snaps("2026-12-02", 8)])
+        doc = self.build()
+        cell = doc["range"]["7D"][t]["100k"]
+        self.assertEqual((cell["hl_n"], cell["hl"], cell["hl_fee"], cell["hl_all"]), (16, 4.0, None, None))
+        self.assertIn("not verified (AAA)", doc["venues"][0]["fee_note"])
+        cell.update(hl_fee=1.8, hl_all=5.8)
+        self.assertTrue(any("hl_fee" in p for p in self.gate_problems(doc)))
+
+        docs = self.daily_documents(t)
+        cols = docs["market_cost/" + t]["cost"]
+        self.assertEqual(cols["100k"]["hl"], [4.8, None])
+        self.assertEqual(cols["1m"]["hl_book"], [None, 5.0])
+        self.assertEqual(self.daily_gate_problems(docs), [])
+        cols["100k"]["hl"][1] = 6.8
+        self.assertTrue(any("2026-12-02 hl" in p for p in self.daily_gate_problems(docs)))
+
+    def test_two_verified_instruments_keep_their_own_fees_in_the_same_range(self):
+        t = "AAA-PERP"
+        for day, coin, book, fee in (("2026-12-01", "xyz:AAA", 3.0, 0.9), ("2026-12-02", "AAA", 10.0, 4.5)):
+            write(self.store, "compare", day, [dict(cost(s, t, "100k", 2.0, hl=book, hl_fee=fee), hl=coin)
+                                                for s in snaps(day, 8)])
+        cell = self.build()["range"]["7D"][t]["100k"]
+        self.assertEqual((cell["hl_n"], cell["hl"], cell["hl_fee"], cell["hl_all"]), (16, 6.5, 9.0, 11.9))
+        docs = self.daily_documents(t)
+        self.assertEqual(docs["market_cost/" + t]["cost"]["100k"]["hl"], [4.8, 19.0])
+        self.assertEqual(self.daily_gate_problems(docs), [])
+
+    def test_missing_fees_take_readings_only_from_the_same_instrument(self):
+        t, day = "AAA-PERP", "2026-12-02"
+        ss = snaps(day, 8)
+        instruments = [("xyz:AAA", 0.9), ("xyz:kAAA", None), ("xyz:AAA", None), ("xyz:kAAA", 9.0),
+                       ("xyz:kAAA", None), ("xyz:AAA", 9.0), ("xyz:AAA", None), ("xyz:AAA", None)]
+        rows = [dict(cost(s, t, "100k", 2.0, hl=3.0, hl_fee=f), hl=coin)
+                for s, (coin, f) in zip(ss, instruments)]
+        write(self.store, "compare", day, rows)
+        write(self.store, "compare", day, [dict(r, size="1m", hl_fee_side_bps=None) if r["hl"] == "xyz:kAAA" else dict(r, size="1m")
+                                           for r in rows])
+        block = self.build()["range"]["7D"][t]
+        self.assertEqual((block["100k"]["hl_fee"], block["100k"]["hl_all"]), (18.0, 21.0))
+        self.assertEqual((block["1m"]["hl_fee"], block["1m"]["hl_all"]), (None, None))
+        rates = C.fee_rates(CONFIG, t)
+        self.assertEqual(C.own_fees(rates, "hl", rows), [0.9, 9.0, 0.9, 9.0, 9.0, 9.0, 9.0, 9.0])
+        self.assertIsNone(C.own_fees(rates, "hl", rows + [dict(rows[0], hl=None)]))
+        self.assertEqual(self.daily_gate_problems(self.daily_documents(t)), [])
+
+    def test_a_malformed_instrument_cannot_make_a_fee_verified(self):
+        ticker = "AAA-PERP"
+        rates = C.fee_rates(CONFIG, ticker)
+        gate_rates = gate.compare_rates(CONFIG)
+        for coin, fee in (("core:AAA", 4.5), ("xyz:", 0.9), ("xyz:AAA:other", 0.9), (" ", 4.5), ("xyz: AAA", 0.9)):
+            with self.subTest(coin=coin):
+                row = {"hl": coin, "hl_fee_side_bps": fee}
+                self.assertIsNone(C.own_fees(rates, "hl", [row]))
+                self.assertIsNone(gate.compare_fees(gate_rates, ticker, "hl", [row]))
 
 
 class OneObservation(Base):
