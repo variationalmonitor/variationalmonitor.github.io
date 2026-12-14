@@ -174,3 +174,31 @@ test('the count comes from the builder\'s verdict, never from the printed figure
   same.range['7D']['A-SWAP']['1k'].cheapest = false;
   assert.equal(venueOffer(same, '7d', 'fee', { group: 'swap', size: '1k' }), true);
 });
+
+test('funding Latest follows the current ticker snapshot independently of closing rates', async () => {
+  const { Card } = await cardModule();
+  const entry = CATALOG.find(c => c.id === 'ex.funding');
+  assert.equal(entry.also, 'markets_latest');
+  const history = {
+    dates: ['2026-12-12', '2026-12-13'], tickers: ['A', 'B', 'C'],
+    rate: { A: [0.1, 0], B: [0, 0.1], C: [0.2, 0.3] },
+  };
+  const asOf = '2026-12-14T08:00:00Z';
+  const snapshot = { as_of: asOf, rows: [{ ticker: 'B', funding_ann: 0 }, { ticker: 'A', funding_ann: -0.36 }] };
+  function view(range, latest) {
+    const app = { G: { range }, meta: { data_as_of: asOf } };
+    const { file } = Card.prototype.readAt.call({ entry, app }, history, latest);
+    return Card.prototype.viewOf.call({}, entry, file, {}, app, false, 0);
+  }
+  for (const range of ['7d', 'all']) {
+    const heat = view(range, snapshot);
+    assert.equal(heat.observedThrough, asOf);
+    assert.deepEqual(heat.rows.map(r => r.latest), [-0.36, 0, null]);
+    assert.deepEqual(heat.rows[0].cells, range === '7d' ? [0.1, 0] : [0.05]);
+    for (const missing of [null, { ...snapshot, as_of: '2026-12-14T07:00:00Z' }]) {
+      const partial = view(range, missing);
+      assert.deepEqual(partial.rows.map(r => r.latest), [null, null, null]);
+      assert.deepEqual(partial.rows[0].cells, heat.rows[0].cells);
+    }
+  }
+});

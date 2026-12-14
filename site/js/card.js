@@ -1003,13 +1003,24 @@ function buildFundingHeat(cfg, file, st, app) {
   const weekly = rangeDays(app.G.range, fr.dates[fr.dates.length - 1]) > 90;
   const bks = buckets(fr, win, weekly ? 'w' : 'd');
   const mean = (arr, b) => { let t = 0, k = 0; for (let i = b.i0; i <= b.i1; i++) if (arr[i] != null) { t += arr[i]; k++; } return k ? t / k : null; };
-  // each row also prints its latest day's rate (`latest`, the file's last date), so today's figure needs no hover
-  const last = fr.dates.length - 1;
-  const rows = tickers.map(t => { const arr = fr.col(`rate.${t}`); return { label: t, cells: bks.map(b => mean(arr, b)), latest: arr[last] ?? null }; });
+  // The current snapshot and the historical closes run on different clocks. A missed
+  // snapshot or ticker must never turn yesterday's close into a current rate.
+  const snapshot = file['@markets_latest'];
+  const current = snapshot?.as_of && snapshot.as_of === app.meta?.data_as_of && Array.isArray(snapshot.rows);
+  const rates = new Map();
+  if (current) {
+    for (const row of snapshot.rows) {
+      if (Number.isFinite(row?.funding_ann)) rates.set(row.ticker, row.funding_ann);
+    }
+  }
+  const rows = tickers.map(t => {
+    const arr = fr.col(`rate.${t}`);
+    return { label: t, cells: bks.map(b => mean(arr, b)), latest: rates.get(t) ?? null };
+  });
   // the tooltip names a daily cell by its day and a weekly one by the first and last day it averages
   const cols = bks.map(b => ({ key: b.key, label: weekly ? (b.from === b.to ? fmtDate(b.from) : fmtSpan(b.from, b.to)) : fmtDate(b.key), tick: fmtDay(b.key) }));
   return {
-    type: 'heatmap', heat: 'funding', rows, cols, weekly, cap: FUND_CAP, latestDay: fmtDate(fr.dates[last]), legend: [], fit: true,
+    type: 'heatmap', heat: 'funding', rows, cols, weekly, cap: FUND_CAP, observedThrough: current ? snapshot.as_of : null, legend: [], fit: true,
     table: () => ({ cols: [{ label: 'Market' }].concat(cols.map(c => ({ label: c.label, num: true }))), rows: rows.map(r => [r.label].concat(r.cells.map(v => fmt(v, 'rate')))) }),
   };
 }
@@ -2321,7 +2332,7 @@ function fundingHeat(view, caption) {
   const head = h('tr', null, h('th', { scope: 'col', class: 'fh-l' }, h('span', { class: 'sr', text: 'Market' })),
     view.cols.map((c, i) => h('th', { scope: 'col', class: 'fh-c', 'aria-label': c.label },
       (i % every === 0 && n - 1 - i >= every) || i === n - 1 ? h('span', { class: 'fh-t' + (i === n - 1 && n > 1 ? ' is-last' : ''), text: c.tick }) : null)),
-    h('th', { scope: 'col', class: 'fh-x', title: `Latest, ${view.latestDay}` }, h('span', { text: 'Latest' })));
+    h('th', { scope: 'col', class: 'fh-x', title: view.observedThrough ? `Latest, ${fmtStamp(view.observedThrough)}` : 'Latest unavailable' }, h('span', { text: 'Latest' })));
   // every cell can be read exactly: a tooltip in the charts' style on hover, on keyboard focus (arrow keys move it) and on
   // a tap; one cell of the grid takes the Tab stop (the newest column of the first row)
   const body = view.rows.map((r, ri) => h('tr', null, h('th', { scope: 'row', class: 'fh-l', text: r.label }),

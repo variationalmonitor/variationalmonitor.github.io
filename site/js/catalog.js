@@ -609,8 +609,8 @@ export const CATALOG = [
     // the most traded perpetuals over the last 30 days, overall or in one group, a column per UTC day (weekly averages past
     // 90 days): funding_map.json
     id: 'ex.funding', tab: 'omni/execution', span: 12, form: 'heatmap', heat: 'funding', title: 'Annualised funding rates',
-    info: "Annualised funding rate of the most traded perpetuals at the end of each UTC day; weekly averages on ranges over 90 days. Positive means longs pay shorts. From 24 Jan 2026.",
-    source: 'Omni API', file: 'funding_map', keys: ['rate'],
+    info: "Latest shows the most recent hourly reading. Cells show UTC closing rates, averaged by week for ranges over 90 days. Positive rates mean longs pay shorts. From 24 Jan 2026.",
+    source: 'Omni API', file: 'funding_map', also: 'markets_latest', keys: ['rate'],
     // perpetuals only: swaps carry financing, not funding
     controls: [{ key: 'group', label: 'Markets', default: 'all', options: [{ v: 'all', label: 'All' }, { v: 'crypto', label: 'Crypto perpetuals', needs: 'groups.crypto' },
       { v: 'tradfi_perp', label: 'TradFi perpetuals', needs: 'groups.tradfi_perp' }] }],

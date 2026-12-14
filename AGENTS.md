@@ -2774,6 +2774,12 @@ reports on every build.
   prefer the close, then the latest paired intraday observation. The inspector shows the intraday source times.
   A day with no usable observation remains empty.
 
+## Changes on 14 Dec 2026
+
+- Execution's annualised funding heatmap reads Latest by ticker from the current build's markets_latest.json.
+  The hourly timestamp must match meta.data_as_of. Missing rates show a dash. Historical cells use the daily
+  closes from funding_map.json, averaged by week on ranges over 90 days.
+
 ## Checks before a push
 
     /usr/bin/python3 -m unittest discover -s tests -p "test_*.py"
