@@ -13,20 +13,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import archive
 
 
-def history(small=False):
-    ends = [date(2026, 2, 1) + k * sc.WEEK for k in range(5)]
-    # All balances have enough returners. Payers cross each threshold only with all four weeks.
+def history(small=False, owners=range(72), extra_weeks=0):
+    ends = [date(2026, 2, 1) + k * sc.WEEK for k in range(5 + extra_weeks)]
+    # Payers cross each threshold only with all four weeks.
     pay = [4, 10, 100, 1000, 10000, 100000]
-    amounts = {i: pay[i // 12] * sc.MICRO // 4 for i in range(72)}
+    amounts = {i: pay[i // 12] * sc.MICRO // 4 for i in owners}
     weeks = {d: dict(amounts) for d in ends}
     if small:
         weeks[ends[-1]] = {i: v for i, v in amounts.items() if 11 <= i < 53 or 60 <= i < 65}
     groups = {d: {i: i % 6 for i in amounts} for d in ends}
     activity = {d: {i: (1, 4, 8, 12, 20)[i % 5] // 4 for i in amounts} for d in ends[:3]}
-    activity[ends[3]] = {i: ((1, 4, 8, 12, 20)[i % 5] + 3) // 4 for i in amounts}
-    paid = sc.bands(weeks[ends[3]], [weeks[d] for d in ends[:4]], sc.PAY_EDGES)
+    for end in ends[3:]:
+        activity[end] = {i: ((1, 4, 8, 12, 20)[i % 5] + 3) // 4 for i in amounts}
+    rows = []
+    for i, end in enumerate(ends[:-1]):
+        paid = sc.bands(weeks[end], [weeks[d] for d in ends[i-3:i+1]], sc.PAY_EDGES) if i >= 3 else None
+        rows.append(sc.split_week(weeks, groups, ends, i, paid, activity))
     return dict(as_of=sc.trade.stamp(ends[-1]), through=ends[-1].isoformat(),
-                weeks=[sc.split_week(weeks, groups, ends, i, paid if i == 3 else None, activity) for i in range(4)])
+                weeks=rows)
 
 
 class SizeReport(unittest.TestCase):
@@ -49,57 +53,77 @@ class SizeReport(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid baseline"):
             sc.check_public(doc)
 
-    def test_suppressed_companion_cannot_be_reconstructed_from_the_split(self):
+    def test_full_bands_publish_singletons_and_sparse_return_revenue(self):
         doc = history(True)
         sc.check_public(doc)
         week = doc["weeks"][-1]
-        self.assertEqual([r["active"][0] for r in week["spend"][-2:]], [5, 5])
-        self.assertIsNone(week["spend"][0]["revenue"][0])
-        self.assertTrue(all(r["revenue"][0] is None for r in week["spend"][-2:]))
-        week["spend"][-2]["revenue"][0] = 123
-        with self.assertRaisesRegex(ValueError, "suppressed"):
+        self.assertEqual([r["label"] for r in week["balance"]], list(sc.BAL_LABELS))
+        self.assertEqual([r["label"] for r in week["spend"]], list(sc.PAY_SPLIT))
+        spend = week["spend"]
+        self.assertEqual([(r["active"][0], r["revenue"][0]) for r in (spend[0], *spend[-2:])],
+                         [(1, 1), (5, 12500), (5, 125000)])
+        spend[0]["revenue"][0] = None
+        with self.assertRaisesRegex(ValueError, "invalid amount"):
             sc.check_public(doc)
 
-    def test_cannot_move_the_historical_mask_to_a_different_tier(self):
-        doc = history(True)
-        rows = doc["weeks"][-1]["spend"]
-        rows[-2]["revenue"][0] = 12500
-        rows[-1]["revenue"][0] = 125000
-        rows[1]["revenue"][0] = None
-        with self.assertRaisesRegex(ValueError, "disclosed suppressed"):
+    def test_empty_groups_remain_in_their_own_bands_and_require_zero_dollars(self):
+        doc = history(owners=[i for i in range(60) if i % 6 != 5])
+        sc.check_public(doc)
+        week = doc["weeks"][-1]
+        for kind in ("balance", "spend"):
+            row = week[kind][-1]
+            self.assertEqual((row["n"], row["base"], row["active"], row["revenue"]), (0, 0, [0], [0]))
+            row["base"] = 0.01
+            with self.assertRaisesRegex(ValueError, "empty group"):
+                sc.check_public(doc)
+            row["base"] = 0
+            row["revenue"][0] = 0.01
+            with self.assertRaisesRegex(ValueError, "empty group"):
+                sc.check_public(doc)
+            row["revenue"][0] = 0
+
+    def test_keeps_a_singleton_in_each_highest_band(self):
+        doc = history(owners=[*[i for i in range(60) if i % 6 != 5], 71])
+        sc.check_public(doc)
+        for kind in ("balance", "spend"):
+            row = doc["weeks"][-1][kind][-1]
+            self.assertEqual((row["n"], row["base"], row["active"], row["revenue"]), (1, 25_000, [1], [25_000]))
+
+    def test_reject_merged_or_reordered_groups(self):
+        doc = history()
+        spend = doc["weeks"][-1]["spend"]
+        spend[-1]["label"] = "≥$10K"
+        with self.assertRaisesRegex(ValueError, "invalid spend bands"):
+            sc.check_public(doc)
+        spend[-1]["label"] = sc.PAY_SPLIT[-1]
+        balance = doc["weeks"][0]["balance"]
+        balance[0], balance[1] = balance[1], balance[0]
+        with self.assertRaisesRegex(ValueError, "invalid balance bands"):
             sc.check_public(doc)
 
-    def test_split_preserves_a_companion_previously_masked_in_a_lower_tier(self):
-        members = [set(range(i * 12, (i + 1) * 12)) for i in range(6)]
-        baseline = dict.fromkeys(set.union(*members), sc.MICRO)
-        later = {w: baseline[w] for w in [0, *range(12, 19), *range(24, 53), *range(60, 65)]}
-        rows = sc.spend_rows(members, baseline, [later])
-        self.assertEqual([row["active"][0] for row in rows], [1, 7, 12, 12, 5, 5])
-        self.assertEqual([row["revenue"][0] for row in rows], [None, None, 12, 12, None, None])
-
-    def test_split_uses_baseline_counts_and_protects_sparse_returns_at_all_ages(self):
-        members = [set(range(i * 12, (i + 1) * 12)) for i in range(6)]
-        baseline = dict.fromkeys(set.union(*members), sc.MICRO)
-        sparse = {w: baseline[w] for w in range(64)}
-        rows = sc.spend_rows(members, baseline, [sparse, baseline, sparse])
-        self.assertEqual([row["n"] for row in rows[-2:]], [12, 12])
-        self.assertEqual([row["active"] for row in rows[-2:]], [[12, 12, 12], [4, 12, 4]])
-        self.assertEqual([row["revenue"] for row in rows[-2:]], [[None, 12, None], [None, 12, None]])
-
-        members[-1] = set(range(60, 64))
-        rows = sc.spend_rows(members, sparse, [baseline])
-        self.assertEqual([row["label"] for row in rows], list(sc.PAY_LABELS))
-        self.assertEqual(rows[-1]["n"], 16)
-
-    def test_block_private_fields_and_unpaired_revenue(self):
+    def test_block_private_fields_and_non_numeric_or_subcent_amounts(self):
         doc = history()
         row = doc["weeks"][0]["balance"][0]
         row["owner"] = 3
         with self.assertRaisesRegex(ValueError, "unsafe group"):
             sc.check_public(doc)
         del row["owner"]
-        row["revenue"][0] = None
-        with self.assertRaisesRegex(ValueError, "companion"):
+        for amount in (None, True, "4.00", float("inf"), float("nan"), -1, 1.001):
+            with self.subTest(amount=amount):
+                row["revenue"][0] = amount
+                with self.assertRaisesRegex(ValueError, "invalid amount"):
+                    sc.check_public(doc)
+
+    def test_checks_counts_and_revenue_past_the_first_follow_up_week(self):
+        doc = history(extra_weeks=1)
+        sc.check_public(doc)
+        row = doc["weeks"][-2]["frequency"][0]
+        row["active"][1] -= 1
+        with self.assertRaisesRegex(ValueError, "returning counts differ"):
+            sc.check_public(doc)
+        row["active"][1] += 1
+        row["revenue"][1] += 1
+        with self.assertRaisesRegex(ValueError, "returning dollars differ"):
             sc.check_public(doc)
 
     def test_sunday_rollover_reprices_each_day_and_fails_closed(self):

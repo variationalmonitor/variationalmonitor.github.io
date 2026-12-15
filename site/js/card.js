@@ -1,4 +1,4 @@
-import { buildTrend } from './retention.js';
+import { buildTrend, segmentOptions } from './retention.js';
 // The generic card renderer. A card is: title, ⓘ, view controls, one headline figure,
 // plot, legend. Source and as-of time live in the ⓘ. Everything is driven by the catalog entry.
 
@@ -1045,9 +1045,14 @@ const sizeWeekSpan = (end, offset = 0) => fmtSpan(isoDay(dayNum(end) + offset - 
 function sizeWeekControl(control, file, { tier, measure }) {
   const weekly = measure === 'weekly';
   const options = (file.weeks || []).filter(week => week[tier]?.some(row => row.n > 0 && row.active.length))
-    .map(week => ({ v: week.end.replaceAll('-', ''), label: sizeWeekSpan(week.end, weekly ? 7 : 0) })).reverse();
+    .map(({ end }) => {
+      const v = end.replaceAll('-', '');
+      if (!weekly) return { v, label: sizeWeekSpan(end) };
+      const next = isoDay(dayNum(end) + 7);
+      return { v, short: `${fmtDay(end)} → ${fmtDay(next)}`, label: `${fmtDay(end)} → ${fmtDate(next)}` };
+    }).reverse();
   // Open the heatmaps with a starting week that can show follow-up history, when available.
-  return { ...control, label: weekly ? 'Week' : control.label, options, default: (weekly ? options[0] : options[11] || options[0])?.v };
+  return { ...control, label: weekly ? 'Weeks' : control.label, options, default: (weekly ? options[0] : options[11] || options[0])?.v };
 }
 
 const sizeRevenueRatio = (base, revenue) => base > 0 && revenue != null ? revenue / base : null;
@@ -1056,9 +1061,10 @@ const SIZE_TIERS = {
   spend: { title: 'payer tier', weekly: 'Revenue, 28 days', heat: 'USD, 28 days', note: 'Payer tiers use 28 days of implied gross revenue ending with the starting week.' },
   frequency: { title: 'trading frequency', weekly: 'Days traded, 28D', heat: 'Days traded, 28D', note: 'Trading frequency counts distinct UTC days traded in the 28 days ending with the starting week.' },
 };
-const sizeTitle = ({ measure, tier }) => `${{
-  weekly: 'Weekly retention', retention: 'Trader retention', revenue: 'Implied revenue retention',
-}[measure]} by ${SIZE_TIERS[tier].title}`;
+function sizeTitle({ measure, tier }) {
+  if (measure === 'weekly') return `Weekly retention by ${SIZE_TIERS[tier].title}`;
+  return measure === 'revenue' ? 'Implied revenue retention' : 'Trader retention by starting week';
+}
 
 function buildSizeHeat(cfg, file) {
   const week = file.weeks?.find(w => w.end.replaceAll('-', '') === cfg.baseline);
@@ -1073,18 +1079,19 @@ function buildSizeHeat(cfg, file) {
     const active = returned.map((count, age) => revenueRetention ? sizeRevenueRatio(row.base, revenue[age]) : count == null ? null : count / row.n);
     return { label: row.label, tooltip: row.label, size: row.n, returned, eligible: returned.map(() => row.n), active, base: row.base, revenue };
   });
+  if (!weekly) rows.reverse();
   const width = Math.max(0, ...rows.map(row => row.active.length));
   if (!width) return notice('No complete follow-up weeks');
 
   const tier = SIZE_TIERS[cfg.tier], notes = [tier.note];
   if (weekly) {
     const limits = cfg.tier === 'frequency' ? '' : ' Ranges exclude the upper limit.';
-    notes.unshift(`Starting week ${sizeWeekSpan(week.end)}.${limits} The line marks 100% when revenue exceeds it.`);
+    notes.unshift(`Weeks end Sunday.${limits} A white line marks prior revenue when exceeded.`);
   }
-  if (cfg.tier === 'spend') notes.push('The $100K split requires at least five starting traders in each of the two upper tiers.');
-  if (weekly || revenueRetention) notes.push('Implied gross revenue divides spread collections by the Treasury share. Some amounts are withheld for small groups.');
+  if (weekly || revenueRetention) notes.push('Implied gross revenue divides spread collections by the Treasury share. Small groups can fluctuate sharply.');
   return { type: weekly ? 'size-weekly' : 'heatmap', rows, width, legend: [], fit: true, firstTrade: !weekly, sizeView: true, revenueRetention,
     groupHeader: weekly ? tier.weekly : tier.heat, notes, observedThrough: file.as_of,
+    weekEnds: Array.from({ length: width }, (_, i) => fmtDay(isoDay(dayNum(week.end)+7*(i+1)))),
     dates: Array.from({ length: width }, (_, age) => sizeWeekSpan(week.end, 7 * (age + 1))) };
 }
 
@@ -1097,9 +1104,10 @@ function sizeWeekly(view, title) {
   const ceiling = Math.max(1, ...ratios);
   function cell(value, detail, label, kind) {
     if (value == null) return h('td', { class: 'num', text: '—' });
+    const limit = kind === 'wallets' ? 1 : ceiling;
     const track = h('span', { class: 'sz-track', 'aria-hidden': 'true' },
-      h('span', { class: 'sz-fill', style: { width: `${value / ceiling * 100}%` } }),
-      ceiling > 1 ? h('span', { class: 'sz-mark', style: { left: `${100 / ceiling}%` } }) : null);
+      h('span', { class: 'sz-fill', style: { width: `${value / limit * 100}%` } }),
+      limit > 1 ? h('span', { class: 'sz-mark', style: { left: `${100 / limit}%` } }) : null);
     return h('td', { class: `num sz-${kind}`, title: label }, h('div', { class: 'sz-row' },
       h('span', { class: 'sz-detail', text: detail }), track, h('span', { class: 'sz-pct', text: fmt(value, 'pct') })));
   }
@@ -1317,7 +1325,7 @@ function buildUnlock(cfg, file) {
 
 // `days`: a time chart's periods as a table (renderDays)
 const buildDays = (cfg, file, st, app) => { const v = buildTime({ ...cfg, form: 'time' }, file, { ...st, cum: false }, app); return v && v.type === 'time' ? { type: 'days', grain: v.grain, unit: v.unit, x: v.x, series: v.series, legend: [], fit: true } : null; };
-const BUILD = { retentionTrend: buildTrend, netbars: buildNet, days: buildDays, time: buildTime, retention: buildRetention, tradingRetention: buildTradingRetention, weeklyRetention: buildWeeklyRetention, price: buildPrice, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
+const BUILD = { weeklyComparison: buildSizeHeat, retentionTrend: buildTrend, netbars: buildNet, days: buildDays, time: buildTime, retention: buildRetention, tradingRetention: buildTradingRetention, weeklyRetention: buildWeeklyRetention, price: buildPrice, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
 
 // what a view's model holds for its layout or its look, not its figures
 const NOT_FIGURES = new Set(['legend', 'plotH', 'fit', 'colors', 'color', 'notes', 'pager', 'interval', 'pick', 'missing', 'unitLabel']);
@@ -1788,6 +1796,7 @@ export class Card {
     };
     const periodOptions = c => periodChoices(c.options, file, app.G.range, refOf(app));
     const choices = (c, cfg) => {
+      if (c.choices === 'segment') return segmentOptions(c, cfg);
       if (c.choices === 'sizeWeek') return sizeWeekControl(c, file, cfg);
       const options = (c.choices === 'fdv' ? fdvChoices(file) : pointsChoices(file)).map(o => ({ v: o.v, label: o.label }));
       return { ...c, options, default: options[0]?.v };
@@ -2585,9 +2594,9 @@ function heatTable(view, caption, box) {
   const head = h('tr', null,
     h('th', { scope: 'col', text: view.groupHeader || (trader ? 'First traded' : 'First funded') }),
     h('th', { scope: 'col', class: trader ? 'num hm-total' : 'num' }, trader ? cohortCount('Traders') : 'Accounts'),
-    Array.from({ length: view.width }, (_, i) => h('th', { scope: 'col', class: 'hm-c', text: trader ? `W${i + 1}` : i === 0 ? 'Month 0' : String(i) })));
+    Array.from({ length: view.width }, (_, i) => h('th', { scope: 'col', class: 'hm-c', text: view.sizeView ? view.weekEnds[i] : trader ? `W${i + 1}` : i === 0 ? 'Month 0' : String(i) })));
   const body = view.rows.map((c, ri) => h('tr', null,
-    h('th', { scope: 'row', text: trader ? c.label : fmtMonth(String(c.month) + '-01') }),
+    h('th', { scope: 'row', text: view.sizeView ? c.label.replace('–<','–') : trader ? c.label : fmtMonth(String(c.month) + '-01') }),
     h('td', { class: trader ? 'num hm-total' : 'num' }, trader ? cohortCount(fmt(c.size, 'count')) : fmt(c.size, 'count')),
     Array.from({ length: view.width }, (_, i) => {
       const { value: v, eligible, estimated, unavailable } = cohortObservation(view, c, i);

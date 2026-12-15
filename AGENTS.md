@@ -2808,11 +2808,17 @@ reports on every build.
   has 28 prior days of coverage ends 1 Mar 2026. Count a returning wallet as reactivated after 28 full
   inactive UTC days. A follow-up percentage needs a complete following week.
 - The weekly payer chart shows all six exact headcounts, including zero and one to four (owner decision).
-  No wallet addresses or individual payments appear in these reports. For size comparisons the upper
-  payer tiers split at five starting traders per tier. Keep small-group revenue and companion amounts
-  withheld across both the old combined and new split groups. The frequency heatmap publishes trading
-  days only after five new returning wallets complete the age week, counting the initial 14 Dec
-  history together. The gate rebuilds the reports and the public package checks the aggregate fields.
+  The first-trade frequency heatmap still requires five additional returning wallets for a new
+  trading-days observation. The gate rebuilds the reports and checks public fields against the private source.
+- The owner approved full size comparisons, including groups with one to four wallets and amounts
+  that imply one wallet's revenue. Use exact collateral and payer bands for all dates. Never publish
+  addresses, wallet indices, individual transfers or private input files. A zero starting count has no
+  retention rate. A positive starting count with no returns has zero trader retention.
+- Retention now has six cards. rt.compare shows the weekly comparison. rt.trend switches between
+  weekly trends (regrouped at each prior Sunday) and a fixed starting group through later Sundays.
+  Old ac.size_cohorts links keep their selection. Chart dates mark follow-up weeks, not the baseline.
+  Run node qa/trader-retention-refresh.mjs against the local rehearsal site to exercise the automatic
+  refresh on all six cards, both trend views and the Overview copy across a simulated weekly close.
 
 ## Checks before a push
 

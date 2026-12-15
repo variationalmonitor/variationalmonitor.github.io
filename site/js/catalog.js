@@ -661,6 +661,34 @@ export const CATALOG = [
     ] }],
   },
   {
+    id: 'rt.compare', tab: 'omni/retention', span: 12, form: 'weeklyComparison', heat: 'traderSize', measure: 'weekly', title: 'Weekly retention by collateral',
+    info: 'Traders who returned the following week and their implied gross revenue relative to the prior week. Both figures use the same starting wallets.',
+    source: 'Arbitrum, Variational reports', file: 'size-cohorts', keys: ['weeks'],
+    controls: [{ key: 'tier', label: 'Group by', default: 'balance', options: [
+        { v: 'balance', label: 'Collateral' }, { v: 'spend', label: 'Implied gross revenue' }, { v: 'frequency', label: 'Trading frequency' },
+      ] }, { key: 'baseline', label: 'Week', choices:'sizeWeek', options: [] }],
+  },
+  {
+    id: 'rt.trend', compactCtl: true, tab: 'omni/retention', span: 12, form: 'retentionTrend', title: 'Weekly retention trends',
+    source: 'Arbitrum, Variational reports', file: 'size-cohorts', keys: ['weeks', 'through'], requires: 'weeks', siteEvents: false, legendRow: true,
+    info: 'Returning traders and their implied gross revenue relative to the prior week. Groups reset weekly. Above 100% means the group generated more revenue.',
+    controls: [
+      { key: 'view', label: 'View', default: 'trends', options: [
+        { v:'trends', label:'Weekly trends' },
+        { v:'fixed', label:'Fixed cohort', set:{form:'heatmap',heat:'traderSize'} },
+      ] },
+      { key: 'tier', label: 'Group by', default: 'balance', options: [
+        { v: 'balance', label: 'Collateral' }, { v: 'spend', label: 'Implied gross revenue', short:'Implied revenue' }, { v: 'frequency', label: 'Trading frequency' },
+      ] },
+      { key: 'segment', label:'Tier', choices:'segment', only:{view:'trends'}, options:[] },
+      { key: 'measure', label:'Measure', only:{view:'fixed'}, default:'retention', options:[
+        { v:'retention', label:'Trader retention', short:'Traders', set:{info:'Share of the starting week’s traders who traded in each later week. Columns show the Sunday ending each week. The starting group stays fixed.'} },
+        { v:'revenue', label:'Revenue retention', short:'Revenue', set:{info:'The same wallets’ implied gross revenue each week as a percentage of their starting week’s revenue. Columns show the Sunday ending each week.'} },
+      ] },
+      { key:'baseline', label:'Starting week', choices:'sizeWeek', only:{view:'fixed'}, options:[] },
+    ],
+  },
+  {
     id: 'ac.trader_cohorts', tab: 'omni/retention', span: 12, form: 'heatmap', heat: 'firstTrade', title: 'Trader retention by first-trade month',
     info: "For each first-trade month, each cell shows returning traders as a share of traders with a complete UTC age week. Week 1 covers days 1–7 after first trade. Recent cells can use part of a cohort. Blank cells have no eligible traders.",
     source: 'Arbitrum', file: 'first-trade-retention', also: 'first-trade-revenue', keys: ['cohorts'],
@@ -672,24 +700,6 @@ export const CATALOG = [
         source: 'Arbitrum, Variational reports',
         info: "USDC collected from each cohort’s spreads divided by the Treasury’s reported share in force each day. Transfer fees are excluded. Week 1 covers UTC days 1–7 after first observed trade. The latest reported share applies until the next report. Blank cells have no complete weeks. Hatched cells lack revenue coverage." } },
     ] }],
-  },
-  {
-    id: 'ac.size_cohorts', tab: 'omni/retention', span: 12, form: 'heatmap', heat: 'traderSize', title: 'Weekly retention by collateral',
-    info: 'Returning traders and implied gross revenue as shares of the prior week for the same starting group. Weeks run Monday to Sunday UTC.',
-    source: 'Arbitrum, Variational reports', file: 'size-cohorts', keys: ['weeks'],
-    controls: [
-      { key: 'measure', label: 'View', default: 'weekly', options: [
-        { v: 'weekly', label: 'Weekly comparison' },
-        { v: 'retention', label: 'Trader retention', set: {
-          info: 'Share of the starting week’s traders who traded again in each following week. W1 starts the following Monday UTC.' } },
-        { v: 'revenue', label: 'Revenue retention', set: {
-          info: 'Each group’s later implied gross revenue divided by its starting week’s implied gross revenue. W1 starts the following Monday UTC.' } },
-      ] },
-      { key: 'tier', label: 'Group by', default: 'balance', options: [
-        { v: 'balance', label: 'Collateral' }, { v: 'spend', label: 'Implied gross revenue' }, { v: 'frequency', label: 'Trading frequency' },
-      ] },
-      { key: 'baseline', label: 'Starting week', choices: 'sizeWeek', options: [] },
-    ],
   },
   {
     id: 'ac.new', tab: 'omni/accounts', span: 6, title: 'Newly funded accounts',

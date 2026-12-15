@@ -59,10 +59,21 @@ test('the Retention page and old Accounts links open the requested card and cont
   assert.equal(alias.tab, 'omni/retention');
   assert.equal(alias.target.id, 'ac.trader_cohorts');
 
-  const size = route('/#/omni/accounts?range=all&card=ac.size_cohorts&measure=retention&tier=spend&baseline=20261129');
-  assert.equal(size.tab, 'omni/retention');
-  assert.equal(size.target.id, 'ac.size_cohorts');
-  assert.deepEqual(q(size), { range: 'all', card: 'ac.size_cohorts', measure: 'retention', tier: 'spend', baseline: '20261129' });
+  for (const original of ['', '&measure=weekly']) {
+    const size = route(`/omni/retention?range=90d&card=ac.size_cohorts&tier=frequency&baseline=20261129${original}`);
+    assert.equal(size.tab, 'omni/retention');
+    assert.equal(size.target.id, 'rt.compare');
+    assert.deepEqual(q(size), { range: '90d', card: 'rt.compare', tier: 'frequency', baseline: '20261129' });
+  }
+  for (const measure of ['retention', 'revenue']) {
+    const size = route(`/#/omni/accounts?range=all&card=ac.size_cohorts&measure=${measure}&tier=spend&baseline=20261129`);
+    assert.equal(size.tab, 'omni/retention');
+    assert.equal(size.target.id, 'rt.trend');
+    assert.deepEqual(q(size), { range: 'all', card: 'rt.trend', view: 'fixed', measure, tier: 'spend', baseline: '20261129' });
+  }
+  const trend = route('/omni/retention?card=rt.trend&tier=frequency&segment=frequency1');
+  assert.equal(trend.target.id, 'rt.trend');
+  assert.deepEqual(q(trend), { card: 'rt.trend', tier: 'frequency', segment: 'frequency1' });
 });
 
 test('an old #/ link names the same page as its path, its own parameters kept', () => {

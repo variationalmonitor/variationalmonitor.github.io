@@ -847,3 +847,28 @@ a.tape-a:hover { color: var(--text-2); }
   .size-weekly tr > :nth-child(3) { padding-left: var(--sp-1); }
   .sz-detail { letter-spacing: -.04em; }
 }
+[data-card="rt.trend"] .hm-retention .hm .hm-c { min-width: 60px; }
+[data-card="rt.trend"] .hm-retention .hm .hm-c:last-child { min-width: calc(58px + var(--sp-5)); }
+
+[data-card="rt.trend"] .tip:has(.tier-rows) { width: max-content; max-width: none; }
+.tier-rows { grid-template-columns: 8px auto auto auto; column-gap: var(--sp-2); row-gap: var(--sp-2); }
+.tier-rows .tier-detail { color:var(--text-2); padding-inline: var(--sp-2); font-weight: var(--fw-text); }
+@media(max-width:440px) {
+  .tier-rows { column-gap:var(--sp-1); }
+  .tier-rows .tier-detail { padding-inline: var(--sp-1); }
+  .tier-rows .tip-v,.tier-rows .tip-n {font-size:var(--fs-11);}
+  [data-card="rt.trend"] .tip:has(.tier-rows) { padding-inline:var(--sp-2); }
+}
+@media(max-width:760px) {
+  [data-card="rt.trend"] .card-ctl { row-gap:var(--sp-2); }
+  [data-card="rt.trend"] .ctl { padding-inline:var(--sp-2); }
+  [data-card="rt.trend"] .ctl:is([aria-label^="View:"],[aria-label^="Group by:"],[aria-label^="Starting week:"],[aria-label^="Measure:"]) .ctl-k {display:none;}
+}
+@media(max-width:360px) {
+  [data-card="rt.trend"] .ctl { padding-inline:var(--sp-1); }
+  [data-card="rt.trend"] .card-ctl { column-gap:var(--sp-1); }
+  .tier-rows .tier-detail {padding-inline:0;}
+}
+@media(min-width:370px) and (max-width:760px) {
+  [data-card="rt.trend"] .card-ctl .ctl[aria-label^="Measure:"] .ctl-k {display:inline;}
+}

@@ -2,7 +2,6 @@
 import gzip
 import hashlib
 import json
-import math
 import struct
 from bisect import bisect_right
 from collections import Counter
@@ -19,14 +18,12 @@ DIGEST = "bec0da903488f238a8287d2ccbde143db46f5db6a14052001e2ad90ab9a5e26a"
 END = date(2026, 12, 14)
 DAY = timedelta(days=1)
 WEEK = 7 * DAY
-MINIMUM = 5
+FIRST_TRADE_MINIMUM = 5
 MICRO = 1_000_000
 BAL = (100, 1000, 10_000, 100_000, 1_000_000)
 PAY = (10, 100, 1000, 10_000, 100_000)
 BAL_LABELS = ("<$100", "$100–<$1K", "$1K–<$10K", "$10K–<$100K", "$100K–<$1M", "≥$1M")
-PAY_LABELS = ("<$10", "$10–<$100", "$100–<$1K", "$1K–<$10K", "≥$10K")
-TOP = ("$10K–<$100K", "≥$100K")
-PAY_SPLIT = PAY_LABELS[:-1] + TOP
+PAY_SPLIT = ("<$10", "$10–<$100", "$100–<$1K", "$1K–<$10K", "$10K–<$100K", "≥$100K")
 PAY_EDGES = tuple(x * MICRO for x in PAY)
 FREQ_EDGES = (2, 5, 10, 20)
 FREQ_LABELS = ("1 day", "2–4 days", "5–9 days", "10–19 days", "20–28 days")
@@ -111,56 +108,12 @@ def measure(label, members, baseline, later):
                 active=active, revenue=revenue)
 
 
-def protected_indices(counts):
-    """A known total could reveal one hidden amount. Also mask its smallest positive neighbour."""
-    positive = sorted((n, j) for j, n in enumerate(counts) if n)
-    if not positive or positive[0][0] >= MINIMUM:
-        return set()
-    return {j for rank, (n, j) in enumerate(positive) if n < MINIMUM or rank < 2}
-
-
-def protect(rows):
-    for i in range(len(rows[0]["active"])):
-        for j in protected_indices([r["active"][i] for r in rows]):
-            rows[j]["revenue"][i] = None
-
-
-def eligible(group, next_week):
-    return len(group.intersection(next_week)) >= MINIMUM
-
-
 def bands(baseline, trailing, edges):
     groups = [set() for _ in range(len(edges) + 1)]
     for owner in baseline:
         total = sum(week.get(owner, 0) for week in trailing)
         groups[bisect_right(edges, total)].add(owner)
     return groups
-
-
-def spend_rows(paid, baseline, later):
-    upper = paid[-2] | paid[-1]
-    can_split = min(len(group) for group in paid[-2:]) >= MINIMUM
-    if not can_split:
-        rows = [measure(label, group, baseline, later) for label, group in zip(PAY_LABELS, [*paid[:-2], upper])]
-        protect(rows)
-        return rows
-
-    rows = [measure(label, group, baseline, later) for label, group in zip(PAY_SPLIT, paid)]
-    # Preserve the suppression of the earlier merged payer chart, including any companion tier.
-    merged = [dict(row, revenue=row["revenue"].copy()) for row in rows[:-2]]
-    merged.append(measure(PAY_LABELS[-1], upper, baseline, later))
-    protect(merged)
-    protect(rows)
-    for row, previous in zip(rows[:-2], merged[:-1]):
-        for i, value in enumerate(previous["revenue"]):
-            if value is None:
-                row["revenue"][i] = None
-    low, high = (row["revenue"] for row in rows[-2:])
-    for i, parent in enumerate(merged[-1]["revenue"]):
-        if parent is None or low[i] is None or high[i] is None:
-            # A previously published merged total could reveal a lone withheld child by subtraction.
-            low[i] = high[i] = None
-    return rows
 
 
 def split_week(weeks, groups, ends, i, paid, weekly_days):
@@ -171,18 +124,11 @@ def split_week(weeks, groups, ends, i, paid, weekly_days):
     balances = [set() for _ in BAL_LABELS]
     for owner, tier in groups[end].items():
         balances[tier].add(owner)
-    labels = BAL_LABELS
-    if not all(eligible(g, later[0]) for g in balances[-2:]):
-        highest = balances.pop()
-        balances[-1].update(highest)
-        labels = BAL_LABELS[:-2] + ("≥$100K",)
-    result["balance"] = [measure(label, g, base, later) for label, g in zip(labels, balances)]
-    protect(result["balance"])
+    result["balance"] = [measure(label, group, base, later) for label, group in zip(BAL_LABELS, balances)]
     if paid is not None:
-        result["spend"] = spend_rows(paid, base, later)
+        result["spend"] = [measure(label, group, base, later) for label, group in zip(PAY_SPLIT, paid)]
         frequency = bands(base, [weekly_days[d] for d in ends[i-3:i+1]], FREQ_EDGES)
         result["frequency"] = [measure(label, group, base, later) for label, group in zip(FREQ_LABELS, frequency)]
-        protect(result["frequency"])
     return result
 
 
@@ -222,7 +168,7 @@ def build_bundle(source, fin, close_day, reference, first_trade=None):
     outputs = {NAME: doc}
     if first_trade is not None:
         outputs[TRENDS] = activity.trends(weeks, payer_counts, reference)
-        outputs[trade.RETENTION] = activity.first_trade_days(first_trade, MINIMUM)
+        outputs[trade.RETENTION] = activity.first_trade_days(first_trade, FIRST_TRADE_MINIMUM)
     return outputs
 
 
@@ -230,11 +176,37 @@ def check_trends(doc):
     retention_activity.check_public(doc)
 
 
+def amount_cents(value):
+    require(type(value) in (float, int), "invalid amount")
+    money = Decimal(str(value))
+    require(money.is_finite() and money >= 0 and money.as_tuple().exponent >= -2, "invalid amount")
+    return int(money * 100)
+
+
+def partition_totals(rows, span):
+    counts = [0] * (span + 1)
+    cents = [0] * (span + 1)
+    nonempty = [0] * (span + 1)
+    for row in rows:
+        require(set(row) == {"label", "n", "base", "active", "revenue"} and trade.count(row["n"]), "unsafe group")
+        require(all(isinstance(row[key], list) and len(row[key]) == span for key in ("active", "revenue")),
+                "invalid follow-up length")
+        for i, (n, amount) in enumerate(zip([row["n"], *row["active"]], [row["base"], *row["revenue"]])):
+            require(trade.count(n) and n <= row["n"], "invalid returning count")
+            value = amount_cents(amount)
+            require(n or value == 0, "nonzero dollars for an empty group")
+            counts[i] += n
+            cents[i] += value
+            nonempty[i] += bool(n)
+    # Each nonempty group can round by at most half a cent. Work in half-cents to compare totals exactly.
+    ranges = [(2 * total - n, 2 * total + n) for total, n in zip(cents, nonempty)]
+    return counts, ranges
+
+
 def check_public(doc):
-    """Allow only aggregate metrics, exact bucket names and completed dates."""
-    def money(v):
-        return type(v) in (float, int) and 0 <= v and math.isfinite(v)
-    require(set(doc) == {"as_of", "through", "weeks"} and doc["weeks"], "invalid document")
+    """Allow only aggregate metrics, complete bands and completed dates."""
+    require(set(doc) == {"as_of", "through", "weeks"} and isinstance(doc["weeks"], list) and doc["weeks"],
+            "invalid document")
     end = trade.day(doc["through"])
     require(doc["as_of"] == trade.stamp(end), "timestamp differs from weekly close")
     expected = date(2026, 2, 1)
@@ -244,53 +216,19 @@ def check_public(doc):
         span = (end - expected).days // 7
         require(span > 0 and end.weekday() == 6, "incomplete week")
         mature = expected >= date(2026, 2, 22)
-        for key in ("balance", "spend", "frequency"):
+        partitions = {"balance": BAL_LABELS, "spend": PAY_SPLIT if mature else (),
+                      "frequency": FREQ_LABELS if mature else ()}
+        totals = []
+        for key, labels in partitions.items():
             rows = week[key]
-            labels = tuple(r["label"] for r in rows)
-            if key == "balance":
-                require(labels in (BAL_LABELS, BAL_LABELS[:-2] + ("≥$100K",)), "invalid collateral bands")
-            elif key == "spend":
-                require(labels in ((PAY_LABELS, PAY_SPLIT) if mature else ((),)), "invalid payer bands")
-            else:
-                require(labels == (FREQ_LABELS if mature else ()), "invalid frequency bands")
-            for row in rows:
-                require(set(row) == {"label", "n", "base", "active", "revenue"} and trade.count(row["n"])
-                        and row["n"] >= MINIMUM and money(row["base"]), "unsafe group")
-                require(len(row["active"]) == len(row["revenue"]) == span,
-                        "invalid follow-up length")
-                for n, value in zip(row["active"], row["revenue"]):
-                    require(trade.count(n) and n <= row["n"] and (value is None or
-                            (money(value) and (n >= MINIMUM or (n == 0 and value == 0)))), "unsafe cell")
+            require(isinstance(rows, list) and tuple(r["label"] for r in rows) == labels, "invalid " + key + " bands")
             if rows:
-                for i in range(span):
-                    positives = [r for r in rows if r["active"][i]]
-                    hidden = sum(r["revenue"][i] is None for r in positives)
-                    require(hidden != 1 or len(positives) == 1, "missing companion suppression")
-                    counts = [r["active"][i] for r in rows]
-                    masked = protected_indices(counts)
-                    if key == "spend" and labels == PAY_SPLIT:
-                        # A prior combined tier may already be public. Preserve its
-                        # companion masks even if a different tier is now smaller.
-                        masked |= protected_indices(counts[:-2] + [sum(counts[-2:])])
-                    require(all(rows[j]["revenue"][i] is None for j in masked), "disclosed suppressed amount")
-            if key == "spend" and labels == PAY_SPLIT:
-                lower, upper = (row["revenue"] for row in rows[-2:])
-                require(all((a is None) == (b is None) for a, b in zip(lower, upper)), "disclosed suppressed payer split")
-        # The same starting wallets are partitioned three ways. All counts must tie
-        # at every age. Allow half a cent of rounding per printed group for dollars.
-        reference = week["balance"]
-        for rows in (week["spend"], week["frequency"]):
-            if not rows:
-                continue
-            require(sum(r["n"] for r in rows) == sum(r["n"] for r in reference), "baseline counts differ")
-            tolerance = 0.005 * (len(reference) + len(rows)) + 1e-6
-            require(abs(sum(r["base"] for r in rows) - sum(r["base"] for r in reference)) <= tolerance,
-                    "baseline dollars differ")
-            for i in range(span):
-                require(sum(r["active"][i] for r in rows) == sum(r["active"][i] for r in reference),
-                        "returning counts differ")
-                if all(r["revenue"][i] is not None for r in rows + reference):
-                    require(abs(sum(r["revenue"][i] for r in rows) -
-                                sum(r["revenue"][i] for r in reference)) <= tolerance, "returning dollars differ")
+                totals.append(partition_totals(rows, span))
+        counts, ranges = zip(*totals)
+        require(all(count[0] == counts[0][0] for count in counts), "baseline counts differ")
+        require(all(count[1:] == counts[0][1:] for count in counts), "returning counts differ")
+        for i, bounds in enumerate(zip(*ranges)):
+            require(max(lo for lo, _ in bounds) <= min(hi for _, hi in bounds),
+                    ("baseline" if i == 0 else "returning") + " dollars differ")
         expected += WEEK
     require(expected == end, "missing baseline")

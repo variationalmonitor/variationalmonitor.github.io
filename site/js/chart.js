@@ -1183,6 +1183,18 @@ function tipContent(m, i) {
     ev.forEach(e => out.push(el('div', 'tip-e', e.label)));
     const rows = el('div', 'tip-rows');
     const vis = m.series.filter(s => !s.hidden && s.values[i] != null);
+    if (m.tierDetails?.[i] && vis.length) {
+      rows.classList.add('tier-rows');
+      for (const s of vis) {
+        const row=el('div','tip-row');
+        const key=el('span','tip-key');
+        key.style.background=colorOf(s.color);
+        const label=el('span','tip-n',s.id==='traders'?'Traders':'Implied revenue');
+        row.append(key,label,el('span','tip-v tier-detail',m.tierDetails[i][s.id]),el('span','tip-v',fmt(s.values[i],'pct')));
+        rows.append(row);
+      }
+      return [...out,rows];
+    }
     const order = m.stacked ? [...vis].reverse() : vis;
     order.forEach(s => rows.append(tipRow(colorOf(s.color), fmt(s.values[i], s.unit || m.unit), s.label, '', s.mark === 'line' ? '' : s.mark === 'marker' ? 'dot' : 'sq')));
     if (!vis.length) rows.append(tipRow(null, '—', m.emptyTip?.(i) || 'No observation'));

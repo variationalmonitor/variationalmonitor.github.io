@@ -75,6 +75,14 @@ export function parse(raw = routeOf()) {
     params.set('card', 'ac.trader_cohorts');
     params.delete('view');
   }
+  if (params.get('card') === 'ac.size_cohorts' && (!params.has('measure') || params.get('measure') === 'weekly')) {
+    params.set('card', 'rt.compare');
+    params.delete('measure');
+  }
+  if (params.get('card') === 'ac.size_cohorts') {
+    params.set('card','rt.trend');
+    params.set('view','fixed');
+  }
   // a card link always lands on the card's own page, whatever route it was written for
   const target = byId(params.get('card') || '');
   if (target) { preset(aliasQuery(params.get('card'))); return { tab: target.tab, sub: '', params, target }; }

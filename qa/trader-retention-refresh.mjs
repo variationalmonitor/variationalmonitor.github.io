@@ -14,6 +14,7 @@ const novemberMoney = [123456.78, 156789.12];
 const cases = [
   { page: retention, focus: cohortCard, range: '30d', measure: 'retention', weekly: weeklyCard },
   { page: retention, focus: cohortCard, range: '30d', measure: 'revenue', weekly: weeklyCard },
+  { page: retention, focus: 'rt.trend', range: '30d', measure: 'fixed', weekly: weeklyCard },
   { page: 'overview', focus: 'ov.weekly_retention', range: '7d', weekly: 'ov.weekly_retention' },
 ];
 
@@ -27,7 +28,17 @@ function snapshot(meta, later) {
   const endWeek = later ? nextWeek : firstWeek;
   const firstWeekEligible = later ? 100 : 90;
   const firstWeekReturned = later ? 60 : 45;
+  const row = (n, active, base, revenue) => ({ label: '≥$1M', n, active, base, revenue });
+  const weeks = [{ end: '2026-11-22', balance: [row(10, later ? [8, 6] : [8], 100, later ? [90, 50] : [90])] }];
+  if (later) weeks.push({ end: '2026-11-29', balance: [row(12, [9], 200, [120])] });
+  const current = (a, b) => later ? [a, b] : [a];
   return {
+    'size-cohorts': { as_of, through: endWeek.through, weeks },
+    'retention-trends': {
+      as_of, through: endWeek.through, dates: current(firstWeek.through, nextWeek.through),
+      continued: current(120, 175), fresh: current(70, 45), recent: current(40, 25),
+      reactivated: current(20, 30), payAll: current(250, 275), pay5: current(4, 7),
+    },
     meta: { ...meta, built_at: as_of, data_as_of: as_of },
     'weekly-trader-retention': {
       through: endWeek.through,
@@ -70,6 +81,23 @@ async function verify(page, test, expected) {
   assert.equal(await weekly.locator('.hl-v').innerText(), headline);
   await page.locator('#range').getByRole('button', { name: test.range.toUpperCase(), exact: true, pressed: true }).waitFor();
   if (!expected.cohort) return;
+  // The auto refresh redraws the default comparison and also extends a pinned cohort in place.
+  await page.waitForFunction(({ fixed, cutoff }) => {
+    const card = id => document.querySelector('[data-card="' + id + '"]')?.__card?.view;
+    const newer = cutoff === '2026-12-06';
+    const mix = card('rt.activity'), pay = card('rt.tiers');
+    const compare = card('rt.compare'), trend = card('rt.trend');
+    const newest = v => v?.x?.at(-1)?.key === cutoff;
+    return newest(mix) && mix.headline.value === (newer ? 30 : 20) &&
+      newest(pay) && pay.headline.value === (newer ? 7 : 4) &&
+      compare?.rows?.[0]?.returned[0] === (newer ? 9 : 8) &&
+      compare.rows[0].revenue[0] === (newer ? 120 : 90) &&
+      (fixed ? trend?.rows?.[0]?.active.at(-1) === (newer ? 0.5 : 0.9) &&
+        trend.rows[0].base === 100 && trend.width === (newer ? 2 : 1)
+        : newest(trend) && trend.series[0].values.at(-1) === (newer ? 0.75 : 0.8) &&
+          trend.series[1].values.at(-1) === (newer ? 0.6 : 0.9));
+  }, { fixed: test.measure === 'fixed', cutoff: expected.weekly.through });
+  assert.equal(await page.locator('[data-card]').count(), 6);
 
   await page.waitForFunction(({ cell, box, through, reading }) => {
     const card = document.querySelector(box);
@@ -108,12 +136,17 @@ try {
       await page.clock.install({ time: new Date('2026-12-07T00:15:00Z') });
       const query = new URLSearchParams({ range: test.range, card: test.focus });
       if (test.measure === 'revenue') query.set('measure', 'revenue');
+      if (test.measure === 'fixed') {
+        query.set('view', 'fixed');
+        query.set('measure', 'revenue');
+        query.set('baseline', '20261122');
+      }
       await page.goto(`${base}/${test.page}/?${query}`);
       await page.locator('html.is-ready').waitFor();
       const start = expectedFor(before, test.measure), end = expectedFor(after, test.measure);
       await verify(page, test, start);
       const originalUrl = page.url();
-      const ids = test.measure ? [test.weekly, cohortCard] : [test.weekly];
+      const ids = test.measure ? [test.weekly, 'rt.activity', 'rt.tiers', 'rt.compare', 'rt.trend', cohortCard] : [test.weekly];
       await page.evaluate(ids => {
         window.retentionRefreshNodes = ids.map(id => document.querySelector(`[data-card="${id}"]`));
       }, ids);
@@ -126,7 +159,7 @@ try {
       assert.equal(page.url(), originalUrl);
       assert.ok(await page.evaluate(ids => window.retentionRefreshNodes?.length === ids.length && ids.every((id, i) =>
         window.retentionRefreshNodes[i] === document.querySelector(`[data-card="${id}"]`)), ids), 'document and card nodes stay mounted');
-      for (const name of ['meta', 'weekly-trader-retention', ...(test.measure ? ['first-trade-retention', 'first-trade-revenue'] : [])]) {
+      for (const name of ['meta', 'weekly-trader-retention', ...(test.measure ? ['first-trade-retention', 'first-trade-revenue', 'retention-trends', 'size-cohorts'] : [])]) {
         assert.ok(updated.has(name), `${name} was requested during the automatic refresh`);
       }
       assert.deepEqual(errors, []);
