@@ -19,7 +19,7 @@ PRIVATE_PATHS = frozenset({
 })
 PRIVATE_EXTENSIONS = frozenset({".gz", ".bin", ".db", ".sqlite", ".sqlite3", ".jsonl", ".enc", ".key"})
 DATA_FILES = frozenset("""
-    accounts.json weekly-trader-retention.json first-trade-retention.json first-trade-revenue.json size-cohorts.json cohorts.json cohorts_traded.json collateral-depth.json concentration.json events.json
+    accounts.json weekly-trader-retention.json first-trade-retention.json first-trade-revenue.json size-cohorts.json retention-trends.json cohorts.json cohorts_traded.json collateral-depth.json concentration.json events.json
     execution_compare.json execution_venue.json financials.json fixed-basket-volume.json flow.json flows-daily.json
     funding_map.json index.html markets_latest.json markets_listed.json markets_scope.json meta.json oi_daily.json
     olp_chain.json olp_market.json omni-points-history.csv peers_oi.json pools_snapshot.json research.json
@@ -71,11 +71,13 @@ def verify(site):
                 raise ValueError("public package contains an unrecognized data output")
             if relative.parts[0] != "data" and relative.suffix in {".json", ".csv"} and relative != Path("og/index.json"):
                 raise ValueError("public package contains data outside the designated output paths")
-            if relative.parent == Path("data") and relative.stem in (*trader_cohorts.FILES, size_cohorts.NAME):
+            if relative.parent == Path("data") and relative.stem in (*trader_cohorts.FILES, size_cohorts.NAME, size_cohorts.TRENDS):
                 try:
                     doc = json.loads((base / name).read_text(), object_pairs_hook=unique_fields)
                     if relative.stem == size_cohorts.NAME:
                         size_cohorts.check_public(doc)
+                    elif relative.stem == size_cohorts.TRENDS:
+                        size_cohorts.check_trends(doc)
                     else:
                         trader_cohorts.check_public(relative.stem, doc)
                 except (KeyError, ValueError, TypeError, OverflowError) as exc:

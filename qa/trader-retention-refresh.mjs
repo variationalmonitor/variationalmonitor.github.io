@@ -7,13 +7,13 @@ const base = process.argv[2]?.replace(/\/$/, '');
 if (!base) throw new Error('Supply the URL of the running build');
 
 const browser = await chromium.launch(process.env.VM_BROWSER_EXECUTABLE ? { executablePath: process.env.VM_BROWSER_EXECUTABLE } : {});
-const accounts = 'omni/accounts', weeklyCard = 'ac.weekly_retention', cohortCard = 'ac.trader_cohorts';
+const retention = 'omni/retention', weeklyCard = 'ac.weekly_retention', cohortCard = 'ac.trader_cohorts';
 const firstWeek = { week: '2026-11-23', through: '2026-11-29', prior: 200, returned: 120, current: 250, share: 0.6 };
 const nextWeek = { week: '2026-11-30', through: '2026-12-06', prior: 250, returned: 175, current: 275, share: 0.7 };
 const novemberMoney = [123456.78, 156789.12];
 const cases = [
-  { page: accounts, focus: cohortCard, range: '30d', measure: 'retention', weekly: weeklyCard },
-  { page: accounts, focus: cohortCard, range: '30d', measure: 'revenue', weekly: weeklyCard },
+  { page: retention, focus: cohortCard, range: '30d', measure: 'retention', weekly: weeklyCard },
+  { page: retention, focus: cohortCard, range: '30d', measure: 'revenue', weekly: weeklyCard },
   { page: 'overview', focus: 'ov.weekly_retention', range: '7d', weekly: 'ov.weekly_retention' },
 ];
 

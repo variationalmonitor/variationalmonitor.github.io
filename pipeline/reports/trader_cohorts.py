@@ -117,7 +117,7 @@ def build(source: Path, fin, close_day):
     }
 
 
-def check_public(name, doc):
+def check_public(name, doc, *, require_days=False):
     """These three public files carry only dated aggregate counts and amounts."""
     close = day(doc["through"])
     require(doc["as_of"] == stamp(close), "public timestamp does not match its close")
@@ -141,7 +141,14 @@ def check_public(name, doc):
     for row in doc["cohorts"]:
         day(row["month"] + "-01")
         if retention:
-            require(set(row) == {"month", "size", "returned", "eligible"} and count(row["size"])
+            fields = {"month", "size", "returned", "eligible"}
+            if require_days or "days" in row:
+                fields.add("days")
+                days = row.get("days")
+                require(isinstance(days, list) and len(days) == len(row["returned"]) == len(row["eligible"])
+                        and all(d is None or (count(n) and n >= 5 and count(d) and n <= d <= 7 * n)
+                                for n, d in zip(row["returned"], days)), "invalid active days")
+            require(set(row) == fields and count(row["size"])
                     and all(count(v) for v in row["eligible"]) and
                     all(v is None or count(v) for v in row["returned"]), "unexpected retention payload")
         else:

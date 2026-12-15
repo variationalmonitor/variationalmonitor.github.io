@@ -3,6 +3,7 @@
   "pages": {
     "overview": "Trading volume, open interest, revenue and accounts of Variational Omni, updated hourly.",
     "omni/markets": "Trading volume, open interest and listings of the {listed} markets on Variational Omni, by asset class and instrument.",
+    "omni/retention": "Weekly trader retention, reactivation and trading frequency on Variational Omni, grouped by first trade, collateral and implied gross revenue.",
     "omni/share": "Variational Omni's trading volume and open interest as a percentage of large exchanges and perp DEXs.",
     "omni/execution": "Round-trip cost and funding on Variational Omni beside other venues, market by market.",
     "omni/accounts": "Active accounts, accounts that traded and accounts first funded on Variational Omni.",

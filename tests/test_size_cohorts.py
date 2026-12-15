@@ -22,8 +22,11 @@ def history(small=False):
     if small:
         weeks[ends[-1]] = {i: v for i, v in amounts.items() if 11 <= i < 53 or 60 <= i < 65}
     groups = {d: {i: i % 6 for i in amounts} for d in ends}
+    activity = {d: {i: (1, 4, 8, 12, 20)[i % 5] // 4 for i in amounts} for d in ends[:3]}
+    activity[ends[3]] = {i: ((1, 4, 8, 12, 20)[i % 5] + 3) // 4 for i in amounts}
+    paid = sc.bands(weeks[ends[3]], [weeks[d] for d in ends[:4]], sc.PAY_EDGES)
     return dict(as_of=sc.trade.stamp(ends[-1]), through=ends[-1].isoformat(),
-                weeks=[sc.split_week(weeks, groups, ends, i) for i in range(4)])
+                weeks=[sc.split_week(weeks, groups, ends, i, paid if i == 3 else None, activity) for i in range(4)])
 
 
 class SizeReport(unittest.TestCase):
@@ -31,23 +34,62 @@ class SizeReport(unittest.TestCase):
         doc = history()
         sc.check_public(doc)
         self.assertEqual(doc["weeks"][2]["spend"], [])
-        row = doc["weeks"][-1]["weeklyTop"][-1]
+        self.assertEqual(doc["weeks"][2]["frequency"], [])
+        week = doc["weeks"][-1]
+        self.assertEqual([r["label"] for r in week["spend"]], list(sc.PAY_SPLIT))
+        self.assertEqual([r["label"] for r in week["frequency"]], list(sc.FREQ_LABELS))
+        self.assertEqual([r["n"] for r in week["frequency"]], [15, 15, 14, 14, 14])
+        row = week["spend"][-1]
         self.assertEqual((row["n"], row["base"], row["revenue"]), (12, 300000, [300000]))
-        row["base"] += 0.02
+        row["base"] += 1
         with self.assertRaisesRegex(ValueError, "dollars"):
             sc.check_public(doc)
+        row["base"] -= 1
+        week["weeklyTop"] = []
+        with self.assertRaisesRegex(ValueError, "invalid baseline"):
+            sc.check_public(doc)
 
-    def test_suppressed_companion_cannot_be_reconstructed_from_optional_split(self):
+    def test_suppressed_companion_cannot_be_reconstructed_from_the_split(self):
         doc = history(True)
         sc.check_public(doc)
         week = doc["weeks"][-1]
-        self.assertEqual([r["active"][0] for r in week["weeklyTop"]], [5, 5])
+        self.assertEqual([r["active"][0] for r in week["spend"][-2:]], [5, 5])
         self.assertIsNone(week["spend"][0]["revenue"][0])
-        self.assertIsNone(week["spend"][-1]["revenue"][0])
-        self.assertTrue(all(r["revenue"][0] is None for r in week["weeklyTop"]))
-        week["weeklyTop"][0]["revenue"][0] = 123
+        self.assertTrue(all(r["revenue"][0] is None for r in week["spend"][-2:]))
+        week["spend"][-2]["revenue"][0] = 123
         with self.assertRaisesRegex(ValueError, "suppressed"):
             sc.check_public(doc)
+
+    def test_cannot_move_the_historical_mask_to_a_different_tier(self):
+        doc = history(True)
+        rows = doc["weeks"][-1]["spend"]
+        rows[-2]["revenue"][0] = 12500
+        rows[-1]["revenue"][0] = 125000
+        rows[1]["revenue"][0] = None
+        with self.assertRaisesRegex(ValueError, "disclosed suppressed"):
+            sc.check_public(doc)
+
+    def test_split_preserves_a_companion_previously_masked_in_a_lower_tier(self):
+        members = [set(range(i * 12, (i + 1) * 12)) for i in range(6)]
+        baseline = dict.fromkeys(set.union(*members), sc.MICRO)
+        later = {w: baseline[w] for w in [0, *range(12, 19), *range(24, 53), *range(60, 65)]}
+        rows = sc.spend_rows(members, baseline, [later])
+        self.assertEqual([row["active"][0] for row in rows], [1, 7, 12, 12, 5, 5])
+        self.assertEqual([row["revenue"][0] for row in rows], [None, None, 12, 12, None, None])
+
+    def test_split_uses_baseline_counts_and_protects_sparse_returns_at_all_ages(self):
+        members = [set(range(i * 12, (i + 1) * 12)) for i in range(6)]
+        baseline = dict.fromkeys(set.union(*members), sc.MICRO)
+        sparse = {w: baseline[w] for w in range(64)}
+        rows = sc.spend_rows(members, baseline, [sparse, baseline, sparse])
+        self.assertEqual([row["n"] for row in rows[-2:]], [12, 12])
+        self.assertEqual([row["active"] for row in rows[-2:]], [[12, 12, 12], [4, 12, 4]])
+        self.assertEqual([row["revenue"] for row in rows[-2:]], [[None, 12, None], [None, 12, None]])
+
+        members[-1] = set(range(60, 64))
+        rows = sc.spend_rows(members, sparse, [baseline])
+        self.assertEqual([row["label"] for row in rows], list(sc.PAY_LABELS))
+        self.assertEqual(rows[-1]["n"], 16)
 
     def test_block_private_fields_and_unpaired_revenue(self):
         doc = history()

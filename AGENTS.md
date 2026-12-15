@@ -2797,6 +2797,23 @@ reports on every build.
   amounts and weekly trader counts before publishing size-cohorts.json. Withhold revenue for groups with
   one to four contributors and a companion group, including any corresponding weekly split.
 
+## Changes on 16 Dec 2026
+
+- Retention follows Market Share under Omni. The weekly retention line, first-trade heatmap and
+  size comparison moved from Accounts. Preserve their card IDs for shared links and the Overview copy.
+  The Accounts top-payers chart follows the range through its last closed calendar month without a
+  six-month minimum. A range shorter than a month still has one observation.
+- Build the weekly activity and payer trends, first-trade days and size reports together from the
+  verified private size seed and daily tail. No added collection. The first full week in which every day
+  has 28 prior days of coverage ends 1 Mar 2026. Count a returning wallet as reactivated after 28 full
+  inactive UTC days. A follow-up percentage needs a complete following week.
+- The weekly payer chart shows all six exact headcounts, including zero and one to four (owner decision).
+  No wallet addresses or individual payments appear in these reports. For size comparisons the upper
+  payer tiers split at five starting traders per tier. Keep small-group revenue and companion amounts
+  withheld across both the old combined and new split groups. The frequency heatmap publishes trading
+  days only after five new returning wallets complete the age week, counting the initial 14 Dec
+  history together. The gate rebuilds the reports and the public package checks the aggregate fields.
+
 ## Checks before a push
 
     /usr/bin/python3 -m unittest discover -s tests -p "test_*.py"

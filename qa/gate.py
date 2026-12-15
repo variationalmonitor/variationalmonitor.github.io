@@ -156,6 +156,8 @@ REQUIRED = {
     "tvl": ["as_of", "dates", "total"],
     "weekly-trader-retention": ["as_of", "through", "rows"],
     "size-cohorts": ["as_of", "through", "weeks"],
+    "retention-trends": ["as_of", "through", "dates", "continued", "fresh", "recent", "reactivated",
+                         "again", "follow", "pay0", "pay1", "pay2", "pay3", "pay4", "pay5", "payAll"],
     "first-trade-retention": ["as_of", "through", "first_reliable", "cohorts"],
     "first-trade-revenue": ["as_of", "through", "coverage_start", "historical_rate", "cohorts"],
     "cohorts": ["as_of", "cohorts"],
@@ -3402,8 +3404,11 @@ def check_trader_cohorts(rep, docs):
     problems = []
     try:
         outputs = trader_cohorts.build(Path(ONCHAIN_DATA), docs["financials"], docs["accounts"]["dates"][-1])
-        outputs[size_cohorts.NAME] = size_cohorts.build(Path(ONCHAIN_DATA), docs["financials"],
-                                                       docs["accounts"]["dates"][-1], outputs[trader_cohorts.WEEKLY])
+        outputs.update(size_cohorts.build_bundle(Path(ONCHAIN_DATA), docs["financials"], docs["accounts"]["dates"][-1],
+                                                outputs[trader_cohorts.WEEKLY], outputs[trader_cohorts.RETENTION]))
+        size_cohorts.check_trends(docs[size_cohorts.TRENDS])
+        size_cohorts.check_public(docs[size_cohorts.NAME])
+        trader_cohorts.check_public(trader_cohorts.RETENTION, docs[trader_cohorts.RETENTION], require_days=True)
         for name, expected in outputs.items():
             if docs.get(name) != expected:
                 problems.append(name + " differs from its private aggregate rebuild")

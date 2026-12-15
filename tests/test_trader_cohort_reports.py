@@ -55,6 +55,19 @@ class CohortReports(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"Sunday"):
             report.build(self.root,self.fin,self.close)
 
+    def test_frequency_requires_valid_day_counts_and_at_least_five_returners(self):
+        doc = report.build(self.root, self.fin, self.close)[report.RETENTION]
+        row = doc["cohorts"][0]
+        with self.assertRaisesRegex(ValueError, "active days"):
+            report.check_public(report.RETENTION, doc, require_days=True)
+        row.update(size=5, eligible=[5]*4, returned=[5, 1, 4, 0], days=[35, None, None, None])
+        report.check_public(report.RETENTION, doc, require_days=True)
+        for invalid in ([36, None, None, None], [5, 1, None, None], [5, None, 9, None],
+                        [4, None, None, None], [5], [True, None, None, None]):
+            row["days"] = invalid
+            with self.assertRaisesRegex(ValueError, "active days"):
+                report.check_public(report.RETENTION, doc)
+
     def test_public_package_rejects_raw_fields_and_values(self):
         # Only the three display outputs belong in the package.
         site = self.root/"public"

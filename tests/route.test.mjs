@@ -34,19 +34,35 @@ test('a path is its page, with its parameters', () => {
   assert.equal(route('/financials/results').tab, 'financials/results');
 });
 
-test('accounts retention links retain the requested card, range, and measure', () => {
+test('the Retention page and old Accounts links open the requested card and controls', () => {
+  const retention = route('/omni/retention?range=7d');
+  assert.equal(retention.tab, 'omni/retention');
+  assert.equal(R.pageOf(retention.tab).label, 'Retention');
+  assert.equal(R.pageOf(retention.tab).section, 'Omni');
+  assert.equal(route('/omni/accounts').tab, 'omni/accounts');
+
   const weekly = route('/omni/accounts?range=7d&card=ac.weekly_retention');
+  assert.equal(weekly.tab, 'omni/retention');
   assert.equal(weekly.target.id, 'ac.weekly_retention');
   assert.equal(weekly.params.get('range'), '7d');
 
   const cohort = route('/omni/accounts?range=all&card=ac.trader_cohorts&measure=revenue');
+  assert.equal(cohort.tab, 'omni/retention');
   assert.equal(cohort.target.id, 'ac.trader_cohorts');
   assert.equal(cohort.params.get('measure'), 'revenue');
 
   const formerView = route('/omni/accounts?range=90d&card=ac.weekly_retention&view=cohorts');
+  assert.equal(formerView.tab, 'omni/retention');
   assert.equal(formerView.target.id, 'ac.trader_cohorts');
   assert.deepEqual(q(formerView), { range: '90d', card: 'ac.trader_cohorts' });
-  assert.equal(route('/omni/accounts?card=ac.cohorts').target.id, 'ac.trader_cohorts');
+  const alias = route('/#/accounts?card=ac.cohorts');
+  assert.equal(alias.tab, 'omni/retention');
+  assert.equal(alias.target.id, 'ac.trader_cohorts');
+
+  const size = route('/#/omni/accounts?range=all&card=ac.size_cohorts&measure=retention&tier=spend&baseline=20261129');
+  assert.equal(size.tab, 'omni/retention');
+  assert.equal(size.target.id, 'ac.size_cohorts');
+  assert.deepEqual(q(size), { range: 'all', card: 'ac.size_cohorts', measure: 'retention', tier: 'spend', baseline: '20261129' });
 });
 
 test('an old #/ link names the same page as its path, its own parameters kept', () => {
@@ -125,7 +141,7 @@ test('pathTo and routeOf are each other\'s inverse under the root', () => {
 test('a link to a page is followed in place; a file or another site is not', () => {
   at('/overview');
   const u = s => new URL(s, 'https://varmonitor.xyz/overview');
-  for (const s of ['/omni/markets', '/omni/markets/BTC-PERP?range=30d', '/data', '/#/omni/share', '/markets'])
+  for (const s of ['/omni/markets', '/omni/markets/BTC-PERP?range=30d', '/omni/retention', '/data', '/#/omni/share', '/markets'])
     assert.equal(R.isRoute(u(s)), true, s);
   for (const s of ['/data/meta.json', '/data/meta.json#x', '/og/overview.png', '/store/manifest.json', '/sitemap.xml', '/favicon.svg',
     '/css/base.css', 'https://arbiscan.io/address/0x1', 'https://research.example/piece'])

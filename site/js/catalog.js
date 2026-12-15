@@ -58,6 +58,7 @@ export const NAV = [
           },
           // Omni against the large exchanges and the perp DEXs (share.json)
           { id: 'omni/share', label: 'Market Share' },
+          { id: 'omni/retention', label: 'Retention' },
           { id: 'omni/execution', label: 'Execution' },
           { id: 'omni/accounts', label: 'Accounts' },
           { id: 'omni/deposits', label: 'Deposits' },
@@ -635,21 +636,45 @@ export const CATALOG = [
     headline: { rule: 'last', label: 'Within {window}', delta: 'pct' },
   },
   {
-    id: 'ac.weekly_retention', tab: 'omni/accounts', span: 12, ...WEEKLY_TRADER_RETENTION,
+    id: 'ac.weekly_retention', tab: 'omni/retention', span: 6, ...WEEKLY_TRADER_RETENTION,
   },
   {
-    id: 'ac.trader_cohorts', tab: 'omni/accounts', span: 12, form: 'heatmap', heat: 'firstTrade', title: 'Trader retention by first-trade month',
+    id: 'rt.activity', tab: 'omni/retention', span: 6, form: 'retentionTrend', title: 'Weekly traders by activity',
+    file: 'retention-trends', keys: ['continued','fresh','recent','reactivated','follow'], source: 'Arbitrum', siteEvents: false, legendRow: true,
+    info: 'Each wallet counts once per UTC week. Retained traders also traded the prior week. New traders first appear in the record. Reactivated traders returned after 28 full inactive days. Other returners missed the prior week but had a shorter break. Spreads identify trades from 24 Jan 2026.',
+    controls: [{ key: 'view', label: 'View', default: 'count', options: [
+      { v: 'count', label: 'Traders' },
+      { v: 'share', label: 'Share', set: { title: 'Weekly trader share by activity' } },
+      { v: 'follow', label: 'Next-week retention', set: { title: 'Reactivated trader retention',
+        info: 'Share of traders returning after 28 full inactive days who traded again the following Monday–Sunday UTC. Each point marks the week they returned after inactivity. Only complete follow-up weeks count.' } },
+    ] }],
+  },
+  {
+    id: 'rt.tiers', tab: 'omni/retention', span: 12, form: 'retentionTrend', title: 'Weekly traders by payer tier',
+    file: 'retention-trends', keys: ['pay0','pay1','pay2','pay3','pay4','pay5'], source: 'Arbitrum, Variational reports', siteEvents: false,
+    info: 'Weekly traders grouped by 28-day implied gross revenue through Sunday. Treasury spread collections are divided by the daily Treasury share, assumed at 10% before 21 Feb 2026 and provisional since the latest report. Each wallet counts once. Ranges exclude the upper limit.',
+    controls: [{ key: 'band', label: '28D implied revenue', default: 'pay5', options: [
+        { v: 'all', label: 'All tiers' },
+        { v: 'pay0', label: '<$10' }, { v: 'pay1', label: '$10–$100' },
+        { v: 'pay2', label: '$100–$1K' }, { v: 'pay3', label: '$1K–$10K' },
+        { v: 'pay4', label: '$10K–$100K' }, { v: 'pay5', label: '$100K+' },
+    ] }],
+  },
+  {
+    id: 'ac.trader_cohorts', tab: 'omni/retention', span: 12, form: 'heatmap', heat: 'firstTrade', title: 'Trader retention by first-trade month',
     info: "For each first-trade month, each cell shows returning traders as a share of traders with a complete UTC age week. Week 1 covers days 1–7 after first trade. Recent cells can use part of a cohort. Blank cells have no eligible traders.",
     source: 'Arbitrum', file: 'first-trade-retention', also: 'first-trade-revenue', keys: ['cohorts'],
     controls: [{ key: 'measure', label: 'Measure', default: 'retention', options: [
       { v: 'retention', label: 'Retention' },
+      { v: 'frequency', label: 'Trading frequency', set: { title: 'Trading days by first-trade month',
+        info: 'Average UTC days traded per returning wallet in each complete week. W1 covers days 1–7 after the first observed trade. A new average requires at least five additional returning wallets.' } },
       { v: 'revenue', label: 'Implied gross revenue', set: { title: 'Implied gross revenue by first-trade month', asOfPath: '@first-trade-revenue.as_of',
         source: 'Arbitrum, Variational reports',
         info: "USDC collected from each cohort’s spreads divided by the Treasury’s reported share in force each day. Transfer fees are excluded. Week 1 covers UTC days 1–7 after first observed trade. The latest reported share applies until the next report. Blank cells have no complete weeks. Hatched cells lack revenue coverage." } },
     ] }],
   },
   {
-    id: 'ac.size_cohorts', tab: 'omni/accounts', span: 12, form: 'heatmap', heat: 'traderSize', title: 'Weekly retention by collateral',
+    id: 'ac.size_cohorts', tab: 'omni/retention', span: 12, form: 'heatmap', heat: 'traderSize', title: 'Weekly retention by collateral',
     info: 'Returning traders and implied gross revenue as shares of the prior week for the same starting group. Weeks run Monday to Sunday UTC.',
     source: 'Arbitrum, Variational reports', file: 'size-cohorts', keys: ['weeks'],
     controls: [
@@ -661,7 +686,7 @@ export const CATALOG = [
           info: 'Each group’s later implied gross revenue divided by its starting week’s implied gross revenue. W1 starts the following Monday UTC.' } },
       ] },
       { key: 'tier', label: 'Group by', default: 'balance', options: [
-        { v: 'balance', label: 'Collateral' }, { v: 'spend', label: 'Implied gross revenue' },
+        { v: 'balance', label: 'Collateral' }, { v: 'spend', label: 'Implied gross revenue' }, { v: 'frequency', label: 'Trading frequency' },
       ] },
       { key: 'baseline', label: 'Starting week', choices: 'sizeWeek', options: [] },
     ],
@@ -713,7 +738,7 @@ export const CATALOG = [
     id: 'ac.rev_top', tab: 'omni/accounts', span: 6, title: 'Top payers’ share of implied gross revenue',
     info: "Share of each month's gross revenue paid by the 10, 100 and 1,000 highest-paying accounts. Implied from on-chain data: USDC the Protocol Treasury collects from each account, divided by its share of spreads. Shown from April 2026, the first full month at a constant treasury share.",
     source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
-    unit: 'pct', agg: 'last', mark: 'line',
+    unit: 'pct', agg: 'last', mark: 'line', minPoints: 1,
     series: [S('top10', 'Largest 10', 'blue'), S('top100', 'Largest 100', 'teal'), S('top1000', 'Largest 1,000', 'sky')],
     headline: { rule: 'last', col: 'half', label: 'Accounts paying half', unit: 'count' },
   },

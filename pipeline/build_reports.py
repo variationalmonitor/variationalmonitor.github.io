@@ -232,7 +232,8 @@ def build(args) -> int:
         account_dates = read_json_or_none(SITE_DATA / "accounts.json")["dates"]
         source = Path(os.environ.get("VM_ONCHAIN_DATA") or Path(__file__).resolve().parents[1] / "data" / "onchain")
         outputs = trader_cohorts.build(source, fin, account_dates[-1])
-        outputs[size_cohorts.NAME] = size_cohorts.build(source, fin, account_dates[-1], outputs[trader_cohorts.WEEKLY])
+        outputs.update(size_cohorts.build_bundle(source, fin, account_dates[-1], outputs[trader_cohorts.WEEKLY],
+                                                outputs[trader_cohorts.RETENTION]))
         for name, document in outputs.items():
             write_json(SITE_DATA / (name + ".json"), document)
     except Exception as exc:

@@ -33,7 +33,7 @@ test('no card draws reported two-week averages apart, and the bands name crypto 
   assert.deepEqual(CATALOG.find(c => c.id === 'ov.volume').splitBy.parts.map(p => p.label), ['Crypto', 'TradFi']);
 });
 
-test('the Markets segment cards keep their height when one band leaves them without a legend', () => {
+test('the Markets and weekly activity cards reserve a row when a view has no legend', () => {
   const held = CATALOG.filter(c => c.legendRow).map(c => c.id).sort();
-  assert.deepEqual(held, ['mk.oi', 'mk.volume']);
+  assert.deepEqual(held, ['mk.oi', 'mk.volume', 'rt.activity']);
 });

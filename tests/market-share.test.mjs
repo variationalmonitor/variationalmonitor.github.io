@@ -14,10 +14,9 @@ const omni = NAV.flatMap(g => g.pages).find(p => p.product && p.label === 'Omni'
 // the page's cards (share.json)
 const cards = cardsOf('omni/share').filter(c => c.file === 'share');
 
-test('Market Share is the Omni page after Markets, and nothing before it moved', () => {
+test('Market Share follows Markets and precedes Retention in the Omni navigation', () => {
   const ids = omni.pages.map(p => p.id);
-  assert.deepEqual(ids.slice(0, 2), ['omni/markets', 'omni/share']);
-  assert.deepEqual(ids.slice(2), ['omni/execution', 'omni/accounts', 'omni/deposits', 'omni/olp']);
+  assert.deepEqual(ids, ['omni/markets', 'omni/share', 'omni/retention', 'omni/execution', 'omni/accounts', 'omni/deposits', 'omni/olp']);
   const page = PAGES.find(p => p.id === 'omni/share');
   assert.equal(page.label, 'Market Share');
   assert.equal(page.section, 'Omni');

@@ -8,10 +8,12 @@ from bisect import bisect_right
 from collections import Counter
 from datetime import date, timedelta
 from decimal import Decimal
+from itertools import chain
 
-from . import spreads, trader_cohorts as trade
+from . import retention_activity, spreads, trader_cohorts as trade
 
 NAME = "size-cohorts"
+TRENDS = retention_activity.NAME
 SEED = "size-seed.bin.gz"
 DIGEST = "bec0da903488f238a8287d2ccbde143db46f5db6a14052001e2ad90ab9a5e26a"
 END = date(2026, 12, 14)
@@ -24,6 +26,10 @@ PAY = (10, 100, 1000, 10_000, 100_000)
 BAL_LABELS = ("<$100", "$100–<$1K", "$1K–<$10K", "$10K–<$100K", "$100K–<$1M", "≥$1M")
 PAY_LABELS = ("<$10", "$10–<$100", "$100–<$1K", "$1K–<$10K", "≥$10K")
 TOP = ("$10K–<$100K", "≥$100K")
+PAY_SPLIT = PAY_LABELS[:-1] + TOP
+PAY_EDGES = tuple(x * MICRO for x in PAY)
+FREQ_EDGES = (2, 5, 10, 20)
+FREQ_LABELS = ("1 day", "2–4 days", "5–9 days", "10–19 days", "20–28 days")
 
 
 def require(ok, message):
@@ -105,25 +111,63 @@ def measure(label, members, baseline, later):
                 active=active, revenue=revenue)
 
 
+def protected_indices(counts):
+    """A known total could reveal one hidden amount. Also mask its smallest positive neighbour."""
+    positive = sorted((n, j) for j, n in enumerate(counts) if n)
+    if not positive or positive[0][0] >= MINIMUM:
+        return set()
+    return {j for rank, (n, j) in enumerate(positive) if n < MINIMUM or rank < 2}
+
+
 def protect(rows):
-    """A known total could reveal a lone withheld amount. Also mask its smallest positive neighbour."""
     for i in range(len(rows[0]["active"])):
-        positive = sorted((r["active"][i], j) for j, r in enumerate(rows) if r["active"][i])
-        if positive and positive[0][0] < MINIMUM:
-            for rank, (n, j) in enumerate(positive):
-                if n < MINIMUM or rank < 2:
-                    rows[j]["revenue"][i] = None
+        for j in protected_indices([r["active"][i] for r in rows]):
+            rows[j]["revenue"][i] = None
 
 
 def eligible(group, next_week):
     return len(group.intersection(next_week)) >= MINIMUM
 
 
-def split_week(weeks, groups, ends, i):
+def bands(baseline, trailing, edges):
+    groups = [set() for _ in range(len(edges) + 1)]
+    for owner in baseline:
+        total = sum(week.get(owner, 0) for week in trailing)
+        groups[bisect_right(edges, total)].add(owner)
+    return groups
+
+
+def spend_rows(paid, baseline, later):
+    upper = paid[-2] | paid[-1]
+    can_split = min(len(group) for group in paid[-2:]) >= MINIMUM
+    if not can_split:
+        rows = [measure(label, group, baseline, later) for label, group in zip(PAY_LABELS, [*paid[:-2], upper])]
+        protect(rows)
+        return rows
+
+    rows = [measure(label, group, baseline, later) for label, group in zip(PAY_SPLIT, paid)]
+    # Preserve the suppression of the earlier merged payer chart, including any companion tier.
+    merged = [dict(row, revenue=row["revenue"].copy()) for row in rows[:-2]]
+    merged.append(measure(PAY_LABELS[-1], upper, baseline, later))
+    protect(merged)
+    protect(rows)
+    for row, previous in zip(rows[:-2], merged[:-1]):
+        for i, value in enumerate(previous["revenue"]):
+            if value is None:
+                row["revenue"][i] = None
+    low, high = (row["revenue"] for row in rows[-2:])
+    for i, parent in enumerate(merged[-1]["revenue"]):
+        if parent is None or low[i] is None or high[i] is None:
+            # A previously published merged total could reveal a lone withheld child by subtraction.
+            low[i] = high[i] = None
+    return rows
+
+
+def split_week(weeks, groups, ends, i, paid, weekly_days):
     end = ends[i]
     base = weeks[end]
     later = [weeks[d] for d in ends[i+1:]]
-    result = {"end": end.isoformat(), "spend": []}
+    result = {"end": end.isoformat(), "spend": [], "frequency": []}
     balances = [set() for _ in BAL_LABELS]
     for owner, tier in groups[end].items():
         balances[tier].add(owner)
@@ -134,44 +178,56 @@ def split_week(weeks, groups, ends, i):
         labels = BAL_LABELS[:-2] + ("≥$100K",)
     result["balance"] = [measure(label, g, base, later) for label, g in zip(labels, balances)]
     protect(result["balance"])
-    if i >= 3:
-        # The 28 days include the starting week. Only wallets trading in that week enter the denominator.
-        trailing = [weeks[d] for d in ends[i-3:i+1]]
-        paid = [set() for _ in range(len(PAY)+1)]
-        thresholds = tuple(x * MICRO for x in PAY)
-        for owner in base:
-            paid[bisect_right(thresholds, sum(w.get(owner, 0) for w in trailing))].add(owner)
-        if all(eligible(g, later[0]) for g in paid[-2:]):
-            result["weeklyTop"] = [measure(label, g, base, later[:1]) for label, g in zip(TOP, paid[-2:])]
-        highest = paid.pop()
-        paid[-1].update(highest)
-        result["spend"] = [measure(label, g, base, later) for label, g in zip(PAY_LABELS, paid)]
-        protect(result["spend"])
-        if result["spend"][-1]["revenue"][0] is None:
-            for row in result.get("weeklyTop", ()):
-                row["revenue"][0] = None
+    if paid is not None:
+        result["spend"] = spend_rows(paid, base, later)
+        frequency = bands(base, [weekly_days[d] for d in ends[i-3:i+1]], FREQ_EDGES)
+        result["frequency"] = [measure(label, group, base, later) for label, group in zip(FREQ_LABELS, frequency)]
+        protect(result["frequency"])
     return result
 
 
 def build(source, fin, close_day, reference):
-    from itertools import chain
+    return build_bundle(source, fin, close_day, reference)[NAME]
+
+
+def build_bundle(source, fin, close_day, reference, first_trade=None):
+    """Read the pinned history and complete daily tail once for all three public reports."""
     close = trade.day(close_day)
     seed = source.parent / "seed" / SEED
     tail = json.loads((source / "size-tail.json").read_text()) if close > END else {"days": []}
     daily = json.loads((source / "daily.json").read_text())
-    weeks, groups = weekly_inputs(chain(seed_days(seed), tail_days(tail)), daily, fin["periods"], close)
+    activity = retention_activity.Activity(close)
+    days = activity.observe(chain(seed_days(seed), tail_days(tail)))
+    weeks, groups = weekly_inputs(days, daily, fin["periods"], close)
     ends = sorted(weeks)
-    doc = dict(as_of=trade.stamp(ends[-1]), through=ends[-1].isoformat(),
-               weeks=[split_week(weeks, groups, ends, i) for i in range(len(ends)-1)])
+    require(len(ends) > 1 and all(b-a == WEEK for a, b in zip(ends, ends[1:])), "incomplete weekly history")
+    rows, payer_counts = [], {}
+    for i, end in enumerate(ends):
+        paid = None
+        if i >= 3:
+            # Freeze the trailing 28 days of spend at Sunday's close, for that week's traders only.
+            paid = bands(weeks[end], [weeks[d] for d in ends[i-3:i+1]], PAY_EDGES)
+            payer_counts[end] = tuple(map(len, paid))
+        if i + 1 < len(ends):
+            rows.append(split_week(weeks, groups, ends, i, paid, activity.weekly_days))
+    doc = dict(as_of=trade.stamp(ends[-1]), through=ends[-1].isoformat(), weeks=rows)
     check_public(doc)
     require(len(doc["weeks"]) == len(reference["rows"]) and doc["through"] == reference["through"],
             "weekly history differs")
     for week, ref in zip(doc["weeks"], reference["rows"]):
-        for rows in (week["balance"], week["spend"]):
+        for rows in (week["balance"], week["spend"], week["frequency"]):
             if rows:
                 require(sum(r["n"] for r in rows) == ref["prior"] and sum(r["active"][0] for r in rows) == ref["returned"]
                         and trade.day(week["end"]) + WEEK == trade.day(ref["through"]), "weekly counts differ")
-    return doc
+    outputs = {NAME: doc}
+    if first_trade is not None:
+        outputs[TRENDS] = activity.trends(weeks, payer_counts, reference)
+        outputs[trade.RETENTION] = activity.first_trade_days(first_trade, MINIMUM)
+    return outputs
+
+
+def check_trends(doc):
+    retention_activity.check_public(doc)
 
 
 def check_public(doc):
@@ -183,46 +239,58 @@ def check_public(doc):
     require(doc["as_of"] == trade.stamp(end), "timestamp differs from weekly close")
     expected = date(2026, 2, 1)
     for week in doc["weeks"]:
-        require(set(week) in ({"end", "spend", "balance"}, {"end", "spend", "balance", "weeklyTop"})
+        require(set(week) == {"end", "spend", "balance", "frequency"}
                 and trade.day(week["end"]) == expected, "invalid baseline")
         span = (end - expected).days // 7
         require(span > 0 and end.weekday() == 6, "incomplete week")
-        for key in ("balance", "spend", "weeklyTop"):
-            if key == "weeklyTop" and key not in week:
-                continue
+        mature = expected >= date(2026, 2, 22)
+        for key in ("balance", "spend", "frequency"):
             rows = week[key]
             labels = tuple(r["label"] for r in rows)
             if key == "balance":
                 require(labels in (BAL_LABELS, BAL_LABELS[:-2] + ("≥$100K",)), "invalid collateral bands")
             elif key == "spend":
-                require(labels == (PAY_LABELS if expected >= date(2026, 2, 22) else ()), "invalid payer bands")
+                require(labels in ((PAY_LABELS, PAY_SPLIT) if mature else ((),)), "invalid payer bands")
             else:
-                require(labels == TOP and week["spend"], "invalid weekly bands")
+                require(labels == (FREQ_LABELS if mature else ()), "invalid frequency bands")
             for row in rows:
                 require(set(row) == {"label", "n", "base", "active", "revenue"} and trade.count(row["n"])
                         and row["n"] >= MINIMUM and money(row["base"]), "unsafe group")
-                require(len(row["active"]) == len(row["revenue"]) == (1 if key == "weeklyTop" else span),
+                require(len(row["active"]) == len(row["revenue"]) == span,
                         "invalid follow-up length")
                 for n, value in zip(row["active"], row["revenue"]):
                     require(trade.count(n) and n <= row["n"] and (value is None or
                             (money(value) and (n >= MINIMUM or (n == 0 and value == 0)))), "unsafe cell")
-            if rows and key != "weeklyTop":
+            if rows:
                 for i in range(span):
                     positives = [r for r in rows if r["active"][i]]
                     hidden = sum(r["revenue"][i] is None for r in positives)
                     require(hidden != 1 or len(positives) == 1, "missing companion suppression")
-            if key == "weeklyTop":
-                require(all(r["active"][0] >= MINIMUM for r in rows), "insufficient weekly tier")
-                combined = week["spend"][-1]
-                require(sum(r["n"] for r in rows) == combined["n"] and
-                        sum(r["active"][0] for r in rows) == combined["active"][0], "inconsistent weekly tier")
-                for name in ("base", "revenue"):
-                    total = combined[name] if name == "base" else combined[name][0]
-                    parts = [r[name] if name == "base" else r[name][0] for r in rows]
-                    if total is None:
-                        require(all(v is None for v in parts), "disclosed suppressed parent")
-                    else:
-                        require(all(money(v) for v in parts) and abs(sum(parts) - total) < 0.010001,
-                                "inconsistent weekly dollars")
+                    counts = [r["active"][i] for r in rows]
+                    masked = protected_indices(counts)
+                    if key == "spend" and labels == PAY_SPLIT:
+                        # A prior combined tier may already be public. Preserve its
+                        # companion masks even if a different tier is now smaller.
+                        masked |= protected_indices(counts[:-2] + [sum(counts[-2:])])
+                    require(all(rows[j]["revenue"][i] is None for j in masked), "disclosed suppressed amount")
+            if key == "spend" and labels == PAY_SPLIT:
+                lower, upper = (row["revenue"] for row in rows[-2:])
+                require(all((a is None) == (b is None) for a, b in zip(lower, upper)), "disclosed suppressed payer split")
+        # The same starting wallets are partitioned three ways. All counts must tie
+        # at every age. Allow half a cent of rounding per printed group for dollars.
+        reference = week["balance"]
+        for rows in (week["spend"], week["frequency"]):
+            if not rows:
+                continue
+            require(sum(r["n"] for r in rows) == sum(r["n"] for r in reference), "baseline counts differ")
+            tolerance = 0.005 * (len(reference) + len(rows)) + 1e-6
+            require(abs(sum(r["base"] for r in rows) - sum(r["base"] for r in reference)) <= tolerance,
+                    "baseline dollars differ")
+            for i in range(span):
+                require(sum(r["active"][i] for r in rows) == sum(r["active"][i] for r in reference),
+                        "returning counts differ")
+                if all(r["revenue"][i] is not None for r in rows + reference):
+                    require(abs(sum(r["revenue"][i] for r in rows) -
+                                sum(r["revenue"][i] for r in reference)) <= tolerance, "returning dollars differ")
         expected += WEEK
     require(expected == end, "missing baseline")
