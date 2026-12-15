@@ -1,7 +1,7 @@
 """Complete UTC cohorts from classified Treasury spread collections.
 
 The checkpoint identifies an owner by their first pool's creation-order index.
-That index survives SQLite bootstrap and never appears in the aggregate files.
+That index survives SQLite bootstrap and stays in the private checkpoint and tail.
 Only completed wallet-relative weeks contribute their counts and collections.
 Amounts stay in integer micro-USDC, bucketed by collection date for later pricing.
 """
@@ -16,6 +16,7 @@ DAY = timedelta(days=1)
 FIRST_FULL_SUNDAY = FIRST + (6 - FIRST.weekday() + 7) * DAY
 WEEKLY, RETENTION, PULLS = ("weekly-trader-retention.json", "first-trade-retention.json", "first-trade-pulls.json")
 FILES = WEEKLY, RETENTION, PULLS
+SIZE_TAIL, SIZE_TAIL_START = "size-tail.json", date(2026, 12, 15)
 SEED_SHA256 = "61e3a0a0b53d2ae638862fc5ada5a3ebd89f2a2290ca7b0cc4075e370caf1582"  # digest of the verified private cold-start checkpoint
 
 
@@ -49,6 +50,7 @@ class FirstTrade:
         self.weekly = []
         self.owners = None
         self.months = []
+        self.size_tail = []
 
     def begin(self, pool_owners):
         """Map each pool in factory order to the first pool owned by its wallet."""
@@ -62,22 +64,36 @@ class FirstTrade:
     def as_date(day):
         return FIRST + day * DAY
 
-    def record(self, day, paid):
-        """Fold one verified complete UTC day. `paid` maps pool index to spread micro-USDC."""
+    def record(self, day, paid, balances=None):
+        """Fold a complete UTC day from spreads and optional closing balances in pool order and micro-USDC."""
         d = date.fromisoformat(day)
         if d < FIRST:
             return
         day_index = (d - FIRST).days
         if day_index != self.day + 1:
             raise ValueError("first-trade state does not cover the prior UTC day")
-        self.day = day_index
-        month = day[:7]
-        self.months.append(month)
         wallets = Counter()
         for pool, amount in paid.items():
             if amount <= 0:
                 raise ValueError("nonpositive first-trade spread amount")
             wallets[self.owners[pool]] += amount
+
+        if d >= SIZE_TAIL_START and (balances is not None or self.size_tail):
+            if d != SIZE_TAIL_START + len(self.size_tail) * DAY:
+                raise ValueError("size cohort history does not cover the prior UTC day")
+            settled = {}
+            if d.weekday() == 6:
+                settled = dict.fromkeys(self.week | wallets.keys(), 0)
+                if balances is None or not max(settled, default=-1) < len(balances) <= len(self.owners):
+                    raise ValueError("size cohort history is missing Sunday settlement balances")
+                for owner, balance in zip(self.owners, balances):
+                    if owner in settled:
+                        settled[owner] += balance
+            self.size_tail.append([d.isoformat(), [[owner, amount] for owner, amount in sorted(wallets.items())],
+                                   [[owner, amount] for owner, amount in sorted(settled.items())]])
+
+        self.day = day_index
+        self.months.append(day[:7])
         for owner, amount in wallets.items():
             missing = owner + 1 - len(self.first)
             if missing > 0:
@@ -108,8 +124,12 @@ class FirstTrade:
                 self.previous_week = self.week
             self.week = set()
 
+    def size_tail_output(self):
+        """Return the private wallet rows independently of the first-trade aggregates."""
+        return {"days": self.size_tail} if self.size_tail else None
+
     def snapshot(self):
-        return {
+        doc = {
             "day": self.day,
             "first": encoded(self.first),
             "last": encoded(self.last),
@@ -124,6 +144,9 @@ class FirstTrade:
             "previous_week": None if self.previous_week is None else sorted(self.previous_week),
             "weekly": self.weekly,
         }
+        if self.size_tail:
+            doc["size_tail"] = self.size_tail
+        return doc
 
     @classmethod
     def load(cls, doc):
@@ -143,6 +166,14 @@ class FirstTrade:
         previous = doc["previous_week"]
         state.previous_week = None if previous is None else set(previous)
         state.weekly = doc["weekly"]
+        if "size_tail" in doc:
+            tail = doc["size_tail"]
+            first = (SIZE_TAIL_START - FIRST).days
+            if (not isinstance(tail, list) or len(tail) != max(0, state.day - first + 1)
+                    or any(not isinstance(row, list) or len(row) != 3 or row[0] != state.as_date(i).isoformat()
+                           for i, row in enumerate(tail, first))):
+                raise ValueError("size cohort checkpoint does not cover consecutive UTC days")
+            state.size_tail = tail
         return state
 
     def outputs(self):

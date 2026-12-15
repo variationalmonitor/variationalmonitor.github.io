@@ -155,6 +155,7 @@ REQUIRED = {
     "research": ["as_of", "pieces"],
     "tvl": ["as_of", "dates", "total"],
     "weekly-trader-retention": ["as_of", "through", "rows"],
+    "size-cohorts": ["as_of", "through", "weeks"],
     "first-trade-retention": ["as_of", "through", "first_reliable", "cohorts"],
     "first-trade-revenue": ["as_of", "through", "coverage_start", "historical_rate", "cohorts"],
     "cohorts": ["as_of", "cohorts"],
@@ -3397,16 +3398,18 @@ def check_share(rep, docs, now):
 
 
 def check_trader_cohorts(rep, docs):
-    from pipeline.reports import trader_cohorts
+    from pipeline.reports import trader_cohorts, size_cohorts
     problems = []
     try:
         outputs = trader_cohorts.build(Path(ONCHAIN_DATA), docs["financials"], docs["accounts"]["dates"][-1])
+        outputs[size_cohorts.NAME] = size_cohorts.build(Path(ONCHAIN_DATA), docs["financials"],
+                                                       docs["accounts"]["dates"][-1], outputs[trader_cohorts.WEEKLY])
         for name, expected in outputs.items():
             if docs.get(name) != expected:
                 problems.append(name + " differs from its private aggregate rebuild")
     except (OSError, KeyError, TypeError, ValueError, IndexError) as exc:
         problems.append(str(exc))
-    rep.check("ties", "weekly traders and first-trade cohorts match the latest indexed close", problems)
+    rep.check("ties", "weekly traders, size and first-trade cohorts match the latest indexed close", problems)
 
 
 def check_coverage_views(rep, docs):

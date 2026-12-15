@@ -170,12 +170,23 @@ def prepare_first_trade_seed(store, env, token=None):
     """Recover the initial trader checkpoint from a fixed asset in the verified private archive."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pipeline" / "onchain"))
     from first_trade import SEED_SHA256
-    dest = Path(store) / "onchain" / "seed" / FIRST_TRADE_ASSET
-    if dest.resolve() != Path(store).resolve() / "onchain" / "seed" / FIRST_TRADE_ASSET:
+    prepare_seed(store, env, token, FIRST_TRADE_ASSET, FIRST_TRADE_RELEASE, SEED_SHA256)
+
+
+def prepare_cohort_seeds(store, env, token=None):
+    prepare_first_trade_seed(store, env, token)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from pipeline.reports import size_cohorts
+    prepare_seed(store, env, token, size_cohorts.SEED, "size-bootstrap-2026-12-14", size_cohorts.DIGEST)
+
+
+def prepare_seed(store, env, token, asset, release, digest):
+    dest = Path(store) / "onchain" / "seed" / asset
+    if dest.resolve() != Path(store).resolve() / "onchain" / "seed" / asset:
         raise ValueError("invalid seed destination")
     def check(path):
-        if hashlib.sha256(path.read_bytes()).hexdigest() != SEED_SHA256:
-            raise ValueError("unexpected first-trade seed digest")
+        if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            raise ValueError("unexpected cohort seed digest")
     if dest.is_file():
         check(dest)
         return
@@ -186,10 +197,10 @@ def prepare_first_trade_seed(store, env, token=None):
     if token:
         auth["GH_TOKEN"] = token
     with tempfile.TemporaryDirectory(dir=dest.parent) as folder:
-        subprocess.run(["gh", "release", "download", FIRST_TRADE_RELEASE,
-                        "--repo", "github.com/" + REPOSITORY, "--pattern", FIRST_TRADE_ASSET, "--dir", folder],
+        subprocess.run(["gh", "release", "download", release,
+                        "--repo", "github.com/" + REPOSITORY, "--pattern", asset, "--dir", folder],
                        env=auth, check=True, timeout=90, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        source = Path(folder) / FIRST_TRADE_ASSET
+        source = Path(folder) / asset
         check(source)
         source.chmod(0o600)
         os.replace(source, dest)
@@ -203,7 +214,7 @@ def main():
     args = parser.parse_args()
     secret = os.environ.pop("VM_ARCHIVE_WRITE_TOKEN", "")
     if args.mode == "standby-seed":
-        prepare_first_trade_seed(args.store, os.environ)
+        prepare_cohort_seeds(args.store, os.environ)
         return 0
     if not secret.strip():
         parser.error("VM_ARCHIVE_WRITE_TOKEN is required for the private archive")
@@ -217,7 +228,7 @@ def main():
                 parser.error("unexpected clone arguments")
             status = subprocess.call(clone_args(args.store), env=env)
             if status == 0 and args.command:
-                prepare_first_trade_seed(args.store, os.environ, secret.strip())
+                prepare_cohort_seeds(args.store, os.environ, secret.strip())
             return status
         verify_remote(args.store, env)
         return subprocess.call(args.command, env=env)

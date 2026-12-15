@@ -191,6 +191,10 @@ def checkpoint_first_trade_day(path):
             return None
         day = doc["rows"][doc["day"]][0]
         cohort_day = F.FirstTrade.as_date(doc["first_trade"]["day"]).isoformat()
+        # An older writer may have captured first trades but no size history.
+        # Reject that checkpoint so the existing verified first-trade replay runs.
+        if cohort_day >= F.SIZE_TAIL_START.isoformat() and not doc["first_trade"].get("size_tail"):
+            return None
         if day == cohort_day and not doc["rows"][doc["day"]][COLUMNS.index("partial")]:
             return day
     except (OSError, ValueError, KeyError, IndexError, TypeError, EOFError):
@@ -499,7 +503,7 @@ def fold_day(db, st, didx, day, lo, hi, idx_of, partial, on_spreads=None, on_dep
     if on_spreads is not None:
         on_spreads(spreads)
     if st.first_trade is not None and not partial:
-        st.first_trade.record(day, paid)
+        st.first_trade.record(day, paid, bal)
     touch(paid, st.last_paid, st.hist_paid)
     mo, seen_paid = st.mo_pull, st.paid_seen
     by_cohort = st.rev_cohort.setdefault(cur_month, {}) if paid else None
@@ -617,6 +621,8 @@ def main():
             expected = anchors[st.day][0] if st.day >= 0 else C.START_DAY
             if expected >= F.FIRST.isoformat() and cohort_day.isoformat() != expected:
                 raise SystemExit("first-trade checkpoint and indexer use different UTC closes")
+            if cohort_day >= F.SIZE_TAIL_START and not st.first_trade.size_tail:
+                raise SystemExit("size cohort checkpoint is missing completed UTC days")
         # truncate anything after the saved complete day (previous partial rows are recomputed)
         st.rows = [r for r in st.rows if not r[COLUMNS.index("partial")]]
     else:
@@ -731,6 +737,8 @@ def main():
     if st.first_trade is not None:
         for name, document in st.first_trade.outputs().items():
             write_json(os.path.join(args.out, name), document)
+        if os.environ.get("VM_ONCHAIN_SIZE_TAIL") == "1" and (tail := st.first_trade.size_tail_output()):
+            write_json(os.path.join(args.out, F.SIZE_TAIL), tail)
     if retention and (result := retention.result()) and R.validate_public(result["public"]):
         write_json(os.path.join(args.out, R.FILE), result)
 

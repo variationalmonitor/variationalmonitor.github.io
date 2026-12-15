@@ -237,6 +237,13 @@ def first_trade_stale(folder, agg, through):
         day = dt.date.fromisoformat(through)
     except (TypeError, ValueError):
         return True
+    if day >= agg.F.SIZE_TAIL_START:
+        tail = read_json(os.path.join(folder, agg.F.SIZE_TAIL))
+        entries = tail.get("days") if isinstance(tail, dict) else None
+        if (not isinstance(entries, list) or len(entries) != (day - agg.F.SIZE_TAIL_START).days + 1
+                or any(not isinstance(row, list) or len(row) != 3 or row[0] !=
+                       (agg.F.SIZE_TAIL_START + dt.timedelta(days=i)).isoformat() for i, row in enumerate(entries))):
+            return True
     for name in (agg.F.RETENTION, agg.F.PULLS):
         doc = read_json(os.path.join(folder, name))
         if not isinstance(doc, dict) or doc.get("as_of") != through:
@@ -255,6 +262,10 @@ def validate_first_trade_out(folder, checkpoint, agg, through):
             return "missing completed-day first-trade state"
         if first_trade_stale(folder, agg, through):
             return "missing or stale first-trade aggregate files"
+        if dt.date.fromisoformat(through) >= agg.F.SIZE_TAIL_START:
+            tail = completed.first_trade.size_tail_output()
+            if not tail or tail != read_json(os.path.join(folder, agg.F.SIZE_TAIL)):
+                return "private size history and completed checkpoint differ"
         expected = completed.first_trade.outputs()
         actual = {name: read_json(os.path.join(folder, name)) for name in agg.F.FILES}
         if expected != actual or expected[agg.F.RETENTION]["as_of"] != completed.rows[completed.day][0]:
@@ -382,7 +393,7 @@ def increment(args):
         cmd += ["--payouts", payout_path]
     log("+ " + " ".join(cmd))
     try:
-        code = subprocess.run(cmd, timeout=TIMEOUT_S).returncode
+        code = subprocess.run(cmd, timeout=TIMEOUT_S, env=dict(os.environ, VM_ONCHAIN_SIZE_TAIL="1")).returncode
     except subprocess.TimeoutExpired:
         code = "timeout"
     new_day = last_complete_day(run_out)

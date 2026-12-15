@@ -2784,6 +2784,19 @@ reports on every build.
   The hourly timestamp must match meta.data_as_of. Missing rates show a dash. Historical cells use the daily
   closes from funding_map.json, averaged by week on ranges over 90 days.
 
+## Changes on 15 Dec 2026
+
+- Execution resets venue marker offsets on every redraw. Only overlapping dots separate vertically.
+- Accounts shows weekly retention, first-trade cohorts, then retention by size. The starting week fixes
+  the wallets. Group by closing settlement balances or the preceding 28 days of implied gross revenue
+  including the starting week. The weekly comparison can split off $100K when both groups have at least
+  five returning wallets. The longer payer heatmaps keep the $10K and above group together.
+- Private archive bootstrap size-bootstrap-2026-12-14 contains size-seed.bin.gz, pinned by SHA-256.
+  From 15 December, the completed UTC ledger appends wallet pulls and Sunday balances to the private
+  checkpoint and size-tail.json. Neither file belongs in the public site. Reconcile the daily Treasury
+  amounts and weekly trader counts before publishing size-cohorts.json. Withhold revenue for groups with
+  one to four contributors and a companion group, including any corresponding weekly split.
+
 ## Checks before a push
 
     /usr/bin/python3 -m unittest discover -s tests -p "test_*.py"

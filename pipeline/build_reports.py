@@ -35,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from pipeline.onchain import retention  # noqa: E402
-from reports import account_revenue, collect, financials, research, spreads, token, trader_cohorts, var, var_treasury, xposts   # noqa: E402
+from reports import account_revenue, collect, financials, research, spreads, token, size_cohorts, trader_cohorts, var, var_treasury, xposts   # noqa: E402
 from reports.util import (CONFIG, SITE_DATA, STORE, TELEGRAM_CACHE, parse_time,  # noqa: E402
                           read_json_or_none, utc_now, write_json)
 from sources import docs, polymarket, telegram                           # noqa: E402
@@ -231,7 +231,9 @@ def build(args) -> int:
     try:
         account_dates = read_json_or_none(SITE_DATA / "accounts.json")["dates"]
         source = Path(os.environ.get("VM_ONCHAIN_DATA") or Path(__file__).resolve().parents[1] / "data" / "onchain")
-        for name, document in trader_cohorts.build(source, fin, account_dates[-1]).items():
+        outputs = trader_cohorts.build(source, fin, account_dates[-1])
+        outputs[size_cohorts.NAME] = size_cohorts.build(source, fin, account_dates[-1], outputs[trader_cohorts.WEEKLY])
+        for name, document in outputs.items():
             write_json(SITE_DATA / (name + ".json"), document)
     except Exception as exc:
         failures.append("trader cohorts: %s" % exc)

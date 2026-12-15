@@ -649,6 +649,24 @@ export const CATALOG = [
     ] }],
   },
   {
+    id: 'ac.size_cohorts', tab: 'omni/accounts', span: 12, form: 'heatmap', heat: 'traderSize', title: 'Weekly retention by collateral',
+    info: 'Returning traders and implied gross revenue as shares of the prior week for the same starting group. Weeks run Monday to Sunday UTC.',
+    source: 'Arbitrum, Variational reports', file: 'size-cohorts', keys: ['weeks'],
+    controls: [
+      { key: 'measure', label: 'View', default: 'weekly', options: [
+        { v: 'weekly', label: 'Weekly comparison' },
+        { v: 'retention', label: 'Trader retention', set: {
+          info: 'Share of the starting week’s traders who traded again in each following week. W1 starts the following Monday UTC.' } },
+        { v: 'revenue', label: 'Revenue retention', set: {
+          info: 'Each group’s later implied gross revenue divided by its starting week’s implied gross revenue. W1 starts the following Monday UTC.' } },
+      ] },
+      { key: 'tier', label: 'Group by', default: 'balance', options: [
+        { v: 'balance', label: 'Collateral' }, { v: 'spend', label: 'Implied gross revenue' },
+      ] },
+      { key: 'baseline', label: 'Starting week', choices: 'sizeWeek', options: [] },
+    ],
+  },
+  {
     id: 'ac.new', tab: 'omni/accounts', span: 6, title: 'Newly funded accounts',
     info: "Accounts receiving their first deposit, per UTC day. Each Omni account holds its funds in its own settlement pool on Arbitrum.",
     source: 'Arbitrum', file: 'accounts',
