@@ -21,7 +21,8 @@ What it reads
   Markets: crypto perpetuals by symbol (Hyperliquid's main dex, "k" a thousand units; Lighter by symbol; mark prices
   within 2% of Omni's), the reviewed pairs of pipeline/config/venues.json and pipeline/config/compare_pairs.json, and
   the TradFi perpetual pairs of pipeline/config/hl_pairs.json (of several Hyperliquid markets, the one with the most
-  24-hour notional volume); at most CAP a group (crypto perpetuals, TradFi perpetuals, swaps) by Omni's 24-hour volume.
+  24-hour notional volume) and pipeline/config/lighter_pairs.json (reviewed active Lighter perpetuals within 2% of
+  Omni's mark); at most CAP a group by Omni's 24-hour volume, counted per venue for TradFi perpetuals.
   Market lists, settings, marks and funding come from the panel's own answers (metaAndAssetCtxs of every perp dex,
   Lighter's /orderBookDetails): no request of their own.
   Hyperliquid: l2Book (weight 2) for each coin, once even when several markets are priced on it, finest first, then
@@ -37,14 +38,15 @@ What it reads
   Lighter, read beside Hyperliquid: first one websocket on the read-only path (lighter.STREAM; the plain path answers
   HTTP 400 on GitHub's runners), an order_book subscription per market and one market_stats subscription for all,
   for at most LT_WS_WAIT_S. For the markets it did not deliver (all of them when it is refused, the expected case on
-  the runners), REST: GET orderBookOrders per market, the largest by Omni volume first, at most LT_REST_CAP a reading,
+  the runners), REST: GET orderBookOrders per market, the largest by Omni volume first within the existing pairs and
+  then the TradFi perpetuals, at most LT_REST_CAP a reading,
   the others left out and counted; and when no market_stats came, one GET funding-rates for every market.
   Lighter's limits (docs.lighter.xyz/developers/reference/rate-limits; see pipeline/sources/lighter.py): a Standard
   account, the default, may send 60 requests per rolling minute per IP. When every websocket is refused the rest of
   the tick sends at most LT_TICK_REQUESTS in the same minute: the nine-pair capture's /orderBooks, /stream and nine
   orderBookOrders (11), the same again when the refresh samples a fresh copy (11), and the panel's
   /orderBookDetails (1), 23, counted as 25. This read adds at most 1 + LT_REST_CAP + 1 (the websocket, the books,
-  funding-rates), 22, so at most 47 of the 60. The websocket's 200 client messages a minute per IP: about 57 here.
+  funding-rates), 22, so at most 47 of the 60. The websocket has a limit of 200 client messages a minute per IP.
 
 A sample is pipeline/capture_hl.py build_samples' row at $1K, $100K and $1M, keyed by the Omni ticker (`key`), with
 `pair` naming the source of the pairing, its quotes taken from the copy the read was paired with; one funding line per
@@ -58,6 +60,7 @@ payment in one request, and the estimate is another figure.
 """
 import gzip
 import json
+import math
 import os
 import sys
 import threading
@@ -80,7 +83,7 @@ LT_LIMIT = 60            # Lighter: a Standard account's requests per rolling mi
 LT_TICK_REQUESTS = 25    # the most the rest of the tick sends Lighter in the same minute (module text)
 HL_WEIGHT_CAP = 300      # a quarter of Hyperliquid's 1200 weight a minute per IP, for this read in one reading
 L2_WEIGHT = 2
-CAP = 50                 # markets a group
+CAP = 50                 # markets a group (per venue for TradFi perpetuals)
 SIZES = {"1k": 1000, "100k": 100000, "1m": 1000000}
 PRICE_TOL = 0.02
 HOURS = 24 * 365
@@ -110,11 +113,19 @@ def group_of(cls_entry):
     return "tradfi_perp" if g == "tradfi_perp" else "swap" if g == "tradfi_swap" else "crypto" if g else None
 
 
-def plan(listings, cls, venues, extra_pairs, hl_pairs, docs, details):
-    """[market spec for build_samples] with `group` and `pair`, at most CAP a group by Omni's 24-hour volume.
+def marks_agree(omni, peer):
+    try:
+        omni, peer = float(omni), float(peer)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(omni) and math.isfinite(peer) and omni > 0 and peer > 0 and abs(peer / omni - 1) <= PRICE_TOL
+
+
+def plan(listings, cls, venues, extra_pairs, hl_pairs, docs, details, lighter_pairs=None):
+    """[market spec for build_samples] with `group` and `pair`, ranked by Omni's 24-hour volume.
 
     `docs` {dex: [meta, ctxs]} of every Hyperliquid perp dex the panel read ("" the main dex); `details` Lighter's
-    /orderBookDetails answer.
+    /orderBookDetails answer. Cap TradFi perpetuals per venue to preserve the existing Hyperliquid book plan.
     """
     vol = lambda t: float((listings.get(t) or {}).get("volume_24h") or 0)
     mark = lambda t: float((listings.get(t) or {}).get("mark_price") or 0)
@@ -144,16 +155,24 @@ def plan(listings, cls, venues, extra_pairs, hl_pairs, docs, details):
             out.append({"key": t, "omni": t, "hl": m["hl"] if m["hl"] in live else None, "hl_dex": m.get("hl_dex"),
                         "taker_fee_bps": m.get("taker_fee_bps"), "lighter": m.get("lighter"),
                         "pair": "venues.json" if m in venues["markets"] else "compare_pairs.json", "group": group_of(cls.get(t)) or "swap"})
-    for p in hl_pairs:
-        t = p["omni"]
+    lighter_pairs = lighter_pairs or {}
+    hl_tradfi = {p["omni"]: p["hl"] for p in hl_pairs}
+    for t in dict.fromkeys([*hl_tradfi, *lighter_pairs]):
         if t in reviewed or t not in listings or group_of(cls.get(t)) != "tradfi_perp":
             continue
-        choices = [c for c in p["hl"] if c in live]
-        if not choices:
+        choices = [c for c in hl_tradfi.get(t, []) if c in live]
+        coin = max(choices, key=lambda c: float(ctx[c].get("dayNtlVlm") or 0)) if choices else None
+        spec = lighter_pairs.get(t)
+        item = lt.get(spec["symbol"]) if spec else None
+        lt_spec = None
+        if (item and item.get("market_type") == "perp" and item.get("market_id") == spec["id"]
+                and marks_agree(listings[t].get("mark_price"), item.get("mark_price"))):
+            lt_spec = dict(spec, taker_fee_bps=lt_fee)
+        if not coin and not lt_spec:
             continue
-        coin = max(choices, key=lambda c: float(ctx[c].get("dayNtlVlm") or 0))
-        out.append({"key": t, "omni": t, "hl": coin, "hl_dex": coin.split(":")[0], "taker_fee_bps": None, "lighter": None,
-                    "pair": "hl_pairs.json", "group": "tradfi_perp"})
+        out.append({"key": t, "omni": t, "hl": coin, "hl_dex": coin.split(":")[0] if coin else None,
+                    "taker_fee_bps": None, "lighter": lt_spec,
+                    "pair": "hl_pairs.json" if coin else "lighter_pairs.json", "group": "tradfi_perp"})
     for t in listings:
         if t in reviewed or not t.endswith("-PERP") or group_of(cls.get(t)) != "crypto":
             continue
@@ -171,11 +190,28 @@ def plan(listings, cls, venues, extra_pairs, hl_pairs, docs, details):
                     "pair": "symbol", "group": "crypto"})
     out.sort(key=lambda m: (-vol(m["key"]), m["key"]))
     kept, per = [], {}
+    tradfi_hl = tradfi_lt = 0
     for m in out:
-        if per.get(m["group"], 0) < CAP:
-            per[m["group"]] = per.get(m["group"], 0) + 1
+        group = m["group"]
+        if group == "tradfi_perp":
+            hl_live = m["hl"] and tradfi_hl < CAP
+            lt_live = m["lighter"] and tradfi_lt < CAP
+            if hl_live or lt_live:
+                tradfi_hl += bool(hl_live)
+                tradfi_lt += bool(lt_live)
+                kept.append(dict(m, hl=m["hl"] if hl_live else None, hl_dex=m["hl_dex"] if hl_live else None,
+                                 lighter=m["lighter"] if lt_live else None,
+                                 pair=m["pair"] if hl_live else "lighter_pairs.json"))
+        elif per.get(group, 0) < CAP:
+            per[group] = per.get(group, 0) + 1
             kept.append(m)
     return kept, ctx
+
+
+def lighter_ids(markets):
+    """Existing markets keep their volume order in REST fallback. A book shared across groups is read once."""
+    ordered = sorted(markets, key=lambda m: m["group"] == "tradfi_perp")
+    return list(dict.fromkeys(m["lighter"]["id"] for m in ordered if m.get("lighter")))
 
 
 def largest_quoted(listing):
@@ -452,9 +488,11 @@ class Reader:
         cls = _json(os.path.join(CONFIG, "classification.json"), {})
         extra = _json(os.path.join(CONFIG, "compare_pairs.json"), {}).get("markets", [])
         hl_pairs = _json(os.path.join(CONFIG, "hl_pairs.json"), {}).get("pairs", [])
+        lt_pairs = _json(os.path.join(CONFIG, "lighter_pairs.json"), {}).get("pairs", {})
         docs = self._panel_docs()
         hl_docs = {k[3:]: v for k, v in docs.items() if k.startswith("hl:")}
-        markets, ctx = plan(listings, cls.get("listings", {}), venues, extra, hl_pairs, hl_docs, docs.get("lighter:orderBookDetails"))
+        markets, ctx = plan(listings, cls.get("listings", {}), venues, extra, hl_pairs, hl_docs,
+                            docs.get("lighter:orderBookDetails"), lighter_pairs=lt_pairs)
         # the Omni copy to pair with: the refresh's fresh copy, else the tick's own reading
         self.go.wait(RELEASE_WAIT_S)
         t0 = self.clock()
@@ -467,7 +505,7 @@ class Reader:
             except Exception as exc:          # an unreadable copy: the reading's quotes, and the log says so
                 omni["copy"] = "reading (refresh copy unreadable: %s)" % type(exc).__name__
         # Lighter on a thread of its own, beside Hyperliquid
-        lt_ids = [m["lighter"]["id"] for m in markets if m.get("lighter")]
+        lt_ids = lighter_ids(markets)
         lt_box = {}
 
         def lighter_part():
@@ -609,10 +647,13 @@ class Reader:
 
 def annual(value, per):
     """A Lighter funding rate annualised: `per` 100 for percent per hour (market_stats), 8 for a fraction per 8 hours
-    (REST funding-rates). None when it is not a number."""
+    (REST funding-rates). None when it is not a finite rate."""
+    if isinstance(value, bool):
+        return None
     try:
-        return None if value in (None, "") else round(float(value) * (HOURS / 100.0 if per == 100 else 3 * 365), 6)
-    except (TypeError, ValueError):
+        rate = float(value) * (HOURS / 100.0 if per == 100 else 3 * 365)
+        return round(rate, 6) if math.isfinite(rate) else None
+    except (TypeError, ValueError, OverflowError):
         return None
 
 

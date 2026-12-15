@@ -582,10 +582,10 @@ export const CATALOG = [
   {
     // every market Omni shares with Hyperliquid or Lighter (execution_compare.json, pipeline/compare.py): crypto
     // perpetuals paired by symbol as the venue panel pairs them, TradFi swaps where venues.json carries a reviewed pair,
-    // TradFi perpetuals where hl_pairs.json does. The title says what is drawn: it follows the Metric control (`set.title`);
+    // TradFi perpetuals from hl_pairs.json and lighter_pairs.json. The title says what is drawn: it follows the Metric control (`set.title`);
     // the Data page lists the card once, under this cost title
     id: 'ex.venue', tab: 'omni/execution', span: 12, form: 'dots', dots: 'venue', title: 'Round-trip cost by venue',
-    info: "Round-trip cost: basis points to open and immediately close a position of the selected size, from Omni's quoted spread and other venues' order books, with taker fees when included. Funding: the annualised rate longs pay. Markets shared with either venue, ranked by Omni volume, appear once they have enough samples.",
+    info: "Median round-trip cost uses Omni's spread and other venues' order books, plus optional taker fees. Funding averages the annualised rates longs pay. Triangles mark off-scale rates. Omni and at least one other venue each need eight samples. Sample periods can differ by venue.",
     // a row's market name opens that market's page (`opens`), as a row of the Markets table does
     source: 'Omni API and venue order books', file: 'execution_compare', unit: 'bps', keys: ['range'], showFirst: 15, compactCtl: true, opens: 'omni/markets',
     controls: [
@@ -595,7 +595,7 @@ export const CATALOG = [
       // groups or more, and below, a metric or size with another venue's figure in the group shown
       { key: 'group', label: 'Markets', default: 'swap', options: [{ v: 'all', label: 'All', needs: 'groups' }, { v: 'crypto', label: 'Crypto perpetuals', needs: 'group:crypto' },
         { v: 'tradfi_perp', label: 'TradFi perpetuals', needs: 'group:tradfi_perp' }, { v: 'swap', label: 'Swaps', needs: 'group:swap' }] },
-      { key: 'metric', label: 'Metric', default: 'cost', options: [{ v: 'cost', label: 'Round-trip cost' },
+      { key: 'metric', label: 'Metric', default: 'cost', options: [{ v: 'cost', label: 'Round-trip cost', needs: 'cost' },
         { v: 'funding', label: 'Funding', needs: 'funding', set: { title: 'Annualised funding rates by venue' } }] },
       // Size and Fees apply to cost only (`only`): under Funding they are hidden. Excluded is offered only where a venue's
       // cost in view carries a known fee above zero: elsewhere it draws what Included draws, and Included stays, so a

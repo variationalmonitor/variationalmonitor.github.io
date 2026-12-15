@@ -72,6 +72,7 @@ import importlib.util
 import io
 import json
 import lzma
+import math
 import os
 import re
 import subprocess
@@ -2179,7 +2180,15 @@ def compare_obs(lines, win):
     return o
 
 
-def compare_rates(cfg):
+def compare_lighter_pairs():
+    try:
+        pairs = strict_load(os.path.join(ROOT, "pipeline", "config", "lighter_pairs.json")).get("pairs", {})
+    except (OSError, ValueError):
+        return {}
+    return {ticker: pair["symbol"] for ticker, pair in pairs.items()}
+
+
+def compare_rates(cfg, lighter_pairs=None):
     """Verified per-side taker rates for the individual instrument a sample priced."""
     try:
         extra = strict_load(os.path.join(ROOT, "pipeline", "config", "compare_pairs.json")).get("markets", [])
@@ -2188,10 +2197,14 @@ def compare_rates(cfg):
     reviewed = {m["omni"]: m for m in extra}
     reviewed.update({m["omni"]: m for m in cfg["markets"]})
     hl_ok, lt_ok = cfg["hyperliquid"]["verified_taker_bps"], list(cfg["lighter"]["verified_taker_bps"])
+    if lighter_pairs is None:
+        lighter_pairs = compare_lighter_pairs()
 
     def rates(t, v, instrument):
         m = reviewed.get(t)
         if v == "lighter":
+            if t in lighter_pairs and lighter_pairs[t] != instrument:
+                return []
             lt = (m.get("lighter") or {}) if m else None
             return lt_ok if lt is None or (lt.get("taker_fee_bps") is not None and lt.get("symbol") == instrument) else []
         if m and (m.get("taker_fee_bps") is None or m.get("hl") != instrument):
@@ -2240,7 +2253,7 @@ def check_execution_compare(rep, docs):
     rounding (hl_round, the median of hl_round_bps over the samples its cost counts); each venue's all-in median and fee from
     each sample's own fee reading; the verdicts, fees excluded and included, on the unrounded figures, each sample's cost
     less its own rounding; funding means; each only from 8 samples or readings (the floor), and compare/ only while the
-    publish switch is on. Rows: at most 50 in each group (crypto perpetuals, TradFi perpetuals, swaps)."""
+    publish switch is on. Rows: at most 50 per group and per venue for TradFi perpetuals."""
     doc, bad = docs.get("execution_compare") or {}, []
     try:
         cfg = strict_load(os.path.join(ROOT, "pipeline", "config", "venues.json"))
@@ -2251,15 +2264,32 @@ def check_execution_compare(rep, docs):
     if win != cfg.get("match_window_s"):
         bad.append("window_s %r, venues.json match_window_s %r" % (win, cfg.get("match_window_s")))
     cost, fund = compare_samples(cfg)
-    rates = compare_rates(cfg)
+    lighter_pairs = compare_lighter_pairs()
+    rates = compare_rates(cfg, lighter_pairs)
     rows = {r.get("ticker"): r for r in (docs.get("markets_latest") or {}).get("rows", [])}
+    tradfi = {t for t, row in rows.items() if row.get("group") == "tradfi_perp"}
+    hl_tradfi = {t for (t, _), held in cost.items() if t in tradfi and any(r.get("hl") for ls in held.values() for _, r, _ in ls)}
+    hl_tradfi.update(t for t, held in fund.items() if t in tradfi and any(r.get("hl") for _, r in held.values()))
+    instruments = {(t, r.get("lighter")) for (t, _), held in cost.items() if t in tradfi
+                   for ls in held.values() for _, r, _ in ls if r.get("lighter") or r.get("lighter_book_bps") is not None}
+    instruments.update((t, r.get("lighter")) for t, held in fund.items() if t in tradfi for _, r in held.values()
+                       if r.get("lighter") or r.get("lighter_funding") is not None or r.get("lighter_funding_next") is not None)
+    wrong = [(t, str(symbol)) for t, symbol in instruments if t not in lighter_pairs or symbol != lighter_pairs[t]]
+    if wrong:
+        bad.append("unreviewed Lighter TradFi pairs in the sample store: %s" % sorted(wrong)[:6])
+    lt_tradfi = {t for t, symbol in instruments if symbol}
     have = {t for (t, _), v in cost.items() if v} | {t for t, v in fund.items() if v}
     group = lambda r: {"tradfi_perp": "tradfi_perp", "tradfi_swap": "swap"}.get(r.get("group"), "crypto")
     want, per = [], {}
     for t in sorted((t for t in have if t in rows), key=lambda t: (-(rows[t].get("vol24h") or 0), t)):
         g = group(rows[t])
-        if per.get(g, 0) < COMPARE_CAP:              # at most 50 in each group the page's Markets control offers
-            per[g] = per.get(g, 0) + 1
+        counts = [(g, "hl")]
+        if g == "tradfi_perp" and t in lt_tradfi:
+            counts = counts + [(g, "lighter")] if t in hl_tradfi else [(g, "lighter")]
+        eligible = [key for key in counts if per.get(key, 0) < COMPARE_CAP]
+        if eligible:
+            for key in eligible:
+                per[key] = per.get(key, 0) + 1
             want.append(t)
     off = [m.get("key") for m in doc.get("markets") or [] if m.get("key") in rows and m.get("group") != group(rows[m["key"]])]
     if off:
@@ -2325,10 +2355,14 @@ def check_execution_compare(rep, docs):
                 fl = [r for d, r in (fund.get(t) or {}).values() if start is None or d >= start]
                 fu = got.get("funding") or {}
                 for k in ("omni", "hl", "lighter"):
-                    xs = [r[k + "_funding"] for r in fl if r.get(k + "_funding") is not None]
+                    xs = [r[k + "_funding"] for r in fl if type(r.get(k + "_funding")) in (int, float)
+                          and math.isfinite(r[k + "_funding"])]
                     x = sum(xs) / len(xs) if len(xs) >= COMPARE_FLOOR else None
                     n += 1
-                    if (x is None) != (fu.get(k) is None) or (x is not None and abs(x - fu[k]) > 2e-6):
+                    actual = fu.get(k)
+                    if ((x is None) != (actual is None)
+                            or (x is not None and (type(actual) not in (int, float) or not math.isfinite(actual)
+                                                   or abs(x - actual) > 2e-6))):
                         bad.append("%s %s funding %s: %r, the store gives %r" % (label, t, k, fu.get(k), x))
     rep.check("ties", "execution_compare against the sample store (rows, medians, roundings, fees, verdicts, funding means)", bad[:12],
               "%d markets, %d figures recomputed, readings %s, ranges end %s" % (len(want), n, doc.get("readings"), end))

@@ -479,7 +479,7 @@ function dotsOption(m, W) {
   const all = m.series.flatMap(s => s.values);
   const ax = m.axis || {};
   // log: the plot draws log10 of each value (a value at or below the lowest tick sits on it); clip: a linear axis over
-  // the given range, a value beyond it pinned at the edge (its figure is printed beside it, overlays)
+  // the given range, with outward triangles for off-scale values. Tooltips read the original series.
   let sc, toX = v => v;
   if (ax.kind === 'log') {
     const r = logRange(all);
@@ -489,7 +489,6 @@ function dotsOption(m, W) {
   } else if (ax.kind === 'clip') {
     sc = scaleOf(ax.lo, ax.hi);
     toX = v => Math.max(sc.lo, Math.min(sc.hi, v));
-    m.clip = { lo: sc.lo, hi: sc.hi };
   } else {
     const hi = Math.max(0, ...all.map(v => v || 0)), lo = Math.min(0, ...all.map(v => v || 0));
     // the value axis: three or four round steps
@@ -497,11 +496,42 @@ function dotsOption(m, W) {
   }
   const xFmt = ax.kind === 'log' ? v => fmt(10 ** v, m.unit, { axis: true }) : axisFmt(m.unit, sc.lo, sc.hi, sc.step);
   const tickR = Math.ceil(textWidth(xFmt(sc.hi), `400 11px ${t.mono}`) / 2) + 8;
+  // Keep x exact. Separate adjacent markers only where their circles would overlap at this width.
+  const px = (W - labW - tickR) / (sc.hi - sc.lo);
+  const offsets = m.cats.map((_, i) => {
+    const visible = m.series.filter(s => {
+      const v = s.values[i];
+      return v != null && (ax.kind !== 'clip' || (v >= sc.lo && v <= sc.hi));
+    }).sort((a, b) => a.values[i] - b.values[i]);
+    const dy = new Map();
+    for (let a = 0, b; a < visible.length; a = b) {
+      b = a + 1;
+      while (b < visible.length && (toX(visible[b].values[i]) - toX(visible[b - 1].values[i])) * px < 11) b++;
+      for (let j = a; j < b; j++) dy.set(visible[j], (j - (a + b - 1) / 2) * 11);
+    }
+    return dy;
+  });
+  function point(v, i, series) {
+    if (v == null) return null;
+    const value = [toX(v), i];
+    const dy = offsets[i].get(series);
+    if (dy) return { value, symbolOffset: [0, dy] };
+    if (ax.kind !== 'clip' || (v >= sc.lo && v <= sc.hi)) return value;
+
+    // Keep coincident venues distinct, including when a third rate lies right on the axis limit.
+    const left = v < sc.lo;
+    const outside = m.series.filter(s => s.values[i] != null && (left ? s.values[i] < sc.lo : s.values[i] > sc.hi));
+    const offset = (outside.indexOf(series) - (outside.length - 1) / 2) * 10;
+    return {
+      value, symbol: 'triangle', symbolSize: 9, symbolRotate: left ? 90 : -90,
+      symbolOffset: [left ? -10 : 10, offset], itemStyle: { borderWidth: 1 },
+    };
+  }
   const dot = (s, z) => ({
     type: 'scatter', name: s.label, silent: true, z, symbol: 'circle', symbolSize: 11,
     itemStyle: { color: colorOf(s.color), borderColor: t.card, borderWidth: 2, opacity: 1 },
     emphasis: { scale: false },
-    data: s.values.map((v, i) => (v == null ? null : [toX(v), i])),
+    data: s.values.map((v, i) => point(v, i, s)),
   });
   return {
     backgroundColor: 'transparent', textStyle: { fontFamily: t.sans },
@@ -693,7 +723,13 @@ export class Chart {
     this.ec.on('mousemove', p => { if (this.model && this.model.type === 'treemap') this.treeHover(p); });
     this.ec.on('click', p => { const it = p.data && p.data.item; if (it && this.model && this.model.onPick) this.model.onPick(it); });
     // a dot plot whose rows open a page (`onRow`): its row label is the link
-    this.ec.on('click', p => { const m = this.model; if (m && m.onRow && p.componentType === 'yAxis') m.onRow(m.cats.indexOf(p.value)); });
+    this.ec.on('click', p => {
+      const m = this.model;
+      if (!m?.onRow || p.componentType !== 'yAxis') return;
+      // On touchscreens ECharts can expand a market label's hit area over a funding marker.
+      if (m.axis?.kind === 'clip' && p.event.offsetX >= this.rect().x - 16) return;
+      m.onRow(m.cats.indexOf(p.value));
+    });
     // a click on the plot opens the next level (`vm:pick`, which app.js hands to inspect.js)
     zr.on('click', e => this.pick(this.under(e.offsetX, e.offsetY)));
     if (this.model) this.render(this.model, true);
@@ -814,20 +850,6 @@ export class Chart {
         const x = Math.round(k.x) + 0.5;
         g.push({ type: 'line', silent: true, z: 0, shape: { x1: x, y1: r.y, x2: x, y2: r.y + r.height }, style: { stroke: GRID, lineWidth: 1 } });
         g.push({ type: 'text', silent: true, z: 1, x: k.x, y: r.y + r.height + 12, style: { text: fmt(k.v, m.unit, { axis: true }), fill: t.text3, font, textAlign: 'center' } });
-      });
-    }
-    if (m && m.type === 'dots' && r && m.clip) {
-      // a value beyond a clipped axis: its dot sits on the edge, its figure beside it in the muted text colour
-      const font = `400 11px ${t.mono}`;
-      m.cats.forEach((_, i) => {
-        const y = this.ec.convertToPixel({ yAxisIndex: 0 }, i);
-        [['lo', v => v < m.clip.lo], ['hi', v => v > m.clip.hi]].forEach(([side, beyond]) => {
-          const vals = m.series.map(s => s.values[i]).filter(v => v != null && beyond(v));
-          if (!vals.length) return;
-          const edge = this.ec.convertToPixel({ xAxisIndex: 0 }, side === 'lo' ? m.clip.lo : m.clip.hi);
-          const text = vals.sort((a, b) => a - b).map(v => fmt(v, m.unit)).join(', ');
-          g.push({ type: 'text', silent: true, z: 8, x: side === 'lo' ? edge + 10 : edge - 10, y: y - 6, style: { text, fill: t.text3, font, textAlign: side === 'lo' ? 'left' : 'right' } });
-        });
       });
     }
     if (m && m.type === 'dots' && r && m.missing) {
@@ -1182,6 +1204,7 @@ function tipContent(m, i) {
   } else {
     if (!m.rowOk[i]) rows.append(tipRow(null, '\u2014', m.missing || 'No observation'));
     else m.series.forEach(s => { if (s.values[i] != null) rows.append(tipRow(colorOf(s.color), fmt(s.values[i], m.unit), s.labels ? s.labels[i] : s.label, '', 'dot')); });
+    for (const label of m.unavailable?.[i] || []) rows.append(tipRow(null, '—', label));
     (m.extra || []).forEach(x => rows.append(tipRow(null, fmt(x.values[i], x.unit), x.label)));
   }
   out.push(rows);

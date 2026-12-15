@@ -149,6 +149,69 @@ class Compare(unittest.TestCase):
                          {"UKOIL-SWAP", "COPP-SWAP", "HOIL-SWAP"})
         self.assertTrue(all(m["underlying"].get("match") for m in C.reviewed(CONFIG)))
 
+    def test_lighter_tradfi_appears_after_historical_hyperliquid_only_samples(self):
+        ticker = "US500-PERP"
+        latest = {"rows": [{"ticker": ticker, "group": "tradfi_perp", "vol24h": 9.0}]}
+        write(self.store, "compare", "2026-12-02", [
+            dict(cost("20261202T0700Z", ticker, "100k", 3.0, hl=1.0, hl_fee=0.9), hl="xyz:SPY", pair="hl_pairs.json"),
+            dict(cost("20261202T0730Z", ticker, "100k", 3.0, lt=2.0, lighter="SPY"), hl=None, pair="lighter_pairs.json"),
+            {"snap": "20261202T0730Z", "key": ticker, "kind": "funding", "lighter_funding": 0.1, "lighter": "SPY"},
+        ])
+        doc = C.build(CONFIG, self.store, latest)
+        self.assertEqual((doc["markets"][0]["hl"], doc["markets"][0]["lighter"]), ("xyz:SPY", "SPY"))
+        cell = doc["range"]["All"][ticker]["100k"]
+        self.assertEqual((cell["hl_all"], cell["lighter_all"], cell["lighter_fee"]), (2.8, 2.0, 0.0))
+        self.assertEqual(doc["range"]["All"][ticker]["funding"]["lighter"], 0.1)
+        self.assertEqual(C.daily(CONFIG, self.store, {ticker})[ticker]["cost"]["100k"]["lighter"], [2.0])
+        self.assertEqual(C.fee_rates(CONFIG, ticker)("lighter", "US500"), ())
+
+        with mock.patch.object(gate, "STORE", self.store):
+            rep = gate.Report()
+            gate.check_execution_compare(rep, {"execution_compare": doc, "markets_latest": latest})
+            self.assertEqual(rep.rows[-1][2], "pass", rep.rows[-1])
+            write(self.store, "compare", "2026-12-02", [
+                {"snap": "20261202T0800Z", "key": ticker, "kind": "funding", "lighter_funding": 0.1, "lighter": "US500"},
+            ])
+            doc = C.build(CONFIG, self.store, latest)
+            rep = gate.Report()
+            gate.check_execution_compare(rep, {"execution_compare": doc, "markets_latest": latest})
+            self.assertTrue(any("unreviewed Lighter TradFi" in p for p in rep.rows[-1][3]))
+
+    def test_tradfi_rank_keeps_room_for_both_venues(self):
+        ranked = ["US500-PERP", "QQQ-PERP", "NVDA-PERP", "AAPL-PERP"]
+        latest = {"rows": [{"ticker": ticker, "group": "tradfi_perp", "vol24h": 9.0 - i} for i, ticker in enumerate(ranked)]}
+        write(self.store, "compare", "2026-12-02", [
+            dict(cost("20261202T0730Z", "US500-PERP", "100k", 3.0, lt=2.0, lighter="SPY"), hl=None),
+            dict(cost("20261202T0730Z", "QQQ-PERP", "100k", 3.0, lt=2.0, lighter="QQQ"), hl=None),
+            dict(cost("20261202T0730Z", "NVDA-PERP", "100k", 3.0, hl=2.0), hl="xyz:NVDA"),
+            dict(cost("20261202T0730Z", "AAPL-PERP", "100k", 3.0, hl=2.0), hl="xyz:AAPL"),
+        ])
+        with mock.patch.object(C, "CAP", 1), mock.patch.object(gate, "COMPARE_CAP", 1), mock.patch.object(gate, "STORE", self.store):
+            doc = C.build(CONFIG, self.store, latest)
+            self.assertEqual([row["key"] for row in doc["markets"]], ["US500-PERP", "NVDA-PERP"])
+            self.assertEqual(C.check(CONFIG, self.store, doc, latest), [])
+            rep = gate.Report()
+            gate.check_execution_compare(rep, {"execution_compare": doc, "markets_latest": latest})
+            self.assertEqual(rep.rows[-1][2], "pass", rep.rows[-1])
+
+    def test_invalid_funding_cannot_reach_a_mean_or_a_site_file(self):
+        ticker = "NVDA-PERP"
+        latest = {"rows": [{"ticker": ticker, "group": "tradfi_perp"}]}
+        write(self.store, "compare", "2026-12-02", [
+            {"key": ticker, "snap": "20261202T%02d00Z" % i, "kind": "funding", "lighter": "NVDA", "lighter_funding": rate}
+            for i, rate in enumerate((float("nan"), float("inf"), True, 0.0))
+        ])
+        doc = C.build(CONFIG, self.store, latest)
+        self.assertEqual(doc["range"]["All"][ticker]["funding"]["lighter"], 0.0)
+        with mock.patch.object(gate, "STORE", self.store):
+            rep = gate.Report()
+            gate.check_execution_compare(rep, {"execution_compare": doc, "markets_latest": latest})
+            self.assertEqual(rep.rows[-1][2], "pass", rep.rows[-1])
+            doc["range"]["All"][ticker]["funding"]["lighter"] = float("nan")
+            self.assertTrue(any("invalid funding" in problem for problem in C.check(CONFIG, self.store, doc, latest)))
+            gate.check_execution_compare(rep, {"execution_compare": doc, "markets_latest": latest})
+            self.assertEqual(rep.rows[-1][2], "fail")
+
     def test_hyperliquid_rounding_rides_with_its_cost(self):
         # the coarser book's rounding: the median over the samples the venue's cost counts in, 0 on the finest book; null
         # exactly where the count is 0; Lighter's books are exact and carry none

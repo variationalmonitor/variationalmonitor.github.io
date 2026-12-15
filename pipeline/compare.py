@@ -15,13 +15,12 @@ Input, from the store
                                   and $1M (pipeline/capture_hl.py), mapped to their Omni tickers. No funding.
   Every line of a reading (snap), market and size is kept: observe() takes one observation per venue from them.
 
-Rows: the Omni markets with at least one sample, listed in the latest table, ranked by its 24-hour volume; at most CAP
-in each group the page offers (`group`: crypto perpetuals, TradFi perpetuals, swaps). Crypto perpetuals are paired by
+Rows: the Omni markets with at least one sample, listed in the latest table, ranked by its 24-hour volume. Keep up to CAP
+in each group (crypto perpetuals, TradFi perpetuals, swaps), counted per venue for TradFi perpetuals. Crypto perpetuals are paired by
 symbol (pipeline/capture_panel.py's rule: Hyperliquid's main dex, "k" a thousand units; Lighter by symbol; mark prices
 within 2%); TradFi swaps only where venues.json or pipeline/config/compare_pairs.json (same shape, not read by the
-collector) carries a reviewed pair, TradFi perpetuals where
-pipeline/config/hl_pairs.json does (Hyperliquid builder-dex markets whose deployer's docs name the same security; of
-several, the one with the most 24-hour volume at the reading is priced).
+collector) carries a reviewed pair, TradFi perpetuals from pipeline/config/hl_pairs.json (Hyperliquid, the highest-volume
+verified builder-dex market at the reading) and pipeline/config/lighter_pairs.json (Lighter, same underlying).
 
 Figures, per range (7D to All, ending on the build's day `range_end`: the latest table's day, or the newest reading's when
 that is later; `as_of` and `readings.last` keep the newest reading's time and day apart, so a stalled feed empties 7D
@@ -68,6 +67,7 @@ day's figure with fees the median of its samples' own all-in costs, as above. No
 import glob
 import gzip
 import json
+import math
 import os
 import sys
 from datetime import date, timedelta
@@ -98,32 +98,32 @@ GROUP = {"crypto_majors": "crypto", "other_crypto": "crypto", "unclassified": "c
          "tradfi_swap": "swap"}       # the page's Markets control: crypto is one group
 # reviewed pairs beyond venues.json's nine, in its shape (three swaps on 2 Dec 2026); the collector does not read it
 PAIRS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config", "compare_pairs.json")
+LIGHTER_PAIRS = os.path.join(os.path.dirname(PAIRS), "lighter_pairs.json")
 
 
 _PAIRS_READ = {}
 
 
-def _pairs():
-    """compare_pairs.json's markets, parsed once while the file stands (a build asked for them 872 times: spec 50, E10)."""
+def _pairs(path, field, default):
+    """Read each reviewed list once while its file stands (spec 50, E10)."""
     try:
-        st = os.stat(PAIRS)
-        stamp = (PAIRS, st.st_mtime_ns, st.st_size)
+        st = os.stat(path)
+        stamp = (st.st_mtime_ns, st.st_size)
     except OSError:
-        return []
-    if stamp not in _PAIRS_READ:
+        return default
+    if _PAIRS_READ.get(path, (None,))[0] != stamp:
         try:
-            with open(PAIRS) as handle:
-                extra = json.load(handle).get("markets", [])
+            with open(path) as handle:
+                pairs = json.load(handle).get(field, default)
         except (OSError, ValueError):
-            extra = []
-        _PAIRS_READ.clear()
-        _PAIRS_READ[stamp] = extra
-    return _PAIRS_READ[stamp]
+            pairs = default
+        _PAIRS_READ[path] = (stamp, pairs)
+    return _PAIRS_READ[path][1]
 
 
 def reviewed(config):
     """venues.json's reviewed markets and compare_pairs.json's, one list."""
-    extra = _pairs()
+    extra = _pairs(PAIRS, "markets", [])
     return list(config["markets"]) + [m for m in extra if m["omni"] not in {x["omni"] for x in config["markets"]}]
 
 
@@ -144,14 +144,18 @@ def group_of(row):
     return GROUP.get(row.get("group"), "crypto")
 
 
-def rank(tickers, rows):
-    """The tickers listed in the latest table, by its 24-hour volume, at most CAP in each group."""
+def rank(tickers, rows, pairing):
+    """The latest table's tickers by volume, keeping up to CAP per group and per venue for TradFi perpetuals."""
     ordered = sorted((tk for tk in tickers if tk in rows), key=lambda tk: (-(rows[tk].get("vol24h") or 0), tk))
     seen, out = {}, []
     for tk in ordered:
         g = group_of(rows[tk])
-        if seen.get(g, 0) < CAP:
-            seen[g] = seen.get(g, 0) + 1
+        pair = pairing.get(tk, {})
+        lanes = [(g, v) for v in VENUES if pair.get(v)] if g == "tradfi_perp" else []
+        groups = [k for k in lanes or [(g, "hl")] if seen.get(k, 0) < CAP]
+        if groups:
+            for k in groups:
+                seen[k] = seen.get(k, 0) + 1
             out.append(tk)
     return out
 
@@ -186,7 +190,12 @@ def read(store, config, wider=None):
                 funding.setdefault(tk, {})[snap] = dict(row, day=day)
             elif row.get("size") in SIZES:
                 cost.setdefault((tk, row["size"]), {}).setdefault(snap, []).append(dict(row, day=day, src_store="compare"))
-                pairing.setdefault(tk, {"hl": row.get("hl"), "lighter": row.get("lighter"), "pair": row.get("pair")})
+            else:
+                continue
+            pair = pairing.setdefault(tk, {"hl": row.get("hl"), "lighter": row.get("lighter"), "pair": row.get("pair")})
+            for venue in VENUES:
+                if not pair[venue] and row.get(venue):
+                    pair[venue] = row[venue]
     for path in sorted(glob.glob(os.path.join(store, "exec", "*.jsonl"))):
         day = os.path.basename(path)[:10]
         for row in _lines(path):
@@ -257,6 +266,7 @@ def fee_rates(config, ticker):
     """Verified per-side rates for a recorded (venue, instrument) in this market."""
     pair = next((m for m in reviewed(config) if m["omni"] == ticker), None)
     lighter_pair = (pair or {}).get("lighter") or {}
+    lighter_tradfi = _pairs(LIGHTER_PAIRS, "pairs", {}).get(ticker)
     hl_rates = config["hyperliquid"]["verified_taker_bps"]
     lighter_rates = config["lighter"]["verified_taker_bps"]
 
@@ -265,6 +275,8 @@ def fee_rates(config, ticker):
             return ()
         if venue == "lighter":
             if pair and (lighter_pair.get("taker_fee_bps") is None or lighter_pair.get("symbol") != instrument):
+                return ()
+            if lighter_tradfi and lighter_tradfi["symbol"] != instrument:
                 return ()
             return lighter_rates
         if pair and (pair.get("taker_fee_bps") is None or pair.get("hl") != instrument):
@@ -351,9 +363,13 @@ def fund(lines):
     """Each venue's mean funding over the readings that hold one, from FLOOR such readings; n the readings."""
     out = {"n": len(lines)}
     for k, field in (("omni", "omni_funding"), ("hl", "hl_funding"), ("lighter", "lighter_funding")):
-        vals = [x[field] for x in lines if x.get(field) is not None]
+        vals = [x[field] for x in lines if is_funding_rate(x.get(field))]
         out[k] = r6(sum(vals) / len(vals)) if len(vals) >= FLOOR else None
     return out
+
+
+def is_funding_rate(value):
+    return type(value) in (int, float) and math.isfinite(value)
 
 
 def start_of(label, span, last):
@@ -381,7 +397,7 @@ def build(config, store, latest, samples=None):
     cost, funding, pairing, n_snaps = samples or read(store, config)
     rows = {r["ticker"]: r for r in latest.get("rows", [])}
     with_data = {tk for (tk, _), s in cost.items() if s} | {tk for tk, s in funding.items() if s}
-    ranked = rank(with_data, rows)
+    ranked = rank(with_data, rows, pairing)
     every = [line for d in cost.values() for lines in d.values() for line in lines]
     days = sorted({s["day"] for s in every} | {f["day"] for d in funding.values() for f in d.values()})
     stamps = [s.get(k) for s in every for k in ("omni_at", "hl_at", "lighter_at") if s.get(k)]
@@ -535,8 +551,8 @@ def check(config, store, doc, latest):
     per = {}
     for m in doc["markets"]:
         per[m.get("group")] = per.get(m.get("group"), 0) + 1
-    if len(keys) != len(set(keys)) or any(n > CAP for n in per.values()) or not set(per) <= set(GROUP.values()):
-        errors.append("execution_compare: market keys repeat, a group exceeds %d or is unknown" % CAP)
+    if len(keys) != len(set(keys)) or any(n > (2 * CAP if g == "tradfi_perp" else CAP) for g, n in per.items()) or not set(per) <= set(GROUP.values()):
+        errors.append("execution_compare: market keys repeat, a group exceeds its venue limits or is unknown")
     vols = [m.get("vol24h") or 0 for m in doc["markets"]]
     if vols != sorted(vols, reverse=True):
         errors.append("execution_compare: markets are not ranked by 24-hour volume")
@@ -575,8 +591,8 @@ def check(config, store, doc, latest):
                         errors.append("execution_compare %s %s %s: %s must be true or false exactly where Omni and a venue "
                                       "have a figure" % (label, tk, size, k))
             fu = m.get("funding") or {}
-            if any(fu.get(k) is not None and abs(fu[k]) > 50 for k in ("omni", "hl", "lighter")):
-                errors.append("execution_compare %s %s: funding beyond 5000%% a year" % (label, tk))
+            if any(fu.get(k) is not None and (not is_funding_rate(fu[k]) or abs(fu[k]) > 50) for k in ("omni", "hl", "lighter")):
+                errors.append("execution_compare %s %s: invalid funding or funding beyond 5000%% a year" % (label, tk))
     if not errors and build(config, store, latest) != doc:
         errors.append("execution_compare.json differs from a rebuild of the store: run pipeline/build_execution.py")
     return errors

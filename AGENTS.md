@@ -2765,6 +2765,10 @@ reports on every build.
 
 ## Changes on 13 Dec 2026
 
+- Execution's funding comparison marks off-scale rates with outward triangles, stacked by venue at each end
+  of a row. The tooltip and table retain the original rates. On phones, tapping a triangle must show the row's
+  figures even where the market name's touch target would otherwise catch the tap.
+
 - Execution fees are verified against the Hyperliquid instrument on each counted quote. A missing fee can use
   another reading of that instrument only. When a counted instrument has no verified fee, the book cost remains
   available and its all-in cost is withheld. The independent gate checks the same rule against the saved quotes.

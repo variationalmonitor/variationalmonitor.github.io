@@ -36,6 +36,7 @@ the others 300). The websocket allows 200 client messages a minute per IP, subsc
 import base64
 import email.utils
 import json
+import math
 import os
 import socket
 import ssl
@@ -218,7 +219,15 @@ def funding_rates(timeout=2.5):
         rows = {}
         for item in body["funding_rates"]:
             if isinstance(item, dict) and item.get("exchange") == "lighter":
-                rows[int(item["market_id"])] = {"symbol": item.get("symbol"), "rate": float(item["rate"])}
+                rate = item.get("rate")
+                if isinstance(rate, bool):
+                    continue
+                try:
+                    rate = float(rate)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if math.isfinite(rate):
+                    rows[int(item["market_id"])] = {"symbol": item.get("symbol"), "rate": rate}
         return rows, when
     except Exception:
         return None, None

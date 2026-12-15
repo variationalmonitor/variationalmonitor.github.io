@@ -191,9 +191,64 @@ class Plan(unittest.TestCase):
         groups = [m["group"] for m in markets]
         self.assertTrue(all(groups.count(g) <= 2 for g in set(groups)))
 
+    def test_tradfi_lighter_pairs_require_the_reviewed_contract_and_price(self):
+        listings = {
+            "TSLA-PERP": {"mark_price": "100", "volume_24h": "900"},
+            "US500-PERP": {"mark_price": "500", "volume_24h": "800"},
+            "SPCX-PERP": {"mark_price": "100", "volume_24h": "700"},
+            "XAG-PERP": {"mark_price": "100", "volume_24h": "600"},
+            "XAU-PERP": {"mark_price": "100", "volume_24h": "500"},
+        }
+        cls = {t: {"group": "tradfi_perp"} for t in listings}
+        pairs = capture_compare._json(os.path.join(capture_compare.CONFIG, "lighter_pairs.json"), {})["pairs"]
+        active = {"status": "active", "market_type": "perp"}
+        details = {"order_book_details": [
+            dict(active, market_id=112, symbol="TSLA", mark_price="100.1"),
+            dict(active, market_id=180, symbol="US500", mark_price="500"),  # index with an identical displayed mark
+            dict(active, market_id=128, symbol="SPY", mark_price="500.1"),
+            dict(active, market_id=194, symbol="SPCX", mark_price="100"),
+            dict(active, market_id=93, symbol="XAG", mark_price="102.01"),
+            dict(active, market_id=999, symbol="XAU", mark_price="100"),   # ticker alone cannot replace a reviewed ID
+        ]}
+        hl = {"para": tvp.HL_ANSWERS["para"]}
+        hl_pairs = [{"omni": "TSLA-PERP", "hl": ["para:TSLA"]}]
+        markets, _ = capture_compare.plan(listings, cls, CONFIG, [], hl_pairs, hl, details, lighter_pairs=pairs)
+        by = {m["key"]: m for m in markets}
+        self.assertEqual(set(by), {"TSLA-PERP", "US500-PERP"})
+        self.assertEqual((by["TSLA-PERP"]["hl"], by["TSLA-PERP"]["lighter"]["id"]), ("para:TSLA", 112))
+        self.assertIsNone(by["US500-PERP"]["hl"])
+        self.assertEqual(by["US500-PERP"]["lighter"], {"id": 128, "symbol": "SPY", "taker_fee_bps": 0.0})
+        listings["US500-PERP"]["volume_24h"] = "1000"
+        with mock.patch.object(capture_compare, "CAP", 1):
+            markets, _ = capture_compare.plan(listings, cls, CONFIG, [], hl_pairs, hl, details, lighter_pairs=pairs)
+        self.assertEqual([(m["key"], m["hl"], (m["lighter"] or {}).get("id")) for m in markets],
+                         [("US500-PERP", None, 128), ("TSLA-PERP", "para:TSLA", None)])
+        for rejected in (dict(active, market_type="spot"), dict(active, status="inactive"), dict(active, mark_price="NaN")):
+            row = details["order_book_details"][0]
+            replaced = dict(details, order_book_details=[dict(row, **rejected), *details["order_book_details"][1:]])
+            markets, _ = capture_compare.plan(listings, cls, CONFIG, [], hl_pairs, hl, replaced, lighter_pairs=pairs)
+            self.assertIsNone(next(m for m in markets if m["key"] == "TSLA-PERP")["lighter"])
+
+    def test_lighter_keeps_existing_rest_priority_and_deduplicates_shared_books(self):
+        ids = capture_compare.lighter_ids([
+            {"group": group, "lighter": {"id": mid}}
+            for group, mid in [("tradfi_perp", 1), ("swap", 2), ("crypto", 3), ("tradfi_perp", 2), ("crypto", 4)]
+        ])
+        self.assertEqual(ids, [2, 3, 4, 1])
+
 
 class LighterRead(unittest.TestCase):
     """lighter_read: the websocket first, on the read-only path; REST for what it did not deliver, within the cap."""
+
+    def test_lighter_funding_rejects_invalid_values_and_keeps_zero(self):
+        values = [True, False, float("nan"), float("inf"), "NaN", "-Infinity", None, "0"]
+        for v in values[:-1]:
+            self.assertIsNone(capture_compare.annual(v, 100))
+        self.assertEqual(capture_compare.annual(values[-1], 100), 0.0)
+        rates = {"funding_rates": [dict(exchange="lighter", market_id=i, symbol="X", rate=v)
+                                   for i, v in enumerate(values)]}
+        with mock.patch.object(lighter_src, "_get", return_value=(rates, {"Date": "Tue, 15 Dec 2026 13:00:00 GMT"})):
+            self.assertEqual(lighter_src.funding_rates()[0], {7: {"symbol": "X", "rate": 0.0}})
 
     def test_a_refused_websocket_is_the_expected_path_rest_reads_the_largest_markets_up_to_the_cap(self):
         rest, RefusedSocket.paths[:] = Rest(), []

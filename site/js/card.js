@@ -791,6 +791,8 @@ function buildHbar(cfg, file) {
 const venuesOf = file => (Array.isArray(file.venues) && file.venues.length ? file.venues : [{ key: 'hl', label: 'Hyperliquid' }]);
 const SIZE_LABEL = { '1k': '$1K', '100k': '$100K', '1m': '$1M' };
 const COST_SIZES = Object.keys(SIZE_LABEL);
+// The builder publishes a value only once it clears the sample floor. Require both sides in the same cell.
+const comparable = c => c?.omni != null && (c.hl != null || c.lighter != null);
 /** A Period control's options (the waterfall): the latest two weeks, the selected range where it holds more than the
  *  latest period (with one it is the latest two weeks again, with none it draws nothing), then each report date but the
  *  latest, which is the latest two weeks again, latest first. */
@@ -800,12 +802,14 @@ export function periodChoices(options, file, range, ref) {
   return options.filter(o => o.v !== 'range' || many).concat(ends.filter(d => d !== last).reverse().map(d => ({ v: d, label: fmtDate(d) })));
 }
 
-// the markets one group of the comparison shows, as buildDots draws them: the file's order, at most 50
-const groupRows = (file, group) => (file.markets || []).filter(m => !group || group === 'all' || m.group === group).slice(0, 50);
+// Apply the display limit after checking coverage at this size. A newly tracked market cannot
+// displace a working comparison while it collects its first samples.
+const groupRows = (file, group) => (file.markets || []).filter(m => !group || group === 'all' || m.group === group);
+const comparedRows = (file, group, block, key) => groupRows(file, group).filter(m => comparable(block[m.key]?.[key])).slice(0, 50);
 
 /** Whether a choice of the venue comparison (ex.venue) draws something different on the rows in view: the page's range,
  *  the group shown and the size chosen (`cfg`, the earlier controls' choices). A group is offered where one of its markets
- *  has another venue's figure in the range; All where the markets it shows hold figures from two groups or more; Funding
+ *  has Omni and a peer in the same cell; All where the markets it shows hold figures from two groups or more; Funding
  *  and a size where a market of the group has another venue's figure for it (Omni's own figure alone compares nothing);
  *  Fees Excluded where the two choices draw something different: a venue's cost with fees (`<venue>_all`) apart from its
  *  book cost, or a verdict that turns with the fees (`cheapest`, `cheapest_fee`); on a file written before spec 50,
@@ -813,16 +817,21 @@ const groupRows = (file, group) => (file.markets || []).filter(m => !group || gr
  *  Undefined for any other `needs`. */
 export function venueOffer(file, range, path, cfg = {}) {
   const block = ((file && file.range) || {})[RANGE_KEY[range]] || {};
-  const filled = c => !!c && ['hl', 'lighter'].some(k => c[k] != null);
-  const compared = m => { const d = block[m.key]; return !!d && (COST_SIZES.some(s => filled(d[s])) || filled(d.funding)); };
-  if (path === 'groups') return new Set(groupRows(file, 'all').filter(compared).map(m => m.group)).size > 1;
-  if (path.startsWith('group:')) return groupRows(file, path.slice(6)).some(compared);
-  const cells = groupRows(file, cfg.group).map(m => block[m.key]).filter(Boolean);
-  if (path === 'funding') return cells.some(d => filled(d.funding));
-  if (path.startsWith('size:')) return cells.some(d => filled(d[path.slice(5)]));
+  // All must actually include multiple groups at the chosen metric and size, even in a sparse range.
+  const available = (key, group = cfg.group) => {
+    const rows = comparedRows(file, group, block, key);
+    return group === 'all' ? new Set(rows.map(m => m.group)).size > 1 : rows.length > 0;
+  };
+  if (path === 'groups' || path.startsWith('group:')) {
+    const group = path === 'groups' ? 'all' : path.slice(6);
+    return [...COST_SIZES, 'funding'].some(key => available(key, group));
+  }
+  if (path === 'cost') return COST_SIZES.some(s => available(s));
+  if (path === 'funding') return available('funding');
+  if (path.startsWith('size:')) return available(path.slice(5));
   if (path === 'fee') {
-    return cells.some(d => {
-      const c = d[cfg.size] || {};
+    return comparedRows(file, cfg.group, block, cfg.size).some(m => {
+      const c = block[m.key][cfg.size];
       if ('cheapest' in c) return c.cheapest !== c.cheapest_fee || ['hl', 'lighter'].some(k => c[k] != null && c[`${k}_all`] != null && c[`${k}_all`] !== c[k]);
       return ['hl', 'lighter'].some(k => c[k] != null && c[`${k}_fee`] > 0);
     });
@@ -846,12 +855,11 @@ export function inWindow(file, entry, range, path) {
 }
 
 function buildDots(cfg, file, st, app) {
-  const markets = groupRows(file, cfg.group);
-  const block = (file.range || {})[RANGE_KEY[app.G.range]];
-  if (!markets.length || !block) return null;
+  const block = (file.range || {})[RANGE_KEY[app.G.range]] || {};
   const venues = venuesOf(file), funding = cfg.metric === 'funding', fees = !funding && cfg.fees === '1';
-  const all = markets.map(m => {
-    const d = block[m.key] || {}, c = (funding ? d.funding : d[cfg.size]) || {};
+  const key = funding ? 'funding' : cfg.size;
+  const all = comparedRows(file, cfg.group, block, key).map(m => {
+    const c = block[m.key][key];
     const other = venues.map(v => {
       const book = c[v.key] ?? null, fee = funding ? null : c[`${v.key}_fee`] ?? null;
       // with fees: the median of the samples' own all-in costs (`<venue>_all`, compare.py); a file written before 5 Dec
@@ -861,17 +869,22 @@ function buildDots(cfg, file, st, app) {
       // fill the size; 0 on the finest, and for a venue whose books are exact)
       const round = funding || book == null ? 0 : c[`${v.key}_round`] || 0;
       const notes = (round > 0 ? ['coarser book'] : []).concat(fees && book != null && allIn == null ? ['fee not included'] : []);
-      return { value: book == null ? null : fees && allIn != null ? allIn : book, round, label: notes.length ? `${v.label}, ${notes.join(', ')}` : String(v.label) };
+      const count = c[`${v.key}_n`];
+      const reason = !m[v.key] && !count ? 'no matched market'
+        : funding ? 'fewer than 8 samples' : count == null ? 'no quote' : `${count} of 8 samples`;
+      return {
+        missing: book == null ? `${v.label}, ${reason}` : null,
+        value: book == null ? null : fees && allIn != null ? allIn : book, round,
+        label: notes.length ? `${v.label}, ${notes.join(', ')}` : String(v.label),
+      };
     });
     const omni = c.omni ?? null;
     const n = funding ? (c.n ?? null) : Math.max(c.omni_n || 0, ...venues.map(v => c[`${v.key}_n`] || 0));
     // the builder's verdict for the fee setting shown (compare.py: sample by sample, before rounding); undefined on a file
     // written before spec 50
     const verdict = !funding && 'cheapest' in c ? c[fees ? 'cheapest_fee' : 'cheapest'] ?? null : undefined;
-    return { label: String(m.key), title: m.name ? `${m.key}, ${m.name}` : String(m.key), omni, other, verdict, ok: omni != null || other.some(o => o.value != null), n };
-    // a market with no figure here is not drawn at all: the file publishes a figure only from enough samples (compare.py
-    // FLOOR), so a market enters the chart, and the count, once it has them
-  }).filter(r => r.ok);
+    return { label: String(m.key), title: m.name ? `${m.key}, ${m.name}` : String(m.key), omni, other, verdict, n };
+  });
   if (!all.length) return null;
   // cost only: markets cheapest on Omni, of the markets where both sides have a figure, as the builder decided them
   // (`cheapest`, `cheapest_fee`: Omni's unrounded median below every venue's lower bound, each sample's own cost less its
@@ -882,8 +895,8 @@ function buildDots(cfg, file, st, app) {
   const rows = cfg.showFirst && !st.all ? all.slice(0, cfg.showFirst) : all;
   const unit = funding ? 'rate' : 'bps';
   const unitLabel = funding ? 'Funding, annualised' : `Round-trip cost at ${SIZE_LABEL[cfg.size] || cfg.size}, bps`;
-  // A few outliers must not squash the rest: cost on a log axis; funding on a linear axis over where most values sit, a dot
-  // beyond it pinned at the edge with its figure printed beside it (chart.js). Where most values sit: the 10th to 90th
+  // A few outliers must not squash the rest: cost on a log axis; funding on a linear axis over where most values sit, an outward
+  // triangle for each rate beyond the scale (chart.js). Where most values sit: the 10th to 90th
   // percentile, but never wider than the quartiles' fences (1.5 interquartile ranges out), padded by a quarter of that
   // span and never narrower than -20% to +20%. The fences matter when a few markets hold more than a tenth of the values:
   // on 2 Dec 2026 TRUMP and WLFI held 5 of the 43 values shown and the 10th percentile alone sat at -130%.
@@ -897,7 +910,8 @@ function buildDots(cfg, file, st, app) {
   }
   const model = {
     type: 'dots', unit, unitLabel, axis, cats: rows.map(r => r.label), tipTitles: rows.map(r => r.title),
-    rowOk: rows.map(r => r.ok), missing: funding ? 'No funding reading' : 'No matched quotes',
+    unavailable: rows.map(r => r.other.map(o => o.missing).filter(Boolean)),
+    rowOk: rows.map(() => true), missing: funding ? 'No funding reading' : 'No matched quotes',
     series: [{ label: 'Omni', color: 'blue', values: rows.map(r => r.omni) }].concat(venues.map((v, k) => ({
       label: String(v.label), labels: rows.map(r => r.other[k].label), color: VENUE_COLOR[v.key] || 'coral',
       values: rows.map(r => r.other[k].value),

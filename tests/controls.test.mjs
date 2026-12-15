@@ -153,7 +153,7 @@ test('the count comes from the builder\'s verdict, never from the printed figure
       'A-SWAP': { '1k': v5(0.27, 0.27, { hl_fee: 1.8, hl_all: 2.07, cheapest: true, cheapest_fee: true }) },
       // the old rule (10.5 less a median rounding of 0) gave Omni 9.76 the win; sample by sample it is not Omni's (B26)
       'B-PERP': { '1k': v5(9.76, 10.5, { hl_fee: 9, hl_all: 19.5, cheapest: false, cheapest_fee: true }) },
-      // a Lighter fee that no longer applies: the book cost, "fee not included", and no verdict where Omni has no figure
+      // A venue without an Omni price is excluded even with a published book cost.
       'C-PERP': { '1k': v5(null, null, { lighter: 4, lighter_n: 3, lighter_fee: null, lighter_all: null }) },
     } },
   };
@@ -163,8 +163,11 @@ test('the count comes from the builder\'s verdict, never from the printed figure
   assert.equal(at('crypto', '0').headline.text, '0 of 1');
   assert.equal(at('crypto', '1').headline.text, '1 of 1');
   // with fees the venue's dot is its all-in median, without them its book cost
-  assert.deepEqual(at('all', '1').series.find(s => s.label === 'Hyperliquid').values, [2.07, 19.5, null]);
-  assert.deepEqual(at('all', '0').series.find(s => s.label === 'Hyperliquid').values, [0.27, 10.5, null]);
+  assert.deepEqual(at('all', '1').series.find(s => s.label === 'Hyperliquid').values, [2.07, 19.5]);
+  assert.deepEqual(at('all', '0').series.find(s => s.label === 'Hyperliquid').values, [0.27, 10.5]);
+  assert.deepEqual(at('all', '1').cats, ['A-SWAP', 'B-PERP']);
+  assert.ok(!at('all', '1').series.some(s => s.label === 'Lighter'));
+  file.range['7D']['C-PERP']['1k'].omni = 5;
   assert.deepEqual(at('all', '1').series.find(s => s.label === 'Lighter').labels, ['Lighter', 'Lighter', 'Lighter, fee not included']);
   // Excluded is offered where it draws something else: a cost with fees apart from the book, or a verdict that turns
   assert.equal(venueOffer(file, '7d', 'fee', { group: 'swap', size: '1k' }), true);
@@ -201,4 +204,56 @@ test('funding Latest follows the current ticker snapshot independently of closin
       assert.deepEqual(partial.rows[0].cells, heat.rows[0].cells);
     }
   }
+});
+
+test('Execution uses the same two-sided test for every control, dot row, table and tooltip', async () => {
+  const { buildDots, venueOffer } = await cardModule();
+  const file = {
+    venues: FILE.venues,
+    markets: [{ key: 'A', group: 'crypto', lighter: 'A' }, { key: 'B', group: 'crypto' }, { key: 'C', group: 'swap' }],
+    range: { All: {
+      A: { '1m': cell(3, 4, { lighter_n: 5 }), '1k': cell(1, null) },
+      B: { '1m': cell(null, 5, { hl_fee: 9 }), '1k': cell(null, 4), funding: { omni: null, hl: 0.2 } },
+      C: { '1m': cell(null, 5), funding: { omni: 0, hl: 0.1 } },
+    } },
+  };
+  const cfg = { ...venue, group: 'crypto', metric: 'cost', size: '1m', fees: '1' };
+  const offered = (path, group = 'crypto') => venueOffer(file, 'all', path, { ...cfg, group });
+  assert.equal(offered('size:1m'), true);
+  assert.equal(offered('size:1k'), false);
+  assert.equal(offered('fee'), false);
+  assert.equal(offered('funding'), false);
+  assert.equal(offered('cost', 'swap'), false);
+  assert.equal(offered('funding', 'swap'), true);
+  const draw = () => buildDots(cfg, file, {}, { G: { range: 'all' } });
+  assert.deepEqual(draw().cats, ['A']);
+  assert.deepEqual(draw().table().rows.map(r => r[0]), ['A']);
+  assert.deepEqual(draw().unavailable, [['Lighter, 5 of 8 samples']]);
+  file.range.All.A['1m'].omni = null;
+  assert.equal(offered('group:crypto'), false);
+  assert.equal(offered('groups'), false);
+  assert.equal(draw(), null);
+});
+
+test('new markets without enough quotes cannot displace comparable markets under the display cap', async () => {
+  const { buildDots, venueOffer } = await cardModule();
+  const markets = Array.from({ length: 60 }, (_, i) => ({ key: String(i), group: 'tradfi_perp' }));
+  const All = Object.fromEntries(markets.map(({ key }, i) => [key, { '1m': cell(i < 9 ? null : 3, 4, { hl_fee: i === 59 ? 9 : 0 }) }]));
+  const file = { venues: FILE.venues, markets, range: { All } };
+  const cfg = { ...venue, metric: 'cost', group: 'tradfi_perp', size: '1m', fees: '1' };
+  const view = buildDots(cfg, file, { all: true }, { G: { range: 'all' } });
+  assert.deepEqual(view.cats, markets.slice(9, 59).map(m => m.key));
+  assert.equal(view.headline.text, '50 of 50');
+  assert.equal(venueOffer(file, 'all', 'fee', cfg), false);
+});
+
+test('All resolves to a cross-group size when only one group has the default size', async () => {
+  const { Card } = await cardModule();
+  const file = {
+    markets: [{ key: 'A', group: 'crypto' }, { key: 'B', group: 'swap' }],
+    range: { All: { A: { '1k': cell(2, 4) }, B: { '1k': cell(2, 4), '100k': cell(3, 4) } } },
+  };
+  const { cfg } = Card.prototype.compose.call({ entry: venue }, file, { group: 'all', size: '100k' }, { G: { range: 'all' } });
+  assert.equal(cfg.group, 'all');
+  assert.equal(cfg.size, '1k');
 });
