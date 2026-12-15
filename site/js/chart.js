@@ -528,7 +528,7 @@ function dotsOption(m, W) {
     };
   }
   const dot = (s, z) => ({
-    type: 'scatter', name: s.label, silent: true, z, symbol: 'circle', symbolSize: 11,
+    type: 'scatter', name: s.label, silent: true, z, symbol: 'circle', symbolSize: 11, symbolOffset: [0, 0],
     itemStyle: { color: colorOf(s.color), borderColor: t.card, borderWidth: 2, opacity: 1 },
     emphasis: { scale: false },
     data: s.values.map((v, i) => point(v, i, s)),
