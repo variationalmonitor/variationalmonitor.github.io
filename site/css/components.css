@@ -909,3 +909,32 @@ tr[data-retention-focus] > * {background:var(--brand-fill)}
   .detail-cue::before, .detail-cue::after { display: none; }
 }
 .hm-retention .hm-v.hm-unavailable {cursor:default}
+/* Keep the clock on the tooltip, which survives moving between observations. */
+@property --vm-beam {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 0%;
+}
+@keyframes vm-beam-right {
+  from { --vm-beam: 0%; }
+  to { --vm-beam: 100%; }
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .tip[style*="opacity: 1"]:has(> .detail-cue) {
+    animation: vm-beam-right 2.6s linear infinite;
+  }
+  .tip > .detail-cue::before, .tip > .detail-cue::after {
+    background:
+      repeating-linear-gradient(90deg,
+        transparent calc(var(--vm-beam,0%) - 50%),
+        transparent calc(var(--vm-beam,0%) - 25%),
+        #319bfa calc(var(--vm-beam,0%) - 10%),
+        #93e2ff calc(var(--vm-beam,0%) - 3%),
+        #e0faff var(--vm-beam,0%),
+        #93e2ff calc(var(--vm-beam,0%) + 3%),
+        #319bfa calc(var(--vm-beam,0%) + 10%),
+        transparent calc(var(--vm-beam,0%) + 25%),
+        transparent calc(var(--vm-beam,0%) + 50%)),
+      linear-gradient(90deg, #4a9aff26, #499bfd99 28% 72%, #4a9aff26);
+  }
+}
