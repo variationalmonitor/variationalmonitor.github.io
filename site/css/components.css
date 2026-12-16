@@ -893,6 +893,19 @@ tr[data-retention-focus] > * {background:var(--brand-fill)}
 .hm-retention .hm-tip .tip-n {white-space:normal;overflow-wrap:anywhere;min-width:0}
 
 .plot-canvas.is-pick,.plot-canvas.is-pick canvas,.plot-canvas.is-pick > div {cursor:pointer!important}
-.detail-cue {margin-top:var(--sp-2);padding-top:var(--sp-2);
-  border-top:1px solid var(--line-hover);font:var(--fw-label) var(--fs-11)/var(--lh-11) var(--sans);color:var(--text-2);pointer-events:none}
+/* A static divider draws attention to the chart action without intercepting the pointer. */
+.detail-cue {
+  position: relative; pointer-events: none;
+  margin-top: var(--sp-2); padding-top: var(--sp-2); border-top: 1px solid transparent;
+  font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); color: var(--brand-tint);
+}
+.detail-cue::before, .detail-cue::after {
+  content: ""; position: absolute; left: 0; right: 0; top: -1px; height: 1px;
+  background: linear-gradient(90deg, rgba(74,154,255,.12), #419eff 26%, #a3eaff 50%, #419eff 74%, rgba(74,154,255,.12));
+}
+.detail-cue::after { filter: blur(3px); opacity: .85; }
+@media (forced-colors: active) {
+  .detail-cue { color: CanvasText; border-top-color: CanvasText; }
+  .detail-cue::before, .detail-cue::after { display: none; }
+}
 .hm-retention .hm-v.hm-unavailable {cursor:default}
