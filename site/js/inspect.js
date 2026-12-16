@@ -18,6 +18,8 @@
 // stylesheet, so no page's first paint changes; app.js hands it the clicks (`vm:pick`, chart.js) and keeps its level in
 // the address.
 
+import {weeklyObserved,isolatedWeek,detailAt,findLevel,moveLevel,detailPanel,missedHistory,mixHistory,recovery} from './depth.js';
+import { buildTrend, segmentOptions } from './retention.js';
 import { load, peek, frame } from './data.js';
 import { fmt, fmtDate, fmtDay, fmtSpan, fmtMonth, dayNum, isoDay } from './format.js';
 import { byId, PAGES, CLASSES } from './catalog.js';
@@ -73,7 +75,7 @@ function address() {
 }
 function held() {
   const w = wanted(new URLSearchParams(location.search));
-  return w ? { card: w.card, params: addressOf({ v: w.by ? 'bucket' : 'day', key: w.at, by: w.by }) } : null;
+  return w ? { card: w.card, params: addressOf({ v: w.by ? 'bucket' : 'day', key: w.at, by: w.by,detail:w.detail }) } : null;
 }
 let quiet = false;   // true while closing writes an address without the panel
 
@@ -131,6 +133,7 @@ function figureAt(c, m, key, period) {
 //   period  one report period                  point   one value of a monthly or weekly file
 function sourceOf(lv) {
   const c = cardOf(lv.card), m = viewOf(lv, c);
+  if(weekly(c))return {title:c.title(),keys:(m?.x||[]).map(x=>x.key),fig:()=>null,has:key=>weeklyObserved(m,key)};
   if (lv.v === 'period') {
     const P = (peek('financials') || {}).periods || [];
     const fig = k => {
@@ -167,6 +170,7 @@ function bucketFig(lv) {
 
 /** The level beside this one (dir -1 or +1): its new key (and a bucket's days), or null at either end. */
 function neighbour(lv, dir) {
+  if(lv?.detail)return moveLevel(cardOf(lv.card),lv,dir);
   if (!lv) return null;
   if (lv.v === 'bucket') {
     const m = viewOf(lv, cardOf(lv.card));
@@ -289,7 +293,25 @@ function longCell(v) {
 const CLASS_LABEL = Object.fromEntries(CLASSES.map(([k, l]) => [k, l]));
 // a column of a drill's table (inspect-core) as the Markets table draws it: the market, a figure in Geist Mono, the long
 // share with its bar, a class or a label in the text face, a change with its sign
+function mini(values, cap, color, v,unit='pct') {
+  const canvas=h('canvas',{width:'192',height:'52',class:'mini-history','aria-label':values.map(n=>fmt(n,unit)).join(', ')});
+  const ctx=canvas.getContext('2d');ctx.scale(2,2);ctx.lineWidth=1.75;ctx.lineCap=ctx.lineJoin='round';
+  ctx.strokeStyle=ctx.fillStyle=colorOf(color);ctx.beginPath();
+  let last=false;
+  values.forEach((n,i)=>{
+    if(!Number.isFinite(n)){last=false;return;}
+    const x=3+90*(values.length===1?1:i/(values.length-1)),y=23-20*n/cap;
+    if(last)ctx.lineTo(x,y);else ctx.moveTo(x,y);
+    last=true;
+    if(i===values.length-1 || (!Number.isFinite(values[i-1])&&!Number.isFinite(values[i+1]))){ctx.stroke();ctx.beginPath();ctx.arc(x,y,2.2,0,2*Math.PI);ctx.fill();ctx.beginPath();}
+  });ctx.stroke();
+  return h('div',{class:'mini-wrap'},canvas,h('span',{text:fmt(v,unit)}));
+}
 const CELL = {
+  trail:(v,r)=>mini(r.samples,r.cap,'blue',v,r.metric),
+  daysAvg:v=>fmt(v,'daysAvg'),
+  spark:(v,r)=>mini(r.trail,1,'blue',v),income:(v,r)=>mini(r.income,r.high,'teal',v),
+  signed: v=>fmt(v,'count',{sign:true}),
   market: (v, r) => mkt(String(v), r.sub), label: (v, r) => mkt(String(v), r.sub), class: v => CLASS_LABEL[v] || String(v || '—'), day: v => (v ? fmtDate(v) : '—'),
   long: longCell, usd: v => fmt(v, 'usd'), pct: v => fmt(v, 'pct'), times: v => fmt(v, 'times'), count: v => fmt(v, 'count'),
   chg: v => (v == null ? '—' : fmt(v, 'usd', { sign: true })),
@@ -381,12 +403,102 @@ function periodSections(lv, c) {
 const reportOf = end => { const p = ((peek('financials') || {}).periods || []).find(x => x.end === end); return p && typeof p.source_url === 'string' && /^https:\/\//.test(p.source_url) ? p.source_url : null; };
 
 // The header and the sections of the level on screen, from what is in memory now; `needs` names the files still to come.
+const weekly = c => c?.entry?.drill?.includes('retentionWeek');
+function retentionPanel(vm,c,m,key) {
+  const id=c.entry.id, file=c.file, cfg=c.cfg;
+  const sections=[];
+  vm.when=fmtSpan(shiftDays(key,-6),key);
+  const before=shiftDays(key,-7);
+  function head(title,value,prev,unit) {
+    vm.title=title;
+    if(!Number.isFinite(value))return;
+    vm.fig={value,unit};
+    vm.delta=deltaOf(value,prev,unit==='pct'?'pp':'pct',unit);
+    vm.vs=fmtSpan(shiftDays(key,-13),before);
+  }
+  const col=(key,label,type='count')=>({key,label,type,num:type!=='label',sortable:true});
+  const table=(k,title,cols,rows)=>{if(rows.length)sections.push({k,kind:'table',title,cols,rows,sort:{key:'rank',dir:1}})};
+  const tiles=(...tiles)=>sections.push({kind:'tiles',k:'counts',tiles:tiles.map(([title,value,unit='count'],i)=>({k:'v'+i,title,value,unit}))});
+  const label=r=>r.label.replace('–<','–').replace(/^≥(.+)$/, '$1+');
+  const groups=(doc,tier,date)=>doc?.weeks?.find(w=>w.end===shiftDays(date,-7))?.[tier]||[];
+  const fmtRow=(r,i)=>({k:r.label,rank:i,label:label(r),count:r.n,miss:r.n-r.active[0],back:r.active[0],ret:r.n?r.active[0]/r.n:null,
+      rev:r.base>0&&r.revenue[0]!=null?r.revenue[0]/r.base:null,base:r.base,earned:r.revenue[0]});
+  if(id==='ac.weekly_retention'){
+    const r=file.rows.find(a=>a.through===key),p=file.rows.find(a=>a.through===before);
+    if(!r)return vm;
+    head('Weekly trader retention',r.share,p?.share,'pct');
+    const lost=r.prior-r.returned;
+    tiles(['Returned',r.returned],['Did not return',lost]);
+    vm.needs=['size-cohorts'];
+    const rows=groups(peek('size-cohorts'),'balance',key).map(fmtRow);
+    if(rows.length && rows.reduce((a,r)=>a+r.count,0)===r.prior && rows.reduce((a,r)=>a+r.back,0)===r.returned) {
+      const history=missedHistory(peek('size-cohorts'),key,rows);
+      if(history)sections.push(history);
+      table('bands','Traders by prior collateral',[col('label','Collateral','label'),col('count','Prior'),col('back','Returned'),col('ret','Retention','pct')],rows);
+    }
+  } else if(id==='rt.trend'){
+    const rows=groups(file,cfg.tier,key).map(fmtRow).filter(r=>r.count);
+    const field={balance:'Collateral',spend:'Payer tier',frequency:'Days traded'}[cfg.tier];
+    // The leftmost point can have a valid comparison just outside the visible date range.
+    const history = buildTrend(cfg, file, {iso:m.iso}, {G:{range:'all'}});
+    const name = segmentOptions({},cfg).options.find(o=>o.v===cfg.segment)?.label;
+    const selected = isolatedWeek(history,key);
+    const measure = selected || {
+      label:'Trader retention',
+      value:history.series[0].values[history.x.findIndex(x=>x.key===key)],
+      prior:history.series[0].values[history.x.findIndex(x=>x.key===before)],
+    };
+    head(measure.label+(name?' ('+name+')':''),measure.value,measure.prior,'pct');
+    const past=Array.from({length:8},(_,j)=>groups(file,cfg.tier,shiftDays(key,7*(j-7))).map(fmtRow));
+    const high=Math.max(1,...past.flat().map(r=>r.rev??0));
+    for(const r of rows) {
+      const series=past.map(a=>a.find(p=>p.k===r.k));
+      r.trail=series.map(p=>p?.ret??null);r.income=series.map(p=>p?.rev??null);
+      r.high=high;r.self=r.label===name;
+    }
+    const nWeeks=past.filter(x=>x.length).length;
+    table('paths','Retention by '+field.toLowerCase()+', '+nWeeks+(nWeeks===1?' week':' weeks'),[col('label',field,'label'),col('ret','Traders','spark'),col('rev','Implied revenue','income')],rows);
+    table('returns','Traders by '+field.toLowerCase(),[col('label',field,'label'),col('count','Prior'),col('back','Returned'),col('ret','Retained','pct')],rows);
+    table('revenue','Implied gross revenue',[col('label',field,'label'),col('base','Prior','usd'),col('earned','Now','usd'),col('rev','Retained','pct')],rows);
+  } else {
+    const i=file.dates.indexOf(key),j=file.dates.indexOf(before);
+    if(i<0)return vm;
+    const payer=id==='rt.tiers', follow=!payer&&cfg.view==='follow';
+    const fields=payer?['pay0','pay1','pay2','pay3','pay4','pay5']:['continued','fresh','recent','reactivated'];
+    const names=payer?['<$10','$10–$100','$100–$1K','$1K–$10K','$10K–$100K','$100K+']:['Retained','New','Short break','Reactivated'];
+    const rows=fields.map((k,rank)=>({k,rank,label:names[rank],now:file[k][i],prior:file[k][j],delta:j<0?null:file[k][i]-file[k][j]}));
+    if(follow) {
+      head('Reactivated trader retention',file.follow[i],file.follow[j],'pct');
+      tiles(['Reactivated',file.reactivated[i]],['Back next week',file.again[i]]);
+      sections.push(recovery(file,i));
+      table('cohorts','Reactivated traders by week',[col('label','Week ended','label'),col('n','Traders'),col('back','Returned'),col('rate','Retained','pct')],
+       file.dates.slice(0,i+1).map((d,l)=>({k:d,rank:-l,label:fmtDay(d),n:file.reactivated[l],back:file.again[l],rate:file.follow[l]})).reverse().slice(0,6));
+    } else {
+      const selected=m.iso || (payer ? cfg.band : null), focus=rows.find(r=>r.k===selected);
+      const isolated=isolatedWeek(m,key);
+      if (isolated?.unit==='pct') {
+        const prior = j>=0 && file.payAll[j]>0 && focus ? focus.prior/file.payAll[j] : null;
+        head(isolated.label+' share',isolated.value,prior,'pct');
+      } else if(focus)head(payer?'Traders in '+focus.label+' tier':focus.label+' traders',focus.now,focus.prior,'count');
+      else head('Weekly traders',file.payAll[i],file.payAll[j],'count');
+      sections.push(mixHistory(rows,file,i,payer,selected));
+      if(j>=0)sections.push({k:'change',kind:'bars',title:payer?'Weekly change by payer tier':'Weekly change by activity',unit:'count',name:'Change',sign:true,
+        rows:rows.map(r=>({label:r.label,value:r.delta,color:r.delta<0?'coral':'blue'}))});
+      table('comp',payer?'Payer tiers versus last week':'Activity versus last week',[col('label',payer?'Tier':'Activity','label'),col('prior','Prior'),col('now','Now'),col('delta','Change','signed')],rows);
+    }
+  }
+  vm.sections=sections.filter(Boolean).map(s=>drawn(s,c));
+  return vm;
+}
+
 function viewModel() {
   const lv = top(), c = cardOf(lv.card), m = viewOf(lv, c);
   const vm = { title: titleOf(c, lv), when: '', fig: null, delta: null, vs: null, listed: null, sections: [], needs: [], mark: lv.v === 'bucket' ? lv.from : lv.key };
   // the card's own headline as it prints it: its figure and its change
   const hl = c && c.el && c.el.querySelector('.hl');
   vm.own = hl ? { v: ((hl.querySelector('.hl-v') || {}).textContent || '').replace(/\s/g, ''), d: ((hl.querySelector('.hl-d') || {}).textContent || '').replace(/\s/g, '') } : null;
+  if(lv.detail){vm.own=null;vm.sections=detailPanel(vm,c,lv).map(s=>drawn(s,c));return vm;}
+  if(weekly(c)){vm.own=null;return retentionPanel(vm,c,m,lv.key);}
   const cmp = compareOf(lv), names = cmpNames(lv, cmp, c);
   vm.vs = names.name;
   vm.fig = figOf(lv);
@@ -521,7 +633,7 @@ function make(s) {
   if (s.kind === 'tiles') return h('div', { class: 'ins-tiles', 'data-k': s.k, 'data-kind': s.kind });
   const el = h('section', { class: 'card is-fit' + (s.kind === 'chart' ? ' is-sm' : ''), 'data-k': s.k, 'data-kind': s.kind },
     h('header', { class: 'card-head' }, h('div', { class: 'card-t' }, h('h3', { class: 'card-title' }))), h('div', { class: 'card-body' }),
-    s.kind === 'map' ? h('div', { class: 'legend' }) : null);
+    s.kind === 'map'||s.model?.legend?.length ? h('div', { class: 'legend' }) : null);
   if (s.kind === 'bars' || s.kind === 'chart' || s.kind === 'map') {
     const plot = h('div', { class: 'plot' });
     el.querySelector('.card-body').append(plot);
@@ -546,6 +658,7 @@ function fill(el, s, how) {
     }, instant);
   } else if (s.kind === 'chart') {
     el.__chart.render(s.model, instant);
+    el.querySelector('.legend')?.replaceChildren(...s.model.legend.map(l=>h('span',{class:'lg'},h('span',{class:'lg-key line',style:{background:colorOf(l.color)}}),l.label)));
   } else if (s.kind === 'map') {
     // the Markets page's map of the point (treemap.js, loaded with the first map): its colours, labels, tooltip,
     // watermark and legend; its box is held at its height while the code comes, so nothing moves when it arrives
@@ -611,6 +724,7 @@ async function show(how, push) {
     root.hidden = false;
   }
   place();
+  highlightPoint();
   let vm = viewModel();
   paint(vm, how);
   markAt(vm.mark);
@@ -652,7 +766,7 @@ const placeSoon = () => { if (!placing) placing = requestAnimationFrame(() => { 
 // The card keeps its place and its height; nothing else on the page changes. On a phone the sheet is below the chart.
 function room() {
   const lv = top(), c = isOpen() && lv && lv.page === pathOf(current()) ? cardOf(lv.card) : null;
-  const el = c && !phone() && (c.chart || (c.charts && c.charts.length)) ? c.el : null;
+  const el = c && !phone() && (lv?.v==='firstAge'||lv?.v==='fixedAge'||c.chart || (c.charts && c.charts.length)) ? c.el : null;
   let px = 0;
   if (el) {
     const r = el.getBoundingClientRect(), edge = window.innerWidth - root.offsetWidth;
@@ -676,7 +790,36 @@ function slide(dir) {
 
 /** Close the panel: the marker goes, focus returns to where it came from, and the address drops the level (a new
  *  history entry, so Back opens it again). */
+function highlightPoint(clear=false){
+  document.querySelectorAll('[data-retention-focus]').forEach(el=>el.removeAttribute('data-retention-focus'));
+  const lv=top();
+  document.documentElement.classList.toggle('rd-sheet',!clear&&!!lv?.detail);
+  if(clear||!lv?.detail)return;
+  const c=cardOf(lv.card);if(!c)return;
+  const m=c.view;
+  let selected;
+  if(lv.v==='groupWeek'){
+    if(lv.key!==isoDay(dayNum(c.cfg.baseline.replace(/^(....)(..)(..)$/, '$1-$2-$3'))+7))return;
+    selected=[...c.el.querySelectorAll('tr[data-tier]')].find(el=>detailAt(c,+el.dataset.tier,0)?.detail===lv.detail);
+  }else{
+    const age=lv.v==='firstAge'?+lv.detail.slice(1)-1:
+      (dayNum(lv.key)-dayNum(c.cfg.baseline.replace(/^(....)(..)(..)$/, '$1-$2-$3')))/7-1;
+    selected=[...c.el.querySelectorAll('td[data-week="'+age+'"]')].find(el=>{
+      const a=detailAt(c,+el.dataset.row,age);return a&&a.detail===lv.detail&&a.key===lv.key;});
+  }
+  if(!selected)return;
+  selected.setAttribute('data-retention-focus','');
+  const scroll=selected.closest('.tscroll');
+  if(scroll){
+    const r=selected.getBoundingClientRect(),box=scroll.getBoundingClientRect();
+    const edge=phone()?box.right:Math.min(box.right,window.innerWidth-root.offsetWidth-8);
+    const left=box.left+scroll.querySelector('th').getBoundingClientRect().width;
+    if(r.right>edge||r.left<left)scroll.scrollLeft+=r.left-(left+edge-r.width)/2;
+  }
+  if(phone())requestAnimationFrame(()=>reveal(selected));
+}
 function close({ write = true, from = 0 } = {}) {
+  highlightPoint(true);
   if (!root || root.hidden) { stack = []; markAt(null); room(); return; }
   seq++;
   stack = [];
@@ -699,6 +842,12 @@ function close({ write = true, from = 0 } = {}) {
 // a click on a chart: the point it opens (a day, a week or a month of a daily card, a period, a month of a monthly file)
 function pick(d, target) {
   const chart = d && d.chart, m = chart && chart.model, el = target && target.closest && target.closest('[data-card]'), c = el && el.__card;
+  if(d?.point&&weekly(c)){
+    const level=detailAt(c,d.row,d.age);
+    if(!level)return;
+    const opening=!isOpen();stack=[level];more=false;sorts.clear();
+    show(opening?'open':'swap',true);return;
+  }
   if (!m || !c || !drillsOf(c.entry).length) return;
   const id = el.dataset.card, k = c.charts && c.charts.length ? c.charts.indexOf(chart) : -1, panel = k >= 0 ? k : null;
   // a panel of days only (Deposits) opens on no week or month
@@ -707,15 +856,18 @@ function pick(d, target) {
   if (m.type === 'waterfall') lv = { v: 'period', card: id, key: m.period };
   else {
     const x = m.x && m.x[d.index];
-    if (!x || /T/.test(x.key)) return;
-    const g = (frameOf(c.file, c.cfg && c.cfg.shape) || {}).grain || m.grain;
+    if (!x || /T/.test(x.key) || (weekly(c) && !weeklyObserved(m, x.key))) return;
+    const g = weekly(c) ? 'wk' : (frameOf(c.file, c.cfg && c.cfg.shape) || {}).grain || m.grain;
     if (g === 'p') lv = { v: 'period', card: id, panel, key: x.key };
     else if (g === 'd' && x.from !== x.to && !m.cat) lv = { v: 'bucket', card: id, panel, key: x.key, from: x.from, to: x.to, by: m.grain === 'm' ? 'm' : 'w' };
     else if (g === 'd') lv = { v: 'day', card: id, panel, key: x.key };
     else lv = { v: 'point', card: id, panel, key: x.key };
   }
   const cur = top();
-  if (isOpen() && cur.v === lv.v && cur.card === lv.card && cur.key === lv.key && cur.panel === lv.panel) return;
+  if (isOpen() && cur.v === lv.v && cur.card === lv.card && cur.key === lv.key && cur.panel === lv.panel) {
+    if (weekly(c)) show('fill');
+    return;
+  }
   const opening = !isOpen();
   stack = [lv];
   more = false;
@@ -751,7 +903,7 @@ function sync() {
   }
   const st = history.state && Array.isArray(history.state.vmi) ? history.state.vmi : null;
   const lastOf = st && st[st.length - 1];
-  const next = lastOf && same(lastOf, w, lastOf.card && byId(lastOf.card) ? lastOf.card : null) ? [{ ...lastOf }] : derive(w);
+  const next = !w.detail && lastOf && same(lastOf, w, lastOf.card && byId(lastOf.card) ? lastOf.card : null) ? [{ ...lastOf }] : derive(w);
   // a link to a card that has no panel (any more), or to a market's page: the page, at the card, without a panel
   if (!next) { if (isOpen()) close({ write: false }); clean(); return; }
   const here = current(), page = pathOf(here);
@@ -772,6 +924,8 @@ function derive(w) {
   const e = w.card ? byId(w.card) : null;
   if (!e || !drillsOf(e).length || !cardOf(w.card)) return null;
   const c = cardOf(w.card), m = viewOf({}, c), shape = e.shape || '';
+  if(weekly(c)&&w.detail){const cell=findLevel(c,w);return cell?[cell]:null;}
+  if (weekly(c)) return weeklyObserved(m,w.at) ? [{v:'point',card:w.card,key:w.at}] : null;
   if (shape === 'periods' || shape.startsWith('ends:') || e.form === 'waterfall') {
     const P = (peek('financials') || {}).periods || [], i = P.some(p => p.end === w.at) ? P.findIndex(p => p.end === w.at) : periodOf(P, w.at);
     return P.length && i < 0 ? null : [{ v: 'period', card: w.card, key: i >= 0 ? P[i].end : w.at }];
@@ -790,7 +944,7 @@ function derive(w) {
 function refresh() {
   if (!isOpen()) return;
   const lv = top(), c = cardOf(lv.card), m = viewOf(lv, c);
-  if (!c || (m && m.pick === false)) { close(); return; }
+  if (!c || (m && m.pick === false) || (weekly(c)&&(lv.detail?!findLevel(c,lv):!weeklyObserved(m,lv.key)))) { close(); return; }
   show('fill');
 }
 

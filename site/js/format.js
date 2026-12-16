@@ -79,6 +79,7 @@ function plain(a, unit, axis, tight) {
       if (a >= 1) return '$' + group(a.toFixed(2));
       if (a === 0) return '$0';
       return '$' + a.toFixed(Math.min(12, 3 - Math.floor(Math.log10(a))));
+    case 'daysAvg': return a.toFixed(1);
     case 'count':
       if (axis && (a >= 9999.5 || (tight && a >= 1000))) return compact(a, true);
       return group(Number.isInteger(a) || a >= 100 ? a.toFixed(0) : trim(a.toFixed(1)));

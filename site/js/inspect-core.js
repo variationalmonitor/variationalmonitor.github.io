@@ -212,6 +212,7 @@ function marketMap(c, size, opt = {}) {
 // No chart of the changes by market above a markets table (the owner, 3 Dec 2026: "its shown in the markets table
 // below"): the table's Change column is that chart. `marketChanges` stays for a chart the owner may ask back.
 export const DRILLS = {
+  retentionWeek: { build: () => [] },
   // trading volume, every scope and page: every market of the day (or the week, the month) with its volume, its share,
   // its change and, on a day, its price; then the day's market map
   markets: { needs: ['day'], map: 'vol', build: c => [marketTable(c, ['v', 'share', 'chg'], 'v', { price: true }), marketMap(c, 'vol')] },
@@ -393,7 +394,7 @@ export const spanName = p => fmtSpan(p.start || p.end, p.end);
 /** A level's own parameters in the address (app.js adds the card it is on): its point and a bucket's grain. */
 export function addressOf(lv) {
   if (!lv) return [];
-  return [['at', lv.key]].concat(lv.by ? [['by', lv.by]] : []);
+  return [['at', lv.key],...(lv.detail?[['detail',lv.detail]]:[])].concat(lv.by ? [['by', lv.by]] : []);
 }
 /** What an address asks the panel for: { card, at, by }, or null when it names no day. Anything malformed is dropped,
  *  and an old link's `vs` (the Versus control, gone) is ignored; a half-hourly reading, which has nothing inside it we
@@ -404,7 +405,9 @@ export function wanted(params) {
   if (!isDay(at)) return null;
   const by = ['w', 'm', 'p'].includes(g('by')) ? g('by') : null;
   const card = /^[a-z0-9_.]{1,40}$/i.test(g('card') || '') ? g('card') : null;
+  const detail = g('detail');
+  if (detail && /^(?:w[1-9][0-9]{0,3}|(?:balance|spend|frequency)[0-5])$/.test(detail)) return { card, at, by, detail };
   return { card, at, by };
 }
 /** Whether a level is the one an address asks for. */
-export const same = (lv, w, card) => !!lv && !!w && lv.key === w.at && (lv.by || null) === (w.by || null) && (card || null) === (w.card || null);
+export const same = (lv, w, card) => !!lv && !!w && (lv.detail || null) === (w.detail || null) && lv.key === w.at && (lv.by || null) === (w.by || null) && (card || null) === (w.card || null);

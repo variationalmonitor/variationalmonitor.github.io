@@ -636,10 +636,10 @@ export const CATALOG = [
     headline: { rule: 'last', label: 'Within {window}', delta: 'pct' },
   },
   {
-    id: 'ac.weekly_retention', tab: 'omni/retention', span: 6, ...WEEKLY_TRADER_RETENTION,
+    id: 'ac.weekly_retention', drill: ['retentionWeek'], tab: 'omni/retention', span: 6, ...WEEKLY_TRADER_RETENTION,
   },
   {
-    id: 'rt.activity', tab: 'omni/retention', span: 6, form: 'retentionTrend', title: 'Weekly traders by activity',
+    id: 'rt.activity', drill: ['retentionWeek'], tab: 'omni/retention', span: 6, form: 'retentionTrend', title: 'Weekly traders by activity',
     file: 'retention-trends', keys: ['continued','fresh','recent','reactivated','follow'], source: 'Arbitrum', siteEvents: false, legendRow: true,
     info: 'Each wallet counts once per UTC week. Retained traders also traded the prior week. New traders first appear in the record. Reactivated traders returned after 28 full inactive days. Other returners missed the prior week but had a shorter break. Spreads identify trades from 24 Jan 2026.',
     controls: [{ key: 'view', label: 'View', default: 'count', options: [
@@ -650,7 +650,7 @@ export const CATALOG = [
     ] }],
   },
   {
-    id: 'rt.tiers', tab: 'omni/retention', span: 12, form: 'retentionTrend', title: 'Weekly traders by payer tier',
+    id: 'rt.tiers', drill: ['retentionWeek'], tab: 'omni/retention', span: 12, form: 'retentionTrend', title: 'Weekly traders by payer tier',
     file: 'retention-trends', keys: ['pay0','pay1','pay2','pay3','pay4','pay5'], source: 'Arbitrum, Variational reports', siteEvents: false,
     info: 'Weekly traders grouped by 28-day implied gross revenue through Sunday. Treasury spread collections are divided by the daily Treasury share, assumed at 10% before 21 Feb 2026 and provisional since the latest report. Each wallet counts once. Ranges exclude the upper limit.',
     controls: [{ key: 'band', label: '28D implied revenue', default: 'pay5', options: [
@@ -661,17 +661,17 @@ export const CATALOG = [
     ] }],
   },
   {
-    id: 'rt.compare', tab: 'omni/retention', span: 12, form: 'weeklyComparison', heat: 'traderSize', measure: 'weekly', title: 'Weekly retention by collateral',
-    info: 'Traders who returned the following week and their implied gross revenue relative to the prior week. Both figures use the same starting wallets.',
+    id: 'rt.compare', drill: ['retentionWeek'], tab: 'omni/retention', span: 12, form: 'weeklyComparison', heat: 'traderSize', measure: 'weekly', title: 'Weekly retention by collateral',
+    info: 'Traders who returned the following week and their implied gross revenue relative to the prior week. Both figures use the same starting wallets. Changes are percentage points versus the previous week, with groups reset weekly.',
     source: 'Arbitrum, Variational reports', file: 'size-cohorts', keys: ['weeks'],
     controls: [{ key: 'tier', label: 'Group by', default: 'balance', options: [
         { v: 'balance', label: 'Collateral' }, { v: 'spend', label: 'Implied gross revenue' }, { v: 'frequency', label: 'Trading frequency' },
       ] }, { key: 'baseline', label: 'Week', choices:'sizeWeek', options: [] }],
   },
   {
-    id: 'rt.trend', compactCtl: true, tab: 'omni/retention', span: 12, form: 'retentionTrend', title: 'Weekly retention trends',
+    id: 'rt.trend', drill: ['retentionWeek'], compactCtl: true, tab: 'omni/retention', span: 12, form: 'retentionTrend', title: 'Trader and implied revenue retention',
     source: 'Arbitrum, Variational reports', file: 'size-cohorts', keys: ['weeks', 'through'], requires: 'weeks', siteEvents: false, legendRow: true,
-    info: 'Returning traders and their implied gross revenue relative to the prior week. Groups reset weekly. Above 100% means the group generated more revenue.',
+    info: 'Returning traders and their implied gross revenue relative to the prior week. Groups reset weekly. Above 100% means higher revenue. Each tier history spans up to eight weeks ending on the selected date. All tiers share a scale within each measure.',
     controls: [
       { key: 'view', label: 'View', default: 'trends', options: [
         { v:'trends', label:'Weekly trends' },
@@ -689,7 +689,7 @@ export const CATALOG = [
     ],
   },
   {
-    id: 'ac.trader_cohorts', tab: 'omni/retention', span: 12, form: 'heatmap', heat: 'firstTrade', title: 'Trader retention by first-trade month',
+    id: 'ac.trader_cohorts', drill: ['retentionWeek'], tab: 'omni/retention', span: 12, form: 'heatmap', heat: 'firstTrade', title: 'Trader retention by first-trade month',
     info: "For each first-trade month, each cell shows returning traders as a share of traders with a complete UTC age week. Week 1 covers days 1–7 after first trade. Recent cells can use part of a cohort. Blank cells have no eligible traders.",
     source: 'Arbitrum', file: 'first-trade-retention', also: 'first-trade-revenue', keys: ['cohorts'],
     controls: [{ key: 'measure', label: 'Measure', default: 'retention', options: [
@@ -958,7 +958,7 @@ export const CATALOG = [
   },
   {
     id: 'fin.table', tab: 'financials/results', span: 12, form: 'statement', title: 'Operating results by two-week period',
-    info: "Figures from Variational's biweekly updates. \"Latest × 26\" annualises the most recent two-week period. Volume is the change in reported cumulative volume between consecutive updates.",
+    info: "Changes compare consecutive reports without adjusting 13–15 day periods. Selected range compares equal report counts. Latest × 26 annualises the latest report. Margins use percentage points, rates use basis points and nonpositive bases use dollars. Volume is the change in cumulative volume. Ratios require matching periods.",
     source: 'Variational reports', file: 'financials',
     // line items as rows; `sum` rows add over periods, ratio rows divide two sums
     lines: [

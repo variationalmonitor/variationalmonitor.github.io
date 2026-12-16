@@ -36,6 +36,7 @@ test('a panel only where a point has something inside it we publish: the third p
     markets: ['ov.volume', 'mk.volume'], markets_oi: ['ov.oi', 'mk.oi'], ls: ['mk.ls'], top10: ['mk.concentration'], tradfi_share: ['tf.share'],
     tradfi_class: ['tf.classes'], flow: ['mk.flow'], venues: ['mk.peers', 'sh.vol_ex', 'sh.vol_dex', 'sh.oi_ex', 'sh.oi_dex'],
     period: ['ov.profit', 'ov.olp', 'olp.period'], deposits: ['dp.flows'], month: ['ac.volper', 'ac.rev_per'],
+    retentionWeek: ['ac.weekly_retention', 'rt.activity', 'rt.tiers', 'rt.compare', 'rt.trend', 'ac.trader_cohorts'],
   };
   for (const [k, ids] of Object.entries(want)) for (const id of ids) assert.deepEqual(I.drillsOf(byId(id)).map(d => d[0]), [k], id);
   // nothing we publish inside their points: accounts, levels, a market's own page, the parts a tooltip gives already;
@@ -43,13 +44,13 @@ test('a panel only where a point has something inside it we publish: the third p
   // daily chart again (Operating Results, the cumulative OLP PnL)
   const none = ['ov.tvl', 'ov.traded', 'ac.traded', 'ac.new', 'ac.states', 'ov.treasury', 'tr.holdings', 'tr.inflow', 'ov.vault', 'olp.vault', 'dp.balances',
     'fin.daily', 'rw.paid', 'ac.rev_top', 'ac.rev_age', 'var.fdv', 'var.launch', 'var.multiples', 'rw.points', 'olp.offset',
-    'ac.weekly_retention', 'ov.weekly_retention', 'ac.trader_cohorts',
+    'ov.weekly_retention',
     'mk.turnover', 'fin.waterfall', 'fin.cumulative', 'fin.statement', 'fin.margins', 'fin.perdollar', 'olp.cum',
     // Overview's Gross revenue is the daily figure since 4 Dec 2026: a day of revenue has nothing inside we publish
     'ov.revenue'];
   for (const id of none) assert.equal(I.drillsOf(byId(id)).length, 0, `${id} has no panel`);
   assert.ok(byId('mk.market').panels.every(p => !p.drill));
-  assert.equal(CATALOG.filter(c => I.drillsOf(c).length).length, 20);
+  assert.equal(CATALOG.filter(c => I.drillsOf(c).length).length, 26);
   // no drill draws a card's own parts again: segments, classes, a stack's parts, two sides
   for (const k of ['segments', 'classes', 'class_parts', 'parts', 'part_tiles', 'sides', 'traded', 'funded', 'treasury', 'vault', 'implied', 'market', 'flows', 'flow_split', 'turnover']) assert.equal(I.DRILLS[k], undefined, k);
   // the four period panels that stay each name their own parts; ac.rev_per both of its ratio's

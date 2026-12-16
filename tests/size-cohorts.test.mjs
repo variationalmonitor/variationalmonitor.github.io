@@ -17,7 +17,9 @@ class Element {
   }
   get firstElementChild() { return this.children[0]; }
   getContext() { return {}; }
-  append(child) { this.children.push(child); }
+  append(child) {
+    this.children.push(typeof child === 'string' ? Object.assign(new Element('#text'), { textContent: child }) : child);
+  }
   replaceChildren(...children) { this.children = children; }
   setAttribute(key, value) {
     this.attrs[key] = String(value);
@@ -164,7 +166,7 @@ test('weekly trends reset the cohort each week and preserve missing rates and to
     { end: '2026-12-13', balance: [row('≥$1M', 3, [], 300, [])] },
   ] };
   const { title, view, shown } = model(trend, {}, input);
-  assert.equal(title, 'Weekly retention trends');
+  assert.equal(title, 'Trader and implied revenue retention');
   assert.deepEqual(shown.map(({ ctl, cur }) => [ctl.key, cur.v]), [['view', 'trends'], ['tier', 'balance'], ['segment', 'balance0']]);
   assert.deepEqual(view.x.map(week => week.key), ['2026-11-29', '2026-12-06', '2026-12-13']);
   assert.deepEqual(view.series.map(s => s.values), [[0.5, null, 0], [null, null, 0]]);

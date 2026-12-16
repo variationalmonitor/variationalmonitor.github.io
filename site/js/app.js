@@ -68,7 +68,7 @@ let tab = null, sub = '', cards = [], focus = null, search = null;
 let inspecting = null;
 const inspector = () => inspecting || (inspecting = import('./inspect.js').then(m => m.start(app)));
 document.addEventListener('vm:pick', e => { const { detail, target } = e; inspector().then(p => p.pick(detail, target)); });
-const INSPECT = ['at', 'by', 'vs', 'seg'];
+const INSPECT = ['at', 'by', 'vs', 'seg','detail'];
 // an address without the panel's own parameters (nor the card it names): two that match differ only by the panel
 function bare(address) {
   const [p, q = ''] = String(address || '').split('?'), s = new URLSearchParams(q);
@@ -831,6 +831,8 @@ async function refresh() {
         reset();
         await loadMeta();
         await Promise.all(cards.map(c => c.update()));
+        // Recalculate the selected week's detail from the same refreshed files as its chart.
+        if (inspecting && tab === 'omni/retention') (await inspector()).refresh();
         const page = pageOf(tab);
         if ((page.few || page.state || page.phaseFrom) && !sub) {
           await layoutFile(page);

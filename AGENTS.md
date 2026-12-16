@@ -2820,6 +2820,15 @@ reports on every build.
   Run node qa/trader-retention-refresh.mjs against the local rehearsal site to exercise the automatic
   refresh on all six cards, both trend views and the Overview copy across a simulated weekly close.
 
+- All six Retention cards open the existing inspector. Weekly points follow the visible series. For
+  comparison rows and heatmap cells, `detail` selects a tier or age week within the card's public file.
+  Never treat a missing observation as zero. Compare first-trade cohorts at the same age and use the
+  eligible count for that age. The five-minute refresh also updates the selected panel. The trend card
+  is titled Trader and implied revenue retention. Chart legends sit at bottom centre.
+- Operating Results compares consecutive reports and equal report counts for the selected range.
+  Margins change in percentage points, revenue per dollar in basis points. For a zero or negative
+  comparison base show the change in dollars. Withhold a ratio when its periods do not match.
+
 ## Checks before a push
 
     /usr/bin/python3 -m unittest discover -s tests -p "test_*.py"

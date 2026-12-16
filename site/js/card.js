@@ -684,7 +684,7 @@ function buildWeeklyRetention(cfg, file, st, app) {
     type: 'time', grain: 'wk', cat: rows.length > 1, unit, range: app.G.range, x, legend: [], observedThrough,
     series: [{ id: 'share', label, color: 'blue', mark: 'line', values, draw: values, gappy: rows.length < 14 }],
     tipExtra: counts.map(([key, label]) => ({ label, unit: 'count', values: rows.map(row => row[key]), plain: true })),
-    headline: { value: latest.share, unit, label: `Week ended ${fmtDate(latest.through)}` },
+    headline: { value: latest.share, unit, delta:cfg.id==='ac.weekly_retention' ? change(latest.share,file.rows.at(-2)?.share,'pp') : null, label: `Week ended ${fmtDate(latest.through)}` },
     table: () => ({
       cols: [{ label: 'Week ended (UTC)' }, { label, num: true }, ...counts.map(([, label]) => ({ label, num: true }))],
       rows: rows.slice().reverse().map(row => [fmtDate(row.through), fmt(row.share, unit), ...counts.map(([key]) => fmt(row[key], 'count'))]),
@@ -1073,11 +1073,15 @@ function buildSizeHeat(cfg, file) {
   const notice = message => ({ type: 'notice', fit: true, legend: [], message });
   if (!groups?.length) return notice('No complete observations for this week');
 
+  const prior = weekly && file.weeks.find(w=>dayNum(week.end)-dayNum(w.end)===7)?.[cfg.tier];
   const rows = groups.filter(row => row.n > 0).map(row => {
+    const prev = prior && prior.find(r=>r.label===row.label);
+    const priorShare = prev?.n ? prev.active[0]/prev.n : null;
+    const priorRevenue = prev?.base>0 && prev.revenue[0]!=null ? prev.revenue[0]/prev.base : null;
     const returned = weekly ? row.active.slice(0, 1) : row.active;
     const revenue = weekly ? row.revenue.slice(0, 1) : row.revenue;
     const active = returned.map((count, age) => revenueRetention ? sizeRevenueRatio(row.base, revenue[age]) : count == null ? null : count / row.n);
-    return { label: row.label, tooltip: row.label, size: row.n, returned, eligible: returned.map(() => row.n), active, base: row.base, revenue };
+    return { priorShare,priorRevenue,label: row.label, tooltip: row.label, size: row.n, returned, eligible: returned.map(() => row.n), active, base: row.base, revenue };
   });
   if (!weekly) rows.reverse();
   const width = Math.max(0, ...rows.map(row => row.active.length));
@@ -1098,25 +1102,31 @@ function buildSizeHeat(cfg, file) {
 const sizeCountLabel = (row, age) => `${fmt(row.returned[age], 'count')} of ${fmt(row.size, 'count')}`;
 const sizeRevenueLabel = (row, age) => `${fmt(row.revenue[age], 'usd', { whole: true })} vs ${fmt(row.base, 'usd', { whole: true })}`;
 
+function detailPick(el,row,age){
+  el.dispatchEvent(new CustomEvent('vm:pick',{bubbles:true,detail:{point:true,row,age}}));
+}
 function sizeWeekly(view, title) {
   const headings = [view.groupHeader, 'Traded again', 'Implied revenue retained'];
   const ratios = view.rows.map(row => sizeRevenueRatio(row.base, row.revenue[0]));
   const ceiling = Math.max(1, ...ratios);
-  function cell(value, detail, label, kind) {
+  function cell(value, detail, label, kind, previous) {
     if (value == null) return h('td', { class: 'num', text: '—' });
     const limit = kind === 'wallets' ? 1 : ceiling;
     const track = h('span', { class: 'sz-track', 'aria-hidden': 'true' },
       h('span', { class: 'sz-fill', style: { width: `${value / limit * 100}%` } }),
       limit > 1 ? h('span', { class: 'sz-mark', style: { left: `${100 / limit}%` } }) : null);
     return h('td', { class: `num sz-${kind}`, title: label }, h('div', { class: 'sz-row' },
-      h('span', { class: 'sz-detail', text: detail }), track, h('span', { class: 'sz-pct', text: fmt(value, 'pct') })));
+      h('span', { class: 'sz-detail', text: detail }), track, h('span', { class: 'sz-pct' },fmt(value, 'pct'),deltaNode(statementDelta(value,previous,'pct')))));
   }
   const body = view.rows.map((row, i) => {
     const count = row.active[0], ratio = ratios[i], wallets = sizeCountLabel(row, 0);
     const revenue = ratio == null ? null : `${fmt(row.base, 'usd')} → ${fmt(row.revenue[0], 'usd')}`;
-    return h('tr', null, h('th', { scope: 'row', text: row.label.replace('–<', '–') }),
-      cell(count, wallets, `${wallets} traders`, 'wallets'),
-      cell(ratio, revenue, ratio == null ? null : sizeRevenueLabel(row, 0), 'revenue'));
+    return h('tr', {tabindex:0,'data-tier':i, 'aria-haspopup':'dialog',
+      onclick:e=>detailPick(e.currentTarget,i,0),
+      onkeydown:e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();detailPick(e.currentTarget,i,0)}}},
+      h('th',{scope:'row',text:row.label.replace('–<','–')}),
+      cell(count, wallets, `${wallets} traders`, 'wallets',row.priorShare),
+      cell(ratio, revenue, ratio == null ? null : sizeRevenueLabel(row, 0), 'revenue',row.priorRevenue));
   }).reverse();
   return h('table', { class: 'tbl size-weekly' }, h('caption', { class: 'sr', text: title }),
     h('thead', null, h('tr', null, headings.map(text => h('th', { scope: 'col', text })))), h('tbody', null, body));
@@ -1267,10 +1277,20 @@ function buildStatement(cfg, file, st, app) {
   const ratio = (l, x, y) => (x != null && y ? x / y * l.ratio[2] : null);
   const rows = cfg.lines.map(l => {
     const of = p => (p[l.field] != null ? p[l.field] : l.ratio ? ratio(l, p[l.ratio[0]], p[l.ratio[1]]) : null);
-    const inRange = l.ratio ? ratio(l, add(l.ratio[0], w.idx), add(l.ratio[1], w.idx)) : add(l.field, w.idx);
+    // A partial denominator (notably the first report's missing volume) cannot price the whole range.
+    const paired = l.ratio && w.idx.every(i => l.ratio.slice(0, 2).every(k => Number.isFinite(P[i][k])));
+    const inRange = !l.ratio ? add(l.field, w.idx) : paired ? ratio(l, add(l.ratio[0], w.idx), add(l.ratio[1], w.idx)) : null;
     const annual = l.ratio ? of(last) : ann[l.field] != null ? ann[l.field] : last[l.field] != null ? last[l.field] * 26 : null;
     const vals = [inRange, annual].concat(rev.map(of));
-    return { label: l.label, strong: !!l.strong, rule: !!l.rule, cells: vals.map(v => (l.unit === 'bare' ? bare(v) : fmt(v, l.unit))) };
+    const prev = w.idx.map(i => i - w.idx.length);
+    const fields = l.ratio ? l.ratio.slice(0,2) : [l.field];
+    const comparable = prev.length && [...prev, ...w.idx].every((i,j) =>
+      fields.every(k => Number.isFinite(P[i]?.[k])) && (!j || P[i-1]?.end === P[i].start));
+    const priorRange = !comparable ? null : l.ratio ? ratio(l,add(fields[0],prev),add(fields[1],prev)) : add(l.field,prev);
+    const previous = P.length > 1 && P.at(-2).end === last.start ? of(P.at(-2)) : null;
+    const refs = [priorRange, previous == null || l.ratio ? previous : previous*26, ...rev.map((p,i)=>rev[i+1]?.end === p.start ? of(rev[i+1]) : null)];
+    const deltas = vals.map((v,i)=>statementDelta(v,refs[i],l.unit));
+    return { deltas, label: l.label, strong: !!l.strong, rule: !!l.rule, cells: vals.map(v => (l.unit === 'bare' ? (v==null?'—':v.toFixed(2)) : fmt(v, l.unit))) };
   });
   const cols = [{ label: 'Selected range' }, { label: 'Latest \u00d7 26' }].concat(rev.map(p => ({ label: fmtDate(p.end), href: typeof p.source_url === 'string' && /^https:\/\//.test(p.source_url) ? p.source_url : null })));
   return {
@@ -2414,13 +2434,27 @@ function unlockChart(view) {
   return h('div', { class: 'ul', role: 'img', 'aria-label': view.rows.map(r => `${r.label} ${fmt(r.pct, 'pct')}: ${r.note || ''}`).join('. ') }, rows, axis);
 }
 
+function statementDelta(value,prior,unit) {
+  if(!Number.isFinite(value)||!Number.isFinite(prior))return null;
+  const diff=value-prior;
+  if(unit==='bare')return {v:diff,label:(diff>0?'+':'')+diff.toFixed(2)+' bps'};
+  const v=unit==='pct'||prior<=0 ? diff : diff/prior;
+  return {v,label:fmt(v,unit==='pct'?'pp':prior<=0?'usd':'pct',{sign:true})};
+}
+function deltaNode(d) {
+  if(!d)return null;
+  const dir=!/[1-9]/.test(d.label)?'':d.v>0?'up':'down';
+  return h('span',{class:'delta '+dir,text:d.label});
+}
 function statementTable(view, caption) {
+  const order = view.cols.map((_,i)=>i);
+  if (matchMedia('(max-width:760px)').matches) order.splice(2,0,...order.splice(0,2));
   const head = h('tr', null, h('th', { scope: 'col', class: 'st-l' }),
-    view.cols.map((c, i) => h('th', { scope: 'col', class: 'num' + (i < 2 ? ' st-s' : '') + (i === 1 ? ' st-e' : '') },
+    order.map(i=>[view.cols[i],i]).map(([c,i]) => h('th', { scope: 'col', class: 'num' + (i < 2 ? ' st-s' : '') + (i === 1 ? ' st-e' : '') },
       c.href ? h('a', { href: c.href, target: '_blank', rel: 'noopener noreferrer', text: c.label }) : c.label)));
   const body = view.rows.map(r => h('tr', { class: (r.strong ? 'is-strong' : '') + (r.rule ? ' is-rule' : '') },
     h('th', { scope: 'row', class: 'st-l', text: r.label }),
-    r.cells.map((v, i) => h('td', { class: 'num' + (i < 2 ? ' st-s' : '') + (i === 1 ? ' st-e' : ''), text: v }))));
+    order.map(i=>[r.cells[i],i]).map(([v,i]) => h('td', { class: 'num' + (i < 2 ? ' st-s' : '') + (i === 1 ? ' st-e' : '') }, v, deltaNode(r.deltas[i])))));
   return h('div', { class: 'tscroll hscroll' }, h('table', { class: 'tbl st' }, h('caption', { class: 'sr', text: caption }), h('thead', null, head), h('tbody', null, body)));
 }
 
@@ -2631,7 +2665,7 @@ function heatTable(view, caption, box) {
   size.observe(table.firstElementChild);
   const tip = h('div', { class: 'tip hm-tip', role: 'status', 'aria-hidden': 'true' });
   wireTraderHeat(view, box, table, tip);
-  return [guide, ...(!view.message ? [cohortScale(view)] : []), table, tip,
+  return [guide, table, tip, ...(!view.message ? [cohortScale(view)] : []),
     ...(view.message ? [h('div', { class: 'hm-empty', text: view.message })] : [])];
 }
 
@@ -2672,12 +2706,15 @@ function wireTraderHeat(view, box, table, tip) {
   table.addEventListener('mouseleave', () => { if (!table.contains(document.activeElement)) hide(); });
   table.addEventListener('focusin', e => { const td = cellOf(e); if (td) show(td); });
   table.addEventListener('focusout', e => { if (!table.contains(e.relatedTarget)) hide(); });
-  table.addEventListener('click', e => { const td = cellOf(e); if (td) focusCell(td); });
+  table.addEventListener('click', e => { const td=cellOf(e); if(!td)return;
+    focusCell(td);if(td.querySelector('.hm-v')){hide();detailPick(td,+td.dataset.row,+td.dataset.week);}
+  });
   table.addEventListener('scroll', hide, { passive: true });
   table.addEventListener('keydown', e => {
     const td = cellOf(e);
     if (!td) return;
     let row = Number(td.dataset.row), age = Number(td.dataset.week);
+    if (['Enter',' '].includes(e.key)&&td.querySelector('.hm-v')){e.preventDefault();hide();detailPick(td,row,age);return;}
     if (e.key === 'ArrowLeft') age--; else if (e.key === 'ArrowRight') age++;
     else if (e.key === 'ArrowUp') row--; else if (e.key === 'ArrowDown') row++;
     else if (e.key === 'Home') age = 0; else if (e.key === 'End') age = view.width - 1;
@@ -2777,7 +2814,7 @@ export async function exportPng(card) {
     c.font = `500 12px ${t.sans}`;
     // left-aligned at the image's padding, as on the card
     const widths = legend.map(l => 14 + c.measureText(l.label).width);
-    let x = pad;
+    let x = pad + Math.max(0, (plotW - widths.reduce((a,b)=>a+b,0) - 16*(legend.length-1))/2);
     legend.forEach((l, i) => {
       c.globalAlpha = l.opacity || 1;
       c.fillStyle = colorOf(l.color);

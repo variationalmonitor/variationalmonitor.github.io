@@ -85,3 +85,38 @@ a.ins-tk { display: inline-flex; align-items: center; gap: var(--sp-1); }
   /* a table wider than the sheet scrolls sideways with its Market column pinned, as the Markets table does */
   .ins .tbl-mk thead th:first-child { position: sticky; left: 0; z-index: 2; }
 }
+
+.ins [data-k="paths"] .tbl th,.ins [data-k="paths"] .tbl td {padding-inline:var(--sp-2)}
+.ins [data-k="paths"] .tbl tr > :first-child {padding-left:var(--sp-4)}
+.ins [data-k="paths"] .tbl tr > :last-child {padding-right:var(--sp-4)}
+.ins .mini-wrap {display:flex;align-items:center;justify-content:flex-end;gap:6px}
+.ins .mini-wrap span {min-width:6ch}
+.ins .mini-history {width:76px;height:26px}
+.ins [data-k^="rd-"] tr.is-self > *, .ins [data-k="paths"] tr.is-self > * {background-color:var(--brand-fill)}
+@media(max-width:480px){
+.ins [data-k="paths"] tr > * {font-size:var(--fs-11);padding-inline:4px}
+.ins .mini-wrap {flex-direction:column;gap:0;align-items:flex-end}
+.ins [data-k="paths"] tbody td {height:56px}
+.ins [data-k]:is([data-k="paths"],[data-k="returns"],[data-k="revenue"],[data-k="bands"],[data-k="comp"],[data-k="cohorts"]) .tbl .mkt-t {font-size:var(--fs-11)}
+.ins [data-k]:is([data-k="paths"],[data-k="returns"],[data-k="revenue"],[data-k="bands"],[data-k="comp"],[data-k="cohorts"]) .tbl-mk tr > * {padding-inline:6px}
+.ins [data-k]:is([data-k="paths"],[data-k="returns"],[data-k="revenue"],[data-k="bands"],[data-k="comp"],[data-k="cohorts"]) .tbl-mk tr > :first-child{padding-left:12px}
+.ins [data-k]:is([data-k="paths"],[data-k="returns"],[data-k="revenue"],[data-k="bands"],[data-k="comp"],[data-k="cohorts"]) .tbl-mk tr > :last-child{padding-right:12px}
+}
+
+.ins [data-k^="rd-"] .tbl tr > * {padding-inline:var(--sp-2)}
+.ins [data-k^="rd-"] .tbl tr > :first-child {padding-left:var(--sp-4)}
+.ins [data-k^="rd-"] .tbl tr > :last-child {padding-right:var(--sp-4)}
+.ins [data-k^="rd-"] .mini-wrap span {min-width:5ch}
+@media(max-width:480px){
+.ins [data-k^="rd-"] .tbl tr > * {padding-inline:4px;font-size:var(--fs-11)}
+.ins [data-k^="rd-"] .tbl tr > :first-child {padding-left:10px}
+.ins [data-k^="rd-"] .tbl tr > :last-child {padding-right:10px}
+.ins [data-k^="rd-"] .tbl .mkt-t {font-size:var(--fs-11)}
+.ins [data-k^="rd-"] tr:has(.mini-wrap) td {height:52px}
+}
+
+.ins [data-k^="rd-"] .tscroll {margin-inline:calc(1px - var(--sp-5))}
+.ins [data-k^="rd-"] .tbl tr>* {padding-inline:6px}
+@media(max-width:480px){.ins [data-k^="rd-"] .tbl tr>* {padding-inline:3px}}
+
+@media(max-width:760px){html.rd-sheet body::after{display:block;content:"";height:60vh;height:60dvh;flex:none}}
