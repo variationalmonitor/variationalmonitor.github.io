@@ -10,6 +10,7 @@
 // series: { id, label, color, mark:'bar'|'line'|'area'|'marker', stack, values, draw, step, gappy, endLabel, opacity, dim, hidden }
 
 /* global echarts */
+import { readable } from './chart-labels.js';
 import { fmt, axisFmt, niceSteps } from './format.js';
 import { xTicks, scaleOf, slotOf } from './ticks.js';
 import { ROOT } from './data.js';
@@ -1008,7 +1009,7 @@ export class Chart {
     if (!m || !this.ec || m.type === 'treemap') return;
     const raw = m.type === 'time' ? this.ec.convertFromPixel({ xAxisIndex: 0 }, x) : this.ec.convertFromPixel({ yAxisIndex: 0 }, y);
     // the pointer says a click opens something only over the plot
-    this.cv.classList.toggle('is-pick', this.under(x, y) >= 0);
+    this.cv.classList.toggle('is-pick', readable(m, this.under(x, y)));
     if (raw == null || Number.isNaN(raw)) return;
     this.setHover(this.observed(this.axisIndex(raw)), x, y, true);
   }
@@ -1101,7 +1102,10 @@ export class Chart {
     const m = this.model, r = this.rect();
     if (!m || !r || i < 0 || i >= this.count()) return;
     if (emit) Chart.hideAll(this);
-    const changed = i !== this.idx;
+    const hasCue = m.explore && readable(m, i) && (y == null || this.under(x, y) === i);
+    const input = hasCue ? (y == null ? 'key' : 'pointer') : '';
+    const changed = i !== this.idx || this.cueInput !== input;
+    this.cueInput = input;
     this.idx = i;
     const time = m.type === 'time';
     const n = this.count();
@@ -1122,7 +1126,7 @@ export class Chart {
       this.ec.dispatchAction({ type: 'downplay' });
       const idxs = this.ec.getOption().series.map((_, k) => k);
       if (time) this.ec.dispatchAction({ type: 'highlight', seriesIndex: idxs, dataIndex: i });
-      if (!quiet) this.tip.replaceChildren(...tipContent(m, i));
+      if (!quiet) this.tip.replaceChildren(...tipContent(m, i), ...(hasCue ? [cue(m, y == null)] : []));
     }
     if (quiet) { this.tip.style.opacity = '0'; }
     else {
@@ -1165,6 +1169,11 @@ function treeTip(m, it) {
   const rows = el('div', 'tip-rows');
   (m.tip ? m.tip(it) : [[fmt(it.value, m.unit), '']]).forEach(([v, n], k) => rows.append(tipRow(k === 0 ? it.color : null, v, n, '', 'sq')));
   return [el('div', 'tip-d', it.title || it.name), rows];
+}
+
+export function cue(m, keyboard) {
+  const action = keyboard ? 'Press Enter' : matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click';
+  return el('div', 'detail-cue', action + ' ' + m.explore);
 }
 
 function tipRow(color, value, name, cls, kind) {

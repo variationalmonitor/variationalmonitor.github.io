@@ -1,10 +1,11 @@
+import { detailAction, shortLabel, shortUnit } from './chart-labels.js';
 import { buildTrend, segmentOptions } from './retention.js';
 // The generic card renderer. A card is: title, ⓘ, view controls, one headline figure,
 // plot, legend. Source and as-of time live in the ⓘ. Everything is driven by the catalog entry.
 
 import { load, peek, previewed, loadScope, frame, windowOf, buckets, aggregate, barGran, barsOf, intervalsOf, INTERVALS, sumRange, lastAt, firstIndex, snapshotBlock, sumCols, treasuryReceiptTail } from './data.js';
 import { fmt, fmtDate, fmtDay, fmtPoint, fmtSpan, fmtMonth, fmtStamp, fmtTime, RANGE_LABEL, rangeDays, dayNum, isoDay } from './format.js';
-import { Chart, drawCharts, colorOf, ramp, rampAt, theme } from './chart.js';
+import { Chart, cue, drawCharts, colorOf, ramp, rampAt, theme } from './chart.js';
 import { VENUE_COLOR, CLASSES, INTERVAL } from './catalog.js';
 import { h, icon, infoPop, menu, toast, download, copyText } from './ui.js';
 import { fillInfo } from './publishers.js';
@@ -1640,6 +1641,7 @@ export class Card {
     if (view) (view.type === 'multiples' ? view.panels.map(p => p.model) : [view]).forEach(m => { m.pick = !!(cfg.drill && cfg.drill.length) && !(m.x && m.x.some(x => /T/.test(x.key))) && !(dayOnly && m.x && m.x.some(x => x.from !== x.to)); });
     // sampled days are drawn as they are (buildTime), so the file's running total does not stand in for them either
     if (view && view.scattered) this.cumLock = false;
+    if (view?.pick) view.explore = detailAction(e.id, view, cfg);
     this.renderControls(cfg, shown, view);
     if (!view) { this.empty(true); return; }
     this.el.classList.remove('is-empty');
@@ -2054,7 +2056,10 @@ export class Card {
       kids.push(h('span', { class: `hl-d ${dir}`, title: Number.isFinite(days) && view.type === 'time' && view.grain !== 'p' && view.grain !== 'wk' ? `Change versus the preceding ${days} days` : 'Change versus the preceding period' },
         dir === 'flat' ? null : icon(dir), h('span', { text: txt })));
     }
-    kids.push((!this.coverageActive && this.headlineControl) || h('span', { class: 'hl-l', text: hd.label }));
+    const label = shortLabel(this.entry.id, hd.label, view);
+    if (!this.coverageActive && this.headlineControl) kids.push(this.headlineControl);
+    else if (label) kids.push(h('span', { class: 'hl-l', text: label }));
+    if (hd.label && label !== hd.label) kids.push(h('span', { class: 'sr', text: label ? hd.label.slice(label.length) : hd.label }));
     if (status) kids.push(status);
     if (rateEls) kids.push(rateEls);
     if (hd.also && hd.also.length) kids.push(h('span', { class: 'hl-rates' }, hd.also.map(a => h('span', { class: 'hl-rate' }, h('b', { text: fmt(a.v, a.unit) }), ' ', h('span', { text: a.label })))));
@@ -2135,7 +2140,8 @@ export class Card {
       s.height = s.flex ? `${view.plotH}px` : '';
       // a live event redraws at once: no transition for a bar that has only grown; the line's last point pulses once
       // when it has moved
-      this.chart.render(view, !!this.live);
+      const unitLabel = shortUnit(this.entry.id, view);
+      this.chart.render(unitLabel === view.unitLabel ? view : { ...view, unitLabel }, !!this.live);
       const end = view.type === 'time' ? lastPoint(view) : null;
       if (this.live && end && this.lastEnd && (end.v !== this.lastEnd.v || end.i !== this.lastEnd.i)) this.chart.pulse();
       this.lastEnd = end;
@@ -2685,6 +2691,7 @@ function wireTraderHeat(view, box, table, tip) {
     tip.replaceChildren(h('div', { class: 'tip-d', text: view.sizeView ? `${row.label}, ${view.dates[age]}` : `${row.tooltip}, week ${age + 1}` }),
       h('div', { class: 'tip-rows' }, key, h('span', { class: 'tip-v', text: number }), h('span', { class: 'tip-n', text: name })),
       ...(margin ? [h('div', { class: 'hm-tip-meta', text: margin })] : []));
+    if (view.explore && Number.isFinite(value)) tip.append(cue(view, td.matches(':focus-visible')));
     const b = box.getBoundingClientRect(), c = td.getBoundingClientRect();
     const left = c.right - b.left + 8;
     const x = Math.max(0, Math.min(left + tip.offsetWidth <= b.width ? left : c.left - b.left - tip.offsetWidth - 8, b.width - tip.offsetWidth));
@@ -2767,7 +2774,9 @@ export async function exportPng(card) {
   const hd = card.headline;
   const legend = v.legend || [];
   const W = plotW + pad * 2;
-  const H = pad + 20 + (hd ? 44 : 0) + 16 + plotH + (legend.length ? 34 : 0) + 30 + pad;
+  // An exported image has no controls. Restore any caption omitted from the plot on screen.
+  const exportUnit = card.chart && card.chart.model?.unitLabel !== v.unitLabel ? v.unitLabel : null;
+  const H = (exportUnit ? 18 : 0) + pad + 20 + (hd ? 44 : 0) + 16 + plotH + (legend.length ? 34 : 0) + 30 + pad;
   const cv = document.createElement('canvas');
   cv.width = W * s; cv.height = H * s;
   const c = cv.getContext('2d');
@@ -2796,6 +2805,7 @@ export async function exportPng(card) {
     c.fillStyle = t.text3; c.fillText(hd.label, x, y);
   }
   y += 16;
+  if (exportUnit) { c.font = '400 11px ' + t.sans; c.fillStyle = t.text3; c.fillText(exportUnit, pad, y + 10); y += 18; }
   if (plot) c.drawImage(plot, pad, y, plotW, plotH);
   else if (v.type === 'segmented') {
     let x = pad;
