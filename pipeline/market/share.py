@@ -137,15 +137,22 @@ def latest_block(cfg, reading, ref):
 
 
 def weekly_change(cfg, readings, refs, current, ref):
-    """Same UTC snapshot seven days earlier, with its own venue quotes and BTC price."""
+    """Prefer an exact weekly match, then the nearest complete pair within an hour."""
     target = ref.t - timedelta(days=7)
-    candidates = [r for r in readings if target <= r["fetched_at"] <= target + timedelta(minutes=PAIR_MIN)]
-    # Prefer the closest matching collection offset if a publish ran twice.
     wanted = datetime.strptime(current["at"], "%Y-%m-%dT%H:%M:%SZ") - timedelta(days=7)
-    for rd in sorted(candidates, key=lambda r: abs(r["fetched_at"] - wanted)):
-        reading, prior_ref = pair([rd], refs)
-        if not reading or prior_ref.t != target:
+    window = timedelta(hours=1)
+    candidates = []
+    for rd in readings:
+        if abs(rd["fetched_at"] - wanted) > window:
             continue
+        reading, prior_ref = pair([rd], refs)
+        if reading and abs(prior_ref.t - target) <= window:
+            candidates.append((reading, prior_ref))
+    def distance(item):
+        rd, snap = item
+        return abs(snap.t - target), abs(rd["fetched_at"] - wanted), snap.t
+    if candidates:
+        reading, prior_ref = min(candidates, key=distance)
         prior, _ = latest_block(cfg, reading, prior_ref)
         now, then = ({row["key"]: row for row in block["rows"]} for block in (current, prior))
         changes = {}

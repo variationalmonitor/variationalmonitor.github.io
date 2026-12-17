@@ -508,25 +508,25 @@ export const CATALOG = [
   // perp DEXs' open interest history DefiLlama's (peers_oi). Four tiles at the latest hourly reading, then the ratios.
   {
     id: 'sh.t_vol_hl', tab: 'omni/share', span: 3, form: 'stat', title: 'Omni volume vs Hyperliquid, 24h',
-    info: "Omni’s 24-hour volume divided by Hyperliquid’s, including HIP-3 markets. Updated hourly. Change is in percentage points versus the same time seven days earlier, when available.",
+    info: "Omni’s 24-hour volume divided by Hyperliquid’s, including HIP-3 markets. Updated hourly. Change is in percentage points versus seven days earlier, using the closest paired reading within one hour.",
     source: 'Omni API, CoinGecko', file: 'share', keys: ['latest.tiles.vol_hyperliquid'],
     headline: { rule: 'value', path: 'latest.tiles.vol_hyperliquid', label: 'Latest 24h', unit: 'pct', deltaPath: 'week_ago.delta.vol_hyperliquid', deltaUnit: 'pp', deltaLabel: 'vs 7D ago' },
   },
   {
     id: 'sh.t_vol_bn', tab: 'omni/share', span: 3, form: 'stat', title: 'Omni volume vs Binance, 24h',
-    info: "Omni’s 24-hour volume divided by Binance Futures’ volume. Updated hourly. Change is in percentage points versus the same time seven days earlier, when available.",
+    info: "Omni’s 24-hour volume divided by Binance Futures’ volume. Updated hourly. Change is in percentage points versus seven days earlier, using the closest paired reading within one hour.",
     source: 'Omni API, CoinGecko', file: 'share', keys: ['latest.tiles.vol_binance'],
     headline: { rule: 'value', path: 'latest.tiles.vol_binance', label: 'Latest 24h', unit: 'pct', deltaPath: 'week_ago.delta.vol_binance', deltaUnit: 'pp', deltaLabel: 'vs 7D ago' },
   },
   {
     id: 'sh.t_oi_hl', tab: 'omni/share', span: 3, form: 'stat', title: 'Omni OI vs Hyperliquid',
-    info: "Omni’s open interest divided by Hyperliquid’s, including HIP-3. Each contract counts once. Updated hourly. Change is in percentage points versus the same time seven days earlier, when available.",
+    info: "Omni’s open interest divided by Hyperliquid’s, including HIP-3. Each contract counts once. Updated hourly. Change is in percentage points versus seven days earlier, using the closest paired reading within one hour.",
     source: 'Omni API, CoinGecko', file: 'share', keys: ['latest.tiles.oi_hyperliquid'],
     headline: { rule: 'value', path: 'latest.tiles.oi_hyperliquid', label: 'Latest', unit: 'pct', deltaPath: 'week_ago.delta.oi_hyperliquid', deltaUnit: 'pp', deltaLabel: 'vs 7D ago' },
   },
   {
     id: 'sh.t_oi_bn', tab: 'omni/share', span: 3, form: 'stat', title: 'Omni OI vs Binance',
-    info: "Omni’s one-sided open interest divided by Binance Futures’ reported open interest. Updated hourly. Change is in percentage points versus the same time seven days earlier, when available.",
+    info: "Omni’s one-sided open interest divided by Binance Futures’ reported open interest. Updated hourly. Change is in percentage points versus seven days earlier, using the closest paired reading within one hour.",
     source: 'Omni API, CoinGecko', file: 'share', keys: ['latest.tiles.oi_binance'],
     headline: { rule: 'value', path: 'latest.tiles.oi_binance', label: 'Latest', unit: 'pct', deltaPath: 'week_ago.delta.oi_binance', deltaUnit: 'pp', deltaLabel: 'vs 7D ago' },
   },

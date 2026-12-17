@@ -2084,7 +2084,7 @@ export class Card {
     const value = h('span', { class: 'hl-v', 'data-value': num ? String(hd.value) : null, 'data-unit': num ? hd.unit || null : null }, figure(hd.text || fmt(hd.value, hd.unit, { whole: hd.whole, sign: !!hd.signed })));
     const kids = [value];
     if (hd.delta && Number.isFinite(hd.delta.v)) {
-      const d = hd.delta, txt = fmt(d.v, d.unit, { sign: true });
+      const d = hd.delta, txt = fmt(d.v, d.unit, { sign: true, smallPP: this.entry.headline?.deltaUnit === 'pp' });
       const dir = /[1-9]/.test(txt) ? (d.v > 0 ? 'up' : 'down') : 'flat';
       const days = rangeDays(this.app.G.range, refOf(this.app));
       kids.push(h('span', { class: `hl-d ${dir}`, title: this.entry.headline?.deltaLabel ? 'Change versus seven days earlier' : Number.isFinite(days) && view.type === 'time' && view.grain !== 'p' && view.grain !== 'wk' ? `Change versus the preceding ${days} days` : 'Change versus the preceding period' },

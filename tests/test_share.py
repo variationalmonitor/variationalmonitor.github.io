@@ -420,7 +420,24 @@ class Ratios(unittest.TestCase):
         self.assertEqual(week["delta"]["oi_binance"], 0)
         self.assertIsNone(week["delta"]["vol_hyperliquid"])
         self.assertIsNone(share.weekly_change(CFG, [now], refs, current, refs[-1]))
-        self.assertIsNone(share.weekly_change(CFG, [prev], [FakeRef(old - timedelta(minutes=30))], current, refs[-1]))
+        # A half-hour release can fall between hourly readings a week ago.
+        earlier = FakeRef(old - timedelta(minutes=30))
+        self.assertEqual(share.weekly_change(CFG, [prev], [earlier], current, refs[-1])["omni_at"], earlier.key)
+        self.assertIsNone(share.weekly_change(CFG, [prev], [FakeRef(old - timedelta(minutes=90))], current, refs[-1]))
+
+    def test_weekly_comparison_prefers_exact_slot_and_bounds_both_clocks(self):
+        t = datetime(2026, 12, 17, 10, 30)
+        old = t - timedelta(days=7)
+        def at(minutes):
+            return reading(old + timedelta(minutes=minutes), 10, {"binance_futures": (50, 30)})
+        refs = [FakeRef(old + timedelta(minutes=m)) for m in [-90, -30, 0, 30, 60]]
+        current, _ = share.latest_block(CFG, at(7 * 1440 + 9), FakeRef(t))
+        def compare(minutes):
+            return share.weekly_change(CFG, [at(m) for m in minutes], refs, current, FakeRef(t))
+        self.assertEqual(compare([-29, 30])["omni_at"], refs[3].key)
+        self.assertEqual(compare([-29, 1, 30])["omni_at"], refs[2].key)
+        self.assertIsNone(compare([-55]))
+        self.assertIsNone(compare([70]))
 
 
     def test_seven_day_ratio_needs_seven_known_days_of_both(self):

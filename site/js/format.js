@@ -53,7 +53,7 @@ function compact(a, axis) {
   return String(a);
 }
 
-function plain(a, unit, axis, tight) {
+function plain(a, unit, axis, tight, smallPP) {
   switch (unit) {
     case 'usd':
       if (a >= 9999.5 || (tight && a >= 1000)) return '$' + compact(a, axis);
@@ -93,7 +93,7 @@ function plain(a, unit, axis, tight) {
       return (axis ? trim(p.toFixed(2)) : p.toFixed(1)) + '%';
     }
     case 'pp':
-      return (a * 100).toFixed(1) + NBSP + 'pp';
+      return (a * 100).toFixed(smallPP && a > 0 && a < 0.0005 ? 2 : 1) + NBSP + 'pp';
     case 'ratio':
       return a.toFixed(2);
     case 'times':
@@ -118,7 +118,7 @@ export function fmt(v, unit = 'count', opts = {}) {
   if (v === null || v === undefined || Number.isNaN(v)) return '—';
   const a = Math.abs(v);
   // `whole`: dollars in full, grouped ($182,984), for a live figure that moves with every transfer (the treasury's inflow)
-  const body = opts.whole && unit === 'usd' && !opts.axis ? '$' + group(a.toFixed(0)) : plain(a, unit, !!opts.axis, !!opts.compact);
+  const body = opts.whole && unit === 'usd' && !opts.axis ? '$' + group(a.toFixed(0)) : plain(a, unit, !!opts.axis, !!opts.compact, opts.smallPP);
   const zero = !/[1-9]/.test(body);
   if (zero) return body;
   return (v < 0 ? MINUS : opts.sign ? '+' : '') + body;
