@@ -263,7 +263,7 @@ WORKFLOW_STEPS = {
          'standby': 'build(): stage the checkpoint, prune and commit on a numbers pass, then push_pending() '
                     'sends the result'},
         {"name": "Draw the link-preview images", "if": "steps.verdict.outputs.deploy == '1'",
-         "run": "node qa/og/pages.mjs --site site --budget 30", "env": [],
+         "run": "node qa/og/pages.mjs --site site --budget 100", "env": [],
          "standby": "build(): the same command once the gate passed (preview_images), installed Chrome; best effort, the "
                     "result is logged and never changes the build's"},
         {"name": "Keep the deployed image where none was drawn", "if": "steps.verdict.outputs.deploy == '1'",
@@ -1155,7 +1155,7 @@ class Standby(object):
     def preview_images(self, env):
         """publish.yml's two image steps after a passing gate: the pages' preview images (30 s), then the deployed copy of
         any not drawn. Best effort: logged, never a reason not to deploy."""
-        code, out = self.sh(["node", "qa/og/pages.mjs", "--site", "site", "--budget", "30"], 120, cwd=self.code, env=env,
+        code, out = self.sh(["node", "qa/og/pages.mjs", "--site", "site", "--budget", "100"], 120, cwd=self.code, env=env,
                             name="og-draw")
         self.log("preview images: %s (exit %s)" % (last_line(out), code))
         code, out = self.sh(self.py("ci/live.py", "og", "--site", "site"), 180, cwd=self.code, env=env, name="og-fill")

@@ -237,13 +237,13 @@ jobs:
           echo "Private archive save completed"
 
       # The link-preview images: one per page and one for each of the 30 largest markets, with the figures each page
-      # prints (qa/og/pages.mjs, 30 seconds at most). Never holds the deploy: an image it did not draw is the deployed
+      # prints (qa/og/pages.mjs, 100 seconds at most). Never holds the deploy: an image it did not draw is the deployed
       # one, else the general og.png (ci/live.py og), so no page file names a missing image.
       - name: Draw the link-preview images
         if: steps.verdict.outputs.deploy == '1'
         continue-on-error: true
         timeout-minutes: 2
-        run: node qa/og/pages.mjs --site site --budget 30
+        run: node qa/og/pages.mjs --site site --budget 100
       - name: Keep the deployed image where none was drawn
         if: steps.verdict.outputs.deploy == '1'
         continue-on-error: true

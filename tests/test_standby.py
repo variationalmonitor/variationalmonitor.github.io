@@ -519,7 +519,7 @@ class States(unittest.TestCase):
         s = self.fake(HALF + 8 * MIN, mode=sb.LIVE)
         s.preview_images({"SITE_URL": "https://example.com"})
         cmds = s.subprocesses()
-        self.assertEqual(cmds[0], ["node", "qa/og/pages.mjs", "--site", "site", "--budget", "30"])
+        self.assertEqual(cmds[0], ["node", "qa/og/pages.mjs", "--site", "site", "--budget", "100"])
         self.assertEqual(cmds[1][-4:], ["ci/live.py", "og", "--site", "site"])
         self.assertTrue(all(c[2].get("SITE_URL") == "https://example.com" for c in s.calls if isinstance(c, tuple) and c[0] == "sh"))
         steps = {st["name"]: st for st in sb.WORKFLOW_STEPS[("publish.yml", "build")]}

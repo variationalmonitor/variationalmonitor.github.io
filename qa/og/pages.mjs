@@ -1,7 +1,7 @@
 // Draws the link-preview images of the pages and the largest markets (og/index.json, written by
 // pipeline/build_pages.py) in the publish job, after the gate, with the page checks' browser.
 //
-//   node qa/og/pages.mjs --site site [--budget 30]
+//   node qa/og/pages.mjs --site site [--budget 100]
 //
 // Each image carries the page's one or two headline figures as the page prints them: the site (the built folder,
 // served here from memory as the host serves it) is opened once, at 1440 x 900, and moved from page to page in place;
@@ -27,7 +27,7 @@ const ROOT = resolve(HERE, '..', '..');
 const argv = process.argv.slice(2);
 const opt = (name, fallback) => { const i = argv.indexOf(`--${name}`); return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback; };
 const SITE = resolve(opt('site', join(ROOT, 'site')));
-const BUDGET_MS = Number(opt('budget', '30')) * 1000;
+const BUDGET_MS = Number(opt('budget', '100')) * 1000;
 const deadline = started + BUDGET_MS;
 const left = () => deadline - Date.now();
 const log = (...a) => console.log(`og: ${((Date.now() - started) / 1000).toFixed(1)}s`, ...a);
@@ -87,6 +87,9 @@ async function main() {
         try { await img.decode(); } catch { throw new Error('Cannot decode ' + img.getAttribute('src')); }
       }
     });
+    // Navigation and chart settlement rely on animation frames. Keep the dashboard
+    // in front while the other tab only lays out static text and takes screenshots.
+    await site.bringToFront();
     log(`browser ${browser.version()}, ${items.length} images to draw`);
 
     const settled = title => site.waitForFunction(t => {

@@ -2060,12 +2060,12 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
   (`VM_SITE_ROOT` overrides). The generated files are git-ignored.
 - Cloudflare (`hosting/wrangler.toml`): `drop-trailing-slash` serves `/omni/markets` from `omni/markets/index.html`
   without a redirect; a path without a file gets `404.html` with a 404 status (`404-page`), and the page routes it.
-- Preview images: after the gate, `qa/og/pages.mjs` (30 s budget, continue-on-error) moves through the built site in
+- Preview images: after the gate, `qa/og/pages.mjs` (100 s budget, continue-on-error) moves through the built site in
   the page checks' browser and draws `og/<path>.png` for the 14 pre-launch pages and the 30 largest markets with the first two
   headline figures each prints (the $VAR page none: `bare` in `pages.json`, as its first figures are multiples); `ci/live.py og` fills any it did not draw with the deployed copy, else `og.png`. The
   image address carries the build timestamp, so a new publish updates each page head. The standby runs both
   (`preview_images`). The Arc templates share the official mark, wordmark styles and a static frame. Failed
-  pages get a second attempt within the same 30 seconds. A missing shared asset leaves the fallback intact.
+  pages get a second attempt within the same 100 seconds. A missing shared asset leaves the fallback intact.
 - Checks: `qa/gate.py check_pages` (page section) reads the files back; `qa/render.mjs` serves paths as the host does,
   moves in place with pushState and popstate, loads paths cold for the layout-shift check, and loads five old `#/`
   links cold (`page: old #/ links land on their path`). `tests/route.test.mjs`, `tests/test_pages.py`.
