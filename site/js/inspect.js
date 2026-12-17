@@ -18,18 +18,20 @@
 // stylesheet, so no page's first paint changes; app.js hands it the clicks (`vm:pick`, chart.js) and keeps its level in
 // the address.
 
-import {weeklyObserved,isolatedWeek,detailAt,findLevel,moveLevel,detailPanel,missedHistory,mixHistory,recovery} from './depth.js';
+import {weeklyObserved,isolatedWeek,detailAt,findLevel,moveLevel,detailPanel,missedHistory,mixHistory,recovery,retentionChange,activityBridge,payerReturns,revenuePerTrader} from './depth.js';
 import { buildTrend, segmentOptions } from './retention.js';
-import { load, peek, frame } from './data.js';
+import { analysisPanels, analysisSpec } from './investor.js';
+import { insights, basketBaseline } from './insights.js';
+import { load, peek, frame, retryMissing } from './data.js';
 import { fmt, fmtDate, fmtDay, fmtSpan, fmtMonth, dayNum, isoDay } from './format.js';
 import { byId, PAGES, CLASSES } from './catalog.js';
 import { change, figure, buildTime, tick } from './card.js';
 import { Chart, markAt, colorOf } from './chart.js';
 import { renderTable } from './table.js';
-import { h, icon, toast, copyText } from './ui.js';
+import { h, icon, toast, copyText, infoPop } from './ui.js';
 import { stylesheet, pathTo, current } from './route.js';
 import {
-  dayName, cardLabel, drillSections, drillNeeds, drillHead, drillsOf, drillSegs, drillDays, drillDayOnly, listingsOf, nextIndex, bucketSpan, bucketBefore, daysOf, periodOf,
+  dayName, cardLabel, drillSections, drillNeeds, drillHead, drillsOf, drillSegs, drillDays, drillDayOnly, listingsOf, nextIndex, bucketSpan, matchedBucket, daysOf, periodOf,
   rangeFor, deltaKind, addressOf, wanted, same, dayMarkets, monthMarkets, pointMarkets, comparisonOf, versusDay,
 } from './inspect-core.js';
 
@@ -68,7 +70,7 @@ export function start(app) {
 function address() {
   if (quiet) return null;
   const lv = top();
-  if (lv && lv.page === pathOf(current())) return { card: lv.card && byId(lv.card) ? lv.card : null, params: addressOf(lv) };
+  if (lv && lv.page === pathOf(current())) return { card: lv.card && byId(lv.card) ? lv.card : null, params: [...addressOf(lv), ...(lv.analysis ? [['analysis','1']] : [])] };
   // a page on its way in (a link, Back) that the panel has not caught up with: the address keeps what it names until
   // the page is drawn and the panel follows it (sync)
   return held();
@@ -133,12 +135,20 @@ function figureAt(c, m, key, period) {
 //   period  one report period                  point   one value of a monthly or weekly file
 function sourceOf(lv) {
   const c = cardOf(lv.card), m = viewOf(lv, c);
+  if(c?.coverageActive && c.st.coverageView === 'four-venue') {
+    const keys = m?.x?.map(x=>x.key) || [];
+    return {title:c.title(), keys, fig:()=>null, has:key=>Number.isFinite(m?.series[0].values[keys.indexOf(key)])};
+  }
   if(weekly(c))return {title:c.title(),keys:(m?.x||[]).map(x=>x.key),fig:()=>null,has:key=>weeklyObserved(m,key)};
   if (lv.v === 'period') {
     const P = (peek('financials') || {}).periods || [];
     const fig = k => {
       const p = P.find(x => x.end === k);
       if (!p) return null;
+      if (c?.cfg?.unit === 'bps') {
+        const value = olpRate(p);
+        return value == null ? null : { value, unit: 'bps', precise: true };
+      }
       if (m && m.type === 'time') return figureAt(c, m, k, true);
       // the waterfall's first line
       const f = c && c.cfg && c.cfg.steps ? c.cfg.steps[0].field : 'spreads_paid';
@@ -164,7 +174,7 @@ function bucketFig(lv) {
   if (!c) return null;
   const src = sourceOf({ ...lv, v: 'day' });
   const figs = daysOf(lv.from, lv.to).map(d => src.fig(d)).filter(Boolean);
-  if (!figs.length) return null;
+  if (!figs.length || (aggOf(c) === 'sum' && figs.length !== daysOf(lv.from, lv.to).length)) return null;
   return aggOf(c) === 'sum' ? { value: figs.reduce((a, x) => a + x.value, 0), unit: figs[0].unit } : figs[figs.length - 1];
 }
 
@@ -196,9 +206,19 @@ const shiftMonth = (d, n) => { const t = new Date(Date.UTC(+d.slice(0, 4), +d.sl
 // (inspect-core comparisonOf); a week or a month, the one before it; a period or a month of a monthly file, the one
 // before it in the file.
 function compareOf(lv) {
+  const card = cardOf(lv.card);
+  if (card?.coverageActive && card.st.coverageView === 'four-venue') {
+    const key = basketBaseline(card.view, lv.key);
+    return key ? { ...lv, key } : null;
+  }
   if (lv.v === 'day') return { ...lv, key: versusDay(lv.key, vsOf(lv)) };
-  if (lv.v === 'bucket') return { ...lv, ...bucketBefore(lv.key, lv.by) };
+  if (lv.v === 'bucket') {
+    const span = matchedBucket(lv);
+    return span && { ...lv, ...span };
+  }
   const src = sourceOf(lv), i = src.keys.indexOf(lv.key);
+  if (lv.v === 'point' && i > 0 && src.keys[i-1] !== shiftMonth(lv.key,-1)) return null;
+  if (lv.v === 'period' && !priorReport(peek('financials')?.periods || [], i)) return null;
   return i > 0 ? { ...lv, key: src.keys[i - 1] } : null;
 }
 const figOf = lv => (!lv ? null : lv.v === 'bucket' ? bucketFig(lv) : sourceOf(lv).fig(lv.key));
@@ -209,7 +229,7 @@ function colOf(lv, name) {
   const c = cardOf(lv.card), fr = c && frameOf(c.file, c.cfg && c.cfg.shape);
   if (lv.v !== 'bucket') return colAt(fr, name, lv.key);
   const vs = daysOf(lv.from, lv.to).map(d => colAt(fr, name, d)).filter(v => v != null);
-  return !vs.length ? null : aggOf(c) === 'sum' ? vs.reduce((a, v) => a + v, 0) : vs[vs.length - 1];
+  return !vs.length || (aggOf(c) === 'sum' && vs.length !== daysOf(lv.from, lv.to).length) ? null : aggOf(c) === 'sum' ? vs.reduce((a, v) => a + v, 0) : vs[vs.length - 1];
 }
 
 // The markets of a level and of what it is put against (inspect-core pointMarkets), and the files they need: a day's
@@ -275,7 +295,7 @@ function cmpNames(lv, cmp, c) {
   // (the long form widened the table past its card once the Price column joined it)
   if (lv.v === 'day' && days) return { name: `${days} days to ${fmtDay(cmp.key)}`, short: fmtDay(cmp.key) };
   if (lv.v === 'day') return { name: dayName(cmp.key, true), short: fmtDay(cmp.key) };
-  if (lv.v === 'bucket') { const t = cmp.by === 'm' ? fmtMonth(cmp.key) : noYear(fmtSpan(cmp.from, cmp.to)); return { name: t, short: t }; }
+  if (lv.v === 'bucket') { const t = noYear(bucketName(cmp)); return { name: t, short: t }; }
   if (lv.v === 'period') { const t = noYear(periodSpan(cmp.key)); return { name: t, short: t }; }
   const t = pointName(cmp);
   return { name: t, short: t };
@@ -308,6 +328,11 @@ function mini(values, cap, color, v,unit='pct') {
   return h('div',{class:'mini-wrap'},canvas,h('span',{text:fmt(v,unit)}));
 }
 const CELL = {
+  mult: v => fmt(v,'mult'),
+  reportMetric: (v,r) => fmt(v,r.metric,{axis:r.metric==='bps'}),
+  venueShare: v => fmt(v, 'pct', {axis:true}),
+  venueVolume: (v,r) => h('div',{class:'mkt px'},h('span',{text:fmt(v,'usd')}),h('span',{class:'mkt-n',text:fmt(r.average,'usd')})),
+  pp: v => fmt(v, 'pp', {sign:true, smallPP:true}),
   trail:(v,r)=>mini(r.samples,r.cap,'blue',v,r.metric),
   daysAvg:v=>fmt(v,'daysAvg'),
   spark:(v,r)=>mini(r.trail,1,'blue',v),income:(v,r)=>mini(r.income,r.high,'teal',v),
@@ -380,11 +405,61 @@ function shownOf(lv, m) {
 }
 const among = (v, xs) => xs.some(x => Math.abs(x - v) <= Math.max(1e-9, Math.abs(v) * 1e-7));
 
+// A report's start is the previous report's close. Do not bridge missing reports.
+export function priorReport(periods, i) {
+  const p = periods[i], q = periods[i - 1];
+  return p?.start && q?.end === p.start && q.start < q.end && p.start < p.end ? q : null;
+}
+
+function olpRate(p) {
+  if (!Number.isFinite(p?.olp_pnl) || !Number.isFinite(p.volume) || p.volume <= 0) return null;
+  const rate = p.olp_pnl / p.volume * 1e4;
+  return Number.isFinite(rate) ? rate : null;
+}
+
+// Express the change in the selected measure. Costs and Treasury receipts reduce the
+// residual, so increases carry a minus sign even when the tile above shows growth.
+export function periodEffects(p, q, profit, perDollar) {
+  if (!q || !p?.start || q.end !== p.start) return null;
+  if (perDollar) {
+    const current = olpRate(p), prior = olpRate(q);
+    if (current == null || prior == null) return null;
+    // Change PnL first, then change the volume denominator. Never subtract rounded rates.
+    const intermediate = p.olp_pnl / q.volume * 1e4;
+    if (!Number.isFinite(intermediate)) return null;
+    // Keep an extra decimal on the two components so small effects stay visible.
+    const effect = (k, title, label, amount) => {
+      const digits = Math.abs(amount).toFixed(3);
+      const sign = digits === '0.000' ? '' : amount < 0 ? '−' : '+';
+      return { k, title, label, text: sign + digits + '\u00a0bps' };
+    };
+    return { k: 'rateEffects', kind: 'tiles', tiles: [
+      effect('pnl', 'PnL effect', 'At prior volume', intermediate - prior),
+      effect('volume', 'Volume effect', 'At current PnL', current - intermediate),
+    ] };
+  }
+  const terms = profit
+    ? [['spreads_paid', 'Gross revenue', 1], ['mm_costs', 'MM costs', -1], ['rewards', 'Rewards', -1]]
+    : [['net_profit', 'Net profit', 1], ['treasury_inflow', 'Treasury inflow', -1]];
+  const total = profit ? 'net_profit' : 'olp_pnl';
+  const reconciles = r => Number.isFinite(r[total]) && terms.every(([field]) => Number.isFinite(r[field]))
+    && Math.abs(terms.reduce((sum, [field, , sign]) => sum + sign * r[field], 0) - r[total]) < 0.005;
+  if (!reconciles(p) || !reconciles(q)) return null;
+  const rows = terms.map(([field, label, sign]) => {
+    const value = sign * (p[field] - q[field]);
+    return { label, value, color: value < 0 ? 'coral' : 'blue' };
+  });
+  const span = p.days && q.days && p.days !== q.days ? `, ${p.days} vs ${q.days} days` : '';
+  return { k: 'effects', kind: 'bars', title: profit ? 'Change in net profit' : 'Change in OLP PnL',
+    name: 'Contribution', unit: 'usd', sign: true, rows,
+    unitLabel: fmt(p[total] - q[total], 'usd', { whole: true, sign: true }) + ' vs prior report' + span };
+}
+
 // A period: what its figure is made of (the card's `parts`, or a view's: OLP PnL per dollar of volume), each with its
 // change on the period before, after its days of implied gross revenue where the card asks (`chart`). Its report is
 // linked under the date (paint).
 function periodSections(lv, c) {
-  const F = peek('financials'), P = (F && F.periods) || [], i = P.findIndex(p => p.end === lv.key), p = P[i], q = P[i - 1];
+  const F = peek('financials'), P = (F && F.periods) || [], i = P.findIndex(p => p.end === lv.key), p = P[i], q = priorReport(P, i);
   if (!p) return [];
   const [, a] = drillsOf(c && c.entry).find(([k]) => k === 'period') || [null, {}];
   const out = [];
@@ -395,9 +470,11 @@ function periodSections(lv, c) {
     if (ch) out.push(ch);
   }
   const view = Object.entries(a.views || {}).map(([key, by]) => by[(c.st || {})[key]]).find(Boolean);
-  const parts = (view || a.parts || []).filter(([f]) => p[f] != null)
-    .map(([f, title, unit]) => ({ k: f, title, value: p[f], unit, chg: q && q[f] != null ? [p[f], q[f]] : null }));
+  const parts = (view || a.parts || []).filter(([f]) => Number.isFinite(p[f]))
+    .map(([f, title, unit]) => ({ k: f, title, value: p[f], unit, chg: Number.isFinite(q?.[f]) ? [p[f], q[f]] : null }));
   if (parts.length) out.push({ k: 'parts', kind: 'tiles', tiles: parts });
+  const effects = periodEffects(p, q, lv.card === 'ov.profit', c?.cfg?.unit === 'bps');
+  if (effects) out.push(effects);
   return out;
 }
 const reportOf = end => { const p = ((peek('financials') || {}).periods || []).find(x => x.end === end); return p && typeof p.source_url === 'string' && /^https:\/\//.test(p.source_url) ? p.source_url : null; };
@@ -421,7 +498,7 @@ function retentionPanel(vm,c,m,key) {
   const tiles=(...tiles)=>sections.push({kind:'tiles',k:'counts',tiles:tiles.map(([title,value,unit='count'],i)=>({k:'v'+i,title,value,unit}))});
   const label=r=>r.label.replace('–<','–').replace(/^≥(.+)$/, '$1+');
   const groups=(doc,tier,date)=>doc?.weeks?.find(w=>w.end===shiftDays(date,-7))?.[tier]||[];
-  const fmtRow=(r,i)=>({k:r.label,rank:i,label:label(r),count:r.n,miss:r.n-r.active[0],back:r.active[0],ret:r.n?r.active[0]/r.n:null,
+  const fmtRow=(r,i)=>({k:r.label,rank:i,label:label(r),count:r.n,miss:r.active[0]==null?null:r.n-r.active[0],back:r.active[0],ret:r.n&&r.active[0]!=null?r.active[0]/r.n:null,
       rev:r.base>0&&r.revenue[0]!=null?r.revenue[0]/r.base:null,base:r.base,earned:r.revenue[0]});
   if(id==='ac.weekly_retention'){
     const r=file.rows.find(a=>a.through===key),p=file.rows.find(a=>a.through===before);
@@ -431,7 +508,8 @@ function retentionPanel(vm,c,m,key) {
     tiles(['Returned',r.returned],['Did not return',lost]);
     vm.needs=['size-cohorts'];
     const rows=groups(peek('size-cohorts'),'balance',key).map(fmtRow);
-    if(rows.length && rows.reduce((a,r)=>a+r.count,0)===r.prior && rows.reduce((a,r)=>a+r.back,0)===r.returned) {
+    if(rows.length && rows.every(row=>Number.isFinite(row.back)) && rows.reduce((a,r)=>a+r.count,0)===r.prior && rows.reduce((a,r)=>a+r.back,0)===r.returned) {
+      sections.push(retentionChange(r,p,rows,groups(peek('size-cohorts'),'balance',before).map(fmtRow)));
       const history=missedHistory(peek('size-cohorts'),key,rows);
       if(history)sections.push(history);
       table('bands','Traders by prior collateral',[col('label','Collateral','label'),col('count','Prior'),col('back','Returned'),col('ret','Retention','pct')],rows);
@@ -460,6 +538,7 @@ function retentionPanel(vm,c,m,key) {
     table('paths','Retention by '+field.toLowerCase()+', '+nWeeks+(nWeeks===1?' week':' weeks'),[col('label',field,'label'),col('ret','Traders','spark'),col('rev','Implied revenue','income')],rows);
     table('returns','Traders by '+field.toLowerCase(),[col('label',field,'label'),col('count','Prior'),col('back','Returned'),col('ret','Retained','pct')],rows);
     table('revenue','Implied gross revenue',[col('label',field,'label'),col('base','Prior','usd'),col('earned','Now','usd'),col('rev','Retained','pct')],rows);
+    sections.push(revenuePerTrader(rows,field));
   } else {
     const i=file.dates.indexOf(key),j=file.dates.indexOf(before);
     if(i<0)return vm;
@@ -470,7 +549,7 @@ function retentionPanel(vm,c,m,key) {
     if(follow) {
       head('Reactivated trader retention',file.follow[i],file.follow[j],'pct');
       tiles(['Reactivated',file.reactivated[i]],['Back next week',file.again[i]]);
-      sections.push(recovery(file,i));
+      sections.push(...recovery(file,i));
       table('cohorts','Reactivated traders by week',[col('label','Week ended','label'),col('n','Traders'),col('back','Returned'),col('rate','Retained','pct')],
        file.dates.slice(0,i+1).map((d,l)=>({k:d,rank:-l,label:fmtDay(d),n:file.reactivated[l],back:file.again[l],rate:file.follow[l]})).reverse().slice(0,6));
     } else {
@@ -482,6 +561,10 @@ function retentionPanel(vm,c,m,key) {
       } else if(focus)head(payer?'Traders in '+focus.label+' tier':focus.label+' traders',focus.now,focus.prior,'count');
       else head('Weekly traders',file.payAll[i],file.payAll[j],'count');
       sections.push(mixHistory(rows,file,i,payer,selected));
+      if(payer){
+        vm.needs=['size-cohorts'];
+        sections.push(payerReturns(file,i,peek('size-cohorts'),selected));
+      } else sections.push(activityBridge(file,i));
       if(j>=0)sections.push({k:'change',kind:'bars',title:payer?'Weekly change by payer tier':'Weekly change by activity',unit:'count',name:'Change',sign:true,
         rows:rows.map(r=>({label:r.label,value:r.delta,color:r.delta<0?'coral':'blue'}))});
       table('comp',payer?'Payer tiers versus last week':'Activity versus last week',[col('label',payer?'Tier':'Activity','label'),col('prior','Prior'),col('now','Now'),col('delta','Change','signed')],rows);
@@ -492,6 +575,17 @@ function retentionPanel(vm,c,m,key) {
 }
 
 function viewModel() {
+  const vm=basicView(), lv=top(), c=cardOf(lv.card);
+  vm.spec=c&&analysisSpec(lv.card);
+  if(!vm.spec||!lv.analysis)return vm;
+  const read=n=>{if(!vm.needs.includes(n))vm.needs.push(n);return peek(n)};
+  const scope=c.entry.scoped?A.scopeKey():'all.all';
+  const baseline=c.entry.drill?.[0]?.k==='venues'?compareOf(lv)?.key:null;
+  vm.sections=analysisPanels(lv,c,scope,read,baseline,lastDay()).filter(Boolean).map(s=>drawn(s,c));
+  return vm;
+}
+
+function basicView() {
   const lv = top(), c = cardOf(lv.card), m = viewOf(lv, c);
   const vm = { title: titleOf(c, lv), when: '', fig: null, delta: null, vs: null, listed: null, sections: [], needs: [], mark: lv.v === 'bucket' ? lv.from : lv.key };
   // the card's own headline as it prints it: its figure and its change
@@ -519,13 +613,19 @@ function viewModel() {
   if (lv.v === 'day' && needs.includes('day') && dayIndex() && lv.key >= dayIndex().first && lv.key <= dayIndex().last) vm.needs.push(`day/${lv.key}`);
   if (lv.v === 'day' && needs.includes('day')) vm.listed = listingsOf(peek(`day/${lv.key}`), scope, drillSegs(c.entry));
   const colors = Object.fromEntries(((c.cfg && c.cfg.series) || []).map(s => [String(s.col).split('.').pop(), s.color]));
+  if (lv.card === 'dp.flows') vm.needs.push('flows-daily');
   const ctx = {
     kind: lv.v, key: lv.key, cmpKey: cmp && cmp.key, cur: mk.cur, cmp: mk.cmp, scope, days: drillDays(c.entry),
     // what the point is put against, by its date: under a change chart's title and as the Change column's sub-label
     cmpName: names.name, cmpShort: names.short, spanFrom: priceSpanOf(lv, c).from, priceSpan: priceSpanOf(lv, c).name,
     col: n => colOf(lv, n), cmpCol: n => colOf(cmp, n), file: n => peek(n), colors, view: c.st || {},
   };
-  vm.sections = unshown(drillSections(c.entry, ctx), lv, m).map(s => drawn(s, c));
+  if (lv.card === 'tf.share' && !vm.fig && Number.isFinite(ctx.col('share_oi_7d'))) {
+    vm.fig = { value:ctx.col('share_oi_7d'),unit:'pct' };
+    vm.delta = deltaOf(vm.fig.value,ctx.cmpCol('share_oi_7d'),'pp','pct');
+  }
+  const sections = unshown(drillSections(c.entry, ctx), lv, m);
+  vm.sections = insights(vm, c.entry, ctx, sections).map(s => drawn(s, c));
   return vm;
 }
 // a figure the card prints for the point is left out of the tiles (the header keeps its own)
@@ -549,9 +649,22 @@ function build() {
   head.hl = h('div', { class: 'hl' });
   head.when = h('div', { class: 'ins-when' });
   head.listed = h('div', { class: 'ins-when ins-listed' });
+  const choose=analysis=>{
+    if(!!top().analysis===analysis)return;
+    top().analysis=analysis;
+    body.scrollTop=0;
+    show('fill',false);
+  };
+  head.summary=h('button',{type:'button',text:'Breakdown',onclick:()=>choose(false)});
+  head.analysis=h('button',{type:'button',class:'ins-analysis',onclick:()=>choose(true)});
+  head.info=iconBtn('method','Method and sources',()=>{
+    const spec=analysisSpec(top().card);
+    infoPop(head.info,spec[1],[['Source',spec[2]]]);
+  },icon('info'));
+  head.tabs=h('div',{class:'ins-views'},h('div',{class:'seg',role:'group','aria-label':'Detail view'},head.summary,head.analysis),head.info);
   head.card = h('section', { class: 'card ins-card' },
     h('header', { class: 'card-head' }, h('div', { class: 'card-t' }, head.title), h('div', { class: 'card-ctl ins-ctl' }, head.prev, head.next, head.link, head.close)),
-    head.hl, head.when, head.listed);
+    head.hl, head.when, head.listed, head.tabs);
   head.el = h('header', { class: 'ins-head' }, head.card);
   body = h('div', { class: 'ins-body' });
   said = h('div', { class: 'sr', role: 'status', 'aria-live': 'polite' });
@@ -569,17 +682,26 @@ function build() {
 
 function paint(vm, how) {
   head.title.textContent = vm.title;
+  const expanded=!!(vm.spec&&top().analysis);
+  head.tabs.hidden=!vm.spec;
+  head.analysis.textContent=vm.spec?.[0]||'';
+  head.info.hidden=!expanded;
+  head.summary.setAttribute('aria-pressed',String(!expanded));
+  head.analysis.setAttribute('aria-pressed',String(expanded));
+  root.classList.toggle('is-analysis',expanded);
   // the figure in the headline style, its change in the headlines' delta style; a step ticks it to its new value
   const f = vm.fig, was = head.shown;
   head.shown = f && Number.isFinite(f.value) ? { value: f.value, unit: f.unit } : null;
   const kids = [];
   if (f) {
-    kids.push(h('span', { class: 'hl-v' }, figure(fmt(f.value, f.unit))));
+    const formatted = fmt(f.value, f.unit, { axis: f.precise });
+    kids.push(h('span', { class: 'hl-v' }, figure(formatted)));
     // the change, unless the card's own headline prints this figure and this change already (its latest period)
     const d = vm.delta, own = vm.own;
     const bare = t => String(t).replace(/\s/g, '');
-    if (d && !(own && own.v === bare(fmt(f.value, f.unit)) && own.d === bare(fmt(d.v, d.unit, { sign: true })))) {
-      const txt = fmt(d.v, d.unit, { sign: true }), dir = /[1-9]/.test(txt) ? (d.v > 0 ? 'up' : 'down') : 'flat';
+    const txt = d && fmt(d.v, d.unit, { sign: true, axis: f.precise, smallPP:true });
+    if (d && !(own && own.v === bare(formatted) && own.d === bare(txt))) {
+      const dir = /[1-9]/.test(txt) ? (d.v > 0 ? 'up' : 'down') : 'flat';
       kids.push(h('span', { class: `hl-d ${dir}` }, dir === 'flat' ? null : icon(dir), h('span', { text: txt })));
       // what it is put against, by its date, in the label style, as a card's headline names its range
       if (vm.vs) kids.push(h('span', { class: 'hl-l', text: `vs ${vm.vs}` }));
@@ -597,7 +719,7 @@ function paint(vm, how) {
   if (l) {
     [['Listed', l.listed], ['Removed', l.removed]].forEach(([word, ts]) => {
       if (!ts.length) return;
-      if (line.length) line.push(h('span', { class: 'ins-sep', 'aria-hidden': 'true', text: '·' }));
+      if (line.length) line.push(h('span', { class: 'ins-sep', 'aria-hidden': 'true', text: '/' }));
       line.push(h('span', { text: word + ' ' }));
       ts.forEach((t, i) => line.push(h('button', { class: 'ins-tk', type: 'button', text: t, onclick: () => toMarket(t) }), i < ts.length - 1 ? ', ' : ''));
     });
@@ -648,6 +770,7 @@ function fill(el, s, how) {
   if (s.kind === 'tiles') { fillTiles(el, s, how); return; }
   el.querySelector('.card-title').textContent = s.title;
   const bodyEl = el.querySelector(':scope > .card-body');
+  if(s.kind==='migration'){bodyEl.replaceChildren(s.render());return;}
   if (s.kind === 'bars') {
     // the horizontal-bar form, its plot as tall as its rows (card.js buildHbar); a change diverges from a zero line
     const n = s.rows.length, plotH = n * (n > 7 ? 30 : 40) + 12, st = bodyEl.firstChild.style, hh = plotH + (s.unitLabel ? 14 : 0);
@@ -726,6 +849,7 @@ async function show(how, push) {
   place();
   highlightPoint();
   let vm = viewModel();
+  if (how === 'open' || how === 'swap'||(how==='fill'&&push===false)) vm.needs.forEach(retryMissing);
   paint(vm, how);
   markAt(vm.mark);
   room();
@@ -744,10 +868,21 @@ async function show(how, push) {
     markAt(vm.mark);
   }
   root.classList.remove('is-busy');
-  said.textContent = [vm.title, vm.when, vm.fig ? fmt(vm.fig.value, vm.fig.unit) : ''].filter(Boolean).join(', ');
+  if (!vm.sections.length) {
+    const failed = vm.needs.some(n => peek(n) === null);
+    body.append(h('div',{class:'ins-when',text:failed ? 'Breakdown unavailable' : top().analysis ? 'Insufficient history for this comparison' : 'No breakdown for this period'}));
+  }
+  said.textContent = [vm.title, vm.when, vm.fig ? fmt(vm.fig.value, vm.fig.unit, { axis: vm.fig.precise }) : ''].filter(Boolean).join(', ');
   // the days either side, so a step lands at once
   const lv = top();
-  if (lv.v === 'day' && drillNeeds(byId(lv.card) || {}).includes('day')) [-1, 1].forEach(d => { const nb = neighbour(lv, d); if (nb && nb.key <= lastDay()) { load(`day/${nb.key}`); load(`day/${versusDay(nb.key, vsOf(lv))}`); } });
+  if (lv.v === 'day' && dayIndex() && drillNeeds(byId(lv.card) || {}).includes('day')) {
+    for (const d of [-1, 1]) {
+      const nb = neighbour(lv, d);
+      if (nb) for (const key of [nb.key, versusDay(nb.key, vsOf(lv))]) {
+        if (key >= dayIndex().markets_from && key <= lastDay()) load('day/' + key);
+      }
+    }
+  }
 }
 
 // On a wide screen the panel hangs under the page's stuck header (title, as-of time, Range, tabs), so the page's own
@@ -856,10 +991,10 @@ function pick(d, target) {
   if (m.type === 'waterfall') lv = { v: 'period', card: id, key: m.period };
   else {
     const x = m.x && m.x[d.index];
-    if (!x || /T/.test(x.key) || (weekly(c) && !weeklyObserved(m, x.key))) return;
+    if (!x || (c.coverageActive && !Number.isFinite(m.series[0].values[d.index])) || /T/.test(x.key) || (weekly(c) && !weeklyObserved(m, x.key))) return;
     const g = weekly(c) ? 'wk' : (frameOf(c.file, c.cfg && c.cfg.shape) || {}).grain || m.grain;
     if (g === 'p') lv = { v: 'period', card: id, panel, key: x.key };
-    else if (g === 'd' && x.from !== x.to && !m.cat) lv = { v: 'bucket', card: id, panel, key: x.key, from: x.from, to: x.to, by: m.grain === 'm' ? 'm' : 'w' };
+    else if (g === 'd' && ['w','m'].includes(m.grain) && !m.cat) lv = { v: 'bucket', card: id, panel, key: x.key, from: x.from, to: x.to, by: m.grain === 'm' ? 'm' : 'w' };
     else if (g === 'd') lv = { v: 'day', card: id, panel, key: x.key };
     else lv = { v: 'point', card: id, panel, key: x.key };
   }
@@ -910,6 +1045,7 @@ function sync() {
   next.forEach(x => { if (!x.page) { x.page = page; x.href = here; } delete x.vs; });
   const opening = !isOpen(), cur = top(), nt = next[0];
   const how = opening ? 'open' : cur && cur.v === nt.v && cur.card === nt.card ? 'step' : 'swap';
+  nt.analysis = q.get('analysis') === '1' && !!analysisSpec(nt.card || '');
   stack = next;
   // an old link's Versus or segment is ignored, and the address drops it so a copied link no longer carries it
   show(how, q.has('vs') || q.has('seg') ? false : undefined);
@@ -930,12 +1066,16 @@ function derive(w) {
     const P = (peek('financials') || {}).periods || [], i = P.some(p => p.end === w.at) ? P.findIndex(p => p.end === w.at) : periodOf(P, w.at);
     return P.length && i < 0 ? null : [{ v: 'period', card: w.card, key: i >= 0 ? P[i].end : w.at }];
   }
-  if (shape === 'monthly' || e.file === 'flow') return [{ v: 'point', card: w.card, key: w.at }];
+  if (shape === 'monthly' || e.file === 'flow') return !w.by && sourceOf({card:w.card}).has(w.at) ? [{ v: 'point', card: w.card, key: w.at }] : null;
+  if (c.coverageActive && c.st.coverageView !== 'four-venue') return null;
   if (w.by === 'w' || w.by === 'm') {
     if (drillDayOnly(e)) return null;
-    const x = m && m.x ? m.x.find(p => p.key === w.at) : null, [from, to] = x ? [x.from, x.to] : bucketSpan(w.at, w.by);
+    const x = m?.x?.find(p => p.key === w.at);
+    if (!x || m.grain !== w.by) return null;
+    const {from, to} = x;
     return [{ v: 'bucket', card: w.card, key: w.at, from, to, by: w.by }];
   }
+  if (w.by || !sourceOf({card:w.card}).has(w.at)) return null;
   return [{ v: 'day', card: w.card, key: w.at }];
 }
 
@@ -944,12 +1084,13 @@ function derive(w) {
 function refresh() {
   if (!isOpen()) return;
   const lv = top(), c = cardOf(lv.card), m = viewOf(lv, c);
-  if (!c || (m && m.pick === false) || (weekly(c)&&(lv.detail?!findLevel(c,lv):!weeklyObserved(m,lv.key)))) { close(); return; }
+  if (!c || (lv.v === 'bucket' && m && m.grain !== lv.by) || (m && m.pick === false) || (weekly(c)&&(lv.detail?!findLevel(c,lv):!weeklyObserved(m,lv.key)))) { close(); return; }
   show('fill');
 }
 
 // ---------- keys, a tap outside, the sheet's handle ----------
 function onKey(e) {
+  if (e.key === 'Escape' && document.querySelector('#layer .pop')) return;
   if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
   // a chart in the panel that has focus moves its own crosshair with the arrows
   if (e.defaultPrevented) return;

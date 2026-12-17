@@ -436,7 +436,9 @@ export function buildTime(cfg, file, st, app) {
   }
 
   if (cfg.dynamic === 'peers' && !st.venues) {
-    // the default view is Variational's share as one line; the venue levels are the alternate
+    // Count the actual constituents. Historical coverage changes by venue.
+    tipExtra = [{ label:'Venues reporting',unit:'count',plain:true,
+      values:bks.map((_,b)=>series.filter(s=>Number.isFinite(s.values[b])).length) }];
     const den = bks.map((_, b) => series.reduce((a, s) => a + (s.values[b] || 0), 0));
     const v = series[0].values.map((x, b) => (x == null || !den[b] ? null : x / den[b]));
     series = [{ id: 'share', label: "Omni's share", lgLabel: "Omni's share", lg: 'share', color: 'blue', mark: 'line', values: v }];
@@ -1530,7 +1532,8 @@ function headlineOf(entry, cfg, file, app, opts = {}) {
     const cols = ['variational'].concat((file.venues || []).map((_, i) => `venues.${i}`)).map(c => fr.col(c)).filter(Boolean);
     if (!cols.length) return null;
     const at = i => { if (i < 0 || cols[0][i] == null) return null; const den = cols.reduce((a, c) => a + (c[i] || 0), 0); return den ? cols[0][i] / den : null; };
-    return out(at(lastIndex(cols[0])), hasPrev ? at(win.i0 - 1) : null);
+    const i = lastIndex(cols[0]), j = win.i0 - 1;
+    return out(at(i), hasPrev && cols.every(c => (c[i] == null) === (c[j] == null)) ? at(j) : null);
   }
   // 'last'
   const arr = fr.col(hd.col || (cfg.series && cfg.series[0] && cfg.series[0].col) || '');
@@ -1717,6 +1720,10 @@ export class Card {
     this.coverageDetails = result.details;
     this.drawn = null;
     const view = this.view = result.view ?? null;
+    if (view && spec.view === 'four-venue' && this.entry.drill) {
+      view.pick = true;
+      view.explore = detailAction(this.entry.id, view, this.cfg);
+    }
     this.headline = view?.headline ?? null;
     this.renderControls(this.cfg, result.controls ?? [], view);
     if (!view) { this.empty(true, result.notice ?? 'No archive data in this range'); return; }

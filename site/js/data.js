@@ -112,6 +112,13 @@ export function load(name) {
 }
 /** A file that has already arrived, without waiting; undefined until then. */
 export const peek = name => ready.get(name);
+// Retry a failed auxiliary file on a fresh user action, never in the draw loop.
+export function retryMissing(name) {
+  if (ready.get(name) === null && !pinned.has(name)) {
+    cache.delete(name);
+    ready.delete(name);
+  }
+}
 
 // A file that holds one block per filter scope (markets_scope.json) is also written one scope per file
 // (markets_scope/<scope>.json, { as_of, sources, notes, scope }), so a page loads only the scope it shows.

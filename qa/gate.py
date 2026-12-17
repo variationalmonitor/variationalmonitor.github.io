@@ -83,6 +83,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.path.insert(0, ROOT)
 from pipeline.onchain import retention  # noqa: E402
+from pipeline.market import participation  # noqa: E402
 
 SITE_DATA = os.environ.get("VM_SITE_DATA") or os.path.join(ROOT, "site", "data")
 STORE = os.environ.get("VM_STORE") or os.path.join(ROOT, ".cache", "store")
@@ -156,6 +157,8 @@ REQUIRED = {
     "tvl": ["as_of", "dates", "total"],
     "weekly-trader-retention": ["as_of", "through", "rows"],
     "size-cohorts": ["as_of", "through", "weeks"],
+    "payer-migration": ["as_of", "through", "weeks"],
+    **{"participation-" + scope: ["as_of", "days"] for scope in participation.SCOPES},
     "retention-trends": ["as_of", "through", "dates", "continued", "fresh", "recent", "reactivated",
                          "again", "follow", "pay0", "pay1", "pay2", "pay3", "pay4", "pay5", "payAll"],
     "first-trade-retention": ["as_of", "through", "first_reliable", "cohorts"],
@@ -2852,6 +2855,9 @@ def check_markets_extra(rep, docs):
     bad = []
     mo = ((docs.get("flow") or {}).get("monthly") or {})
     months, end = mo.get("months") or [], max(vol) if vol else None
+    launches = mo.get("launch_volume") or {}
+    if set(launches) != {t for t, d in first.items() if d[:7] in months}:
+        bad.append("launch volume: tickers differ from listings")
     for i, m_ in enumerate(months):
         new = [t for t, d in first.items() if d[:7] == m_]
         gone = [t for t, d in last.items() if d[:7] == m_ and t not in latest]
@@ -2865,12 +2871,18 @@ def check_markets_extra(rep, docs):
         vols = []
         for t in new:
             span = [_day(first[t], k) for k in range(30)]
-            if span[-1] > end:
-                vols = None
-                break
-            vols.append(sum(vol.get(x, {}).get(t, 0) for x in span))
+            amounts = []
+            for n in (7, 30):
+                window = span[:n]
+                complete = all(d in vol for d in window)
+                if not complete and window[-1] <= end:
+                    bad.append("%s: missing calendar day in first %d days" % (t, n))
+                amounts.append(sum(vol[d].get(t, 0) for d in window) if complete else None)
+            if launches.get(t) != [v / 100 if v is not None else None for v in amounts]:
+                bad.append("%s: first 7 or 30 days differ from the market files" % t)
+            vols.append(amounts[1])
         want_m = None
-        if vols:
+        if vols and None not in vols:
             vols.sort()
             k = len(vols) // 2
             want_m = round((vols[k] if len(vols) % 2 else (vols[k - 1] + vols[k]) // 2) / 100.0, 2)
@@ -3415,8 +3427,17 @@ def check_share(rep, docs, now):
         rep.check("freshness", "Market Share: CoinGecko copies current, its basis as checked on 30 Nov 2026", soft, warn=True)
 
 
+def check_participation(rep, docs):
+    """Every scope uses the same day and quote history as the selected point."""
+    problems = []
+    for name, expected in participation.documents(docs.__getitem__).items():
+        if docs.get(name) != expected:
+            problems.append(name + " differs from its daily market and quote history")
+    rep.check("ties", "market participation, movement and paired quotes match their source days", problems)
+
+
 def check_trader_cohorts(rep, docs):
-    from pipeline.reports import trader_cohorts, size_cohorts
+    from pipeline.reports import trader_cohorts, size_cohorts, payer_migration
     problems = []
     try:
         outputs = trader_cohorts.build(Path(ONCHAIN_DATA), docs["financials"], docs["accounts"]["dates"][-1])
@@ -3424,6 +3445,7 @@ def check_trader_cohorts(rep, docs):
                                                 outputs[trader_cohorts.WEEKLY], outputs[trader_cohorts.RETENTION]))
         size_cohorts.check_trends(docs[size_cohorts.TRENDS])
         size_cohorts.check_public(docs[size_cohorts.NAME])
+        payer_migration.check_public(docs["payer-migration"], docs[size_cohorts.NAME], docs[size_cohorts.TRENDS])
         trader_cohorts.check_public(trader_cohorts.RETENTION, docs[trader_cohorts.RETENTION], require_days=True)
         for name, expected in outputs.items():
             if docs.get(name) != expected:
@@ -4440,6 +4462,7 @@ def main():
         ("ties", lambda: check_share_levels(rep, docs)),
         ("ties", lambda: check_coverage_views(rep, docs)),
         ("ties", lambda: check_trader_cohorts(rep, docs)),
+        ("ties", lambda: check_participation(rep, docs)),
         ("ties", lambda: check_weekly_referrals(rep, docs)),
         ("ties", lambda: check_days(rep, docs)),
         ("ties", lambda: check_share(rep, docs, now)),

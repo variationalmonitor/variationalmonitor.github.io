@@ -76,7 +76,7 @@ sys.path.insert(0, HERE)
 
 from decimal import Decimal   # noqa: E402
 
-from market import classify   # noqa: E402
+from market import classify, participation   # noqa: E402
 from market.common import MIDNIGHT_TOLERANCE, SNAPSHOT_DIRS, STORE   # noqa: E402
 from market.common import CLASSES, read_json, write_if_changed   # noqa: E402
 from reports.spreads import period_days   # noqa: E402
@@ -538,6 +538,7 @@ def main():
     written, unchanged, removed, size = write(out, index, days)
     months = month_sums(index, days)
     m_written, m_removed, m_size = write_months(out, months)
+    participation.build(out)
     print(summary(index, days, " (written %d, unchanged %d, stale removed %d; %.2f MB in %.1fs)"
                   % (written, unchanged, removed, size / 1e6, time.time() - t0)))
     print("months: %d files %s (written %d, stale removed %d; %.0f KB)" % (len(months), ", ".join(sorted(months)[:1] + ["..."] + sorted(months)[-1:]) if months else "",

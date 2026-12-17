@@ -8,7 +8,7 @@ import { CLASSES } from './catalog.js';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const DAY = /^\d{4}-\d{2}-\d{2}$/, STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z$/;
-export const isDay = s => DAY.test(String(s || ''));
+export const isDay = s => DAY.test(String(s || '')) && Number.isFinite(Date.parse(s)) && isoDay(dayNum(s)) === s;
 export const isStamp = s => STAMP.test(String(s || ''));
 
 /** A day as the panel names it: `Mon 23 Nov 2026`; short, `Mon 23 Nov`. */
@@ -105,7 +105,7 @@ export function listingsOf(day, scope, segs) {
 export function changesOf(cur, cmp, f) {
   if (!cur || !cmp) return null;
   const a = new Map(cur.map(r => [r.k, r])), b = new Map(cmp.map(r => [r.k, r])), out = new Map();
-  for (const k of new Set([...a.keys(), ...b.keys()])) out.set(k, (((a.get(k) || {})[f]) || 0) - (((b.get(k) || {})[f]) || 0));
+  for (const k of new Set([...a.keys(), ...b.keys()])) out.set(k, (a.has(k) && !has(a.get(k)[f])) || (b.has(k) && !has(b.get(k)[f])) ? null : (a.get(k)?.[f] ?? 0) - (b.get(k)?.[f] ?? 0));
   return out;
 }
 
@@ -192,7 +192,7 @@ function marketTable(c, cols, f, opt = {}) {
   if (opt.price && priced(c, rows)) cols = cols.concat(PRICE);
   const den = rows.reduce((a, r) => a + (r.v || 0), 0), sk = cols.find(k => k !== 'cls');
   const size = x => (x == null ? -Infinity : opt.abs ? Math.abs(x) : x);
-  const out = rows.map(r => ({ ...r, share: den ? (r.v || 0) / den : null, chg: ch ? ch.get(r.k) : null, open: { market: r.k }, sub: opt.classLine ? classOf(r.cls)[1] : null }))
+  const out = rows.map(r => ({ ...r, share: den && has(r.v) ? r.v / den : null, chg: ch ? ch.get(r.k) : null, open: { market: r.k }, sub: opt.classLine ? classOf(r.cls)[1] : null }))
     .filter(r => !opt.abs || r[sk] != null)
     .sort((a, b) => size(b[sk]) - size(a[sk]) || (a.k < b.k ? -1 : 1));
   return table('mk', opt.title || 'Markets', [MARKET].concat(cols.map(k => COLS[k](c))), opt.top ? out.slice(0, opt.top) : out,
@@ -362,6 +362,16 @@ export function bucketBefore(key, by) {
   return { key: k, from, to };
 }
 
+// A clipped week compares the same weekdays, a clipped month the same
+// day numbers. Never spill a short February into March.
+export function matchedBucket({ key, by, from, to }) {
+  const prior = bucketBefore(key, by);
+  if (from === key && to === bucketSpan(key, by)[1]) return prior;
+  const at = d => isoDay(dayNum(prior.key) + dayNum(d) - dayNum(key));
+  if (at(to) > prior.to || from < key || to < from) return null;
+  return { key: prior.key, from: at(from), to: at(to) };
+}
+
 /** The days from `from` to `to`, both included. */
 export function daysOf(from, to) {
   const out = [];
@@ -404,6 +414,7 @@ export function wanted(params) {
   const at = g('at');
   if (!isDay(at)) return null;
   const by = ['w', 'm', 'p'].includes(g('by')) ? g('by') : null;
+  if ((by === 'w' && new Date(at).getUTCDay() !== 1) || (by === 'm' && !at.endsWith('-01'))) return null;
   const card = /^[a-z0-9_.]{1,40}$/i.test(g('card') || '') ? g('card') : null;
   const detail = g('detail');
   if (detail && /^(?:w[1-9][0-9]{0,3}|(?:balance|spend|frequency)[0-5])$/.test(detail)) return { card, at, by, detail };

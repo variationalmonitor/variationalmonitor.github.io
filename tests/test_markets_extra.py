@@ -35,6 +35,12 @@ def row(vol_usd, group="other_crypto", long_usd=0, short_usd=0):
 
 
 class Flow(unittest.TestCase):
+    def test_missing_calendar_day_also_invalidates_monthly_median(self):
+        rows = {day("2026-05-01", i): {"rows": {"A-PERP": row(1)}} for i in range(31) if i != 15}
+        f = extra.flow_json(rows, {"A-PERP"}, "x")["monthly"]
+        self.assertEqual(f["launch_volume"]["A-PERP"], [7.0, None])
+        self.assertEqual(f["first30_median"], [None])
+
     def test_listed_removed_and_the_median_of_the_first_thirty_days(self):
         rows = {}
         for k in range(80):
@@ -53,6 +59,9 @@ class Flow(unittest.TestCase):
         self.assertEqual(f["removed"], [0, 1, 0])
         # May's new markets in their first 30 days: A 300, B 30, C 17 days x 4 = 68; median 68
         self.assertEqual(f["first30_median"], [68.0, None, None])
+        self.assertEqual(f["launch_volume"]["A-PERP"], [70.0, 300.0])
+        self.assertEqual(f["launch_volume"]["C-PERP"], [28.0, 68.0])
+        self.assertEqual(f["launch_volume"]["D-PERP"], [14.0, None])
         # the markets themselves, in the order of their day, for the drill-down panel's two lists
         self.assertEqual(f["listed_markets"], [[["A-PERP", "2026-05-01"], ["B-PERP", "2026-05-10"], ["C-PERP", "2026-05-20"]], [], [["D-PERP", "2026-07-10"]]])
         self.assertEqual(f["removed_markets"], [[], [["C-PERP", "2026-06-05"]], []])

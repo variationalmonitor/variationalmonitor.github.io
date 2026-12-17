@@ -32,6 +32,7 @@ class FlowMarkets(unittest.TestCase):
                  "market/B-PERP": market(["2026-05-04"], [2.0]),
                  "market/index": {"tickers": ["A-PERP", "B-PERP"]}}
         flow = {"monthly": {"months": ["2026-05"], "listed": [2], "removed": [1], "first30_median": [None],
+                            "launch_volume": {"A-PERP": [None, None], "B-PERP": [None, None]},
                             "listed_markets": [[["A-PERP", "2026-05-03"], ["B-PERP", "2026-05-04"]]],
                             "removed_markets": [[["B-PERP", "2026-05-04"]]]}}
         return dict(files, flow=flow, markets_latest={"rows": [{"ticker": "A-PERP"}]})
@@ -39,6 +40,9 @@ class FlowMarkets(unittest.TestCase):
     def test_the_months_markets_are_the_market_files_first_and_last_days(self):
         name = "flow: markets listed and removed per month and their first 30 days, against the market files and the latest table"
         self.assertEqual(rows(gate.check_markets_extra, self.docs())[name][0], "pass")
+        docs = self.docs()
+        docs["flow"]["monthly"]["launch_volume"]["A-PERP"][0] = 2
+        self.assertEqual(rows(gate.check_markets_extra, docs)[name][0], "fail")
         docs = self.docs()
         docs["flow"]["monthly"]["removed_markets"] = [[["B-PERP", "2026-05-03"]]]
         st, det = rows(gate.check_markets_extra, docs)[name]

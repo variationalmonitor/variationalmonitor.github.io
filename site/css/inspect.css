@@ -120,3 +120,43 @@ a.ins-tk { display: inline-flex; align-items: center; gap: var(--sp-1); }
 @media(max-width:480px){.ins [data-k^="rd-"] .tbl tr>* {padding-inline:3px}}
 
 @media(max-width:760px){html.rd-sheet body::after{display:block;content:"";height:60vh;height:60dvh;flex:none}}
+
+/* Keep the numeric columns together in the narrow breakdown drawer. */
+.ins [data-k="mk"] .tbl-mk tr > * {padding-inline:var(--sp-2)}
+.ins .tbl thead .num:last-child .th-ar {margin-left:0}
+@media(max-width:480px){
+  .ins .tbl thead .num:last-child .th-ar {margin-left:-2px}
+  .ins [data-k="mk"] .ls-bar {display:none}
+}
+@media(max-width:480px){
+  .ins :is([data-k="mk"],[data-k="listed"],[data-k="venues"]) .tbl-mk tr > * {padding-inline:4px}
+  .ins :is([data-k="mk"],[data-k="listed"],[data-k="venues"]) .tbl-mk tr > :first-child {padding-left:10px}
+  .ins :is([data-k="mk"],[data-k="listed"],[data-k="venues"]) .tbl-mk tr > :last-child {padding-right:10px}
+}
+
+/* Analysis opens on demand. The first view keeps the chart in sight. */
+.ins-views {margin-top:var(--sp-3);display:flex;align-items:center;gap:var(--sp-1)}
+.ins-views .seg {max-width:100%;min-width:0}
+.ins-views .seg button {white-space:normal}
+.ins.is-analysis .ins-body > * {min-width:0}
+.ins.is-analysis .tbl-mk tr>* {padding-inline:6px}
+.ins.is-analysis .tbl-mk tr>:first-child {padding-left:12px}
+.ins.is-analysis .tbl-mk tr>:last-child {padding-right:12px}
+.ins.is-analysis th {white-space:normal}
+@media(min-width:1001px){
+ .ins.is-analysis {width:min(932px,100vw - 264px)}
+ .ins.is-analysis .ins-body {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:max-content;align-content:start}
+ .ins.is-analysis .ins-body > :is([data-kind="migration"],[data-k="report-windows"],[data-k="ix-launch"],[data-k="ix-entry"],[data-k="rd-movement"],:last-child:nth-child(odd)) {grid-column:1/-1}
+ .ins.is-analysis .ins-card {position:relative}
+ .ins.is-analysis .ins-views {position:absolute;bottom:var(--sp-4);right:var(--sp-4)}
+ .ins.is-analysis .ins-card :is(.hl,.ins-when) {max-width:54%}
+}
+@media(max-width:760px){
+ .ins.is-analysis,.ins.is-analysis.is-tall {max-height:90vh;max-height:90dvh}
+ .ins-views {margin-top:var(--sp-2)}
+}
+@media(max-width:480px),(min-width:1001px) and (max-width:1100px){
+ .ins.is-analysis .tbl-mk tr>* {padding-inline:3px;font-size:var(--fs-11)}
+ .ins.is-analysis .tbl-mk tr>:first-child {padding-left:7px}
+ .ins.is-analysis .tbl-mk tr>:last-child {padding-right:7px}
+}

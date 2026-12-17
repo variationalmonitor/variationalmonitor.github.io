@@ -85,7 +85,7 @@ export function missedHistory(file,key,rows){
   const total=rows.reduce((a,r)=>a+r.miss,0);
   if(!total)return null;
   const data=rows.map(r=>({...r,share:r.miss/total}));
-  sparkRows(data,(r,w)=>{const g=w.balance.find(t=>t.label===r.k);return g?g.n-g.active[0]:null;},weeks);
+  sparkRows(data,(r,w)=>{const g=w.balance.find(t=>t.label===r.k);return Number.isFinite(g?.active?.[0])?g.n-g.active[0]:null;},weeks);
   return table('miss','Non-returners by prior collateral',[col('label','Collateral','label'),col('last',txt(weeks.length,'week'),'trail'),col('share','Share','pct')],data);
 }
 export function mixHistory(rows,file,i,payer,selected){
@@ -94,30 +94,104 @@ export function mixHistory(rows,file,i,payer,selected){
   sparkRows(data,(r,j)=>file[r.k][j],ids);
   return table('mix',payer?'Traders by 28D implied revenue':'Weekly trader mix',[col('label',payer?'Tier':'Activity','label'),col('last',txt(ids.length,'week'),'trail'),col('share','Share','pct')],data);
 }
+// Each band's returned wallets divided by the entire starting population sums to
+// aggregate retention. Differences include both changes in mix and return rates.
+export function retentionChange(now,prior,rows,previous){
+  const matches=(week,bands)=>week?.prior>0 && bands.length>0 &&
+    bands.every(r=>Number.isInteger(r.count)&&Number.isInteger(r.back)&&r.back>=0&&r.back<=r.count) &&
+    bands.reduce((v,r)=>v+r.count,0)===week.prior && bands.reduce((v,r)=>v+r.back,0)===week.returned;
+  if(!matches(now,rows)||!matches(prior,previous)||rows.length!==previous.length)return null;
+  const byLabel=new Map(previous.map(r=>[r.k,r]));
+  if(byLabel.size!==rows.length||new Set(rows.map(r=>r.k)).size!==rows.length||rows.some(r=>!byLabel.has(r.k)))return null;
+  return {kind:'bars',k:'rd-contribution',title:'Contribution to weekly retention change',unit:'pp',name:'Contribution',sign:true,
+    rows:rows.map(r=>{
+      const value=r.back/now.prior-byLabel.get(r.k).back/prior.prior;
+      return {label:r.label,value,color:value<0?'coral':'blue'};
+    })};
+}
+
+// Inflows to the active population include new and returning wallets that
+// missed the preceding week. Exits here are one-week absences only.
+export function activityBridge(file,i){
+  const entries=[];
+  for(let j=Math.max(1,i-7);j<=i;j++){
+    const at=file.dates[j],prior=file.payAll[j-1],now=file.payAll[j],kept=file.continued[j];
+    if(file.dates[j-1]!==shift(at,-7)||![prior,now,kept].every(Number.isInteger)||kept<0||kept>Math.min(prior,now))continue;
+    entries.push({k:at,rank:-j,label:fmtDay(at),added:now-kept,absent:prior-kept,net:now-prior,self:j===i});
+  }
+  if(!entries.at(-1)?.self)return null;
+  return table('bridge','Weekly change in active traders',[col('label','Ended','label'),col('added','Joined or back'),col('absent','Missed week'),col('net','Net','signed')],entries);
+}
+
 export function recovery(file,i){
-  const js=file.dates.map((_,j)=>j).slice(Math.max(0,i-7),i+1);
-  return lines('recovery','Reactivated traders and next-week returns',js.map(j=>stamp(file.dates[j])),'count',
-   [['Reactivated',js.map(j=>file.reactivated[j])],['Back next week',js.map(j=>file.again[j])]]);
+  // The following week's retained group is the intersection of these two weeks.
+  // Subtract the reactivated subset from both sides of the other traders' rate.
+  const cohort=j=>{
+    const key=file.dates[j],n=file.reactivated[j],back=file.again[j],all=file.payAll[j],returned=file.continued[j+1];
+    if(file.dates[j+1]!==shift(key,7)||![n,back,all,returned].every(Number.isInteger)||n<=0||
+       back<0||back>n||returned<back||all<n||returned-back>all-n||!Number.isFinite(file.follow[j]))return null;
+    return {key,other:ratio(returned-back,all-n),rate:ratio(back,n),missed:n-back};
+  };
+  const current=cohort(i);
+  if(!current)return [];
+  const rows=file.dates.slice(0,i+1).map((_,j)=>cohort(j)).filter(Boolean).slice(-8);
+  return [tiles(['Missed next week',current.missed,'count','Reactivated traders'],
+                ['Other traders retained',current.other,'pct',when(shift(current.key,7))]),
+    lines('recovery','Next-week retention by starting week',rows.map(r=>stamp(r.key)),'pct',
+      [['Reactivated',rows.map(r=>r.rate)],['Other traders',rows.map(r=>r.other)]])];
+}
+
+// Join by the actual prior Sunday and exact 28-day bands. The latest point can
+// already explain how last week's payers performed, even without a future week.
+export function payerReturns(file,i,size,selected){
+  const start=shift(file.dates[i],-7),j=file.dates.indexOf(start);
+  const groups=size?.weeks?.find(w=>w.end===start)?.spend;
+  if(j<0||!groups||groups.length!==6)return null;
+  const names=['<$10','$10–<$100','$100–<$1K','$1K–<$10K','$10K–<$100K','≥$100K'];
+  const rows=names.map((name,rank)=>{
+    const g=groups.find(r=>r.label===name),k='pay'+rank;
+    if(!g||g.n!==file[k]?.[j]||!Number.isInteger(g.active?.[0])||g.active[0]<0||g.active[0]>g.n)return null;
+    return {k,rank,label:short(name),self:k===selected,back:g.active[0],rate:ratio(g.active[0],g.n),
+      dollars:g.revenue?.[0]??null,retained:ratio(g.revenue?.[0],g.base)};
+  });
+  if(rows.some(r=>!r)||rows.reduce((v,r)=>v+r.back,0)!==file.continued[i])return null;
+  return table('payerReturns','Return by prior payer tier, '+fmtDay(start),
+    [col('label','Tier','label'),col('back','Back'),col('rate','Rate','pct'),col('dollars','Implied revenue','usd'),col('retained','Retained','pct')],rows);
+}
+
+export function revenuePerTrader(rows,field){
+  const values=rows.map(r=>({...r,priorAvg:ratio(r.base,r.count),nowAvg:ratio(r.earned,r.back)}));
+  if(!values.some(r=>r.nowAvg!=null))return null;
+  return table('perTrader','Implied revenue per active trader',
+    [col('label',field,'label'),col('priorAvg','Prior group','usd'),col('nowAvg','Returners','usd')],values);
 }
 function first(vm,c,lv) {
   const row=c.view.rows.find(r=>r.month+'-01'===lv.key),age=+lv.detail.slice(1)-1;
   const freq=c.view.isFrequency,revenue=c.view.isRevenue,unit=revenue?'usd':freq?'daysAvg':'pct';
   const measure=revenue?'Implied gross revenue':freq?'Days per returner':'Trader retention';
   vm.title=measure;vm.when=row.tooltip+', W'+(age+1);
+  const estimate = (r,i) => revenue && r.estimated?.[i] === true;
+  if (estimate(row,age)) vm.when += Number.isFinite(c.view.historicalRate?.share)
+    ? ' / Assumed '+fmt(c.view.historicalRate.share,'pct',{axis:true})+' Treasury share' : ' / Estimated';
   const n=row.eligible[age],active=row.returned[age],v=row.active[age];
   vm.fig={value:v,unit};vm.mark=null;
   const peers=c.view.rows.filter(r=>Number.isFinite(r.active[age])).map((r,i)=>({
-    k:r.month,rank:-i,label:r.label,size:r.size,eligible:r.eligible[age],count:r.returned[age],share:r.active[age],self:r===row,
-    avg:ratio(r.active[age],r.eligible[age]),partial:r.eligible[age]<r.size
+    k:r.month,rank:-i,label:r.label,sub:estimate(r,age)?'Estimated':null,size:r.size,eligible:r.eligible[age],count:r.returned[age],share:r.active[age],self:r===row,
+    avg:ratio(r.active[age],r.eligible[age]),exposure:ratio(r.days?.[age],r.eligible[age])
   }));
-  const x=row.active.slice(0,age+1).map((_,i)=>({key:'W'+(i+1),tick:'W'+(i+1),label:'Week '+(i+1)}));
+  const x=row.active.slice(0,age+1).map((_,i)=>({key:'W'+(i+1),tick:'W'+(i+1),label:'Week '+(i+1)+(estimate(row,i)?' / Estimated':'')}));
   const history=x.map((_,i)=>row.active[i]);
-  const items=[tiles(['Eligible',n,'count','of '+fmt(row.size,'count')],['Returned',active,'count',freq||revenue?fmt(ratio(active,n),'pct'):'of '+fmt(n,'count')])];
-  if(revenue)items.push(tiles(['Per eligible trader',ratio(v,n),'usd'],['Per returning trader',ratio(v,active),'usd']));
-  const peerSeries=peers.map(r=>r.share);
+  const items=[revenue
+    ? tiles(['Implied per eligible trader',ratio(v,n),'usd'],['Implied per returner',ratio(v,active),'usd'])
+    : tiles(['Eligible but inactive',n-active,'count','of '+fmt(n,'count')+' eligible'],
+            ['Week incomplete',row.size-n,'count','of '+fmt(row.size,'count')+' traders'])];
   if(age>0)items.push(lines('age',revenue?'Implied revenue by week':freq?'Days traded by week':'Retention by week',x,unit,[[measure,history]]));
-  const monthX=peers.map(r=>({key:r.k,tick:r.label.split(' ')[0],label:r.label}));
-  items.push(lines('peers',revenue?'W'+(age+1)+' implied revenue per eligible trader':'W'+(age+1)+' by first-trade month',monthX,revenue?'usd':unit,[[revenue?'Per eligible trader':measure,revenue?peers.map(r=>r.avg):peerSeries,'teal']]));
+  const monthX=peers.map(r=>({key:r.k,tick:r.label.split(' ')[0],label:r.label+(r.sub?' / Estimated':'')}));
+  // Use only disclosed trading days. Missing values can reflect a publication threshold.
+  const days=!revenue&&Number.isFinite(row.days?.[age])&&peers.filter(r=>r.exposure!=null).length>=2;
+  const metric=revenue?'Implied revenue per eligible trader':days?'Trading days per eligible trader':measure;
+  const values=peers.map(r=>revenue?r.avg:days?r.exposure:r.share);
+  items.push(lines('peers','W'+(age+1)+' '+metric.toLowerCase(),monthX,days?'daysAvg':unit,[[metric,values,'teal']]));
   items.push(table('peersTable','W'+(age+1)+' across cohorts',[col('label','First traded','label'),col('size','Group'),col('eligible','Eligible'),...(revenue?[col('share','Implied','usd'),col('avg','Per trader','usd')]:[col('count','Back'),col('share',freq?'Days':'Rate',unit)])],peers));
   return items;
 }
@@ -129,30 +203,84 @@ function fixed(vm,c,lv,idx){
   vm.fig={unit:'pct',value:rr?ratio(r.revenue[i],r.base):ratio(r.active[i],r.n)};
   const n=i+1, x=Array.from({length:n},(_,k)=>stamp(shift(start,(k+1)*7)));
   const rows=x.map((t,k)=>({rank:-k,k:t.key,label:t.tick,back:r.active[k],income:r.revenue[k],avg:ratio(r.revenue[k],r.active[k]),self:k===i}));
-  return [tiles(['Returned',r.active[i],'count','of '+fmt(r.n,'count')],['Implied revenue',r.revenue[i],'usd','vs '+fmt(r.base,'usd')]),
+  // A wallet may return in several weeks. Sum wallet-weeks, never describe this as a distinct count.
+  const perStarter=field=>rows.every(a=>Number.isFinite(a[field]))?ratio(rows.reduce((v,a)=>v+a[field],0),r.n):null;
+  const span=n===1?'W1':'W1–W'+n;
+  return [tiles(['Active weeks per trader',perStarter('back'),'ratio',span+', original group'],
+                ['Implied revenue per trader',perStarter('income'),'usd',span+', original group']),
     lines('fixed','Retention since '+fmtDay(start),[stamp(start),...x],'pct',[
       ['Traders',[1,...rows.map(a=>ratio(a.back,r.n))]],['Implied revenue',[r.base?1:null,...rows.map(a=>ratio(a.income,r.base))]]]),
     table('fixed','Original traders by week',[col('label','Ended','label'),col('back','Back'),col('income','Implied','usd'),col('avg','Per returner','usd')],rows)];
 }
+function comparisonPeers(c,lv,selected){
+  const bands=c.file.weeks.find(w=>w.end===shift(lv.key,-7))[c.cfg.tier];
+  const others=bands.filter(r=>r!==selected&&r.n>0);
+  if(!others.length)return null;
+  const total=(groups,get)=>groups.every(g=>Number.isFinite(get(g)))?groups.reduce((n,g)=>n+get(g),0):null;
+  const rows=[[selected],others].map((groups,rank)=>{
+    const n=total(groups,g=>g.n),back=total(groups,g=>g.active[0]);
+    const base=total(groups,g=>g.base),income=total(groups,g=>g.revenue[0]);
+    const label=rank?'All others':short(selected.label);
+    return {k:label,rank,label,self:!rank,n,ret:ratio(back,n),rev:ratio(income,base),avg:ratio(income,back)};
+  });
+  return table('other','Retention versus other traders',[col('label','Group','label'),col('n','Prior'),
+    col('ret','Traders','pct'),col('rev','Implied revenue','pct'),col('avg','Per returner','usd')],rows);
+}
+
 function comparison(vm,c,lv,idx){
   const tier=c.cfg.tier;
-  const tail=c.file.weeks.filter(w=>w.end<lv.key && Number.isFinite(w[tier]?.[idx]?.active?.[0])).slice(-8);
-  const rows=tail.map((w,i)=>{
-    const r=w[tier][idx],back=r.active[0],income=r.revenue[0],key=shift(w.end,7);
+  const selected=group(c,shift(lv.key,-7),idx);
+  const tail=c.file.weeks.filter(w=>w.end<lv.key && w.end>=shift(lv.key,-56));
+  const rows=tail.flatMap((w,i)=>{
+    const r=w[tier]?.find(g=>g.label===selected.label);
+    if(!r?.n||!Number.isFinite(r.active?.[0]))return [];
+    const back=r.active[0],income=r.revenue[0],key=shift(w.end,7);
     return {k:key,rank:-i,key,label:fmtDay(key),self:key===lv.key,n:r.n,back,income,prior:r.base,avg:ratio(income,back),priorAvg:ratio(r.base,r.n),
       trader:ratio(back,r.n),rev:ratio(income,r.base),tag:short(r.label)};
   });
-  const sel=rows.at(-1),x=rows.map(r=>stamp(r.key));
+  const sel=rows.at(-1),x=tail.map(w=>stamp(shift(w.end,7)));
+  const series=k=>x.map(t=>rows.find(r=>r.key===t.key)?.[k]??null);
   vm.title='Trader retention';vm.when=groupNames[tier]+' '+sel.tag+', '+when(lv.key);
   vm.fig={value:sel.trader,unit:'pct'};
   const prev=rows.at(-2);
-  if(prev?.trader!=null){vm.delta={v:sel.trader-prev.trader,unit:'pp'};vm.vs=fmtDay(prev.key);}
+  if(prev?.trader!=null&&prev.key===shift(lv.key,-7)){vm.delta={v:sel.trader-prev.trader,unit:'pp'};vm.vs=fmtDay(prev.key);}
   return [tiles(['Returned',sel.back,'count','of '+fmt(sel.n,'count')],['Implied revenue retained',sel.rev,'pct',fmt(sel.prior,'usd')+' → '+fmt(sel.income,'usd')]),
-    lines('unit','Implied revenue per trader',x,'usd',[['Prior group',rows.map(r=>r.priorAvg)],['Returners',rows.map(r=>r.avg)]]),
-    table('prior','Weekly group size',[col('label','Ended','label'),col('n','Eligible'),col('back','Back'),col('trader','Rate','pct'),col('avg','Per returner','usd')],rows)];
+    comparisonPeers(c,lv,selected),
+    lines('unit','Implied revenue per trader',x,'usd',[['Prior group',series('priorAvg')],['Returners',series('avg')]]),
+    table('prior','Weekly returns by group',[col('label','Ended','label'),col('n','Eligible'),col('back','Back'),col('trader','Rate','pct'),col('avg','Per returner','usd')],rows)];
 }
 export function detailPanel(vm,c,lv) {
   const idx=Number(lv.detail.at(-1));
   vm.mark=null;
   return (lv.v==='firstAge'?first(vm,c,lv):lv.v==='fixedAge'?fixed(vm,c,lv,idx):comparison(vm,c,lv,idx)).filter(Boolean);
+}
+
+import { migrationGrid, migrationWeek, TIERS } from './migration.js';
+
+export function payerMigration(file,i,doc,selected){
+  const week=migrationWeek(file,i,doc);
+  if(!week)return [];
+  const focus=TIERS.findIndex((_,j)=>selected==='pay'+j);
+  const matrix={kind:'migration',k:'rd-migration',title:'Where last week’s payers went',
+    render:()=>migrationGrid(week,selected)};
+  const past=file.dates.slice(Math.max(0,i-7),i+1).map((d,k,a)=>{
+    const w=migrationWeek(file,i-a.length+1+k,doc);
+    if(!w)return null;
+    const groups=focus<0?w.moves:[w.moves[focus]];
+    const totals=groups.reduce((v,g)=>v.map((n,j)=>n+g[j]),[0,0,0,0]);
+    const n=totals.reduce((v,x)=>v+x,0);
+    return {k:d,label:fmtDay(d),rank:-k,self:d===week.end,n,
+      up:ratio(totals[0],n),same:ratio(totals[1],n),down:ratio(totals[2],n),off:ratio(totals[3],n)};
+  }).filter(Boolean);
+  const title=focus<0?'All prior payers':TIERS[focus]+' prior payers';
+  return [matrix,table('movement',title+' by week',[col('label','Ended','label'),col('n','Prior'),
+    col('up','Up','pct'),col('same','Same','pct'),col('down','Down','pct'),col('off','Inactive','pct')],past)];
+}
+
+export function payerArrivals(file,i,doc){
+  const w=migrationWeek(file,i,doc);
+  if(!w)return [];
+  const rows=TIERS.map((label,j)=>({k:'pay'+j,label,rank:j,fresh:w.fresh[j],recent:w.recent[j],revived:w.reactivated[j]}));
+  return [table('arrivals','New and returning traders by payer tier',[col('label','28D implied','label'),
+    col('fresh','New'),col('recent','Short break'),col('revived','Reactivated')],rows)];
 }

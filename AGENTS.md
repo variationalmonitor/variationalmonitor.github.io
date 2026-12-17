@@ -2843,6 +2843,19 @@ reports on every build.
 - Chart axes use Geist and tooltip values use Geist Mono. Standard full-width, single-line plots use 300px
   on desktop. Preserve the phone height, multi-series plots and the smaller layouts.
 
+## Changes on 18 Dec 2026
+
+- The date inspector opens on Breakdown. The second view uses the selected chart, period and filters.
+  Links with `analysis=1` open that view directly. Keep missing comparisons unavailable and show the
+  coverage period in the method. The additional files load on demand. No valuation models were added.
+- Each publish builds six `participation-*.json` histories from daily markets and matched quotes.
+  The gate rebuilds each scope and checks listing volumes for the first 7 and 30 complete days.
+- The weekly cohort calculation produces `payer-migration.json` from the same private records.
+  Only aggregate counts leave the archive, including small groups. The public file check reconciles
+  counts against the weekly tiers and activity totals. The gate repeats the private calculation.
+  Withhold cohort revenue when its reporting dates disagree with the corresponding trader counts.
+- At 1001–1100px, multi-column chart headers can wrap their controls. The sidebar stays at 264px.
+
 ## Checks before a push
 
     /usr/bin/python3 -m unittest discover -s tests -p "test_*.py"

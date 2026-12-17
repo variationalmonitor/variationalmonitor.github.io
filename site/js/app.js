@@ -68,7 +68,7 @@ let tab = null, sub = '', cards = [], focus = null, search = null;
 let inspecting = null;
 const inspector = () => inspecting || (inspecting = import('./inspect.js').then(m => m.start(app)));
 document.addEventListener('vm:pick', e => { const { detail, target } = e; inspector().then(p => p.pick(detail, target)); });
-const INSPECT = ['at', 'by', 'vs', 'seg','detail'];
+const INSPECT = ['at', 'by', 'vs', 'seg','detail','analysis'];
 // an address without the panel's own parameters (nor the card it names): two that match differ only by the panel
 function bare(address) {
   const [p, q = ''] = String(address || '').split('?'), s = new URLSearchParams(q);

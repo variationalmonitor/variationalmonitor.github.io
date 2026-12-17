@@ -42,23 +42,27 @@ def flow_json(rows_days, latest_tickers, as_of):
                  for mo in months]
     listed = [len(x) for x in listed_m]
     removed = [len(x) for x in removed_m]
+    # Per listing, compare launch week with the next 23 days. Only complete
+    # calendar windows are published. An observed day without the contract
+    # contributes no volume, a missing day's file invalidates the window.
+    launch = {}
     med = []
-    for mo in months:
-        new = [tk for tk, d in first.items() if d[:7] == mo]
+    for tickers in listed_m:
         vols = []
-        for tk in new:
-            span = [(to_date(first[tk]) + timedelta(days=k)).isoformat() for k in range(FIRST_DAYS)]
-            if span[-1] > end:
-                vols = None
-                break
-            vols.append(sum(rows_days[x]["rows"][tk]["vol_c"] for x in span if x in rows_days and tk in rows_days[x]["rows"]))
-        if not vols:
+        for tk, start in tickers:
+            span = [(to_date(start) + timedelta(days=k)).isoformat() for k in range(FIRST_DAYS)]
+            daily = [rows_days[d]["rows"].get(tk, {}).get("vol_c", 0) if d in rows_days else None for d in span]
+            week = sum(daily[:7]) if None not in daily[:7] else None
+            month = sum(daily) if None not in daily else None
+            launch[tk] = [usd(v) if v is not None else None for v in (week, month)]
+            vols.append(month)
+        if not vols or None in vols:
             med.append(None)
             continue
         vols.sort()
         k = len(vols) // 2
         med.append(usd(vols[k] if len(vols) % 2 else (vols[k - 1] + vols[k]) // 2))
-    return {"as_of": as_of, "monthly": {"months": months, "listed": listed, "removed": removed, "first30_median": med,
+    return {"as_of": as_of, "monthly": {"months": months, "listed": listed, "removed": removed, "first30_median": med, "launch_volume": launch,
                                         "listed_markets": listed_m, "removed_markets": removed_m}}
 
 

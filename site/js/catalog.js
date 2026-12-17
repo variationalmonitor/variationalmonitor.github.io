@@ -291,8 +291,8 @@ export const CATALOG = [
   },
   {
     // Variational among other venues: a platform-level chart, so it lives here rather than on a product page
-    id: 'mk.peers', tab: 'overview', span: 12, title: "Omni’s share of OI across 7 venues",
-    info: "Omni’s share of one-sided open interest across Omni and six leading on-chain derivatives venues. Coverage starts 26 Jan 2026 and includes Hyperliquid’s HIP-3 markets.",
+    id: 'mk.peers', tab: 'overview', span: 12, title: "Omni’s share of reported OI",
+    info: "Omni’s share of one-sided open interest across Omni and up to six other perp DEXs. The set varies with reporting coverage. Hyperliquid includes HIP-3. Changes require the same venues on both dates.",
     source: 'Omni API, DefiLlama', file: 'peers_oi', shape: 'peers',
     drill: [{ k: 'venues', of: 'peers', name: 'Open interest', sub: 'one-sided', head: 'card' }],
     unit: 'usd', agg: 'last', mark: 'line', dynamic: 'peers', keys: ['variational', 'venues'],
@@ -387,7 +387,7 @@ export const CATALOG = [
   {
     // a trailing seven-day share needs seven consecutive days of snapshots; until then the card stays off the page
     id: 'tf.share', tab: 'omni/markets', span: 6, only: { scope: 'all.all' }, hideEmpty: true, title: 'TradFi volume and OI share, 7D',
-    info: "TradFi perpetuals and swaps as a share of total Omni volume and open interest, measured over the trailing seven days.",
+    info: "TradFi perpetuals and swaps as a share of Omni. Volume uses seven-day totals. Open interest averages seven daily shares. An incomplete split leaves that measure unavailable.",
     source: 'Omni API', file: 'tradfi',
     drill: ['tradfi_share'],
     // the daily share is a weekly sawtooth (swaps are closed at weekends), so the lines are trailing seven-day shares

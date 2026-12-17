@@ -9,7 +9,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from itertools import chain
 
-from . import retention_activity, spreads, trader_cohorts as trade
+from . import payer_migration, retention_activity, spreads, trader_cohorts as trade
 
 NAME = "size-cohorts"
 TRENDS = retention_activity.NAME
@@ -23,7 +23,7 @@ MICRO = 1_000_000
 BAL = (100, 1000, 10_000, 100_000, 1_000_000)
 PAY = (10, 100, 1000, 10_000, 100_000)
 BAL_LABELS = ("<$100", "$100–<$1K", "$1K–<$10K", "$10K–<$100K", "$100K–<$1M", "≥$1M")
-PAY_SPLIT = ("<$10", "$10–<$100", "$100–<$1K", "$1K–<$10K", "$10K–<$100K", "≥$100K")
+PAY_SPLIT = payer_migration.PAY_SPLIT
 PAY_EDGES = tuple(x * MICRO for x in PAY)
 FREQ_EDGES = (2, 5, 10, 20)
 FREQ_LABELS = ("1 day", "2–4 days", "5–9 days", "10–19 days", "20–28 days")
@@ -137,23 +137,30 @@ def build(source, fin, close_day, reference):
 
 
 def build_bundle(source, fin, close_day, reference, first_trade=None):
-    """Read the pinned history and complete daily tail once for all three public reports."""
+    """Read the pinned history and complete daily tail once for all weekly and first-trade reports."""
     close = trade.day(close_day)
     seed = source.parent / "seed" / SEED
     tail = json.loads((source / "size-tail.json").read_text()) if close > END else {"days": []}
     daily = json.loads((source / "daily.json").read_text())
+    require(daily["coverage"]["last_complete_day"] == close_day, "daily snapshot close differs")
     activity = retention_activity.Activity(close)
     days = activity.observe(chain(seed_days(seed), tail_days(tail)))
     weeks, groups = weekly_inputs(days, daily, fin["periods"], close)
     ends = sorted(weeks)
     require(len(ends) > 1 and all(b-a == WEEK for a, b in zip(ends, ends[1:])), "incomplete weekly history")
     rows, payer_counts = [], {}
+    migrations, previous = [], None
     for i, end in enumerate(ends):
         paid = None
         if i >= 3:
             # Freeze the trailing 28 days of spend at Sunday's close, for that week's traders only.
             paid = bands(weeks[end], [weeks[d] for d in ends[i-3:i+1]], PAY_EDGES)
             payer_counts[end] = tuple(map(len, paid))
+            if first_trade is not None and previous is not None:
+                row = payer_migration.transition(previous, paid, activity.first, activity.reactivated[end], end)
+                row["baseline"] = payer_migration.baseline_counts(rows[-1])
+                migrations.append(row)
+            previous = paid
         if i + 1 < len(ends):
             rows.append(split_week(weeks, groups, ends, i, paid, activity.weekly_days))
     doc = dict(as_of=trade.stamp(ends[-1]), through=ends[-1].isoformat(), weeks=rows)
@@ -169,6 +176,9 @@ def build_bundle(source, fin, close_day, reference, first_trade=None):
     if first_trade is not None:
         outputs[TRENDS] = activity.trends(weeks, payer_counts, reference)
         outputs[trade.RETENTION] = activity.first_trade_days(first_trade, FIRST_TRADE_MINIMUM)
+        migration = dict(as_of=doc["as_of"], through=doc["through"], weeks=migrations)
+        payer_migration.check_public(migration, doc, outputs[TRENDS])
+        outputs[payer_migration.NAME] = migration
     return outputs
 
 

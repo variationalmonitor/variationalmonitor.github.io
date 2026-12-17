@@ -374,3 +374,13 @@ html:root .tip {background:linear-gradient(130deg,#101f35,#0b1424);box-shadow:in
 @media (min-width:761px) {
   .card.span-12:not(.is-xs,.is-sm,.is-md,[data-card="ov.volume"]) > .card-body > .plot.arc-single { --plot-12: 300px; }
 }
+
+/* Small two-column laptops. Keep the rail, lockup and type scale unchanged. */
+@media (min-width:1001px) and (max-width:1100px){
+ .page > .card:is(.span-4,.span-6):not(.is-stat) {padding-inline:14px}
+ .page > .card:is(.span-4,.span-6):not(.is-stat) > .card-head {column-gap:4px;row-gap:4px;flex-wrap:wrap}
+ .page > .card:is(.span-4,.span-6):not(.is-stat) > .card-head > .card-t {flex:0 1 auto;width:max-content}
+ .page > .card:is(.span-4,.span-6):not(.is-stat) > .card-head > .card-ctl {gap:4px}
+ .page > .card:is(.span-4,.span-6):not(.is-stat) > .card-head:has(> .card-ctl > .cam):not(:has(> .card-ctl > :not(.cam):not(.more))) {flex-wrap:wrap}
+ .page > .card:is(.span-4,.span-6):not(.is-stat) > .card-head > .card-t {max-width:100%}
+}
