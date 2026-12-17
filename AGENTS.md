@@ -343,6 +343,11 @@ against stubs, never the real API: `wrangler dev --test-scheduled --var STATS_UR
 
 ## The relay
 
+On 17 Dec 2026 at 07:34 UTC, Cloudflare deployed relay version `69997ab7` from commit `8387cf1`,
+relay tree `5142576064a52755c585900fbaa9d2d21900de07`. The previous version is `12ba6101`.
+Startup and operator refresh reject malformed launch times even if the public switch is set.
+The public launch remains off. The watch and operator settings were unchanged.
+
 On 7 Dec 2026 at 04:47 UTC, Cloudflare deployed the rehearsed $VAR relay with the Treasury archive repair.
 Version `7e7c7a09` serves the `relay/` tree `d6fddbe6769e1cbb1b7ab461f4934df18a6405ef`; the previous version is
 `7c3754cb`. The release is dormant. Only an explicit instruction from the owner to arm the public launch authorizes
