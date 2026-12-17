@@ -107,7 +107,7 @@ function first(vm,c,lv) {
   const n=row.eligible[age],active=row.returned[age],v=row.active[age];
   vm.fig={value:v,unit};vm.mark=null;
   const peers=c.view.rows.filter(r=>Number.isFinite(r.active[age])).map((r,i)=>({
-    k:r.month,rank:-i,label:r.label,eligible:r.eligible[age],count:r.returned[age],share:r.active[age],self:r===row,
+    k:r.month,rank:-i,label:r.label,size:r.size,eligible:r.eligible[age],count:r.returned[age],share:r.active[age],self:r===row,
     avg:ratio(r.active[age],r.eligible[age]),partial:r.eligible[age]<r.size
   }));
   const x=row.active.slice(0,age+1).map((_,i)=>({key:'W'+(i+1),tick:'W'+(i+1),label:'Week '+(i+1)}));
@@ -118,7 +118,7 @@ function first(vm,c,lv) {
   if(age>0)items.push(lines('age',revenue?'Implied revenue by week':freq?'Days traded by week':'Retention by week',x,unit,[[measure,history]]));
   const monthX=peers.map(r=>({key:r.k,tick:r.label.split(' ')[0],label:r.label}));
   items.push(lines('peers',revenue?'W'+(age+1)+' implied revenue per eligible trader':'W'+(age+1)+' by first-trade month',monthX,revenue?'usd':unit,[[revenue?'Per eligible trader':measure,revenue?peers.map(r=>r.avg):peerSeries,'teal']]));
-  items.push(table('peersTable','W'+(age+1)+' across cohorts',[col('label','First traded','label'),col('eligible','Eligible'),...(revenue?[col('share','Implied','usd'),col('avg','Per trader','usd')]:[col('count','Back'),col('share',freq?'Days':'Rate',unit)])],peers));
+  items.push(table('peersTable','W'+(age+1)+' across cohorts',[col('label','First traded','label'),col('size','Group'),col('eligible','Eligible'),...(revenue?[col('share','Implied','usd'),col('avg','Per trader','usd')]:[col('count','Back'),col('share',freq?'Days':'Rate',unit)])],peers));
   return items;
 }
 function fixed(vm,c,lv,idx){
@@ -149,7 +149,7 @@ function comparison(vm,c,lv,idx){
   if(prev?.trader!=null){vm.delta={v:sel.trader-prev.trader,unit:'pp'};vm.vs=fmtDay(prev.key);}
   return [tiles(['Returned',sel.back,'count','of '+fmt(sel.n,'count')],['Implied revenue retained',sel.rev,'pct',fmt(sel.prior,'usd')+' → '+fmt(sel.income,'usd')]),
     lines('unit','Implied revenue per trader',x,'usd',[['Prior group',rows.map(r=>r.priorAvg)],['Returners',rows.map(r=>r.avg)]]),
-    table('prior','Weekly group size',[col('label','Ended','label'),col('n','Prior'),col('back','Back'),col('avg','Per returner','usd')],rows)];
+    table('prior','Weekly group size',[col('label','Ended','label'),col('n','Eligible'),col('back','Back'),col('trader','Rate','pct'),col('avg','Per returner','usd')],rows)];
 }
 export function detailPanel(vm,c,lv) {
   const idx=Number(lv.detail.at(-1));

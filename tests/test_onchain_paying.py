@@ -70,6 +70,16 @@ class Aggregator(unittest.TestCase):
         self.db.close()
         self.tmp.cleanup()
 
+    def test_pool_status_boundaries(self):
+        self.db.execute("DELETE FROM ev")
+        self.db.execute("DELETE FROM xfer")
+        self.db.executemany("INSERT INTO xfer(block, lidx, f, t, amt) VALUES (?, 1, ?, ?, ?)", [
+            (1003, A.VAULT, P1, 500_000), (2003, A.VAULT, P1, 500_000), (3003, P1, TRE, 1_000_000)])
+        _, rows, _ = fold_all(self.db)
+        self.assertEqual([r["pools_balance_ge_1usd"] for r in rows], [0, 1, 0])
+        self.assertEqual([r["pools_unactivated"] for r in rows], [1, 1, 1])
+        self.assertEqual([r["accounts_first_funded"] for r in rows], [0, 0, 0])
+
     def test_fee_sweeps_are_not_spreads_and_every_pull_is_accounted_for(self):
         d0, d1, d2 = self.rows
         self.assertEqual((d0["accounts_paid"], d0["fees_to_treasury_spread_usd"], d0["fees_to_treasury_transfer_fee_usd"]), (2, 0.11, 0.1))
@@ -195,6 +205,23 @@ class SiteFiles(unittest.TestCase):
     def read(self, name):
         with open(os.path.join(self.out, name)) as fh:
             return json.load(fh)
+
+    def test_claimants_include_partial_day_but_payout_series_closes_at_midnight(self):
+        path = Path(self.src) / "referrals.json"
+        ref = json.loads(path.read_text())
+        ref["claims_total_usd"] = 100
+        path.write_text(json.dumps(ref))
+        self.assertEqual(self.run_chain().returncode, 0)
+        rewards = self.read("rewards.json")
+        self.assertEqual(rewards["top10_share"], 0.62)
+        self.assertEqual(rewards["dates"][-1], "2026-03-03")
+        check = self.run_chain("--check")
+        self.assertEqual(check.returncode, 0, check.stdout)
+        rewards["claimants"][0]["share"] = rewards["top10_share"] = 1
+        (Path(self.out) / "rewards.json").write_text(json.dumps(rewards))
+        check = self.run_chain("--check")
+        self.assertNotEqual(check.returncode, 0)
+        self.assertIn("snapshot total", check.stdout)
 
     def test_active_accounts_stay_as_they_were_and_traded_accounts_start_when_each_window_is_whole(self):
         built = self.run_chain()

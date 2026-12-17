@@ -93,7 +93,7 @@ ONCHAIN_DATA = os.environ.get("VM_ONCHAIN_DATA") or os.path.join(ROOT, "data", "
 GROUPS = ["crypto_majors", "other_crypto", "tradfi_perp", "tradfi_swap"]
 CLASSES = ["crypto", "equity", "etf", "index", "commodity", "fx", "pre_ipo"]      # Variational's own class names (contract v3)
 TRADFI_CLASSES = CLASSES[1:]
-TIERS = ["Under $100", "$100 to $1K", "$1K to $10K", "$10K to $100K", "$100K to $1M", "Over $1M"]
+TIERS = ["Under $100", "$100 to $1K", "$1K to $10K", "$10K to $100K", "$100K to $1M", "$1M or more"]
 OTHER_VENUES_STALE_H = 48          # a venue with no matched sample for this long is a warning
 INFLOW_TOLERANCE, INFLOW_TOLERANCE_TOTAL = 0.05, 0.01      # on-chain treasury inflow against the reported two-week inflow
 TOP_GROUPS = ["crypto_majors", "other_crypto", "tradfi"]   # contract v3.1: the three groups of the Markets page
@@ -923,7 +923,7 @@ def check_identities(rep, docs):
     ps = docs.get("pools_snapshot") or {}
     bad = []
     tiers = ps.get("tiers", [])
-    if [t.get("label") for t in tiers] != TIERS:
+    if [t.get("label") for t in tiers] not in (TIERS, TIERS[:-1] + ["Over $1M"]):
         bad.append("tier labels differ from the contract")
     elif abs(sum(t["balance"] for t in tiers) - (ps.get("total_balance") or 0)) > 0.05:
         bad.append("tier balances sum to %.2f, total_balance is %s" % (sum(t["balance"] for t in tiers), ps.get("total_balance")))
@@ -2325,9 +2325,10 @@ def check_execution_compare(rep, docs):
                     # each median only from the floor's samples: below it the figure is absent
                     omni = [o["omni"] for o in os_ if o["omni"] is not None]
                     om = med(omni) if len(omni) >= COMPARE_FLOOR else None
-                    exp, low = {"omni": om}, {}
+                    exp, low = {"omni": om, "omni_n": len(omni)}, {}
                     for v in ("hl", "lighter"):
                         vr = [o[v] for o in os_ if o[v] is not None]
+                        exp[v + "_n"] = len(vr)
                         if len(vr) < COMPARE_FLOOR:
                             exp.update({v: None, v + "_all": None, v + "_fee": None})
                             if v == "hl":
@@ -2349,6 +2350,11 @@ def check_execution_compare(rep, docs):
                         n += 1
                         if (x is None) != (c.get(k) is None) or (x is not None and abs(x - c[k]) > 0.011):
                             bad.append("%s %s %s %s: %r, the store gives %r" % (label, t, size, k, c.get(k), x))
+                    common = None
+                    if om is not None and low:
+                        common = len([o for o in os_ if all(o[v] is not None for v in ["omni", *low])])
+                    if c.get("common_n", -1) != common:
+                        bad.append("%s %s %s common_n differs from shared slots" % (label, t, size))
                     # the verdict, on the unrounded figures: Omni below every venue's lower bound
                     for k, i in (("cheapest", 0), ("cheapest_fee", 1)):
                         x = None if om is None or not low else all(om < lo[i] for lo in low.values())
@@ -2357,9 +2363,15 @@ def check_execution_compare(rep, docs):
                             bad.append("%s %s %s %s: %r, the store gives %r" % (label, t, size, k, c.get(k, "absent"), x))
                 fl = [r for d, r in (fund.get(t) or {}).values() if start is None or d >= start]
                 fu = got.get("funding") or {}
+                slots = {}
                 for k in ("omni", "hl", "lighter"):
                     xs = [r[k + "_funding"] for r in fl if type(r.get(k + "_funding")) in (int, float)
                           and math.isfinite(r[k + "_funding"])]
+                    if fu.get(k + "_n") != len(xs):
+                        bad.append("%s %s funding %s count differs" % (label, t, k))
+                    if len(xs) >= COMPARE_FLOOR:
+                        slots[k] = {i for i, r in enumerate(fl) if type(r.get(k + "_funding")) in (int, float)
+                                    and math.isfinite(r[k + "_funding"])}
                     x = sum(xs) / len(xs) if len(xs) >= COMPARE_FLOOR else None
                     n += 1
                     actual = fu.get(k)
@@ -2367,6 +2379,9 @@ def check_execution_compare(rep, docs):
                             or (x is not None and (type(actual) not in (int, float) or not math.isfinite(actual)
                                                    or abs(x - actual) > 2e-6))):
                         bad.append("%s %s funding %s: %r, the store gives %r" % (label, t, k, fu.get(k), x))
+                common = len(set.intersection(*slots.values())) if "omni" in slots and len(slots) > 1 else None
+                if fu.get("common_n", -1) != common:
+                    bad.append("%s %s funding common_n differs from shared slots" % (label, t))
     rep.check("ties", "execution_compare against the sample store (rows, medians, roundings, fees, verdicts, funding means)", bad[:12],
               "%d markets, %d figures recomputed, readings %s, ranges end %s" % (len(want), n, doc.get("readings"), end))
 
@@ -2442,6 +2457,7 @@ def check_market_cost(rep, docs):
                     elif book is not None:
                         bad.append("market_cost/%s %s %s: no %s column, the store has a figure" % (t, size, d, v))
                 exp["n"] = max(cnt)
+                exp.update(zip(("omni_n", "hl_n", "lighter_n"), cnt))
                 for k, x in exp.items():
                     n += 1
                     got = cols.get(k, [None] * len(days))[i]

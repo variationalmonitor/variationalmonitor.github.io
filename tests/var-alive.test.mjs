@@ -109,17 +109,17 @@ test('USDC out is a transfer out, and buyback and burn spend only where the toke
 test('the buyback and burn card is on the page from the first minute, and nothing on it estimates a purchase', () => {
   const c = CATALOG.find(x => x.id === 'var.burn'), t = CATALOG.find(x => x.id === 'var.t_burn24');
   assert.ok(!c.hideEmpty && !c.needs, 'drawn before the first burn');
-  assert.equal(t.title, 'Buyback and burn, 24h');
+  assert.equal(t.title, 'Buyback funds received, 24h');
   // the owner's edits (4 Dec 2026): no pace, no list of burns, no line over the plot; the latest inflows stay beside the
   // plot, and the days are a table of their own card; no face says Protocol Treasury
   assert.equal([].concat(c.tape).length, 1);
   assert.equal(c.tape.title, 'Latest inflows');
   assert.equal(c.dayTable, undefined);
   assert.equal(c.unitLabel, false);
-  assert.deepEqual(c.rates.map(r => r.label), ['Buyback and burn today']);
+  assert.deepEqual(c.rates.map(r => r.label), ['Buyback funds received today']);
   const days = CATALOG.find(x => x.id === 'var.burn_days');
   assert.equal(days.form, 'days');
-  assert.equal(days.title, 'Buyback and burn, by day');
+  assert.equal(days.title, 'Buyback funds and burns by day');
   assert.equal(CATALOG.indexOf(days), CATALOG.indexOf(c) + 1, 'directly under the chart');
   assert.deepEqual(days.controls, c.controls, 'the same Unit, its own control');
   // what a reader sees: titles and labels (file paths and column names are not on the face)
@@ -131,7 +131,7 @@ test('the buyback and burn card is on the page from the first minute, and nothin
 });
 
 // One figure for today (the coordinator, 4 Dec 2026: the card read $8,533 while the days card's first row read $8,372):
-// the card's `Buyback and burn today`, its chart's last bar and the days card's first row are one value written in one
+// the card's `Buyback funds received today`, its chart's last bar and the days card's first row are one value written in one
 // place, and every live event that moves it redraws all three cards.
 test('today prints one figure everywhere: the card, its last bar and the days card move together on every event', () => {
   const f = treasuryBase(), L = new Ledger(f, null);

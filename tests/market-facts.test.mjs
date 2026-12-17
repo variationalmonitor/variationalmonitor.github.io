@@ -43,7 +43,11 @@ test('the cost card offers each size the file carries, Omni and the venues in th
   const s = size.options[1].set.series;
   assert.deepEqual(s.map(x => [x.col, x.color]), [['cost.100k.omni', 'blue'], ['cost.100k.hl', VENUE_COLOR.hl], ['cost.100k.hl_book', VENUE_COLOR.hl],
     ['cost.100k.lighter', VENUE_COLOR.lighter], ['cost.100k.lighter_book', VENUE_COLOR.lighter]]);
-  assert.deepEqual(size.options[1].set.tip, [{ label: 'Samples', col: 'cost.100k.n', unit: 'count' }]);
+  assert.deepEqual(size.options[1].set.tip, [
+    { label: 'Omni samples', col: 'cost.100k.omni_n', unit: 'count' },
+    { label: 'Hyperliquid samples', col: 'cost.100k.hl_n', unit: 'count' },
+    { label: 'Lighter samples', col: 'cost.100k.lighter_n', unit: 'count' },
+  ]);
 });
 
 test("Execution's venue dots open a market's page", () => {

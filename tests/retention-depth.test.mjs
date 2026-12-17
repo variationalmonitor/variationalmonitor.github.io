@@ -105,3 +105,15 @@ test('isolated implied revenue retention distinguishes unavailable rates from ze
   assert.equal(isolatedWeek(view, '2026-12-06'), null);
   assert.deepEqual(isolatedWeek(view, '2026-12-13'), { label: 'Implied revenue retention', unit: 'pct', value: 0, prior: null });
 });
+
+test('partial cohorts show full group and eligible count alongside retention', () => {
+  const row = {month:'2026-12',label:'Dec 2026',tooltip:'Dec 2026',size:2350,
+    eligible:[2011],returned:[1030],active:[1030/2011]};
+  const vm = {};
+  const items = detailPanel(vm,{view:{rows:[row]}},{v:'firstAge',key:'2026-12-01',detail:'w1'});
+  const peers = items.find(item => item.k === 'rd-peersTable');
+  assert.deepEqual(peers.cols.map(c => c.key), ['label','size','eligible','count','share']);
+  assert.equal(peers.rows[0].size,2350);
+  assert.equal(peers.rows[0].eligible,2011);
+  assert.equal(vm.fig.value,1030/2011);
+});

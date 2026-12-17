@@ -192,6 +192,18 @@ _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 LAUNCH_VENUES = {"bybit", "binance", "okx", "upbit", "bithumb", "coinbase", "kucoin", "gate", "bitget", "mexc", "hyperliquid"}   # the relay's (relay/venues.js)
 _LAUNCH_AT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z")
+
+
+def _valid_launch_time(value):
+    if not isinstance(value, str) or not _LAUNCH_AT.fullmatch(value):
+        return False
+    try:
+        datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ" if len(value) == 20 else "%Y-%m-%dT%H:%MZ")
+    except ValueError:
+        return False
+    return True
+
+
 # a venue's symbol: the relay's own pattern (relay/venues.js SYMBOL, entry 13): letters, digits and - _ / . : @, 1 to 40,
 # at least one letter or digit
 _SYMBOL = re.compile(r"(?=.*[A-Za-z0-9])[A-Za-z0-9@._:/-]{1,40}")
@@ -214,7 +226,7 @@ def build_launch(cfg: dict | None) -> dict:
     # only the venues the relay follows (relay/worker.js factsOf: an adapter's own name, a symbol of SYMBOL's shape)
     out = {"venues": [{"venue": v["venue"], "symbol": v["symbol"]} for v in cfg.get("venues", []) if _followed(v)]}
     # the time is optional, as for the relay (relay/worker.js factsOf), which opens the venues at once without one
-    if cfg.get("at"):
+    if cfg.get("at") not in (None, ""):
         out["at"] = cfg["at"]
     for k in ("chain", "token", "distributor", "burn", "from_block", "from_time", "supply"):
         if cfg.get(k) is not None:
@@ -239,7 +251,7 @@ def check_launch(doc) -> list[str]:
         errors.append("var_launch: public_armed must be true when present")
     # the relay's rule (relay/worker.js factsOf; tests/fixtures/launch_facts.json): the time may be left out (the venues
     # open at once), and a venue is followed with a symbol of the relay's shape (_SYMBOL; Hyperliquid's index `@107`)
-    if "at" in doc and (not isinstance(doc["at"], str) or not _LAUNCH_AT.fullmatch(doc["at"])):
+    if "at" in doc and not _valid_launch_time(doc["at"]):
         errors.append("var_launch: `at` is not a UTC time (2026-12-10T12:00Z)")
     venues = doc.get("venues")
     if not isinstance(venues, list) or not any(_followed(v) for v in venues):
@@ -255,7 +267,7 @@ def check_launch(doc) -> list[str]:
         errors.append("var_launch: `chain` needs a name and https endpoints")
     if "from_block" in doc and not (isinstance(doc["from_block"], int) and doc["from_block"] > 0):
         errors.append("var_launch: `from_block` is not a block number")
-    if "from_time" in doc and not (isinstance(doc["from_time"], str) and _LAUNCH_AT.fullmatch(doc["from_time"])):
+    if "from_time" in doc and not _valid_launch_time(doc["from_time"]):
         errors.append("var_launch: `from_time` is not a UTC time")
     return errors
 

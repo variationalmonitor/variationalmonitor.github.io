@@ -25,18 +25,21 @@ const lc = a => String(a || '').toLowerCase();
 // the exchanges the relay reads (relay/venues.js ADAPTERS)
 const VENUE_NAME = { bybit: 'Bybit', binance: 'Binance', okx: 'OKX', upbit: 'Upbit', bithumb: 'Bithumb', coinbase: 'Coinbase', kucoin: 'KuCoin', gate: 'Gate', bitget: 'Bitget', mexc: 'MEXC', hyperliquid: 'Hyperliquid' };
 
-/** The launch facts as the page uses them (the relay's snapshot, or the launch file while the relay cannot be reached),
- *  or null: the relay's own rule (relay/worker.js factsOf; tests/launch-facts.test.mjs feeds both the same facts). A
- *  venue the relay reads (its own key) with a symbol of the relay's shape (SYMBOL: Hyperliquid's spot market is an
- *  index, `@107`); null when it follows none. The time as the relay reads it (Date.parse): without one, or one that is no time, the relay opens the
- *  venues at once, so the page watches them at once and any minute that trades is the first trade. Every address well
- *  formed. */
+// Date.parse rolls some impossible dates into the next month. Compare the UTC date after parsing.
+function validUtc(value) {
+  return typeof value === 'string' && /^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z$/.test(value)
+    && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value.slice(0, 10);
+}
+
+/** Missing times allow immediate observation. A malformed schedule cannot grant that permission. */
 export function readLaunch(doc) {
   if (!doc || typeof doc !== 'object') return null;
   const venues = (Array.isArray(doc.venues) ? doc.venues : []).filter(v => v && typeof v.venue === 'string' && Object.prototype.hasOwnProperty.call(VENUE_NAME, v.venue)
     && typeof v.symbol === 'string' && SYMBOL.test(v.symbol)).map(v => ({ venue: v.venue, symbol: v.symbol }));
   if (!venues.length) return null;
-  const out = { at: Number.isFinite(Date.parse(doc.at || '')) ? doc.at : null, venues };
+  if (doc.at != null && doc.at !== '' && !validUtc(doc.at)) return null;
+  if (doc.from_time != null && !validUtc(doc.from_time)) return null;
+  const out = { at: doc.at || null, venues };
   const chain = doc.chain && typeof doc.chain === 'object' ? doc.chain : null;
   if (chain && typeof chain.name === 'string') {
     out.chain = { name: chain.name, explorer: /^https:\/\/[a-z0-9.-]+$/.test(chain.explorer || '') ? chain.explorer : null,
@@ -44,7 +47,7 @@ export function readLaunch(doc) {
   }
   for (const k of ['token', 'distributor', 'burn']) if (ADDR.test(doc[k] || '')) out[k] = lc(doc[k]);
   if (Number.isInteger(doc.from_block) && doc.from_block > 0) out.from_block = doc.from_block;
-  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z$/.test(doc.from_time || '')) out.from_time = doc.from_time;
+  if (doc.from_time) out.from_time = doc.from_time;
   if (Number.isFinite(doc.supply) && doc.supply > 0) out.supply = doc.supply;
   return out;
 }

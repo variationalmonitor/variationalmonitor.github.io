@@ -244,6 +244,11 @@ test('new markets without enough quotes cannot displace comparable markets under
   const view = buildDots(cfg, file, { all: true }, { G: { range: 'all' } });
   assert.deepEqual(view.cats, markets.slice(9, 59).map(m => m.key));
   assert.equal(view.headline.text, '50 of 50');
+  assert.match(view.headline.label, /top 50 by volume/);
+  assert.equal(view.pager.expand, 'Show top 50 of 51 by volume');
+  const collapsed = buildDots(cfg, file, {}, { G: { range: 'all' } });
+  assert.equal(collapsed.cats.length, 15);
+  assert.deepEqual(collapsed.headline, view.headline);
   assert.equal(venueOffer(file, 'all', 'fee', cfg), false);
 });
 
@@ -256,4 +261,24 @@ test('All resolves to a cross-group size when only one group has the default siz
   const { cfg } = Card.prototype.compose.call({ entry: venue }, file, { group: 'all', size: '100k' }, { G: { range: 'all' } });
   assert.equal(cfg.group, 'all');
   assert.equal(cfg.size, '1k');
+});
+
+test('Execution discloses independent counts, overlap and only applicable fees', async () => {
+  const { buildDots } = await cardModule();
+  const file = { venues: FILE.venues, markets: [{ key: 'USOIL-SWAP', group: 'swap' }], range: { All: { 'USOIL-SWAP': {
+    '1m': cell(8.19, 5.89, { omni_n: 80, hl_n: 733, lighter_n: 734, hl_fee: 1.8, hl_all: 7.69, lighter: 17.95, lighter_fee: 0, common_n: 79 }),
+    funding: { n: 800, omni: 0, hl: 0.2, lighter: 0.1, omni_n: 73, hl_n: 122, lighter_n: 91, common_n: 0 },
+  } } } };
+  const draw = (metric, fees) => buildDots({ ...venue, group: 'swap', metric, size: '1m', fees }, file, {}, { G: { range: 'all' } });
+  const cost = draw('cost', '1');
+  assert.deepEqual(cost.extra.map(x => x.values[0]), [80, 733, 734, 79]);
+  assert.deepEqual(cost.table().rows[0].slice(-4), ['80', '733', '734', '79']);
+  assert.ok(cost.notes.some(s => s.includes('0.9 bps')));
+  assert.ok(!draw('cost', '0').notes.some(s => s.includes('0.9 bps')));
+  const funding = draw('funding', '1');
+  assert.deepEqual(funding.extra.map(x => x.values[0]), [73, 122, 91, 0]);
+  assert.ok(!funding.notes.some(s => s.includes('0.9 bps')));
+  assert.equal(funding.headline, null);
+  file.range.All['USOIL-SWAP'].funding = { n: 800, omni: 0, hl: 0.2 };
+  assert.deepEqual(draw('funding', '1').extra, []);
 });

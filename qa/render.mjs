@@ -754,7 +754,7 @@ async function launchStates() {
     // old epoch stands anywhere, and no page reads Live over one
     { name: 'a reset: a new epoch with the ledger null', relay: text(s2), clock: c1, files: { var_live: fallbackOf(s2), var_launch: {}, var_treasury: t1 },
       expect: page => ({ ...live(page), values: ledgerValues(s2, page), ...genesisNotice(page) }),
-      then: { relay: text(next), expect: page => ({ header: 'Live', cards: page === 'token/var/buyback' ? ['var.t_burn24', 'var.burn'] : ['var.t_price', 'var.t_volume'], absent: LEDGER_CARDS, noBurn: true }) } },
+      then: { relay: text(next), epoch: next.epoch, expect: page => ({ header: 'Live', cards: page === 'token/var/buyback' ? ['var.t_burn24', 'var.burn'] : ['var.t_price', 'var.t_volume'], absent: LEDGER_CARDS, noBurn: true }) } },
   ];
 }
 
@@ -817,6 +817,18 @@ async function launchTab(browser, base, route, st, width = 1440) {
   const page = await context.newPage();
   await page.clock.setFixedTime(new Date(st.clock));
   const errors = [];
+  // The old Live screen can satisfy every price-page check until the 1012 close arrives.
+  // Require the next epoch's snapshot in this tab before accepting the reset state.
+  let epoch;
+  if (st.then) page.on('websocket', socket => {
+    if (new URL(socket.url()).pathname !== '/live/stream') return;
+    socket.on('framereceived', ({ payload }) => {
+      try {
+        const frame = JSON.parse(String(payload));
+        if (frame.t === 'snap') epoch = frame.epoch;
+      } catch { errors.push('invalid relay frame during reset'); }
+    });
+  });
   // a stale feed refuses the socket and answers the snapshot 503 by design, and a reset closes the socket: not faults
   const expected = t => (st.files.var_treasury === UNAVAILABLE_FILE && t.endsWith('/data/var_treasury.json')) || (st.relay === 'down' || st.then) && (/WebSocket connection to .*\/live\/stream/.test(t) || /\/live\/state\.json/.test(t));
   page.on('console', msg => { if (msg.type() === 'error' && !/Failed to load resource/.test(msg.text()) && !expected(msg.text())) errors.push(`console error: ${msg.text().slice(0, 160)}`); });
@@ -831,11 +843,12 @@ async function launchTab(browser, base, route, st, width = 1440) {
   await settle(page, traffic);
   // the live tier starts after the first paint: wait until the page shows what the state should (a stale feed's hourly
   // copy comes after two refused sockets, within the back-off), then let it settle
-  const wait = async (x, ms) => {
+  const wait = async (x, ms, requiredEpoch = null) => {
     const until = Date.now() + ms;
     let r = await lookAt(page);
-    while (Date.now() < until && !meets(r, x)) { await page.waitForTimeout(250); r = await lookAt(page); }
+    while (Date.now() < until && ((requiredEpoch && epoch !== requiredEpoch) || !meets(r, x))) { await page.waitForTimeout(250); r = await lookAt(page); }
     await settle(page, traffic);
+    if (requiredEpoch && epoch !== requiredEpoch) errors.push(`missing relay snapshot for epoch ${requiredEpoch}`);
     await page.waitForTimeout(500);
     return { ...(await lookAt(page)), errors };
   };
@@ -971,7 +984,7 @@ async function launchSweep(browser) {
         // the relay resets: its next epoch, and every reader's socket closed with 1012
         relay = st.then.relay;
         closeReaders(server);
-        const after = await Promise.all(tabs.map(([route, t]) => t.wait(st.then.expect(route), 20000).then(r => [route, r])));
+        const after = await Promise.all(tabs.map(([route, t]) => t.wait(st.then.expect(route), 20000, st.then.epoch).then(r => [route, r])));
         for (const [route, r] of after) problems.push(...faults(`${st.name}, /${route} after the reset`, r, st.then.expect(route)));
       }
     } finally {

@@ -16,6 +16,8 @@ test('typed amounts: commas, spaces, a dollar sign and K, M, B or T are read; an
   assert.equal(parseAmount('750k'), 750000);
   assert.equal(parseAmount('.5M'), 500000);
   assert.equal(parseAmount('0'), 0);
+  assert.equal(parseAmount('1,234,567.89'), 1234567.89);
+  for (const bad of ['1,5B', '1,,500', '12 34', '1,234_500', '2.5,0M']) assert.equal(parseAmount(bad), null, bad);
   for (const bad of ['', '   ', null, undefined, '-5', 'abc', '1.2.3', '5x', '1e9']) assert.equal(parseAmount(bad), null, String(bad));
 });
 

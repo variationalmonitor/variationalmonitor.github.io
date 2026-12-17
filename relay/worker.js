@@ -134,14 +134,23 @@ export function settings(env = {}) {
   return s;
 }
 
+// Unscheduled listings are intentional. Never coerce a malformed OPS value into an unscheduled listing.
+// Match the page's UTC calendar check, including rollover on 29 February and 24:00.
+function validSchedule(at) {
+  return at == null || at === "" || (typeof at === "string" && /^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z$/.test(at)
+    && Number.isFinite(Date.parse(at)) && new Date(at).toISOString().slice(0, 10) === at.slice(0, 10));
+}
+
+const authorizedLaunch = op => op?.public_armed === true && validSchedule(op.at);
+
 /** The launch facts readers are sent: the operator's (KV) over what the docs watcher found. */
 export function factsOf(operator, found, extra = {}) {
   const op = operator || {}, f = found || {};
   const token = op.token ? lc(op.token) : f.token || null;
   const out = {
-    at: op.at || null,
+    at: op.at === "" ? null : op.at ?? null,
     // a venue the relay has an adapter for (its own entry: round 2, item 3) and a symbol of the shape SYMBOL allows
-    venues: Array.isArray(op.venues) ? op.venues.filter((v) => v && own(ADAPTERS, v.venue) && typeof v.symbol === "string" && SYMBOL.test(v.symbol)).map((v) => ({ venue: v.venue, symbol: v.symbol })) : [],
+    venues: validSchedule(op.at) && Array.isArray(op.venues) ? op.venues.filter((v) => v && own(ADAPTERS, v.venue) && typeof v.symbol === "string" && SYMBOL.test(v.symbol)).map((v) => ({ venue: v.venue, symbol: v.symbol })) : [],
     chain: op.chain || (op.token ? null : f.chain) || null,
     token,
     distributor: op.distributor ? lc(op.distributor) : null,
@@ -204,7 +213,7 @@ export function launchProblems(op, raw) {
     if (!KNOWN.includes(k)) { add(k, show(v), `not a fact the relay reads${near(k, KNOWN)}`); continue; }
     if (v === null || v === undefined) continue;
     if (k === "public_armed") { if (typeof v !== "boolean") add(k, v, "must be a Boolean"); }
-    else if (k === "at") { if (!(typeof v === "string" && Number.isFinite(Date.parse(v)))) add(k, v, `${show(v)} is not a time (ISO 8601, e.g. 2026-12-10T13:00:00Z)`); }
+    else if (k === "at") { if (!validSchedule(v)) add(k, v, `${show(v)} is not a time (ISO 8601, e.g. 2026-12-10T13:00:00Z)`); }
     else if (k === "chain") { if (!own(CHAINS, v)) add(k, v, `${show(v)} is not one of the relay's chains (${Object.keys(CHAINS).join(", ")})${near(v, Object.keys(CHAINS))}`); }
     else if (k === "token" || k === "distributor") addr(k, v);
     else if (k === "decimals" || k === "from_block" || k === "token_block") whole(k, v);
@@ -348,7 +357,7 @@ export class Relay {
       try {
         const raw = await within(this.env.OPS.get(ROLES.live.launch), this.cfg.OPS_WAIT_MS, "public launch authorization");
         this.operator = parse(raw);
-        this.publicArmed = this.operator?.public_armed === true;
+        this.publicArmed = authorizedLaunch(this.operator);
       } catch { this.next.ops = 0; }
     }
     const launch = this.effectiveFacts();
@@ -1258,13 +1267,16 @@ export class Relay {
     try {
       const v = await ops.get(k.launch);
       const op = parse(v);
-      if (this.requiresPublicArm()) this.publicArmed = op?.public_armed === true;
+      // Revoke before diagnostics can yield. Grant only alongside the newly checked facts.
+      const authorized = authorizedLaunch(op);
+      if (this.requiresPublicArm() && !authorized) this.publicArmed = false;
       // every part the relay drops or cannot use, said once and listed in src.launch_problems (round 12)
       await this.noteLaunch(v === null ? null : op, v, now);
       if (v !== null && !op) { console.log("operator facts: the KV value `launch` is not JSON; ignored"); return; }
       const changed = JSON.stringify(op) !== JSON.stringify(this.operator);
       if (changed) console.log(`operator facts changed: ${v === null ? "none" : v.slice(0, 300)}`);
       this.operator = op;
+      if (this.requiresPublicArm()) this.publicArmed = authorized;
       // kept at once, so they are in force after an eviction (round 11)
       if (changed) await this.saveKeys(now);
     } catch (e) {
@@ -1279,7 +1291,7 @@ export class Relay {
     const list = launchProblems(op, raw);
     this.launchProblems = list;
     if (!list.length) return;
-    const text = `The ${this.keys.launch === "launch" ? "" : "rehearsal's "}launch facts have parts the relay drops or cannot use: ${list.map((p) => `${p.part}: ${p.reason}`).join("; ")}. Everything else in them is in force.`;
+    const text = `The ${this.keys.launch === "launch" ? "" : "rehearsal's "}launch facts have parts the relay drops or cannot use: ${list.map((p) => `${p.part}: ${p.reason}`).join("; ")}. ${validSchedule(op?.at) ? "Everything else in them is in force." : "Venue opening is held until the launch time is corrected."}`;
     let h = 0x811c9dc5; for (const ch of text) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193) >>> 0;
     await this.notify(`launch:${h.toString(16)}`, text, iso(now));
   }
@@ -1730,7 +1742,7 @@ export class Relay {
     if (this.token) this.token.reader.filters = filters;
     // the venues: from VENUE_LEAD_MS before `at` (or at once when there is no `at`)
     const at = Date.parse(facts.at || "");
-    const want = Number.isFinite(at) && now < at - this.cfg.VENUE_LEAD_MS ? [] : facts.venues;
+    const want = !validSchedule(facts.at) || (Number.isFinite(at) && now < at - this.cfg.VENUE_LEAD_MS) ? [] : facts.venues;
     const keys = new Set();
     for (const v of want) {
       let k = v.venue;

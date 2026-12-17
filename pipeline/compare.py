@@ -57,7 +57,8 @@ instead of filling it with old samples), market and size
   (one reading agreed with a market's whole-history verdict 92.7% of the time, a day of them 99.0%: spec 46); a venue below
   it takes no part in the verdict.
   funding               mean of each venue's readings over the range (omni, hl, lighter), each from FLOOR readings
-                        holding a value; n the readings
+                        holding a value; n the readings, <venue>_n the valid count per venue.
+  common_n              half-hour slots shared by all displayed venues, for coverage only
 
 The same figures per UTC day for one market, fees added (daily, the market page's cost card): market_cost/<TICKER>.json
 for every market page with such a day, and market_cost/index.json listing them. One observation per venue and reading, a
@@ -356,6 +357,10 @@ def cell(rates, obs, floor=0):
     else:
         out["cheapest"] = all(om < lo for lo, _ in low.values())
         out["cheapest_fee"] = all(om < lo for _, lo in low.values())
+    if floor:
+        # A coverage diagnostic only. Medians and verdicts retain their original populations.
+        out["common_n"] = (sum(o["omni"] is not None and all(o[v] is not None for v in low) for o in obs)
+                           if om is not None and low else None)
     return out
 
 
@@ -364,7 +369,11 @@ def fund(lines):
     out = {"n": len(lines)}
     for k, field in (("omni", "omni_funding"), ("hl", "hl_funding"), ("lighter", "lighter_funding")):
         vals = [x[field] for x in lines if is_funding_rate(x.get(field))]
+        out[k + "_n"] = len(vals)
         out[k] = r6(sum(vals) / len(vals)) if len(vals) >= FLOOR else None
+    shown = [k + "_funding" for k in ("omni", "hl", "lighter") if out[k] is not None]
+    out["common_n"] = (sum(all(is_funding_rate(x.get(k)) for k in shown) for x in lines)
+                       if out["omni"] is not None and len(shown) > 1 else None)
     return out
 
 
@@ -438,7 +447,7 @@ def daily(config, store, tickers, as_of=None, samples=None):
                               own taker fee: cell's <venue>_all), on the days the fee can be stated; null on the others
       cost.<size>.<venue>_book  in its place, the book cost alone, for a venue whose fee is verified on no day of the
                               market at that size (a builder dex venues.json has not verified)
-      cost.<size>.n           the samples behind the day: the most any of Omni and the venues counts in
+      cost.<size>.<venue>_n   observations by venue. The legacy n is their maximum.
     A size is carried when a venue counts at it on some day; a venue column when it has a figure on some day."""
     cost, _, _, _ = samples or read(store, config)
     per = {}
@@ -467,6 +476,8 @@ def daily(config, store, tickers, as_of=None, samples=None):
                     cols[v] = [c.get(v + "_all") for c in at]
                 else:
                     cols[v + "_book"] = [c.get(v) for c in at]
+            for v in ("omni", *VENUES):
+                cols[v + "_n"] = [c.get(v + "_n", 0) for c in at]
             cols["n"] = [max([c.get("omni_n") or 0] + [c.get(v + "_n") or 0 for v in VENUES]) for c in at]
             block[size] = cols
         out[tk] = {"as_of": as_of, "ticker": tk, "window_s": WINDOW_S, "dates": days,
@@ -530,8 +541,9 @@ def notes(config, ranked, cost):
                     if parts else "Hyperliquid taker fee not verified.")
         else:
             delay = (config.get("lighter") or {}).get("taker_latency_ms")
-            text = ("Lighter Standard account, the default: no maker or taker fee on regular orders%s; opt-in Premium accounts pay a "
-                    "taker fee%s and are not shown." % (", taker orders delayed %d ms" % delay if delay else "", " for a shorter delay" if delay else ""))
+            text = "Lighter Standard charges no taker fee on regular orders."
+            if delay:
+                text += " Book prices exclude moves during the %d ms order delay." % delay
         out.append({"key": v["key"], "label": v["label"], "fee_note": text})
     return out
 

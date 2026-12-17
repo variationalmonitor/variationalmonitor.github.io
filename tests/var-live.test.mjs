@@ -41,8 +41,8 @@ test('the page has two states, and the before-launch page is what it was', () =>
   assert.ok(!CATALOG.some(c => c.pointer && c.tab.startsWith('token/')), 'no copies on the $VAR pages');
   assert.equal(CATALOG.find(c => c.id === 'var.price').title, '$VAR price');
   assert.equal(CATALOG.find(c => c.id === 'var.burn').title, 'Buyback and burn');
-  assert.equal(CATALOG.find(c => c.id === 'var.t_burn24').title, 'Buyback and burn, 24h');
-  assert.equal(CATALOG.find(c => c.id === 'var.t_burn_all').title, 'Buyback and burn, since launch');
+  assert.equal(CATALOG.find(c => c.id === 'var.t_burn24').title, 'Buyback funds received, 24h');
+  assert.equal(CATALOG.find(c => c.id === 'var.t_burn_all').title, 'Buyback funds received since launch');
   assert.ok(!CATALOG.find(c => c.id === 'var.t_burn24').titleShort && !CATALOG.find(c => c.id === 'var.t_burn_all').titleShort, 'the same title at every width');
   assert.equal(CATALOG.find(c => c.id === 'var.unlock').state, 'before');
   assert.ok(!CATALOG.some(c => c.form === 'index' || c.id === 'var.peers'));
@@ -109,7 +109,7 @@ test('no label on the Buyback and Burn page begins with For (the owner, 4 Dec 20
   CATALOG.filter(c => c.tab === 'token/var/buyback').forEach(c => walk({ ...c, info: undefined }));
   assert.deepEqual(labels.filter(s => /^For\b/.test(s)), []);
   const usd = CATALOG.find(c => c.id === 'var.burn').controls[0].options.find(o => o.v === 'usd');
-  assert.deepEqual(usd.set.series.map(s => s.label), ['Buyback and burn', 'Spent']);
+  assert.deepEqual(usd.set.series.map(s => s.label), ['Funds received', 'Spent']);
 });
 
 // The owner's rule 21 (4 Dec 2026): on a token page the concept is "buyback and burn"; the source ("Protocol Treasury",
@@ -130,5 +130,5 @@ test('the treasury\'s name only inside a token card\'s info, never on a face (th
   for (const block of ['pages', 'pages_live']) for (const [k, t] of Object.entries(pages[block] || {})) if (k.startsWith('token/var') && banned.test(t)) faces.push(`${block}.${k}: ${t}`);
   for (const [k, e] of Object.entries(pages.described || {})) if (k.startsWith('token/var') && banned.test(e.text || '')) faces.push(`described.${k}: ${e.text}`);
   assert.deepEqual(faces, []);
-  assert.equal(pages.pages_live['token/var/buyback'], '$VAR buyback and burn: the amount over 24 hours and since launch, by day, with the latest inflows.');
+  assert.equal(pages.pages_live['token/var/buyback'], 'Funds received for $VAR buybacks over 24 hours and since launch, alongside confirmed token burns.');
 });

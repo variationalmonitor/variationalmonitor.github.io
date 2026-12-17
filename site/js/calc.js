@@ -7,8 +7,10 @@ const SUFFIX = { k: 1e3, m: 1e6, b: 1e9, t: 1e12 };
 /** A typed amount: digits with optional commas, spaces or underscores, an optional decimal part and an optional K, M,
  *  B or T. Null for an empty, negative or unreadable entry. */
 export function parseAmount(text) {
-  const s = String(text == null ? '' : text).trim().replace(/^\$/, '').replace(/[,\s_]/g, '').toLowerCase();
-  const m = /^(\d+(?:\.\d*)?|\.\d+)([kmbt])?$/.exec(s);
+  const s = String(text == null ? '' : text).trim().replace(/^\$\s*/, '').toLowerCase();
+  // Strip separators only after checking the grouping, so 1,5B cannot become 15B.
+  if (!/^(?:(?:\d+|\d{1,3}([,_ \u00a0\u202f])\d{3}(?:\1\d{3})*)(?:\.\d*)?|\.\d+)\s*[kmbt]?$/.test(s)) return null;
+  const m = /^([\d.]+)([kmbt])?$/.exec(s.replace(/[,\s_]/g, ''));
   if (!m) return null;
   const v = parseFloat(m[1]) * (m[2] ? SUFFIX[m[2]] : 1);
   return Number.isFinite(v) ? v : null;

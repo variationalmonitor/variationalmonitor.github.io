@@ -23,6 +23,7 @@ build after a report would be inconsistent and the gate would hold it for an hou
 """
 import argparse
 import hashlib
+from pathlib import Path
 import os
 import subprocess
 import sys
@@ -81,6 +82,42 @@ def run_pass(args, offline, label=""):
     return True
 
 
+def finalize_sources(out, store, chain):
+    """Publish each input's own clock after a complete pass. Never reuse old source stamps."""
+    if __package__:
+        from .reports.util import read_json, read_json_or_none, write_json
+        from .sources import polymarket, telegram
+    else:
+        from reports.util import read_json, read_json_or_none, write_json
+        from sources import polymarket, telegram
+
+    meta = read_json(out / "meta.json")
+    snap = read_json(chain / "pools_snapshot.json")
+    if read_json(out / "pools_snapshot.json")["as_of"] != snap["as_of_utc"]:
+        raise ValueError("pool snapshot changed during the build")
+    def utc_stamp(value):
+        from datetime import datetime
+        if not isinstance(value, str) or not value.endswith("Z") or "T" not in value:
+            return None
+        try:
+            return datetime.fromisoformat(value[:-1]).isoformat(timespec="seconds") + "Z"
+        except ValueError:
+            return None
+
+    # The older quote controls joint freshness. A missing fetch has no trustworthy clock.
+    quotes = [(read_json_or_none(store / "polymarket" / "events" / (slug + ".json")) or {}).get("fetched_at")
+              for slug in (polymarket.EVENT_FDV, polymarket.EVENT_LAUNCH)]
+    quotes = [utc_stamp(q) for q in quotes]
+    meta["sources"].update(
+        onchain=snap["as_of_utc"], onchain_block=snap.get("as_of_block"),
+        reports=read_json(out / "financials.json")["as_of"],
+        hyperliquid=utc_stamp((read_json_or_none(out / "venues.json") or {}).get("as_of")),
+        polymarket=min(quotes) if all(quotes) else None,
+        telegram=utc_stamp(telegram.checked_at(store)),
+    )
+    write_json(out / "meta.json", meta)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--offline", action="store_true", help="no network: rebuild from the store")
@@ -99,6 +136,11 @@ def main():
         if reports_digest() != after:
             print("build stopped: reports.json changed again during the second pass", flush=True)
             return 1
+    if not args.only:
+        root = Path(HERE).parent
+        finalize_sources(Path(os.environ.get("VM_SITE_DATA") or root / "site/data"),
+                         Path(os.environ.get("VM_STORE") or root / ".cache/store"),
+                         Path(os.environ.get("VM_ONCHAIN_DATA") or root / "data/onchain"))
     print("build done in %.1fs" % (time.time() - started), flush=True)
     return 0
 

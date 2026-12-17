@@ -767,7 +767,9 @@ export function buildNet(cfg, file, st, app) {
 function buildHbar(cfg, file) {
   const list = (pick(file, cfg.list) || []).slice(0, cfg.limit || 12);
   if (!list.length) return null;
-  const cats = list.map(r => `${cfg.prefix || ''}${r.label}`);
+  // Older snapshots already placed exactly $1M in the last tier.
+  const cats = list.map(r => cfg.id === 'dp.tiers' && r.label === 'Over $1M'
+    ? '$1M or more' : `${cfg.prefix || ''}${r.label}`);
   const values = list.map(r => r[cfg.field]);
   const other = cfg.other ? { label: cfg.other.name, unit: cfg.other.unit, values: list.map(r => r[cfg.other.field]) } : null;
   const model = {
@@ -789,7 +791,7 @@ function buildHbar(cfg, file) {
 
 // Cost and funding per market: one dot per venue, joined by a hairline. The pipeline pools the readings per range
 // (execution_compare.json); the browser picks the block for the global range, the metric and the size. Rows are the
-// markets Omni shares with either venue, ranked by Omni volume: the first `showFirst`, or all with Show all. A venue
+// markets Omni shares with either venue, ranked by Omni volume: the first `showFirst`, expandable to 50. A venue
 // with no figure in a row (it cannot fill the size, or Omni does not quote it) simply has no dot there.
 const venuesOf = file => (Array.isArray(file.venues) && file.venues.length ? file.venues : [{ key: 'hl', label: 'Hyperliquid' }]);
 const SIZE_LABEL = { '1k': '$1K', '100k': '$100K', '1m': '$1M' };
@@ -808,7 +810,9 @@ export function periodChoices(options, file, range, ref) {
 // Apply the display limit after checking coverage at this size. A newly tracked market cannot
 // displace a working comparison while it collects its first samples.
 const groupRows = (file, group) => (file.markets || []).filter(m => !group || group === 'all' || m.group === group);
-const comparedRows = (file, group, block, key) => groupRows(file, group).filter(m => comparable(block[m.key]?.[key])).slice(0, 50);
+const DISPLAY_LIMIT = 50;
+const eligibleRows = (file, group, block, key) => groupRows(file, group).filter(m => comparable(block[m.key]?.[key]));
+const comparedRows = (...args) => eligibleRows(...args).slice(0, DISPLAY_LIMIT);
 
 /** Whether a choice of the venue comparison (ex.venue) draws something different on the rows in view: the page's range,
  *  the group shown and the size chosen (`cfg`, the earlier controls' choices). A group is offered where one of its markets
@@ -861,7 +865,9 @@ function buildDots(cfg, file, st, app) {
   const block = (file.range || {})[RANGE_KEY[app.G.range]] || {};
   const venues = venuesOf(file), funding = cfg.metric === 'funding', fees = !funding && cfg.fees === '1';
   const key = funding ? 'funding' : cfg.size;
-  const all = comparedRows(file, cfg.group, block, key).map(m => {
+  const eligible = eligibleRows(file, cfg.group, block, key);
+  const capped = eligible.length > DISPLAY_LIMIT;
+  const all = eligible.slice(0, DISPLAY_LIMIT).map(m => {
     const c = block[m.key][key];
     const other = venues.map(v => {
       const book = c[v.key] ?? null, fee = funding ? null : c[`${v.key}_fee`] ?? null;
@@ -882,11 +888,11 @@ function buildDots(cfg, file, st, app) {
       };
     });
     const omni = c.omni ?? null;
-    const n = funding ? (c.n ?? null) : Math.max(c.omni_n || 0, ...venues.map(v => c[`${v.key}_n`] || 0));
+    const counts = [c.omni_n, ...venues.map(v => c[`${v.key}_n`]), c.common_n];
     // the builder's verdict for the fee setting shown (compare.py: sample by sample, before rounding); undefined on a file
     // written before spec 50
     const verdict = !funding && 'cheapest' in c ? c[fees ? 'cheapest_fee' : 'cheapest'] ?? null : undefined;
-    return { label: String(m.key), title: m.name ? `${m.key}, ${m.name}` : String(m.key), omni, other, verdict, n };
+    return { label: String(m.key), title: m.name ? `${m.key}, ${m.name}` : String(m.key), omni, other, verdict, counts };
   });
   if (!all.length) return null;
   // cost only: markets cheapest on Omni, of the markets where both sides have a figure, as the builder decided them
@@ -911,6 +917,22 @@ function buildDots(cfg, file, st, app) {
     const a = Math.max(q(0.1), q(0.25) - 1.5 * iqr), b = Math.min(q(0.9), q(0.75) + 1.5 * iqr), pad = (b - a) / 4;
     axis = { kind: 'clip', lo: Math.min(a - pad, -0.2), hi: Math.max(b + pad, 0.2) };
   }
+  // Fee schedules can vary by instrument and over time. Describe only the selected comparison.
+  const feeNotes = [];
+  if (fees) {
+    for (const v of venues) {
+      const priced = all.map(r => block[r.label][key]).filter(c => c[v.key] != null);
+      if (!priced.length) continue;
+      if (v.key === 'hl') {
+        const rates = [...new Set(priced.map(c => c.hl_fee).filter(Number.isFinite).map(f => f / 2))].sort((a, b) => a - b);
+        if (rates.length) feeNotes.push(`Hyperliquid’s latest verified taker fees in this selection are ${rates.join(', ')} bps per side. Each sample uses its own base fee before discounts.`);
+      } else if (v.fee_note) feeNotes.push(v.fee_note);
+      if (priced.some(c => c[`${v.key}_fee`] == null)) feeNotes.push(`${v.label} shows book cost alone where a fee is unverified.`);
+    }
+  }
+  const countLabels = ['Omni', ...venues.map(v => v.label)].map(label => label + (funding ? ' readings' : ' samples')).concat('Shared slots');
+  const extra = countLabels.map((label, i) => ({ label, unit: 'count', values: rows.map(r => r.counts[i] ?? null) }))
+    .filter(x => x.values.some(v => v != null));
   const model = {
     type: 'dots', unit, unitLabel, axis, cats: rows.map(r => r.label), tipTitles: rows.map(r => r.title),
     unavailable: rows.map(r => r.other.map(o => o.missing).filter(Boolean)),
@@ -919,12 +941,17 @@ function buildDots(cfg, file, st, app) {
       label: String(v.label), labels: rows.map(r => r.other[k].label), color: VENUE_COLOR[v.key] || 'coral',
       values: rows.map(r => r.other[k].value),
     }))),
-    extra: [{ label: funding ? 'Readings' : 'Samples', unit: 'count', values: rows.map(r => r.n) }],
+    extra,
     plotH: rows.length * 34 + 44,
-    headline: !funding && good.length ? { value: cheapest, text: `${cheapest} of ${good.length}`, unit: 'count', label: cfg.headline.label } : null,
-    pager: cfg.showFirst && all.length > cfg.showFirst ? { all: !!st.all, n: all.length } : null,
-    // fee notes appear only inside the ⓘ: one per venue
-    notes: funding ? [] : venues.map(v => v.fee_note).filter(Boolean),
+    headline: !funding && good.length ? { value: cheapest, text: `${cheapest} of ${good.length}`, unit: 'count', label: capped ? 'cheapest on Omni in the top 50 by volume' : cfg.headline.label } : null,
+    pager: cfg.showFirst && all.length > cfg.showFirst ? { all: !!st.all, n: all.length,
+      expand: capped ? `Show top ${all.length} of ${eligible.length} by volume` : `Show all ${all.length}` } : null,
+    // The coverage diagnostic never changes the ranking.
+    notes: [
+      capped ? `The comparison covers the top ${all.length} of ${eligible.length} eligible markets by Omni’s 24-hour volume.` : null,
+      extra.some(x => x.label === 'Shared slots') ? 'Shared slots count half-hours with data for all venues showing a figure. Each venue uses its own full sample.' : 'Sample periods can differ by venue.',
+      ...feeNotes,
+    ].filter(Boolean),
   };
   // a row's market name opens that market's page (`opens`), by pointer on the label or Enter on the focused row
   if (cfg.opens) model.onRow = i => { if (rows[i]) app.open(cfg.opens, rows[i].label); };
@@ -934,8 +961,8 @@ function buildDots(cfg, file, st, app) {
   const cellOf = v => (funding ? fmt(v, 'rate') : bare(v));
   const u = funding ? '' : ', bps';
   model.table = () => ({
-    cols: [{ label: 'Market' }, { label: `Omni${u}`, num: true }].concat(venues.map(v => ({ label: `${v.label}${u}`, num: true })), [{ label: funding ? 'Readings' : 'Samples', num: true }]),
-    rows: rows.map(r => [r.label, cellOf(r.omni)].concat(r.other.map(o => cellOf(o.value)), [fmt(r.n, 'count')])),
+    cols: [{ label: 'Market' }, { label: `Omni${u}`, num: true }].concat(venues.map(v => ({ label: `${v.label}${u}`, num: true })), extra.map(x => ({ label: x.label, num: true }))),
+    rows: rows.map((r, i) => [r.label, cellOf(r.omni)].concat(r.other.map(o => cellOf(o.value)), extra.map(x => fmt(x.values[i], x.unit)))),
   });
   return model;
 }
@@ -1274,7 +1301,7 @@ function buildStatement(cfg, file, st, app) {
   if (!P.length) return null;
   const w = periodsIn(P.map(p => p.end), app.G.range, refOf(app)), last = P[P.length - 1], ann = file.annualised || {};
   const rev = [...P].reverse();
-  const add = (f, ix) => { const xs = ix.map(i => P[i][f]).filter(v => v != null); return xs.length ? xs.reduce((a, v) => a + v, 0) : null; };
+  const add = (f, ix) => { const xs = ix.map(i => P[i][f]); return xs.length && xs.every(Number.isFinite) ? xs.reduce((a, v) => a + v, 0) : null; };
   const ratio = (l, x, y) => (x != null && y ? x / y * l.ratio[2] : null);
   const rows = cfg.lines.map(l => {
     const of = p => (p[l.field] != null ? p[l.field] : l.ratio ? ratio(l, p[l.ratio[0]], p[l.ratio[1]]) : null);
@@ -1556,6 +1583,11 @@ export class Card {
   // `asOfPath`: a figure on its own clock (the treasury's inflow) names its time from the file instead of the page's
   asOf() {
     if (this.coverageActive) return this.coverageAsOf ? fmtDate(this.coverageAsOf) : '';
+    const series = this.entry.throughSeries;
+    if (series) {
+      const last = this.file?.[series]?.at(-1);
+      return fmtStamp(series === 'points' ? last?.date : last);
+    }
     const path = this.cfg?.asOfPath || this.entry.asOfPath;
     const at = this.view?.observedThrough || (this.file && (path ? pick(this.file, path) : this.file.as_of));
     return typeof at === 'string' && at ? fmtStamp(at) : '';
@@ -1569,11 +1601,12 @@ export class Card {
       infoPop(this.infoBtn, info, [['Source', source], ['As of', this.asOf()], ...(this.coverageDetails || [])]);
       return;
     }
+    const clock = this.entry.throughSeries || this.entry.asOfPath === 'points.through' ? 'Through' : 'As of';
     const also = this.entry.asOfAlso, at = also && this.file ? pick(this.file, also.path) : null;
     // the exchanges named in an info text are the config's for the token's chain (publishers.js, generated)
     const chain = this.file && this.file.token && this.file.token.chain;
     infoPop(this.infoBtn, [fillInfo(this.cfg?.info || this.entry.info, chain)].concat((this.view && this.view.notes) || []),
-      [['Source', this.source()], ['As of', this.asOf()]].concat(typeof at === 'string' && at ? [[also.label, fmtStamp(at)]] : []));
+      [['Source', this.source()], [clock, this.asOf()]].concat(typeof at === 'string' && at ? [[also.label, fmtStamp(at)]] : []));
   }
 
   async update() {
@@ -2200,7 +2233,7 @@ export class Card {
       this.pagerBtn = h('button', { class: 'ctl', type: 'button', onclick: () => this.set({ all: !this.st.all }) });
       this.pagerEl = h('div', { class: 'pager' }, this.pagerBtn);
     }
-    this.pagerBtn.textContent = view.pager.all ? 'Show fewer' : 'Show all';
+    this.pagerBtn.textContent = view.pager.all ? 'Show fewer' : (view.pager.expand || 'Show all');
     this.pagerBtn.setAttribute('aria-expanded', String(view.pager.all));
     if (this.pagerEl.parentNode !== this.bodyEl) this.bodyEl.append(this.pagerEl);
   }
@@ -2218,9 +2251,20 @@ export class Card {
       this.headline = { value: f.pp, text: f.pp == null ? '—' : null, unit: 'price', label: 'Per point', delta: null };
       if (!was || was.value !== f.pp) this.renderHeadline(view);
     };
-    const field = (label, key, hint) => h('label', { class: 'calc-f' }, h('span', { class: 'calc-k', text: label }),
-      h('input', { class: 'calc-in', type: 'text', inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false', placeholder: hint, value: st[key] || '',
-        'data-calc': key, oninput: ev => { st[key] = ev.target.value; show(); } }));
+    const field = (label, key, hint) => {
+      const echo = h('span', { class: 'calc-k calc-echo', 'aria-live': 'polite' });
+      const input = h('input', { class: 'calc-in', type: 'text', inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false', placeholder: hint, value: st[key] || '',
+        'data-calc': key, oninput: () => { st[key] = input.value; interpret(); show(); } });
+      const interpret = () => {
+        const amount = parseAmount(input.value);
+        const invalid = input.value.trim() && (amount == null || (key !== 'balance' && amount === 0));
+        input.setAttribute('aria-invalid', String(!!invalid));
+        echo.textContent = invalid ? 'Use 1,500 or 1.5M' : amount == null ? '' :
+          (key === 'fdvIn' ? '$' : '') + amount.toLocaleString('en-US', { maximumSignificantDigits: 17 });
+      };
+      interpret();
+      return h('label', { class: 'calc-f' }, h('span', { class: 'calc-k', text: label }), input, echo);
+    };
     const fields = [field('Your points', 'balance', 'Points')];
     if (view.customFdv) fields.push(field('FDV, USD', 'fdvIn', 'FDV'));
     if (view.customPoints) fields.push(field('Points counted', 'ptsIn', 'Points'));
@@ -2601,6 +2645,12 @@ function sizeHeatLabel(view, row, age, value) {
   return view.revenueRetention ? sizeRevenueLabel(row, age) : `${sizeCountLabel(row, age)} traders`;
 }
 
+function cohortEligibility(row, age) {
+  const n = row.eligible?.[age];
+  if (!(n > 0 && n < row.size)) return null;
+  return `${fmt(n, 'count')} of ${fmt(row.size, 'count')} cohort traders are eligible. The rest have not completed week ${age + 1}.`;
+}
+
 function cohortObservation(view, row, age) {
   const value = row.active[age], eligible = row.eligible?.[age] || 0;
   const estimated = view.isRevenue && value != null && row.estimated[age] === true;
@@ -2651,7 +2701,7 @@ function heatTable(view, caption, box) {
           v == null ? noCohortReading(unavailable) : view.isRevenue ? `${cohortUSD.format(v)} implied gross revenue` :
           `${fmt(v, 'pct')}, ${fmt(c.returned[i], 'count')} of ${fmt(eligible, 'count')} eligible traders returned`;
         Object.assign(props, { 'data-row': ri, 'data-week': i, tabindex: ri === 0 && i === 0 ? '0' : '-1',
-          'aria-label': `${c.tooltip}, week ${i + 1}, ${detail}${estimated ? `. ${cohortEstimate(view)}` : ''}` });
+          'aria-label': `${c.tooltip}, week ${i + 1}, ${detail}${cohortEligibility(c, i) ? '. ' + cohortEligibility(c, i) : ''}${estimated ? `. ${cohortEstimate(view)}` : ''}` });
       } else if (bg) props.title = `${fmt(v, 'pct')} of ${fmt(c.size, 'count')} accounts first funded in ${fmtMonth(String(c.month) + '-01')}, month ${i}`;
       let tile;
       if (bg) {
@@ -2689,8 +2739,7 @@ function wireTraderHeat(view, box, table, tip) {
     const name = view.sizeView ? sizeHeatLabel(view, row, age, value) :
       view.isFrequency ? frequencyHeatLabel(row, age, value) :
       value == null ? noCohortReading(unavailable) : view.isRevenue ? 'Implied gross revenue' : `${fmt(count, 'count')} of ${fmt(eligible, 'count')} eligible traders`;
-    const margin = estimated ? cohortEstimate(view) :
-      !view.isRevenue && eligible > 0 && eligible < row.size ? `${fmt(eligible, 'count')} of ${fmt(row.size, 'count')} cohort traders are eligible` : null;
+    const margin = [cohortEligibility(row, age), estimated && cohortEstimate(view)].filter(Boolean).join(' ');
     tip.replaceChildren(h('div', { class: 'tip-d', text: view.sizeView ? `${row.label}, ${view.dates[age]}` : `${row.tooltip}, week ${age + 1}` }),
       h('div', { class: 'tip-rows' }, key, h('span', { class: 'tip-v', text: number }), h('span', { class: 'tip-n', text: name })),
       ...(margin ? [h('div', { class: 'hm-tip-meta', text: margin })] : []));

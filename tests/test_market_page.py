@@ -142,8 +142,8 @@ class Daily(unittest.TestCase):
         self.assertEqual(c["hl"], [12.0, None])                          # median 3.0 plus two 4.5 bps fees; 5 bps is not verified
         self.assertEqual(c["lighter"], [4.0, 1.0])                       # Lighter's Standard account: no fee
         self.assertEqual(c["n"], [2, 1])
-        self.assertEqual(a["cost"]["1m"], {"omni": [None, 6.0], "hl": [None, 17.0], "n": [0, 1]})
-        self.assertEqual(docs["NVDA-PERP"]["cost"]["100k"], {"omni": [2.0], "hl_book": [1.0], "n": [1]})   # fee never verified
+        self.assertEqual(a["cost"]["1m"], {"omni": [None, 6.0], "hl": [None, 17.0], "n": [0, 1], "omni_n": [0, 1], "hl_n": [0, 1], "lighter_n": [0, 0]})
+        self.assertEqual(docs["NVDA-PERP"]["cost"]["100k"], {"omni": [2.0], "hl_book": [1.0], "n": [1], "omni_n": [1], "hl_n": [1], "lighter_n": [0]})   # fee never verified
         self.assertEqual(a["venues"], [{"key": "hl", "label": "Hyperliquid"}, {"key": "lighter", "label": "Lighter"}])
 
     def test_check_passes_on_a_rebuild_and_fails_on_a_change(self):

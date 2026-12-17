@@ -302,7 +302,7 @@ test('the header names what its figure is where the card\'s own label does, and 
   assert.equal(label('ov.oi'), 'One-sided');
   assert.equal(label('ov.oi', 'dual'), 'Dual-sided');
   assert.equal(label('ov.traded', '7d'), 'Within 7 days');
-  assert.equal(label('ac.states'), 'Holding a balance');
+  assert.equal(label('ac.states'), 'At least $1');
   // the range and the words that only say over what span the card adds up print nothing
   for (const id of ['ov.volume', 'mk.volume', 'fin.daily', 'ov.revenue', 'ov.tvl', 'ac.volper', 'rw.paid']) assert.equal(label(id), '', id);
   const oi = byId('mk.market').panels.find(p => p.key === 'oi');
@@ -465,4 +465,30 @@ test('the panel is made of the dashboard\'s own parts: inspect.css places them a
   assert.ok(!js.includes("class: 'tbl st'"));
   // every bars chart of a panel carries the watermark, diverging ones too
   assert.match(await read('js/chart.js'), /else if \(m && r && this\.bare && m\.type === 'hbar'\) g\.push\(watermark\(/);
+});
+
+test('points and reward payouts show observed days independently of the claimant snapshot', async () => {
+  const { Card } = await cardModule();
+  const file = { as_of: '2026-12-17T00:39:32Z', dates: ['2026-12-16'], points: [{date: '2026-12-11'}] };
+  const stamp = (id, input=file) => Card.prototype.asOf.call({entry: byId(id), file: input});
+  for (const id of ['rw.t_points', 'rw.points']) {
+    assert.equal(stamp(id), '11 Dec 2026');
+    assert.equal(stamp(id, {...file, points: []}), '');
+  }
+  assert.equal(stamp('var.t_points', {...file, points: {through:'2026-12-11'}}), '11 Dec 2026');
+  for (const id of ['rw.t_referral','rw.t_refunds','rw.paid']) assert.equal(stamp(id), '16 Dec 2026');
+  assert.match(stamp('rw.claimants'), /17 Dec 2026.*00:39/);
+});
+
+test('pool status and historical million-dollar tier labels describe inclusive boundaries', async () => {
+  const { Card } = await cardModule();
+  globalThis.getComputedStyle ??= () => ({getPropertyValue: () => '#123456'});
+  const entry = byId('ac.states');
+  assert.deepEqual(entry.series.map(s => s.label), ['At least $1','Below $1 after inflow','No inflow yet']);
+  for (const label of ['Over $1M', '$1M or more']) {
+    const file = {tiers:[{label,balance:1000000,pools:1}]};
+    const view = Card.prototype.viewOf.call({}, {...byId('dp.tiers'),field:'balance',unit:'usd'},file,{}, {G:{range:'all'}}, false,0);
+    assert.deepEqual(view.cats, ['$1M or more']);
+    assert.equal(view.table().rows[0][0], '$1M or more');
+  }
 });

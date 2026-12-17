@@ -61,6 +61,8 @@ function place(el, anchor, align) {
   left = Math.max(8, Math.min(left, vw - w - 8));
   let top = r.bottom + 6;
   if (top + ht > window.innerHeight - 8 && r.top - ht - 6 > 8) top = r.top - ht - 6;
+  // An explanation may fit neither above nor below a phone’s anchor.
+  if (align === 'side') top = Math.max(8, Math.min(top, window.innerHeight - ht - 8));
   el.style.left = `${Math.round(left + window.scrollX)}px`;
   el.style.top = `${Math.round(top + window.scrollY)}px`;
 }

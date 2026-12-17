@@ -15,7 +15,7 @@ export const isStamp = s => STAMP.test(String(s || ''));
 export const dayName = (d, short) => `${WEEKDAYS[new Date(dayNum(d) * 864e5).getUTCDay()]} ${short ? fmtDay(d) : fmtDate(d)}`;
 
 /** A card's own headline label where it says what its figure is beyond the range ("net", "one-sided", "Within 1 day",
- *  "Holding a balance"), for the panel to print before the date: the range, the date and the words that only say over
+ *  "At least $1"), for the panel to print before the date: the range, the date and the words that only say over
  *  what span the card adds up or reads ("total", "Latest", "daily average") are left out, so most cards give ''. */
 const SPAN_WORDS = /^(latest( two weeks| month)?|total|daily average|average|all time|lifetime)$/i;
 export function cardLabel(headline, cfg) {

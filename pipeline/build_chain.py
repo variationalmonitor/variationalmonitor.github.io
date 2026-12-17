@@ -32,7 +32,7 @@ STORE = os.environ.get("VM_STORE") or os.path.join(ROOT, ".cache", "store")
 sys.path.insert(0, os.path.join(ROOT, "pipeline", "onchain"))
 import archive_depth as D  # noqa: E402
 
-TIER_LABELS = ["Under $100", "$100 to $1K", "$1K to $10K", "$10K to $100K", "$100K to $1M", "Over $1M"]
+TIER_LABELS = ["Under $100", "$100 to $1K", "$1K to $10K", "$10K to $100K", "$100K to $1M", "$1M or more"]
 FILES = ("treasury.json", "olp_chain.json", "accounts.json", "pools_snapshot.json", "tvl.json", "cohorts.json", "cohorts_traded.json",
          "rewards.json")
 # Reported "2W Protocol Treasury Inflow" against on-chain USDC received by the treasury. Reports are cut during
@@ -625,11 +625,27 @@ def check(args):
                 top10 = doc.get("top10_share")
                 if top10 is None or not 0 < top10 <= 1 or abs(top10 - sum(c["share"] for c in claimants[:10])) > 0.0006:
                     bad("rewards.json", "top10_share does not tie to the ten largest claimants")
-                paid = sum(doc.get("referral", []))
+                # The ranking includes the partial day. Its denominator is the same indexed
+                # snapshot, while the daily chart ends at the previous complete UTC close.
+                ref_path = os.path.join(SRC, "referrals.json")
+                if os.path.exists(ref_path):
+                    ref = load(ref_path)
+                    paid = ref["claims_total_usd"]
+                    if doc.get("as_of") != ref["as_of_utc"]:
+                        bad("rewards.json", "claimant snapshot time differs from referrals")
+                    if paid <= 0 or any(round(c["total"] / paid, 4) != c["share"] for c in claimants):
+                        bad("rewards.json", "claimant shares differ from the snapshot total")
+                    if paid > 0 and top10 != round(sum(totals[:10]) / paid, 4):
+                        bad("rewards.json", "top ten share differs from the snapshot total")
+                    if source and any(source.get(d, {}).get("referral_claims_usd") != amount
+                                      for d, amount in zip(dates, doc.get("referral", []))):
+                        bad("rewards.json", "referral payouts differ from complete daily rows")
+                else:
+                    paid = sum(doc.get("referral", []))
+                    if paid and claimants[0]["share"] and abs(claimants[0]["total"] / claimants[0]["share"] / paid - 1) > 0.02:
+                        bad("rewards.json", "claimant shares are not shares of the referral payouts in the series")
                 if paid and sum(totals) > paid * 1.02 + 1:
-                    bad("rewards.json", "the listed claimants received more than the referral series pays out")
-                if paid and claimants[0]["share"] and abs(claimants[0]["total"] / claimants[0]["share"] / paid - 1) > 0.02:
-                    bad("rewards.json", "claimant shares are not shares of the referral payouts in the series")
+                    bad("rewards.json", "the listed claimants exceed total referral payouts")
     try:
         archive = depth_outputs(SRC)
         published = depth_outputs(OUT)

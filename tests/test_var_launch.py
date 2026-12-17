@@ -45,6 +45,13 @@ class LaunchFile(unittest.TestCase):
         self.assertEqual(later["token"], TOKEN, "addresses are written lowercase")
         self.assertEqual(var.check_launch(later), [])
 
+    def test_launch_times_require_a_real_calendar_date(self):
+        venues = [{"venue": "bybit", "symbol": "VARUSDT"}]
+        for key in ("at", "from_time"):
+            for bad in ("2026-13-17T09:00Z", "2026-02-29T09:00Z", "2026-12-17T24:00Z", False):
+                self.assertTrue(var.check_launch(var.build_launch({"venues": venues, key: bad})))
+            self.assertEqual(var.check_launch(var.build_launch({"venues": venues, key: "2028-02-29T09:00Z"})), [])
+
     def test_what_the_page_could_not_read_is_refused(self):
         ok = {"at": "2026-12-10T12:00Z", "venues": [{"venue": "bybit", "symbol": "VARUSDT"}]}
         for bad, why in [

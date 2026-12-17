@@ -22,37 +22,37 @@ export const COVERAGE = {
   share: {
     ...fourVenueView, title: 'Omni volume share vs perp DEXs, 7D avg', includeReferenceDay: true,
     files: ['fixed-basket-volume'], source: 'Omni API, CoinGecko',
-    info: 'Omni’s seven-day average daily volume divided by the combined average daily volume of Omni, Hyperliquid, Aster and Lighter over the same UTC days. Each date requires all four venues. Change is the percentage-point difference from the comparison date. Hyperliquid includes HIP-3 and Lighter includes Robinhood Chain.',
+    info: 'Omni’s share of combined seven-day volume across Omni, Hyperliquid, Aster and Lighter. Each date requires all four venues. Includes HIP-3 and Robinhood Chain. Changes use percentage points.',
     build: marketShare,
   },
   exchangeVolumeShare: {
     ...fourVenueView, title: 'Omni volume share vs CEXs, 7D avg',
     files: ['share_levels'], source: 'Omni API, CoinGecko',
-    info: 'Omni’s seven-day average daily volume divided by the combined average daily volume of Omni, Binance, OKX and Bybit over the same complete UTC days. The exchanges report futures volume. Each date requires all four venues. Change is the percentage-point difference from the comparison date.',
+    info: 'Omni’s share of combined seven-day volume across Omni and the futures markets of Binance, OKX and Bybit. Each date requires all four venues for seven complete UTC days. Changes use percentage points.',
     build: ([file], window, state) => marketShareLevels(file.volume_7d, ['binance', 'okx', 'bybit'], window, state, volumeLabels),
   },
   dexOiShare: {
     ...fourVenueView, title: 'Omni OI share vs perp DEXs',
     files: ['share_levels'], source: 'Omni API, DefiLlama',
-    info: 'Omni’s share of combined one-sided open interest at Omni, Hyperliquid, Aster and Lighter at each UTC day-end. Each date requires all four venues. Change is the percentage-point difference from the comparison date. Hyperliquid includes HIP-3.',
+    info: 'Omni’s share of combined one-sided open interest across Omni, Hyperliquid, Aster and Lighter at each UTC close. All four venues must report. Changes use percentage points.',
     build: ([file], window, state) => marketShareLevels(file.oi_dex, ['hyperliquid', 'aster', 'lighter'], window, state, oiLabels),
   },
   flows: {
     view: 'funding-cohorts', original: 'Total flows', label: 'Funding cohorts', title: 'Deposits and withdrawals by funding cohort',
     files: ['flows-daily'], source: 'Arbitrum', controls: { month: /^\d{4}-(0[1-9]|1[0-2])$/ },
-    info: 'Gross user deposits and withdrawals grouped by each pool’s first user deposit month. A chosen month uses its observed UTC days independently of the page range. Settlement, fees and rewards are excluded. Withdrawals before the first observed funding day appear separately.',
+    info: 'User deposits and withdrawals grouped by first deposit month. Each month includes all observed UTC days regardless of the date range. Settlements, fees and rewards are excluded. Withdrawals before first observed funding appear separately.',
     build: fundingCohorts,
   },
   collateral: {
     view: 'concentration', original: 'Pool size', label: 'Concentration', title: 'Balance share of the largest pools',
     files: ['collateral-depth'], source: 'Arbitrum', controls: { pools: /^[1-9]\d{0,5}$/, coverageInterval: ['daily', 'monthly'] },
-    info: 'USDC held by the largest settlement pools divided by all positive settlement pool balances. Pools are ranked separately at each UTC close. OLP and protocol wallets are excluded. Daily views use covered dates. Month-end uses complete UTC months.',
+    info: 'Share of positive settlement pool balances held by the largest pools at each UTC close. Rankings reset daily. Excludes OLP and protocol wallets. Month-end figures require complete months.',
     build: poolConcentration,
   },
   referrals: {
     view: 'recipients', original: 'Payouts', label: 'Recipients', title: 'Referral reward recipients',
     files: ['rewards-depth', 'rewards-daily'], source: 'Arbitrum', controls: { coverageInterval: ['daily', 'weekly', 'monthly'] },
-    info: 'Pool owners paid in USDC by the inferred referral reward wallet. Each owner counts once per UTC period across all pools. First receipt means their first recorded payout. Complete Monday–Sunday weeks appear if their Sunday is in range. Months must fit entirely in range.',
+    info: 'Each pool owner counts once per period across all pools. First-time recipients received their first recorded referral payout. Repeat payouts can occur without renewed trading. Wallet roles are inferred. Complete weeks end Sunday. Months must fit entirely within the range.',
     build: referralRecipients,
   },
 };

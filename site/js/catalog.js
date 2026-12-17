@@ -153,7 +153,7 @@ export const INTERVAL = { key: 'interval', label: 'Interval', options: [{ v: 'd'
 const S = (col, label, color, extra) => ({ col, label, color, ...extra });
 const WEEKLY_TRADER_RETENTION = {
   form: 'weeklyRetention', title: 'Weekly trader retention',
-  info: "Share of traders charged a spread in the prior week who were charged a spread again the following week. A trade is identified on-chain from the Protocol Treasury’s share of the spread. Only complete UTC weeks, Monday through Sunday, are shown.",
+  info: "Share of the previous week’s traders who traded again the following week. A settled spread identifies a trade. Only complete Monday–Sunday weeks in UTC count.",
   source: 'Arbitrum', file: 'weekly-trader-retention', keys: ['rows'], siteEvents: false,
 };
 // The same destination labels and colours on the Genesis chart, recipients table and wallet panel.
@@ -177,7 +177,7 @@ const BURN_UNIT = {
   key: 'measure', label: 'Unit', default: 'usd', options: [
     // the owner (4 Dec 2026): nothing on the page begins with "For"; the spend series (no data yet, never shown) is `Spent`
     // until it has data and the owner names it
-    { v: 'usd', label: 'USD', needs: 'treasury_daily.inflow', set: { shape: 'sub:treasury_daily', unit: 'usd', series: [S('inflow', 'Buyback and burn', 'blue'), S('spend', 'Spent', 'teal')] } },
+    { v: 'usd', label: 'USD', needs: 'treasury_daily.inflow', set: { shape: 'sub:treasury_daily', unit: 'usd', series: [S('inflow', 'Funds received', 'blue'), S('spend', 'Spent', 'teal')] } },
     { v: 'tokens', label: 'Tokens', needs: 'daily.burned', set: { shape: 'sub:daily', unit: 'tokens', series: [S('burned', 'Burned', 'blue')] } },
   ],
 };
@@ -191,31 +191,31 @@ export const CATALOG = [
   // what it adds up) as a faint line along its bottom edge.
   {
     id: 'ov.t_volume', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Volume', pointer: 'mk.volume',
-    info: "Total USD notional traded on Variational since launch, as reported by the Omni API's cumulative volume counter.",
+    info: "Total USD value of trades on Omni since launch.",
     source: 'Omni API', file: 'volume_daily',
     headline: { rule: 'last', col: 'cumulative', label: 'Since launch', unit: 'usd' },
   },
   {
     id: 'ov.t_revenue', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Gross revenue', pointer: 'fin.cumulative',
-    info: "Total spread paid by traders, which Variational reports as spreads paid, summed across its biweekly updates since 6 Mar 2026, the first to disclose it. Company-reported and unaudited.",
+    info: "Gross revenue is the total Variational reports as spreads paid. The sum covers unaudited two-week reports since 6 Mar 2026.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     headline: { rule: 'sumAll', col: 'spreads_paid', label: 'Since Feb 2026', unit: 'usd' },
   },
   {
     id: 'ov.t_profit', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Net profit', pointer: 'fin.cumulative',
-    info: "Gross revenue less market-making costs and user rewards, summed across Variational's biweekly updates since 6 Mar 2026, the first to disclose it. Company-reported and unaudited.",
+    info: "Total spreads less market-making costs and rewards across Variational’s unaudited two-week reports since 6 Mar 2026.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     headline: { rule: 'sumAll', col: 'net_profit', label: 'Since Feb 2026', unit: 'usd' },
   },
   {
     id: 'ov.t_accounts', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Funded accounts', pointer: 'ac.new',
-    info: "Accounts that have received at least one deposit since launch. Each Omni account holds its funds in its own settlement pool on Arbitrum.",
+    info: "Omni accounts that received at least one user deposit. Each account has a settlement pool on Arbitrum.",
     source: 'Arbitrum', file: 'accounts',
     headline: { rule: 'sumAll', col: 'first_funded', label: 'Since launch', unit: 'count' },
   },
   {
     id: 'ov.volume', tab: 'overview', span: 12, title: 'Trading volume', pointer: 'mk.volume',
-    info: "USD notional traded per UTC day across all products, crypto and TradFi; every market was crypto before 19 May 2026. Sources by period: the Omni API from 24 Jan 2026 and Variational's reported two-week averages before that.",
+    info: "Total USD traded across all products per UTC day. Before 24 Jan 2026, daily values are two-week averages. All volume was crypto before 19 May 2026.",
     source: 'Omni API, Variational reports', file: 'volume_daily',
     drill: ['markets'],
     unit: 'usd', agg: 'sum', mark: 'bar',
@@ -231,7 +231,7 @@ export const CATALOG = [
   },
   {
     id: 'ov.oi', tab: 'overview', span: 6, title: 'Open interest', pointer: 'mk.oi',
-    info: "USD notional of open positions. One-sided counts traders' long and short positions; dual-sided, the basis Variational reports, also counts OLP's opposite side and is twice as large. Sources by period: the Omni API from 24 Jan 2026 and, before that, Variational's reports on their publication dates.",
+    info: "One-sided open interest counts traders’ long and short positions once. Including OLP’s offsetting positions doubles the figure. Before 24 Jan 2026, values are available only on report dates.",
     source: 'Omni API, Variational reports', file: 'oi_daily',
     drill: ['markets_oi'],
     unit: 'usd', agg: 'last', mark: 'line',
@@ -245,7 +245,7 @@ export const CATALOG = [
   },
   {
     id: 'ov.tvl', tab: 'overview', span: 6, title: 'TVL, USDC',
-    info: "USDC held on Arbitrum in settlement pools, the Core OLP Vault, the Protocol Treasury and the referral reward pool, at the end of each UTC day. Excludes capital OLP holds on external venues for hedging.",
+    info: "USDC held in settlement pools, the Core OLP Vault, the Treasury and the referral reward pool at each UTC close. Excludes OLP hedges held on other venues.",
     source: 'Arbitrum', file: 'tvl',
     unit: 'usd', agg: 'last', mark: 'line',
     series: [S('total', 'TVL', 'blue')],
@@ -255,7 +255,7 @@ export const CATALOG = [
     id: 'ov.revenue', tab: 'overview', span: 6, title: 'Gross revenue', pointer: 'fin.daily',
     // the owner's exception to the "Implied" title rule (4 Dec 2026, AGENTS.md): the daily figure fin.daily draws,
     // titled as he asked; the info text says what the title does not
-    info: "Spread paid by traders per UTC day, which Variational reports as spreads paid. Derived from on-chain data: the USDC the Protocol Treasury collects, divided by its share of each spread (20% since 25 Mar 2026). Each two-week total is checked against Variational's biweekly update.",
+    info: "Estimated daily spreads equal Treasury spread receipts divided by its share of each spread. The share rose from 10% to 20% on 25 Mar 2026. Two-week totals are checked against Variational’s reports.",
     source: 'Arbitrum, Variational reports', file: 'spreads_daily',
     unit: 'usd', agg: 'sum', mark: 'bar',
     series: [S('implied', 'Gross revenue', 'blue')],
@@ -265,7 +265,7 @@ export const CATALOG = [
   },
   {
     id: 'ov.profit', tab: 'overview', span: 6, title: 'Net profit', pointer: 'fin.waterfall',
-    info: "Gross revenue less market-making costs and user rewards in each two-week reporting period. Company-reported and unaudited.",
+    info: "Trading spreads less market-making costs and rewards for each two-week period. Variational’s figures are unaudited.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     drill: [{ k: 'period', parts: [['spreads_paid', 'Gross revenue', 'usd'], ['mm_costs', 'Market-making costs', 'usd'], ['rewards', 'Rewards', 'usd']] }],
     unit: 'usd', agg: 'sum', mark: 'bar',
@@ -274,7 +274,7 @@ export const CATALOG = [
   },
   {
     id: 'ov.traded', tab: 'overview', span: 6, title: 'Accounts that traded', pointer: 'ac.traded',
-    info: "Accounts charged a spread during the 1, 7 or 30 days ending on each date. A trade is identified on-chain when the Protocol Treasury collects its share of the spread from the account's settlement pool; $0.10 deposit and withdrawal fees are excluded. Available from 24 Jan 2026.",
+    info: "Accounts that paid a spread in the 1, 7 or 30 days ending on each date. Treasury receipts identify trades from 24 Jan 2026. Excludes $0.10 transfer fees.",
     source: 'Arbitrum', file: 'accounts',
     unit: 'count', agg: 'last', mark: 'line',
     controls: [{
@@ -292,7 +292,7 @@ export const CATALOG = [
   {
     // Variational among other venues: a platform-level chart, so it lives here rather than on a product page
     id: 'mk.peers', tab: 'overview', span: 12, title: "Omni’s share of OI across 7 venues",
-    info: "Omni's one-sided open interest as a share of the combined total for Omni and the six largest other on-chain derivatives venues, per DefiLlama. Hyperliquid includes its HIP-3 markets, such as trade[XYZ], which DefiLlama reports from 26 Jan 2026, the start of the chart.",
+    info: "Omni’s share of one-sided open interest across Omni and six leading on-chain derivatives venues. Coverage starts 26 Jan 2026 and includes Hyperliquid’s HIP-3 markets.",
     source: 'Omni API, DefiLlama', file: 'peers_oi', shape: 'peers',
     drill: [{ k: 'venues', of: 'peers', name: 'Open interest', sub: 'one-sided', head: 'card' }],
     unit: 'usd', agg: 'last', mark: 'line', dynamic: 'peers', keys: ['variational', 'venues'],
@@ -301,7 +301,7 @@ export const CATALOG = [
   },
   {
     id: 'ov.treasury', tab: 'overview', span: 4, title: 'Protocol Treasury holdings, USDC', pointer: 'tr.holdings',
-    info: "USDC held at the Protocol Treasury address on Arbitrum at the end of each UTC day.",
+    info: "USDC in the Protocol Treasury at each UTC close on Arbitrum.",
     source: 'Arbitrum', file: 'treasury',
     unit: 'usd', agg: 'last', mark: 'line',
     series: [S('balance', 'Protocol Treasury', 'blue')],
@@ -309,7 +309,7 @@ export const CATALOG = [
   },
   {
     id: 'ov.olp', tab: 'overview', span: 4, title: 'OLP PnL', pointer: 'olp.period',
-    info: "Profit or loss of OLP, the counterparty to every Omni trade, in each two-week period, as reported in Variational's biweekly updates.",
+    info: "OLP’s reported profit or loss per two-week period. OLP takes the other side of every Omni trade.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     drill: [{ k: 'period', parts: [['net_profit', 'Net profit', 'usd'], ['treasury_inflow', 'Protocol Treasury inflow', 'usd']] }],
     unit: 'usd', agg: 'last', mark: 'bar',
@@ -318,7 +318,7 @@ export const CATALOG = [
   },
   {
     id: 'ov.vault', tab: 'overview', span: 4, title: 'Core OLP Vault balance, USDC', pointer: 'olp.vault',
-    info: "USDC held at the Core OLP Vault address on Arbitrum at the end of each UTC day. This is a working balance and excludes capital OLP holds on external venues for hedging.",
+    info: "USDC in the Core OLP Vault at each UTC close on Arbitrum. Excludes capital held on external venues for hedging.",
     source: 'Arbitrum', file: 'olp_chain',
     unit: 'usd', agg: 'last', mark: 'line',
     series: [S('vault_balance', 'Core OLP Vault', 'blue')],
@@ -326,7 +326,7 @@ export const CATALOG = [
   },
   {
     id: 'ov.map', tab: 'overview', span: 12, form: 'treemap', lazy: true, lazyH: [580, 500], title: 'Market map', pointer: 'mk.map', opens: 'omni/markets',
-    info: "All listed markets, sized by 24-hour volume and coloured by asset class, as of the latest Omni API snapshot. Selecting a market opens its page.",
+    info: "Each market’s area reflects its share of 24-hour trading volume. Colour identifies the asset class.",
     source: 'Omni API', file: 'markets_latest', keys: ['rows'],
   },
 
@@ -335,7 +335,7 @@ export const CATALOG = [
   // and is identical in every scope; three cards appear only in the scope they belong to.
   {
     id: 'mk.volume', tab: 'omni/markets', span: 6, scoped: true, title: 'Trading volume',
-    info: "USD notional traded per UTC day in the selected markets; every market was crypto before 19 May 2026. Market-level splits come from Omni API snapshots from 24 Jan 2026. Earlier totals are Variational's reported two-week totals averaged per day.",
+    info: "Daily USD volume in the selected markets. Market splits start 24 Jan 2026. Earlier daily figures are two-week averages. All volume was crypto before 19 May 2026.",
     source: 'Omni API, Variational reports', file: 'markets_scope', keys: ['volume'],
     drill: ['markets'],
     // a flow: always bars, stacked by band (crypto is one band, Crypto perpetuals); a day whose total is known without
@@ -347,7 +347,7 @@ export const CATALOG = [
   },
   {
     id: 'mk.oi', tab: 'omni/markets', span: 6, scoped: true, title: 'Open interest, one-sided',
-    info: "Traders' long and short positions in the selected markets at the end of each UTC day; OLP holds the opposite side. Market-level splits come from Omni API snapshots from 24 Jan 2026; every market was crypto before 19 May 2026. Earlier totals are Variational's reported figures.",
+    info: "Long and short positions held by traders at each UTC close, excluding OLP’s offsetting positions. Market splits start 24 Jan 2026. Earlier figures come from Variational’s reports.",
     source: 'Omni API, Variational reports', file: 'markets_scope', keys: ['oi'],
     drill: ['markets_oi'],
     // stacked bars by band, with Not split where the total is known without its split; one series is a line (one band
@@ -362,7 +362,7 @@ export const CATALOG = [
     // perpetual tabs: long/short and ten largest (6 each), then turnover across the row. A scope with few markets
     // (Swaps) drops ten largest: long/short and turnover (6 each), then pairs across the row.
     id: 'mk.ls', tab: 'omni/markets', span: 6, scoped: true, title: 'Long/short ratio',
-    info: "Traders' long open interest divided by their short open interest in the selected markets, at the end of each UTC day. The 7D range plots half-hourly values.",
+    info: "Traders’ long open interest divided by short open interest. Readings are half-hourly over seven days and daily at the UTC close for longer ranges.",
     source: 'Omni API', file: 'markets_scope',
     drill: ['ls'],
     unit: 'ratio', agg: 'last', mark: 'line',
@@ -377,7 +377,7 @@ export const CATALOG = [
   // markets (`few` in NAV).
   {
     id: 'mk.concentration', tab: 'omni/markets', span: 6, few: 'hide', scoped: true, title: 'Volume share of the top 10 markets',
-    info: "Share of each day's total volume traded in the ten most active markets.",
+    info: "The ten busiest markets’ share of daily volume. Markets rank by volume each day.",
     source: 'Omni API', file: 'markets_scope',
     drill: ['top10'],
     unit: 'pct', agg: 'last', mark: 'line', unitLabel: 'Share of volume',
@@ -386,7 +386,7 @@ export const CATALOG = [
   },
   {
     // a trailing seven-day share needs seven consecutive days of snapshots; until then the card stays off the page
-    id: 'tf.share', tab: 'omni/markets', span: 6, only: { scope: 'all.all' }, hideEmpty: true, title: 'TradFi share of volume and OI, 7D avg',
+    id: 'tf.share', tab: 'omni/markets', span: 6, only: { scope: 'all.all' }, hideEmpty: true, title: 'TradFi volume and OI share, 7D',
     info: "TradFi perpetuals and swaps as a share of total Omni volume and open interest, measured over the trailing seven days.",
     source: 'Omni API', file: 'tradfi',
     drill: ['tradfi_share'],
@@ -409,7 +409,7 @@ export const CATALOG = [
   {
     // across the row unless it shares one: with flow in All Markets, with long/short where ten largest is left out (`few`)
     id: 'mk.turnover', tab: 'omni/markets', span: 6, spanIn: { 'crypto.all': 12, 'tradfi.perp': 12, 'tradfi.swap': 12 }, few: { span: 6 }, scoped: true, title: 'Volume-to-OI ratio, 7D avg',
-    info: "Average daily volume over the trailing seven days divided by average one-sided open interest over the same days, for each group of markets in the selection. A group appears once its open interest exceeds $1 million.",
+    info: "Seven-day average daily volume divided by average one-sided open interest over the same period. Includes groups with over $1M in open interest.",
     source: 'Omni API', file: 'markets_scope', keys: ['turnover'],
     // one line per band of the scope's volume card, named and coloured as the bands (`crypto`: the crypto bands as one);
     // two or more lines carry their names at their ends, so this card never has a legend row to keep
@@ -418,7 +418,7 @@ export const CATALOG = [
   {
     // after turnover, so on Swaps it takes the row beneath long/short and turnover
     id: 'sw.pairs', tab: 'omni/markets', span: 12, only: { inst: 'swap' }, form: 'dots', dots: 'pairs', title: 'Perpetual vs swap costs by underlying',
-    info: "For each underlying listed as both a perpetual and a swap, compares the two instruments' quoted bid-ask spread for a $100,000 order or their cost of holding a long position. Carry is annualised funding for the perpetual and annualised long financing for the swap, on a 365-day basis.",
+    info: "Compares swaps and perpetuals on the same underlying. Spread uses a $100K quote. Carry compares perpetual funding with swap financing for a long position, annualised over 365 days.",
     source: 'Omni API', file: 'swap_pairs', keys: ['range'],
     points: [{ label: 'Perpetual', color: 'coral', side: 'perp' }, { label: 'Swap', color: 'amber', side: 'swap' }],
     controls: [{
@@ -430,7 +430,7 @@ export const CATALOG = [
   },
   {
     id: 'mk.flow', tab: 'omni/markets', span: 6, only: { scope: 'all.all' }, title: 'Markets listed and removed',
-    info: "Markets added to and removed from Omni in each calendar month, dated by the first and last day each appears in the daily market data, from May 2026. First 30 days is the median volume a month's new markets traded in their first 30 days.",
+    info: "Listings and removals follow each market’s first and last observed dates from May 2026. First 30 days measures median cumulative volume per new market over its first 30 days.",
     source: 'Omni API', file: 'flow', shape: 'monthly', keyPrefix: 'monthly.',
     drill: ['flow'],
     unit: 'count', agg: 'sum', mark: 'bar', mirror: true,
@@ -444,21 +444,21 @@ export const CATALOG = [
   },
   {
     id: 'mk.table', tab: 'omni/markets', span: 12, form: 'table', title: 'Latest market statistics',
-    info: "Every market as of the latest Omni API snapshot. Open interest is traders' long plus short positions. Volume to open interest is 24-hour volume divided by open interest. Funding is the latest applied rate, annualised; swaps show financing rates for longs and shorts. Slippage is half the indicative bid-ask spread for a $100,000 order, in basis points.",
+    info: "Volume covers 24 hours. Open interest counts traders’ longs and shorts once. Turnover divides volume by open interest. Rates show annualised funding or swap financing. Slippage estimates half the $100K spread in basis points.",
     source: 'Omni API', file: 'markets_latest', keys: ['rows'],
   },
   // The market map, in every tab (it follows the tab's selection), appended after the table so nothing above moves,
   // and `lazy`: it reads its file only when it comes near the window (card.js), so the first screen never waits for it.
   {
     id: 'mk.map', tab: 'omni/markets', span: 12, form: 'treemap', lazy: true, lazyH: [580, 500], follows: true, title: 'Market map',
-    info: "Listed markets in the selection, sized by 24-hour volume or one-sided open interest and coloured by asset class, as of the latest Omni API snapshot. Selecting a market opens its page.",
+    info: "Market area reflects 24-hour volume or one-sided open interest at the latest reading. Colour identifies the asset class.",
     source: 'Omni API', file: 'markets_latest', keys: ['rows', 'map'],
     controls: [{ key: 'size', label: 'Size', default: 'vol', options: [{ v: 'vol', label: 'Volume' }, { v: 'oi', label: 'Open interest' }] }],
   },
   {
     // the market page, `/<page>/<TICKER>`: not a card on the grid, opened from a row of the table
     id: 'mk.market', tab: 'omni/markets', span: 12, form: 'market', page: true, title: 'Market history',
-    info: "Daily values for this market from Omni API snapshots, in UTC. Volume is the trailing 24 hours as of 00:00. Slippage is the daily median of half the indicative bid-ask spread at each order size, in basis points from the mid price. History begins 24 Jan 2026.",
+    info: "Daily figures start 24 Jan 2026 or later for newer markets. Volume covers 24 hours to midnight UTC. Slippage is the daily median half-spread in basis points from the midpoint at each order size.",
     source: 'Omni API', file: 'market/<TICKER>', keys: ['*'],
     // the same five as the Markets page, in the same order; each is a card with the latest value as its headline
     panels: [
@@ -489,13 +489,14 @@ export const CATALOG = [
     cost: {
       key: 'cost', title: 'Round-trip cost by venue', file: 'market_cost/<TICKER>', unit: 'bps', agg: 'last', mark: 'line',
       unitLabel: 'bps of notional, with fees', compactCtl: true, source: 'Omni API and venue order books',
-      info: "Round-trip cost: basis points to open and immediately close a position of the selected size, from Omni's quoted spread and the other venues' order books, with base taker fees. Daily median of half-hourly samples in which a venue's book is within 45 seconds of Omni's quote. Hyperliquid and Lighter.",
+      info: "Daily median cost to open and close a position, in basis points. Hyperliquid and Lighter books are sampled within 45 seconds of Omni’s quote. Costs include verified base taker fees. Sample counts vary by venue.",
       controls: [{ key: 'size', label: 'Size', default: '100k', options: [['1k', '$1K'], ['100k', '$100K'], ['1m', '$1M']].map(([v, label]) => ({
         v, label, needs: `cost.${v}`, set: {
           // a venue whose fee is verified on no day carries its book cost alone, under its own name
           series: [S(`cost.${v}.omni`, 'Omni', 'blue'), S(`cost.${v}.hl`, 'Hyperliquid', VENUE_COLOR.hl), S(`cost.${v}.hl_book`, 'Hyperliquid, fee not included', VENUE_COLOR.hl),
             S(`cost.${v}.lighter`, 'Lighter', VENUE_COLOR.lighter), S(`cost.${v}.lighter_book`, 'Lighter, fee not included', VENUE_COLOR.lighter)],
-          tip: [{ label: 'Samples', col: `cost.${v}.n`, unit: 'count' }],
+          tip: [['omni', 'Omni'], ['hl', 'Hyperliquid'], ['lighter', 'Lighter']].map(([venue, name]) =>
+            ({ label: name + ' samples', col: `cost.${v}.${venue}_n`, unit: 'count' })),
         },
       })) }],
     },
@@ -507,31 +508,31 @@ export const CATALOG = [
   // perp DEXs' open interest history DefiLlama's (peers_oi). Four tiles at the latest hourly reading, then the ratios.
   {
     id: 'sh.t_vol_hl', tab: 'omni/share', span: 3, form: 'stat', title: 'Omni volume vs Hyperliquid, 24h',
-    info: "Omni's trailing 24-hour volume as a percentage of Hyperliquid's, updated hourly. Omni's volume is from the Omni API; Hyperliquid's is from CoinGecko and includes its HIP-3 markets.",
+    info: "Omni’s 24-hour volume divided by Hyperliquid’s, including HIP-3 markets. Updated hourly.",
     source: 'Omni API, CoinGecko', file: 'share', keys: ['latest.tiles.vol_hyperliquid'],
     headline: { rule: 'value', path: 'latest.tiles.vol_hyperliquid', label: 'Latest 24h', unit: 'pct' },
   },
   {
     id: 'sh.t_vol_bn', tab: 'omni/share', span: 3, form: 'stat', title: 'Omni volume vs Binance, 24h',
-    info: "Omni's trailing 24-hour volume as a percentage of Binance Futures' volume, updated hourly. Omni's volume is from the Omni API; Binance's is from CoinGecko.",
+    info: "Omni’s 24-hour volume divided by Binance Futures’ volume. Updated hourly.",
     source: 'Omni API, CoinGecko', file: 'share', keys: ['latest.tiles.vol_binance'],
     headline: { rule: 'value', path: 'latest.tiles.vol_binance', label: 'Latest 24h', unit: 'pct' },
   },
   {
     id: 'sh.t_oi_hl', tab: 'omni/share', span: 3, form: 'stat', title: 'Omni OI vs Hyperliquid',
-    info: "Omni's one-sided open interest as a percentage of Hyperliquid's, updated hourly. Both count each contract once: Hyperliquid's own figure counts both sides and is halved by CoinGecko. Hyperliquid includes its HIP-3 markets.",
+    info: "Omni’s open interest divided by Hyperliquid’s, including HIP-3. Each contract counts once. Updated hourly.",
     source: 'Omni API, CoinGecko', file: 'share', keys: ['latest.tiles.oi_hyperliquid'],
     headline: { rule: 'value', path: 'latest.tiles.oi_hyperliquid', label: 'Latest', unit: 'pct' },
   },
   {
     id: 'sh.t_oi_bn', tab: 'omni/share', span: 3, form: 'stat', title: 'Omni OI vs Binance',
-    info: "Omni's one-sided open interest as a percentage of Binance Futures' open interest, updated hourly. Binance's figure is as reported to CoinGecko and matches its own API.",
+    info: "Omni’s one-sided open interest divided by Binance Futures’ reported open interest. Updated hourly.",
     source: 'Omni API, CoinGecko', file: 'share', keys: ['latest.tiles.oi_binance'],
     headline: { rule: 'value', path: 'latest.tiles.oi_binance', label: 'Latest', unit: 'pct' },
   },
   {
     id: 'sh.vol_ex', tab: 'omni/share', span: 6, coverage: 'exchangeVolumeShare', title: 'Volume vs each CEX, 7D avg',
-    info: "Omni's volume over the trailing seven UTC days as a percentage of each exchange's futures volume over the same days. Exchange volumes are CoinGecko's daily figures in BTC, converted to USD at CoinGecko's BTC price.",
+    info: "Omni’s seven-day volume divided by each exchange’s futures volume over the same UTC days. CoinGecko’s daily BTC price converts exchange volumes to USD.",
     source: 'Omni API, CoinGecko', file: 'share',
     drill: [{ k: 'venues', of: 'volume_7d', only: ['binance', 'okx', 'bybit'], name: 'Volume', sub: '7 days', pct: true }],
     unit: 'pct', agg: 'last', mark: 'line',
@@ -539,7 +540,7 @@ export const CATALOG = [
   },
   {
     id: 'sh.vol_dex', tab: 'omni/share', span: 6, coverage: 'share', title: 'Volume vs each perp DEX, 7D avg',
-    info: "Omni's volume over the trailing seven UTC days as a percentage of Hyperliquid's, Aster's and Lighter's over the same days. Venue volumes are from CoinGecko. Hyperliquid includes its HIP-3 markets and Lighter its Robinhood Chain markets.",
+    info: "Omni’s seven-day volume divided separately by each venue’s volume over the same UTC days. Includes Hyperliquid HIP-3 and Lighter’s Robinhood Chain markets.",
     source: 'Omni API, CoinGecko', file: 'share',
     drill: [{ k: 'venues', of: 'volume_7d', only: ['hyperliquid', 'aster', 'lighter'], name: 'Volume', sub: '7 days', pct: true }],
     unit: 'pct', agg: 'last', mark: 'line',
@@ -548,7 +549,7 @@ export const CATALOG = [
   {
     // read hourly from 30 Nov 2026: until 14 day ends exist the card draws the latest reading as one bar per exchange
     id: 'sh.oi_ex', tab: 'omni/share', span: 6, title: 'Open interest vs each CEX',
-    info: "Omni’s one-sided open interest as a percentage of each exchange’s. Each UTC day uses the reading covering the most exchanges. Ties use the close, then the latest paired reading. CoinGecko coverage starts 30 Nov 2026. Bybit reports single-sided open interest.",
+    info: "Omni’s one-sided open interest divided by each exchange’s. Each UTC day uses the reading with the most exchanges, preferring the close and then the latest reading. Coverage starts 30 Nov 2026.",
     source: 'Omni API, CoinGecko', file: 'share',
     drill: [{ k: 'venues', of: 'oi_exchange', name: 'Open interest', sub: 'one-sided', pct: true }],
     unit: 'pct', agg: 'last', mark: 'line', valueName: 'Omni as % of venue', category: 'Venue',
@@ -556,7 +557,7 @@ export const CATALOG = [
   },
   {
     id: 'sh.oi_dex', tab: 'omni/share', span: 6, coverage: 'dexOiShare', title: 'Open interest vs each perp DEX',
-    info: "Omni's one-sided open interest as a percentage of Hyperliquid's, Aster's and Lighter's at the end of each UTC day, per DefiLlama. Each contract is counted once; Hyperliquid's own figure counts both sides and is halved. Hyperliquid includes its HIP-3 markets.",
+    info: "Omni’s open interest divided by each venue’s at the UTC close. Each contract counts once. Hyperliquid includes HIP-3 and its two-sided figure is halved.",
     source: 'Omni API, DefiLlama', file: 'share',
     drill: [{ k: 'venues', of: 'oi_dex', name: 'Open interest', sub: 'one-sided', pct: true }],
     unit: 'pct', agg: 'last', mark: 'line', valueName: 'Omni as % of venue', category: 'Venue',
@@ -564,7 +565,7 @@ export const CATALOG = [
   },
   {
     id: 'sh.table', tab: 'omni/share', span: 12, form: 'rows', title: 'Venues ranked by 24h volume',
-    info: "Trailing 24-hour volume and open interest by venue, updated hourly. Omni's figures are from the Omni API; other venues' are from CoinGecko. Open interest counts each position once for Omni, Hyperliquid, Lighter and GMX; other venues are as reported to CoinGecko.",
+    info: "Volume covers the past 24 hours. Open interest counts each contract once for Omni, Hyperliquid, Lighter and GMX. Other venues use CoinGecko’s reported figures. Updated hourly.",
     source: 'Omni API, CoinGecko', file: 'share', keys: ['latest.rows'], list: 'latest.rows', pageSize: 12, mark: 'omni',
     columns: [
       { label: 'Venue', field: 'name', kind: 'text' },
@@ -586,7 +587,7 @@ export const CATALOG = [
     // TradFi perpetuals from hl_pairs.json and lighter_pairs.json. The title says what is drawn: it follows the Metric control (`set.title`);
     // the Data page lists the card once, under this cost title
     id: 'ex.venue', tab: 'omni/execution', span: 12, form: 'dots', dots: 'venue', title: 'Round-trip cost by venue',
-    info: "Median round-trip cost uses Omni's spread and other venues' order books, plus optional taker fees. Funding averages the annualised rates longs pay. Triangles mark off-scale rates. Omni and at least one other venue each need eight samples. Sample periods can differ by venue.",
+    info: "Median cost to open and close a position, using Omni’s spread and order books sampled within 45 seconds. Each venue needs eight samples. Omni wins only when its unrounded median beats every displayed rival after allowing for book rounding. Fees apply when selected and verified.",
     // a row's market name opens that market's page (`opens`), as a row of the Markets table does
     source: 'Omni API and venue order books', file: 'execution_compare', unit: 'bps', keys: ['range'], showFirst: 15, compactCtl: true, opens: 'omni/markets',
     controls: [
@@ -597,7 +598,8 @@ export const CATALOG = [
       { key: 'group', label: 'Markets', default: 'swap', options: [{ v: 'all', label: 'All', needs: 'groups' }, { v: 'crypto', label: 'Crypto perpetuals', needs: 'group:crypto' },
         { v: 'tradfi_perp', label: 'TradFi perpetuals', needs: 'group:tradfi_perp' }, { v: 'swap', label: 'Swaps', needs: 'group:swap' }] },
       { key: 'metric', label: 'Metric', default: 'cost', options: [{ v: 'cost', label: 'Round-trip cost', needs: 'cost' },
-        { v: 'funding', label: 'Funding', needs: 'funding', set: { title: 'Annualised funding rates by venue' } }] },
+        { v: 'funding', label: 'Funding', needs: 'funding', set: { title: 'Annualised funding rates by venue', source: 'Omni, Hyperliquid and Lighter',
+          info: 'Mean annualised rates from at least eight readings per venue. Longs pay when rates are positive. Omni swaps use long financing, while perpetuals use funding. Triangles mark rates beyond the scale.' } }] },
       // Size and Fees apply to cost only (`only`): under Funding they are hidden. Excluded is offered only where a venue's
       // cost in view carries a known fee above zero: elsewhere it draws what Included draws, and Included stays, so a
       // venue whose fee is not known still says so in its tooltip
@@ -610,7 +612,7 @@ export const CATALOG = [
     // the most traded perpetuals over the last 30 days, overall or in one group, a column per UTC day (weekly averages past
     // 90 days): funding_map.json
     id: 'ex.funding', tab: 'omni/execution', span: 12, form: 'heatmap', heat: 'funding', title: 'Annualised funding rates',
-    info: "Latest shows the most recent hourly reading. Cells show UTC closing rates, averaged by week for ranges over 90 days. Positive rates mean longs pay shorts. From 24 Jan 2026.",
+    info: "Positive funding means longs pay shorts. Latest uses the last hourly rate. Cells show UTC closing rates, averaged by week for ranges over 90 days. Coverage starts 24 Jan 2026.",
     source: 'Omni API', file: 'funding_map', also: 'markets_latest', keys: ['rate'],
     // perpetuals only: swaps carry financing, not funding
     controls: [{ key: 'group', label: 'Markets', default: 'all', options: [{ v: 'all', label: 'All' }, { v: 'crypto', label: 'Crypto perpetuals', needs: 'groups.crypto' },
@@ -623,7 +625,7 @@ export const CATALOG = [
   {
     // accounts that paid a spread (the Protocol Treasury's pulls), from 24 Jan 2026
     id: 'ac.traded', tab: 'omni/accounts', span: 12, title: 'Accounts that traded',
-    info: "Accounts charged a spread during the 1, 7 or 30 days ending on each date. A trade is identified on-chain when the Protocol Treasury collects its share of the spread from the account's settlement pool; $0.10 deposit and withdrawal fees are excluded. Available from 24 Jan 2026.",
+    info: "Accounts that paid a spread in the 1, 7 or 30 days ending on each date. Treasury receipts identify trades from 24 Jan 2026. Excludes $0.10 transfer fees.",
     source: 'Arbitrum', file: 'accounts',
     unit: 'count', agg: 'last', mark: 'line',
     controls: [{
@@ -641,7 +643,7 @@ export const CATALOG = [
   {
     id: 'rt.activity', drill: ['retentionWeek'], tab: 'omni/retention', span: 6, form: 'retentionTrend', title: 'Weekly traders by activity',
     file: 'retention-trends', keys: ['continued','fresh','recent','reactivated','follow'], source: 'Arbitrum', siteEvents: false, legendRow: true,
-    info: 'Each wallet counts once per UTC week. Retained traders also traded the prior week. New traders first appear in the record. Reactivated traders returned after 28 full inactive days. Other returners missed the prior week but had a shorter break. Spreads identify trades from 24 Jan 2026.',
+    info: 'Each wallet counts once per UTC week. Retained wallets traded last week. New wallets first appear this week. Reactivated wallets returned after at least 28 inactive days. Shorter breaks form a separate group. Records start 24 Jan 2026.',
     controls: [{ key: 'view', label: 'View', default: 'count', options: [
       { v: 'count', label: 'Traders' },
       { v: 'share', label: 'Share', set: { title: 'Weekly trader share by activity' } },
@@ -652,7 +654,7 @@ export const CATALOG = [
   {
     id: 'rt.tiers', drill: ['retentionWeek'], tab: 'omni/retention', span: 12, form: 'retentionTrend', title: 'Weekly traders by payer tier',
     file: 'retention-trends', keys: ['pay0','pay1','pay2','pay3','pay4','pay5'], source: 'Arbitrum, Variational reports', siteEvents: false,
-    info: 'Weekly traders grouped by 28-day implied gross revenue through Sunday. Treasury spread collections are divided by the daily Treasury share, assumed at 10% before 21 Feb 2026 and provisional since the latest report. Each wallet counts once. Ranges exclude the upper limit.',
+    info: 'Weekly traders grouped by implied gross revenue over 28 days to Sunday. Treasury spread receipts are divided by its daily share, assumed at 10% before 21 Feb 2026 and provisional after the latest report. Upper limits are excluded.',
     controls: [{ key: 'band', label: '28D implied revenue', default: 'pay5', options: [
         { v: 'all', label: 'All tiers' },
         { v: 'pay0', label: '<$10' }, { v: 'pay1', label: '$10–$100' },
@@ -662,7 +664,7 @@ export const CATALOG = [
   },
   {
     id: 'rt.compare', drill: ['retentionWeek'], tab: 'omni/retention', span: 12, form: 'weeklyComparison', heat: 'traderSize', measure: 'weekly', title: 'Weekly retention by collateral',
-    info: 'Traders who returned the following week and their implied gross revenue relative to the prior week. Both figures use the same starting wallets. Changes are percentage points versus the previous week, with groups reset weekly.',
+    info: 'Trader retention measures how many of last week’s traders returned. Revenue retention compares those same wallets’ implied gross revenue across both weeks. A rate above 100% means the group generated more revenue.',
     source: 'Arbitrum, Variational reports', file: 'size-cohorts', keys: ['weeks'],
     controls: [{ key: 'tier', label: 'Group by', default: 'balance', options: [
         { v: 'balance', label: 'Collateral' }, { v: 'spend', label: 'Implied gross revenue' }, { v: 'frequency', label: 'Trading frequency' },
@@ -671,7 +673,7 @@ export const CATALOG = [
   {
     id: 'rt.trend', drill: ['retentionWeek'], compactCtl: true, tab: 'omni/retention', span: 12, form: 'retentionTrend', title: 'Trader and implied revenue retention',
     source: 'Arbitrum, Variational reports', file: 'size-cohorts', keys: ['weeks', 'through'], requires: 'weeks', siteEvents: false, legendRow: true,
-    info: 'Returning traders and their implied gross revenue relative to the prior week. Groups reset weekly. Above 100% means higher revenue. Each tier history spans up to eight weeks ending on the selected date. All tiers share a scale within each measure.',
+    info: 'Each week starts with the prior week’s traders. The lines show the share who returned and their group’s implied gross revenue relative to the prior week. Revenue retention can exceed 100%.',
     controls: [
       { key: 'view', label: 'View', default: 'trends', options: [
         { v:'trends', label:'Weekly trends' },
@@ -690,20 +692,20 @@ export const CATALOG = [
   },
   {
     id: 'ac.trader_cohorts', drill: ['retentionWeek'], tab: 'omni/retention', span: 12, form: 'heatmap', heat: 'firstTrade', title: 'Trader retention by first-trade month',
-    info: "For each first-trade month, each cell shows returning traders as a share of traders with a complete UTC age week. Week 1 covers days 1–7 after first trade. Recent cells can use part of a cohort. Blank cells have no eligible traders.",
+    info: "Wallets grouped by first observed trade month. W1 covers days 1–7 after the first trade. Each cell shows the share that traded during that week among wallets observed for the entire week.",
     source: 'Arbitrum', file: 'first-trade-retention', also: 'first-trade-revenue', keys: ['cohorts'],
     controls: [{ key: 'measure', label: 'Measure', default: 'retention', options: [
       { v: 'retention', label: 'Retention' },
       { v: 'frequency', label: 'Trading frequency', set: { title: 'Trading days by first-trade month',
-        info: 'Average UTC days traded per returning wallet in each complete week. W1 covers days 1–7 after the first observed trade. A new average requires at least five additional returning wallets.' } },
+        info: 'Average days traded per returning wallet in each full week. W1 covers UTC days 1–7 after the first observed trade. Updates require five additional returning wallets.' } },
       { v: 'revenue', label: 'Implied gross revenue', set: { title: 'Implied gross revenue by first-trade month', asOfPath: '@first-trade-revenue.as_of',
         source: 'Arbitrum, Variational reports',
-        info: "USDC collected from each cohort’s spreads divided by the Treasury’s reported share in force each day. Transfer fees are excluded. Week 1 covers UTC days 1–7 after first observed trade. The latest reported share applies until the next report. Blank cells have no complete weeks. Hatched cells lack revenue coverage." } },
+        info: "Estimated spreads by first observed trade month, excluding transfer fees. W1 covers days 1–7 after each wallet’s first trade. Treasury receipts are divided by the daily share, assumed at 10% before 21 Feb 2026 and provisional after the latest report. Hatching indicates missing revenue data." } },
     ] }],
   },
   {
     id: 'ac.new', tab: 'omni/accounts', span: 6, title: 'Newly funded accounts',
-    info: "Accounts receiving their first deposit, per UTC day. Each Omni account holds its funds in its own settlement pool on Arbitrum.",
+    info: "Accounts receiving their first user deposit each UTC day. Each account has a settlement pool on Arbitrum.",
     source: 'Arbitrum', file: 'accounts',
     unit: 'count', agg: 'sum', mark: 'bar',
     series: [S('first_funded', 'Accounts first funded', 'blue')],
@@ -712,16 +714,16 @@ export const CATALOG = [
   },
   {
     id: 'ac.states', tab: 'omni/accounts', span: 6, title: 'Settlement pools by funding status',
-    info: "All settlement pools ever created, grouped by current status: holding at least $1, previously funded and now empty, or never funded.",
+    info: "Settlement pools grouped by USDC balance and payment history. Pools below $1 are split between those that previously received USDC and those that never did.",
     source: 'Arbitrum', file: 'accounts',
     unit: 'count', agg: 'last', mark: 'area', stack: true, valueName: 'Pools',
-    series: [S('states.holding', 'Holding a balance', 'blue'), S('states.emptied', 'Emptied', 'sky'), S('states.never_funded', 'Never funded', 'grey')],
+    series: [S('states.holding', 'At least $1', 'blue'), S('states.emptied', 'Below $1 after inflow', 'sky'), S('states.never_funded', 'No inflow yet', 'grey')],
     toggles: ['share'],
-    headline: { rule: 'last', col: 'states.holding', label: 'Holding a balance', delta: 'pct' },
+    headline: { rule: 'last', col: 'states.holding', label: 'At least $1', delta: 'pct' },
   },
   {
     id: 'ac.volper', tab: 'omni/accounts', span: 6, title: 'Volume per active account, monthly',
-    info: "Volume traded in each calendar month divided by the number of accounts active in the 30 days to month end.",
+    info: "Monthly trading volume divided by accounts with any USDC movement in the 30 days ending at month-end. Settlements, fees and payouts also count as activity.",
     source: 'Arbitrum, Omni API', file: 'accounts', shape: 'monthly', keyPrefix: 'monthly.',
     drill: [{ k: 'month', cols: [['volume', 'Volume', 'usd'], ['active_30d', 'Active within 30 days', 'count']] }],
     unit: 'usd', agg: 'last', mark: 'bar',
@@ -732,7 +734,7 @@ export const CATALOG = [
   // force (revenue_accounts.json). Months with one share throughout only; no account is named.
   {
     id: 'ac.rev_per', tab: 'omni/accounts', span: 6, title: 'Implied gross revenue per payer, monthly',
-    info: "Gross revenue per account that paid a spread in each month, shown as the mean or the median. Implied from on-chain data: USDC the Protocol Treasury collects from each account, divided by its share of spreads. Shown from April 2026, the first full month at a constant treasury share.",
+    info: "Mean or median monthly spreads per paying account. Each account’s Treasury payments are divided by the Treasury share. Coverage starts April 2026, the first full month at a constant share.",
     source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
     drill: [{ k: 'month', cols: [['revenue', 'Implied gross revenue', 'usd'], ['accounts', 'Paying accounts', 'count']] }],
     unit: 'usd', agg: 'last', mark: 'bar',
@@ -746,7 +748,7 @@ export const CATALOG = [
   },
   {
     id: 'ac.rev_top', tab: 'omni/accounts', span: 6, title: 'Top payers’ share of implied gross revenue',
-    info: "Share of each month's gross revenue paid by the 10, 100 and 1,000 highest-paying accounts. Implied from on-chain data: USDC the Protocol Treasury collects from each account, divided by its share of spreads. Shown from April 2026, the first full month at a constant treasury share.",
+    info: "Share of monthly spreads paid by the top 10, 100 or 1,000 accounts. Spreads are inferred from Treasury receipts and its share of each spread. Coverage starts April 2026.",
     source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
     unit: 'pct', agg: 'last', mark: 'line', minPoints: 1,
     series: [S('top10', 'Largest 10', 'blue'), S('top100', 'Largest 100', 'teal'), S('top1000', 'Largest 1,000', 'sky')],
@@ -754,7 +756,7 @@ export const CATALOG = [
   },
   {
     id: 'ac.rev_age', tab: 'omni/accounts', span: 6, title: 'Implied gross revenue share by account age',
-    info: "Each month's gross revenue, grouped by how long before that month the paying account was first funded. Implied from on-chain data: USDC the Protocol Treasury collects from each account, divided by its share of spreads. Shown from April 2026, the first full month at a constant treasury share.",
+    info: "Monthly spreads grouped by when accounts first deposited. Spreads are inferred from Treasury receipts and its share of each spread. Coverage starts April 2026.",
     source: 'Arbitrum, Variational reports', file: 'revenue_accounts', shape: 'monthly', keyPrefix: 'monthly.',
     unit: 'pct', agg: 'last', mark: 'bar', stack: true, shares: true,
     series: [S('age_12', '12 or more months before', 'sky'), S('age_6_11', '6 to 11 months before', 'coral'), S('age_3_5', '3 to 5 months before', 'amber'),
@@ -763,7 +765,7 @@ export const CATALOG = [
   // ------------------------------------------------------------------ Products · Omni · Deposits
   {
     id: 'dp.flows', tab: 'omni/deposits', span: 12, coverage: 'flows', title: 'Deposits and withdrawals',
-    info: "USDC deposited to and withdrawn from settlement pools by users, per UTC day, excluding settlement with OLP. New accounts are those first funded that day.",
+    info: "User deposits and withdrawals per UTC day, excluding OLP settlements. New accounts received their first deposit that day.",
     source: 'Arbitrum', file: 'accounts',
     drill: [{ k: 'deposits', dayOnly: true }],
     unit: 'usd', agg: 'sum', mark: 'bar', mirror: true,
@@ -780,7 +782,7 @@ export const CATALOG = [
   },
   {
     id: 'dp.balances', tab: 'omni/deposits', span: 6, title: 'Settlement pool balances, USDC',
-    info: "Total USDC held in settlement pools at the end of each UTC day. The balance changes with deposits, withdrawals and settlement with OLP.",
+    info: "USDC in settlement pools at each UTC close. Deposits, withdrawals and OLP settlements change the balance.",
     source: 'Arbitrum', file: 'accounts',
     unit: 'usd', agg: 'last', mark: 'line',
     series: [S('pool_balance', 'Settlement pool balances', 'blue')],
@@ -788,7 +790,7 @@ export const CATALOG = [
   },
   {
     id: 'dp.tiers', tab: 'omni/deposits', span: 6, form: 'hbar', coverage: 'collateral', title: 'Balances by pool size',
-    info: "Settlement pools grouped by current USDC balance. The share is the combined USDC balance of the largest 10, 100 or 1,000 pools divided by the balance of all pools.",
+    info: "Pools grouped by current USDC balance. Concentration measures the share of total balances held by the largest 10, 100 or 1,000 pools.",
     source: 'Arbitrum', file: 'pools_snapshot', keys: ['tiers'], list: 'tiers', category: 'Pool size',
     controls: [{
       key: 'pools', label: 'Pool share', compact: true, inlineHeadline: true, default: '100',
@@ -833,19 +835,19 @@ export const CATALOG = [
   },
   {
     id: 'olp.periods', tab: 'omni/olp', span: 3, form: 'stat', title: 'Profitable two-week periods',
-    info: "Number of two-week periods in which OLP was profitable, based on Variational's biweekly updates since 6 Mar 2026, the first to report PnL by period.",
+    info: "Two-week periods with positive OLP profit since Variational began reporting it on 6 Mar 2026.",
     source: 'Variational reports', file: 'financials', keys: ['olp_summary.positive'],
     figure: { path: 'olp_summary.positive', of: 'olp_summary.periods', label: 'Since Feb 2026' },
   },
   {
     id: 'olp.offset', tab: 'omni/olp', span: 3, form: 'stat', title: 'Offsetting open interest',
-    info: "The extent to which traders' long and short positions offset each other, reducing the exposure OLP must hedge. Calculated as the smaller side of open interest in each market, summed across markets, divided by the larger side, summed across markets.",
+    info: "How much opposing trader exposure offsets within markets. The smaller side of each market’s open interest is summed and divided by the sum of the larger sides. Higher values indicate more offset.",
     source: 'Omni API', file: 'olp_market',
     headline: { rule: 'last', col: 'matched_share', label: '{date}', unit: 'pct' },
   },
   {
     id: 'olp.period', tab: 'omni/olp', span: 6, title: 'OLP PnL by two-week period',
-    info: "OLP's reported profit or loss in each two-week period, in USD or per dollar of volume traded in that period.",
+    info: "OLP profit or loss per two-week period, in USD or divided by that period’s trading volume.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     drill: [{ k: 'period', parts: [['net_profit', 'Net profit', 'usd'], ['treasury_inflow', 'Protocol Treasury inflow', 'usd']], views: { unit: { bps: [['olp_pnl', 'OLP PnL', 'usd'], ['volume', 'Volume', 'usd']] } } }],
     agg: 'last', mark: 'bar',
@@ -858,14 +860,14 @@ export const CATALOG = [
   },
   {
     id: 'olp.cum', tab: 'omni/olp', span: 6, title: 'Cumulative OLP PnL',
-    info: "OLP's lifetime profit or loss as reported in each of Variational's biweekly updates.",
+    info: "Cumulative OLP profit or loss at each two-week report date.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     unit: 'usd', agg: 'last', mark: 'line',
     series: [S('lifetime_olp_pnl', 'Lifetime OLP PnL', 'blue')],
   },
   {
     id: 'olp.vault', tab: 'omni/olp', span: 12, height: 'xs', title: 'Core OLP Vault balance, USDC',
-    info: "USDC held at the Core OLP Vault address on Arbitrum at the end of each UTC day. This is a working balance and excludes capital OLP holds on external venues for hedging.",
+    info: "USDC in the Core OLP Vault at each UTC close on Arbitrum. Excludes capital held on external venues for hedging.",
     source: 'Arbitrum', file: 'olp_chain',
     unit: 'usd', agg: 'last', mark: 'line',
     series: [S('vault_balance', 'Core OLP Vault', 'blue')],
@@ -877,31 +879,31 @@ export const CATALOG = [
   // change against the same number of preceding periods. A figure in a tile is not repeated as a chart headline.
   {
     id: 'fin.t_spreads', tab: 'financials/results', span: 3, form: 'stat', title: 'Gross revenue',
-    info: "Spread paid by traders, which Variational reports as spreads paid. Sum of the biweekly updates with periods ending in the selected range. Company-reported and unaudited.",
+    info: "Total trading spreads in reports ending within the selected period. Variational’s two-week figures are unaudited.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     headline: { rule: 'periodSum', col: 'spreads_paid', label: '{range} total', unit: 'usd', delta: 'pct' },
   },
   {
     id: 'fin.t_netrev', tab: 'financials/results', span: 3, form: 'stat', title: 'Net revenue',
-    info: "Gross revenue less market-making costs. Sum of Variational's biweekly updates with periods ending in the selected range. Company-reported and unaudited.",
+    info: "Trading spreads less market-making costs, summed across reports ending in the selected period. Variational’s figures are unaudited.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     headline: { rule: 'periodSum', col: 'net_revenue', label: '{range} total', unit: 'usd', delta: 'pct' },
   },
   {
     id: 'fin.t_rewards', tab: 'financials/results', span: 3, form: 'stat', title: 'Revenue allocated to rewards',
-    info: "Gross revenue allocated to referral rewards and, until 24 Mar 2026, loss refunds. The referral portion reflects USDC transferred to the referral reward pool, not amounts claimed by users. Sum of Variational's biweekly updates with periods ending in the selected range. Company-reported and unaudited.",
+    info: "Referral allocations and loss refunds in reports ending in the selected period. Referrals count transfers to the reward pool, which can precede payouts. Refunds ended 24 Mar 2026. Figures are unaudited.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     headline: { rule: 'periodSum', col: 'rewards', label: '{range} total', unit: 'usd', delta: 'pct' },
   },
   {
     id: 'fin.t_profit', tab: 'financials/results', span: 3, form: 'stat', title: 'Net profit',
-    info: "Gross revenue less market-making costs and user rewards. Sum of Variational's biweekly updates with periods ending in the selected range. Company-reported and unaudited.",
+    info: "Trading spreads less market-making costs and rewards, summed across reports ending in the selected period. Variational’s figures are unaudited.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     headline: { rule: 'periodSum', col: 'net_profit', label: '{range} total', unit: 'usd', delta: 'pct' },
   },
   {
     id: 'fin.waterfall', tab: 'financials/results', span: 12, form: 'waterfall', title: 'Gross revenue to net profit',
-    info: "Gross revenue, the spread paid by traders, less market-making costs gives net revenue; less user rewards gives net profit, which is divided between the Protocol Treasury and OLP. Market-making costs are derived as gross revenue minus net revenue. Company-reported and unaudited.",
+    info: "Market-making costs equal gross less net revenue. Deducting rewards from net revenue gives net profit, split between the Treasury and OLP. Variational’s figures are unaudited.",
     source: 'Variational reports', file: 'financials', unit: 'usd',
     // Period: the latest two weeks, the report periods ending inside the selected range, or any one report
     controls: [{ key: 'period', label: 'Period', default: 'latest', periods: true, options: [{ v: 'latest', label: 'Latest two weeks' }, { v: 'range', label: 'Selected range' }] }],
@@ -917,14 +919,14 @@ export const CATALOG = [
   },
   {
     id: 'fin.cumulative', tab: 'financials/results', span: 6, title: 'Cumulative revenue and profit',
-    info: "Running totals of gross revenue, net revenue and net profit as reported in Variational's biweekly updates since 6 Mar 2026.",
+    info: "Running totals of gross revenue, net revenue and net profit from two-week reports since 6 Mar 2026.",
     source: 'Variational reports', file: 'financials', shape: 'ends:cumulative',
     unit: 'usd', agg: 'last', mark: 'line',
     series: [S('spreads_paid', 'Gross revenue', 'blue'), S('net_revenue', 'Net revenue', 'teal'), S('net_profit', 'Net profit', 'amber')],
   },
   {
     id: 'fin.statement', tab: 'financials/results', span: 6, title: 'Gross revenue allocation',
-    info: "Allocation of each two-week period's gross revenue to Protocol Treasury inflow, user rewards, market-making costs and OLP PnL. Treasury inflow plus OLP PnL equals net profit.",
+    info: "Each period’s gross revenue covers market-making costs, rewards, Treasury inflow and OLP profit or loss. The last two sum to net profit. An OLP loss can push the positive components above 100%.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     unit: 'usd', agg: 'sum', mark: 'bar', stack: true, totalLabel: 'Gross revenue',
     series: [
@@ -934,7 +936,7 @@ export const CATALOG = [
     toggles: ['share'], defaults: { share: true },
   },
   {
-    id: 'fin.margins', tab: 'financials/results', span: 6, title: 'Net revenue and profit as % of gross revenue',
+    id: 'fin.margins', tab: 'financials/results', span: 6, title: 'Net revenue and profit margins',
     info: "Net revenue and net profit as a percentage of gross revenue in each two-week period.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     unit: 'pct', agg: 'last', mark: 'line',
@@ -942,14 +944,14 @@ export const CATALOG = [
   },
   {
     id: 'fin.perdollar', tab: 'financials/results', span: 6, title: 'Revenue and profit per $1 traded',
-    info: "Reported gross revenue, net revenue and net profit divided by volume traded in the same two-week period, in basis points.",
+    info: "Gross revenue, net revenue and profit divided separately by the same period’s trading volume. One basis point equals $1 per $10,000 traded.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     unit: 'bps', agg: 'last', mark: 'line',
     series: [S('spreads_bps', 'Gross revenue', 'blue'), S('net_revenue_bps', 'Net revenue', 'teal'), S('net_profit_bps', 'Net profit', 'amber')],
   },
   {
     id: 'fin.daily', tab: 'financials/results', span: 12, title: 'Implied gross revenue',
-    info: "Daily gross revenue implied from on-chain data: USDC received by the Protocol Treasury, divided by its share of gross revenue (10%, then 20% from 25 Mar 2026, when loss refunds ended). Totals for each reporting period fall within 5% of the gross revenue Variational reports. Shown from 21 Feb 2026.",
+    info: "Daily spreads equal Treasury spread receipts divided by the applicable share, 10% before 25 Mar 2026 and 20% since. Coverage starts 21 Feb 2026. Two-week estimates are checked against reported revenue.",
     source: 'Arbitrum, Variational reports', file: 'spreads_daily',
     unit: 'usd', agg: 'sum', mark: 'bar',
     series: [S('implied', 'Gross revenue, implied', 'blue')],
@@ -958,7 +960,7 @@ export const CATALOG = [
   },
   {
     id: 'fin.table', tab: 'financials/results', span: 12, form: 'statement', title: 'Operating results by two-week period',
-    info: "Changes compare consecutive reports without adjusting 13–15 day periods. Selected range compares equal report counts. Latest × 26 annualises the latest report. Margins use percentage points, rates use basis points and nonpositive bases use dollars. Volume is the change in cumulative volume. Ratios require matching periods.",
+    info: "Changes compare consecutive reports or equal report counts. Periods span 13–15 days without adjustment. Annualised figures use the latest report × 26. Changes use percentage points for margins, basis points for rates and dollars for nonpositive bases. Volume requires two cumulative readings.",
     source: 'Variational reports', file: 'financials',
     // line items as rows; `sum` rows add over periods, ratio rows divide two sums
     lines: [
@@ -979,26 +981,26 @@ export const CATALOG = [
   // ------------------------------------------------------------------ Financials · Protocol Treasury
   {
     id: 'tr.t_onchain', tab: 'financials/treasury', span: 3, form: 'stat', title: 'Holdings, on-chain',
-    info: "USDC held at the Protocol Treasury address on Arbitrum at the end of the latest UTC day.",
+    info: "USDC held by the Treasury at the latest UTC close on Arbitrum.",
     source: 'Arbitrum', file: 'treasury',
     headline: { rule: 'last', col: 'balance', label: 'Latest', unit: 'usd', delta: 'pct' },
   },
   {
     id: 'tr.t_reported', tab: 'financials/treasury', span: 3, form: 'stat', title: 'Holdings, reported',
-    info: "Protocol Treasury holdings as reported in Variational's latest biweekly update.",
+    info: "Treasury balance in Variational’s latest two-week report. Its reporting date can precede the on-chain balance.",
     source: 'Variational reports', file: 'treasury',
     headline: { rule: 'listLast', list: 'reported', value: 'holdings', date: 'date', label: 'As of {date}', unit: 'usd' },
   },
   {
     // a range total would equal the holdings at long ranges (the treasury has never paid out), so the tile is a daily average
     id: 'tr.t_inflow', tab: 'financials/treasury', span: 3, form: 'stat', title: 'Inflow, daily average',
-    info: "Average USDC received by the Protocol Treasury per day over the selected range. The treasury collects its share of gross revenue directly from settlement pools.",
+    info: "Average daily USDC received by the Treasury over the selected period.",
     source: 'Arbitrum', file: 'treasury',
     headline: { rule: 'mean', col: 'inflow', label: '{range} average', unit: 'usd', delta: 'pct' },
   },
   {
     id: 'tr.t_annual', tab: 'financials/treasury', span: 3, form: 'stat', title: 'Inflow, annualised',
-    info: "USDC received by the Protocol Treasury over the last 30 days, annualised.",
+    info: "USDC received by the Treasury over the last 30 days, multiplied by 365/30.",
     source: 'Arbitrum', file: 'treasury',
     headline: { rule: 'annual30', col: 'inflow', label: 'Last 30 days', unit: 'usd' },
   },
@@ -1007,13 +1009,13 @@ export const CATALOG = [
     // spreads_daily.json's daily share, which the gate ties to each report's treasury_share. Five tiles share one row on
     // a wide window (base.css)
     id: 'tr.t_share', tab: 'financials/treasury', span: 3, form: 'stat', title: 'Treasury share of gross revenue',
-    info: "The Protocol Treasury's share of gross revenue, which it collects directly from settlement pools. Reported treasury inflow divided by reported gross revenue in Variational's biweekly updates. The share was 10% before 25 Mar 2026, when loss refunds ended. Variational describes it as subject to change.",
+    info: "Reported Treasury inflow divided by gross revenue for the same two weeks. The share rose from 10% to 20% on 25 Mar 2026 and can change.",
     source: 'Variational reports, Variational announcements', file: 'spreads_daily',
     headline: { rule: 'last', col: 'share', label: 'Of gross revenue', unit: 'pct' },
   },
   {
     id: 'tr.holdings', tab: 'financials/treasury', span: 6, title: 'Protocol Treasury holdings, USDC',
-    info: "USDC held at the Protocol Treasury address on Arbitrum at the end of each UTC day. Markers indicate the holdings Variational reported.",
+    info: 'Treasury USDC balance at each UTC close. Markers show balances from Variational’s reports.',
     source: 'Arbitrum, Variational reports', file: 'treasury',
     unit: 'usd', agg: 'last', mark: 'line',
     series: [S('balance', 'On-chain', 'blue')],
@@ -1021,7 +1023,7 @@ export const CATALOG = [
   },
   {
     id: 'tr.inflow', tab: 'financials/treasury', span: 6, title: 'Protocol Treasury inflow, USDC',
-    info: "USDC received by the Protocol Treasury per UTC day. The treasury collects its share of gross revenue directly from settlement pools and has made no outgoing payments to date.",
+    info: "USDC received by the Treasury each UTC day. Gross receipts exclude outgoing payments.",
     source: 'Arbitrum', file: 'treasury',
     unit: 'usd', agg: 'sum', mark: 'bar',
     series: [S('inflow', 'Inflow', 'blue')],
@@ -1039,25 +1041,25 @@ export const CATALOG = [
   // the price. Clean data only: no market cap, no FDV, no multiple, no Polymarket figure (the owner, 3 Dec 2026).
   {
     id: 'var.t_points', tab: 'token/var', span: 4, form: 'stat', state: 'before', title: 'Points distributed',
-    info: "Points announced by Variational since the program began on 17 Dec 2025: 3,000,000 retroactive points plus weekly distributions. Excludes weeks 1, 2, 4 and 5, for which no figure was announced, and referral, boost and campaign points, for which no totals are published.",
-    source: 'Variational announcements', file: 'var',
+    info: "Announced points include 3M retroactive points and published weekly awards since 17 Dec 2025. Totals exclude weeks 1, 2, 4 and 5 and unpublished referral, boost and campaign awards.",
+    source: 'Variational announcements', file: 'var', asOfPath: 'points.through',
     figure: { path: 'points.total', unit: 'count', label: 'To week {n}', n: 'points.last_week' },
   },
   {
     id: 'var.t_fdvrev', tab: 'token/var', span: 4, form: 'stat', state: 'before', title: 'FDV to gross revenue',
-    info: "Polymarket-implied FDV one day after launch, divided by annualised gross revenue (the latest two-week period multiplied by 26). Variational reports gross revenue as spreads paid.",
+    info: "Polymarket’s implied fully diluted valuation one day after launch divided by annualised gross revenue. Annualised revenue equals the latest two weeks of trading spreads multiplied by 26.",
     source: 'Polymarket, Variational reports', file: 'var',
     figure: { path: 'fdv_revenue', unit: 'times', label: 'Polymarket-implied FDV' },
   },
   {
     id: 'var.t_inflow', tab: 'token/var', span: 4, form: 'stat', state: 'before', title: 'Treasury inflow to FDV',
-    info: "Annualised Protocol Treasury inflow, based on the last 30 days, as a percentage of Polymarket-implied FDV. Variational's documentation states an intention to use 100% of revenue directed to the treasury to buy and burn $VAR.",
+    info: "Treasury receipts over 30 days, annualised and divided by implied fully diluted valuation. Variational intends to use these funds for buybacks and burns. Actual purchases require separate evidence.",
     source: 'Arbitrum, Polymarket', file: 'var',
     figure: { path: 'inflow_fdv', unit: 'pct', label: 'Last 30 days' },
   },
   {
     id: 'var.fdv', tab: 'token/var', span: 6, rows: 2, state: 'before', title: 'FDV one day after launch, Polymarket-implied',
-    info: "Polymarket prices for \"Variational FDV above X one day after launch\", interpreted as probabilities. The implied median is the valuation at 50% probability, interpolated on a log scale between the two nearest strikes.",
+    info: 'Polymarket prices imply the probability of exceeding each valuation one day after launch. The median is the 50% threshold, interpolated on a log scale between adjacent valuations.',
     source: 'Polymarket', file: 'token', keys: ['fdv.strikes', 'fdv.history'],
     controls: [{
       key: 'view', label: 'View', default: 'strike', options: [
@@ -1069,7 +1071,7 @@ export const CATALOG = [
   },
   {
     id: 'var.launch', tab: 'token/var', span: 6, state: 'before', title: 'Token launch by date, Polymarket-implied',
-    info: "Polymarket prices for \"Will Variational launch a token by\" each date, interpreted as probabilities.",
+    info: 'Polymarket’s implied probability of a Variational token launch by each date.',
     source: 'Polymarket', file: 'token', shape: 'launch',
     unit: 'pct', agg: 'last', mark: 'line', dynamic: 'launch', keys: ['launch'],
     // until a market has seven daily readings the card shows current values as bars in one hue, not lines
@@ -1078,14 +1080,14 @@ export const CATALOG = [
   },
   {
     id: 'var.alloc', tab: 'token/var', span: 6, form: 'segmented', state: 'before', title: '$VAR supply at genesis, by allocation',
-    info: "Token allocation at genesis, per Variational's $VAR documentation. The Genesis Distribution is fully unlocked at launch; team and investor tokens are locked for 12 months and then unlock over at least three years.",
+    info: "The Genesis Distribution unlocks at launch. Team and investor allocations remain locked for 12 months, then unlock over at least three years.",
     source: 'Variational docs', file: 'token', keys: ['allocation'],
     colors: ['blue', 'teal', 'grey'],
   },
   {
     // the reader's entries stay in the browser
     id: 'var.calc', tab: 'token/var', span: 6, form: 'calc', state: 'before', title: 'Value of your points',
-    info: "Value per point equals FDV multiplied by the Genesis Distribution's 32% share of supply, divided by total points. Total points default to those Variational has announced; unannounced weeks and referral, boost and campaign points increase the actual total, so the realised value per point is likely lower.",
+    info: "Estimated value per point equals fully diluted valuation × 32% divided by total points. The default includes announced points only. Additional points reduce the estimate.",
     source: 'Polymarket, Variational announcements, Variational docs', file: 'var',
     controls: [
       { key: 'fdv', label: 'FDV', choices: 'fdv', options: [{ v: 'custom', label: 'Custom' }] },
@@ -1097,20 +1099,20 @@ export const CATALOG = [
   // tokens are over recipients by allocation size; then the largest recipients across the row); the holders
   {
     id: 'var.t_price', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Price',
-    info: "Last trade price in USD on the exchange with the most spot volume in the token, with its change over the preceding 24 hours; in the first day of trading, the change since the close of the first five minutes.",
+    info: "Last USD trade on the highest-volume covered spot exchange. Change compares with 24 hours earlier or, on day one, the first five-minute close.",
     source: 'Bybit', sourceFrom: 'market.exchange', file: 'var_live',
     figure: { path: 'market.price', unit: 'price', label: '24 hours', change: 'market.change_24h', or: { change: 'market.since_launch', label: 'Since launch' } },
   },
   {
     id: 'var.t_volume', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Volume, 24h',
-    info: "Trading volume over the trailing 24 hours on the exchange with the most spot volume in the token, as its own ticker reports it, in USD; where the token trades on several, their sum.",
+    info: "Sum of reported spot trading volume in USD across covered exchanges over the past 24 hours.",
     source: 'Bybit', sourceFrom: 'market.exchange', file: 'var_live',
     figure: { path: 'market.volume_24h', unit: 'usd', label: '{n}', n: 'market.volume_label', orLabel: 'Across venues' },
   },
   {
     // net buy volume (spec 42 item 4): market buys less market sells over the 24 hours, signed; the card below draws it
     id: 'var.t_net', tab: 'token/var', span: 3, form: 'stat', state: 'live', title: 'Net buy volume, 24h',
-    info: "Trades that bought the token at market less those that sold it, in USD, over the 24 hours to the time stated, read from each trade's taker side. The label names the exchanges whose trades are counted.",
+    info: "Buyer-initiated trades less seller-initiated trades in USD over the past 24 hours on the named exchanges. The order that took liquidity determines the side.",
     source: 'Exchanges', file: 'var_live',
     figure: { path: 'market.net_buy_24h', unit: 'usd', signed: true, label: '{n}', n: 'market.net_label' },
   },
@@ -1118,50 +1120,48 @@ export const CATALOG = [
     // on the page from the first minute: 0 until the first burn; its label is what the buyback cost where the buyer's
     // purchases are known, the unit otherwise
     // the money for buyback and burn, live from the first minute: the Protocol Treasury's inflow on Arbitrum, moving
-    // with every settlement transaction into it (varlive.js). The face says only `Buyback and burn` (the owner, 4 Dec
-    // 2026: "erase for"): never inflow, never that a buyback happened; the source and meaning are in the info text. The
-    // same title at every width
-    id: 'var.t_burn24', tab: 'token/var/buyback', span: 3, form: 'stat', state: 'live', title: 'Buyback and burn, 24h',
-    info: "Revenue directed to Variational's Protocol Treasury on Arbitrum in the 24 hours to the time stated, read from every USDC transfer into its address, with its change against the 24 hours before. Variational states it intends to use 100% of it to buy and burn $VAR.",
+    // USD receipts are distinct from verified purchases and token burns.
+    id: 'var.t_burn24', tab: 'token/var/buyback', span: 3, form: 'stat', state: 'live', title: 'Buyback funds received, 24h',
+    info: "USDC received by the Protocol Treasury in the past 24 hours versus the preceding 24 hours. Variational intends to use all receipts for buybacks and burns. Receipts alone do not establish purchases or burns.",
     source: 'Arbitrum', file: 'var_live', asOfPath: 'treasury.as_of',
     // spec 42: its change against the previous 24 hours
     figure: { path: 'treasury.inflow_24h', unit: 'usd', whole: true, change: 'treasury.change_24h' },
   },
   {
     // spec 42: the same money added up from the first trade, live; never the same figure as the 24-hour tile beside it
-    id: 'var.t_burn_all', tab: 'token/var/buyback', span: 3, form: 'stat', state: 'live', title: 'Buyback and burn, since launch',
-    info: "Revenue directed to Variational's Protocol Treasury from the token's first trade to the time stated, read from every USDC transfer into its address. Variational states it intends to use 100% of it to buy and burn $VAR.",
+    id: 'var.t_burn_all', tab: 'token/var/buyback', span: 3, form: 'stat', state: 'live', title: 'Buyback funds received since launch',
+    info: "USDC received by the Protocol Treasury since the first $VAR trade. Variational intends to use all receipts for buybacks and burns. Receipts alone do not establish purchases or burns.",
     source: 'Arbitrum', file: 'var_live', asOfPath: 'treasury.as_of', distinctFrom: 'treasury.inflow_24h',
     figure: { path: 'treasury.since_launch', unit: 'usd', whole: true, hideZero: true },
   },
   {
     id: 'var.t_claimed', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: '$VAR distributed',
     titleFrom: { path: 'token.symbol', format: '${} distributed' },
-    info: 'Total tokens sent from the Genesis Distribution contract to recipients. The USD value uses the current reference price.',
+    info: 'Tokens sent to recipients by the Genesis Distribution contract, valued at the current reference price.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', asOfPath: 'ledger_as_of',
     figure: { path: 'genesis_distribution.genesis.claimed', unit: 'tokens', price: 'market.price' },
   },
   {
     id: 'var.t_recipients', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'Recipient wallets',
-    info: 'Distinct wallet addresses that received tokens from the Genesis Distribution.',
+    info: 'Distinct wallets that received a Genesis Distribution payout. Each wallet counts once.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', asOfPath: 'ledger_as_of',
     figure: { path: 'genesis_distribution.genesis.recipients', unit: 'count' },
   },
   {
     id: 'var.t_held', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'Airdrop share still held by recipients',
-    info: 'Share of distributed tokens still in the original recipient wallets. Each token has equal weight.',
+    info: 'Distributed tokens still in the original recipient wallets divided by all tokens distributed. Larger allocations carry more weight.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', asOfPath: 'ledger_as_of',
     figure: { path: 'genesis_distribution.genesis.held_share', unit: 'pct', label: '{n} tokens', n: 'genesis_distribution.genesis.held', nUnit: 'tokens' },
   },
   {
     id: 'var.t_venues', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'Airdrop tokens to exchanges and DEXs, 24h',
-    info: 'Distributed tokens that recipients sent to recognized exchange addresses or DEX pools in the past 24 hours. The share is relative to all distributed tokens.',
+    info: 'Airdropped tokens sent directly to recognised exchanges or DEX pools in the past 24 hours. The percentage uses all tokens distributed. Transfers alone do not establish sales.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', asOfPath: 'ledger_as_of',
     figure: { path: 'genesis_distribution.genesis.to_venues_24h', unit: 'tokens', label: '{n} of tokens distributed', n: 'genesis_distribution.genesis.to_venues_share', nUnit: 'pct' },
   },
   {
-    id: 'var.t_exited', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'Recipients that fully exited',
-    info: 'Share of recipient wallets that still hold less than 0.1% of the airdrop tokens they received in their own wallet.',
+    id: 'var.t_exited', tab: 'token/var/genesis', span: 3, form: 'stat', state: 'live', title: 'Recipients holding below 0.1%',
+    info: 'Recipient wallets holding less than 0.1% of their original allocation, as a share of all recipients. A transfer to another wallet can qualify.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', asOfPath: 'ledger_as_of',
     figure: { path: 'genesis_distribution.genesis.exited_share', unit: 'pct', label: '{n} wallets', n: 'genesis_distribution.genesis.exited', nUnit: 'count' },
   },
@@ -1169,7 +1169,7 @@ export const CATALOG = [
     // the price as a line with the volume of each interval as bars beneath it, on one time axis; five-minute candles
     // while the window is young, hourly beyond (`buildPrice`)
     id: 'var.price', tab: 'token/var', span: 12, form: 'price', state: 'live', title: '$VAR price',
-    info: 'Closing price of each interval in USD, with its trading volume beneath, on the exchange with the most spot volume in the token: five-minute candles while they fit the range, hourly otherwise. High and low leave out the opening five minutes.',
+    info: 'USD closing price and volume on the highest-volume covered spot exchange. Intervals are five minutes for short ranges and hourly for longer ones. Highs and lows exclude the first five minutes.',
     source: 'Bybit', sourceFrom: 'market.exchange', file: 'var_live', keys: ['candles'],
     toggles: ['candles'],
     rates: [{ path: 'market.high', unit: 'price', label: 'High', pre: true }, { path: 'market.low', unit: 'price', label: 'Low', pre: true },
@@ -1177,7 +1177,7 @@ export const CATALOG = [
   },
   {
     id: 'var.net', tab: 'token/var', span: 12, state: 'live', title: 'Net buy volume',
-    info: "Trades that bought the token at market less those that sold it, in USD, per interval of the price chart above: above zero where buyers led, below where sellers did. Past 24 hours the total is the range's, since launch at All.",
+    info: "Buyer-initiated less seller-initiated volume in USD per price interval. Positive values indicate more buying. Longer ranges show the selected period’s total.",
     // the price card's own bars on its own axis (`netbars`, card.js buildNet), so the two read together
     source: 'Exchanges', file: 'var_live', form: 'netbars', keys: ['candles.n'], unit: 'usd', unitLabel: false,
   },
@@ -1185,7 +1185,7 @@ export const CATALOG = [
     // volume by exchange (spec 42): one row per exchange the relay reads, largest first, each one's own price and 24-hour
     // volume in USD (a KRW pair at that exchange's own rate) and its share of the sum, the Volume 24h tile's parts
     id: 'var.venues', tab: 'token/var', span: 12, form: 'rows', state: 'live', title: '$VAR spot volume by exchange, 24h',
-    info: "Each exchange's spot market in the token: its last price and its own 24-hour volume in USD, a won pair converted at the exchange's own won to USDT rate, and its share of the volume summed over every exchange listed.",
+    info: "Last spot price, 24-hour USD volume and share of tracked volume by exchange. Won pairs use each exchange’s own won–USDT rate.",
     source: 'Exchanges', file: 'var_live', keys: ['market.by_exchange'], list: 'market.by_exchange', showFirst: 10,
     // the pair under the exchange's name, so the four figures fit a phone
     columns: [{ field: 'exchange', label: 'Exchange', kind: 'text', sub: 'pair' },
@@ -1199,39 +1199,38 @@ export const CATALOG = [
     // beside it once buys are on chain: `spend`, USDC sent where the token file's `treasury.buy_to` names) or tokens
     // burned; beside the plot the latest transactions into the treasury, moving live. The days as a table are the next card
     id: 'var.burn', tab: 'token/var/buyback', span: 12, state: 'live', title: 'Buyback and burn',
-    info: 'Tokens sent to the burn address to date, against total supply. USD: revenue directed to the Protocol Treasury per UTC day, which Variational states it intends to use in full to buy and burn $VAR. Tokens: tokens burned per day, once burns occur. The list: its latest incoming transactions.',
+    info: 'Tokens sent to the burn address as a share of total supply. Daily USD amounts and recent transfers track funds received for buybacks. Only transfers to the burn address confirm burns.',
     source: 'On-chain, Arbitrum, Bybit', file: 'var_live', asOfAlso: { path: 'treasury.as_of', label: 'Protocol Treasury' },
     mark: 'bar', agg: 'sum', dailyUpTo: 90, toggles: ['cum'], unitLabel: false, siteEvents: false,
     controls: [BURN_UNIT],
     headline: { rule: 'value', path: 'burn.tokens', unit: 'tokens', label: '{n} of supply', n: 'burn.share', nUnit: 'pct' },
     progress: 'burn.share',
-    // the owner (4 Dec 2026): "drop the for there too"
-    rates: [{ path: 'treasury.today', unit: 'usd', whole: true, label: 'Buyback and burn today' }],
+    rates: [{ path: 'treasury.today', unit: 'usd', whole: true, label: 'Buyback funds received today' }],
     tape: { list: 'treasury.latest', receipts: true, n: 5, title: 'Latest inflows', field: 'usd', unit: 'usd', explorer: 'treasury.explorer' },
   },
   {
     // the same days as a table, its own card under the chart (the owner, 4 Dec 2026: "daily buyback table should belong
     // independently"): newest first, today's row moving live, ten rows and the pager; its own Unit, as cards keep theirs
-    id: 'var.burn_days', tab: 'token/var/buyback', span: 12, form: 'days', state: 'live', title: 'Buyback and burn, by day', tableOf: 'var.burn',
-    info: 'The amount of each UTC day, newest first. USD: revenue directed to the Protocol Treasury that day, which Variational states it intends to use in full to buy and burn $VAR. Tokens: tokens burned that day, once burns occur.',
+    id: 'var.burn_days', tab: 'token/var/buyback', span: 12, form: 'days', state: 'live', title: 'Buyback funds and burns by day', tableOf: 'var.burn',
+    info: 'USDC received for buybacks and $VAR transferred to the burn address by UTC day. Receipts and burns can occur on different days.',
     source: 'On-chain, Arbitrum', file: 'var_live', asOfAlso: { path: 'treasury.as_of', label: 'Protocol Treasury' },
     mark: 'bar', agg: 'sum', dailyUpTo: 90, siteEvents: false,
     controls: [BURN_UNIT],
   },
   {
     id: 'var.claimed', tab: 'token/var/genesis', span: 6, rows: 2, form: 'retention', state: 'live', title: 'Share of airdrop still held',
-    info: 'Each line shows a verified distribution wave. At each elapsed hour, the token-weighted share divides the tokens still in the original recipient wallets by the amount distributed in that wave by then. Lines end at the latest verified point.',
+    info: 'Each line tracks one verified distribution wave. At each hour, tokens remaining in recipient wallets are divided by tokens distributed so far in that wave.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', asOfPath: 'ledger_as_of', keys: ['genesis_retention.hours'],
   },
   {
     id: 'var.where', tab: 'token/var/genesis', span: 6, form: 'segmented', state: 'live', title: 'Airdrop distribution by destination, since launch',
-    info: 'Shows where the original allocations were held or sent. Unrelated balances are spent first, and direct returns restore the amount attributed to that destination. Each distributed token is counted once. Transfers beyond the first destination are outside coverage.',
+    info: 'Each airdropped token counts once, in the original wallet or at its first destination. Unrelated balances move first. Direct returns reduce the destination total. Later transfers are outside coverage.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', asOfPath: 'genesis_distribution.did.at', keys: ['genesis_distribution.did.rows'],
     list: 'genesis_distribution.did.rows', asOf: 'genesis_distribution.did.at', colorsBy: WHERE_COLORS, labelsBy: WHERE_LABELS,
   },
   {
     id: 'var.bands', tab: 'token/var/genesis', span: 6, form: 'hbar', state: 'live', title: 'Airdrop recipients by allocation size',
-    info: 'Groups recipient wallets by how many tokens they received. Switch between wallet counts and each group’s share of distributed tokens. The median is the middle amount received.',
+    info: 'Wallets grouped by allocation size, measured by wallet count or share of distributed tokens. The median is the middle allocation.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', asOfPath: 'ledger_as_of', keys: ['genesis_distribution.bands.rows'],
     list: 'genesis_distribution.bands.rows', category: 'Tokens received', oneHue: true, rowH: 32,
     controls: [{
@@ -1245,14 +1244,14 @@ export const CATALOG = [
   },
   {
     id: 'var.top', tab: 'token/var/genesis', span: 12, form: 'rows', state: 'live', title: 'Largest airdrop recipients',
-    info: 'Wallets ranked by the amount received. Held % divides the amount in the original recipient wallet by the amount received. The 24h column shows net transfers over the last 24 hours, excluding distributions. Exited wallets hold less than 0.1% of the amount received.',
+    info: 'Wallets ranked by allocation. Held measures the share remaining in the original wallet. Net transfers exclude distributions. The 0.1% threshold applies to each wallet’s allocation.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', asOfPath: 'genesis_recipients.at', keys: ['genesis_recipients.rows'],
     list: 'genesis_recipients.rows', pageSize: 10, sortable: true, opens: 'wallet',
     controls: [{
       key: 'show', label: 'Show', default: 'all', options: [
         { v: 'all', label: 'All', set: { rowsWhere: null } },
-        { v: 'holding', label: 'Holding', set: { rowsWhere: { field: 'exited', is: false } } },
-        { v: 'exited', label: 'Exited', set: { rowsWhere: { field: 'exited', is: true } } },
+        { v: 'holding', label: 'At least 0.1%', set: { rowsWhere: { field: 'exited', is: false } } },
+        { v: 'exited', label: 'Below 0.1%', set: { rowsWhere: { field: 'exited', is: true } } },
       ],
     }],
     columns: [
@@ -1268,24 +1267,24 @@ export const CATALOG = [
   {
     id: 'var.traded_again', tab: 'token/var/genesis', span: 12, form: 'tradingRetention', state: 'live',
     title: 'Recipients who traded again', source: 'On-chain Omni settlements', file: 'var_trading', keys: ['trading.daily'],
-    info: 'From the first verified payout, each 06:00 UTC reading counts distinct recipients with Omni spreads settled before their first payout. The share shows how many had spreads settled after payout in the past seven days. Settlement time can differ from trade time.',
+    info: 'Among recipients who traded before their first payout, the share who traded afterwards in the past seven days. Daily readings at 06:00 UTC use settled spreads, which can lag trades.',
   },
   {
     id: 'var.unlock', tab: 'token/var', span: 6, form: 'unlock', state: 'before', title: '$VAR supply unlocks',
-    info: "Unlock terms per Variational's $VAR documentation. The Genesis Distribution is fully unlocked at launch. Team and investor tokens are locked for 12 months and then unlock over at least three years; no further dates are specified. The Ecosystem Reserve is allocated at the Foundation's discretion, with no published schedule.",
+    info: "Genesis tokens unlock at launch. Team and investor tokens unlock over at least three years after a 12-month lock. The Foundation controls the Ecosystem Reserve. No detailed schedule is published.",
     source: 'Variational docs', file: 'var', keys: ['unlock'],
   },
   // ---- live: holders, from the chain
   {
     // spec 42: the count is the tile's; the chart prints no headline of its own
     id: 'var.t_holders', tab: 'token/var/holders', span: 3, form: 'stat', state: 'live', title: 'Holders',
-    info: 'Addresses holding more than a millionth of a token, other than the zero and burn addresses, at the time stated, from every transfer since the token was deployed. The change is against 24 hours earlier, or against launch in the first day.',
+    info: 'Addresses holding more than 0.000001 $VAR, excluding zero and burn addresses. Change compares with 24 hours earlier or with launch on the first day.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
     figure: { path: 'holders.count', unit: 'count', label: '24 hours', deltaPath: 'holders.change_24h', orDelta: { path: 'holders.since_launch', label: 'Since launch' } },
   },
   {
     id: 'var.t_wallets', tab: 'token/var/holders', span: 3, form: 'stat', state: 'live', title: 'Supply share of the top 100 wallets',
-    info: 'Share of total supply held by the 100 largest addresses without contract code (an account carrying only a delegation counts as one), leaving out the addresses {exchanges and} publish and those forwarding to them. The change is in points over seven days, once they exist.',
+    info: 'Share of supply held by the 100 largest wallets. Delegated accounts qualify. Other contracts, addresses published by {exchanges and} and wallets forwarding to them are excluded. Seven-day changes use percentage points.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live',
     figure: { path: 'holders.wallets_top.share', unit: 'pct', label: 'Of supply', changePp: 'holders.wallets_top.change_7d' },
   },
@@ -1294,7 +1293,7 @@ export const CATALOG = [
     // zero) below, per hour at 24H and per day beyond (per hour at every range while the token is seven days old or
     // less, as the net buy bars); the header prints the range's joined and left
     id: 'var.holders', tab: 'token/var/holders', span: 6, state: 'live', thin: false, title: 'Total, new and exiting holders',
-    info: 'Addresses holding more than a millionth of a token, other than the zero and burn addresses, at the end of each hour or day, from every transfer since deployment. Bars: addresses that joined (a balance from zero) and left (back to zero) in each hour or day.',
+    info: 'Addresses holding more than 0.000001 $VAR at each close, excluding zero and burn addresses. Entries start from zero. Exits return to zero.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', shape: 'ledger:hourly',
     // `pane`: the bars in their own band beneath the line on their own scale (a quiet day's fifty an hour stay visible
     // under eighteen thousand holders), as the volume under the price
@@ -1306,7 +1305,7 @@ export const CATALOG = [
   },
   {
     id: 'var.holder_bands', tab: 'token/var/holders', span: 6, form: 'hbar', state: 'live', title: 'Holders by token balance',
-    info: 'Holding addresses by balance, in bands of size: how many sit in each band, or the band\'s share of supply.',
+    info: 'Addresses grouped by $VAR balance, measured by address count or share of supply.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['holders.bands'],
     list: 'holders.bands', category: 'Balance', oneHue: true, rowH: 32,
     controls: [{
@@ -1319,7 +1318,7 @@ export const CATALOG = [
   {
     // a contract says what it is where the chain shows it, or where the project's own pages name it; a wallet, nothing
     id: 'var.holders_top', tab: 'token/var/holders', span: 12, form: 'rows', state: 'live', title: 'Largest holders',
-    info: 'Addresses ranked by balance, with the balance as a share of total supply and its change over the last seven days. A contract is named only where the chain shows what it is or the project documents it.',
+    info: 'Addresses ranked by balance, with supply share and seven-day balance change. Contract labels require on-chain evidence or project documentation.',
     source: 'On-chain', sourceFrom: 'token.chain', file: 'var_live', keys: ['holders.top'], list: 'holders.top', pageSize: 10, sortable: true, opens: 'wallet',
     columns: [
       { label: 'Wallet', field: 'address', kind: 'address', explorer: 'token.explorer', note: 'what' },
@@ -1330,7 +1329,7 @@ export const CATALOG = [
   },
   {
     id: 'var.multiples', tab: 'token/var', span: 12, form: 'multiples', state: 'before', title: 'FDV against revenue, Polymarket-implied',
-    info: "Each day's Polymarket-implied FDV relative to revenue known at that date: annualised gross revenue (the latest two-week period multiplied by 26) and annualised Protocol Treasury inflow (the preceding 30 days).",
+    info: "Daily implied fully diluted valuation divided by annualised revenue available that day. Gross revenue uses the latest two-week report × 26. Treasury receipts use the preceding 30 days.",
     source: 'Polymarket, Variational reports, Arbitrum', file: 'var', shape: 'sub:history',
     panels: [
       { key: 'rev', title: 'FDV to gross revenue', unit: 'times', agg: 'last', mark: 'line', series: [S('fdv_revenue', 'FDV to gross revenue', 'blue')] },
@@ -1341,26 +1340,26 @@ export const CATALOG = [
   // ------------------------------------------------------------------ Token · Rewards and points
   {
     id: 'rw.t_referral', tab: 'token/rewards', liveSpan: 6, span: 4, form: 'stat', title: 'Referral rewards paid',
-    info: "Total USDC paid to users' settlement pools from the referral reward wallet since the first payment. Referrers earn 5% of the spreads paid by the users they refer.",
-    source: 'Arbitrum', file: 'rewards',
+    info: "Total USDC paid to referrers’ settlement pools. Referrers earn 5% of the spreads their referrals pay.",
+    source: 'Arbitrum', file: 'rewards', throughSeries: 'dates',
     headline: { rule: 'sumAll', col: 'referral', label: 'Lifetime', unit: 'usd' },
   },
   {
     id: 'rw.t_refunds', tab: 'token/rewards', liveSpan: 6, span: 4, form: 'stat', title: 'Loss refunds paid',
-    info: "Total USDC paid to users' settlement pools from the loss refund wallet. The loss refund program ended in March 2026.",
-    source: 'Arbitrum', file: 'rewards',
+    info: "Total USDC paid to settlement pools under the loss refund programme, which ended in March 2026.",
+    source: 'Arbitrum', file: 'rewards', throughSeries: 'dates',
     headline: { rule: 'sumAll', col: 'loss_refund', label: 'Lifetime, ended Mar 2026', unit: 'usd' },
   },
   {
     id: 'rw.t_points', tab: 'token/rewards', state: 'before', span: 4, form: 'stat', title: 'Accounts receiving points, latest week',
-    info: "Number of accounts that received a share of the 150,000 Omni points distributed in the latest week, as announced by Variational.",
-    source: 'Variational announcements', file: 'token', shape: 'points',
+    info: "Accounts that shared the latest announced weekly distribution of 150,000 points.",
+    source: 'Variational announcements', file: 'token', shape: 'points', throughSeries: 'points',
     headline: { rule: 'last', col: 'accounts', label: 'Week {n}', unit: 'count', delta: 'pct' },
   },
   {
     id: 'rw.paid', tab: 'token/rewards', span: 12, coverage: 'referrals', title: 'Reward payouts by type',
-    info: "USDC paid to users' settlement pools from the referral reward wallet and the loss refund wallet, per UTC day. The loss refund program ended in March 2026. Wallet roles are inferred from payment patterns and reconcile with the totals Variational discloses.",
-    source: 'Arbitrum', file: 'rewards',
+    info: "USDC paid to settlement pools for referrals and loss refunds per UTC day. Wallet roles are inferred from transfers and checked against reported totals. Refunds ended in March 2026.",
+    source: 'Arbitrum', file: 'rewards', throughSeries: 'dates',
     unit: 'usd', agg: 'sum', mark: 'bar', stack: true, valueName: 'Rewards',
     series: [S('referral', 'Referral rewards', 'sky'), S('loss_refund', 'Loss refunds', 'grey')],
     toggles: ['cum'],
@@ -1368,14 +1367,14 @@ export const CATALOG = [
   },
   {
     id: 'rw.points', tab: 'token/rewards', state: 'before', span: 6, title: 'Accounts receiving weekly points',
-    info: "Number of accounts that received a share of the 150,000 Omni points distributed each Friday, as announced by Variational.",
-    source: 'Variational announcements', file: 'token', shape: 'points', keyPrefix: 'points.',
+    info: "Accounts sharing each Friday’s announced distribution of 150,000 Omni points.",
+    source: 'Variational announcements', file: 'token', shape: 'points', throughSeries: 'points', keyPrefix: 'points.',
     unit: 'count', agg: 'last', mark: 'bar', minPoints: 12,
     series: [S('accounts', 'Accounts', 'blue')],
   },
   {
     id: 'rw.claimants', tab: 'token/rewards', liveSpan: 12, span: 6, form: 'rows', title: 'Wallets ranked by referral rewards',
-    info: "Wallets ranked by total referral rewards received. Referrers earn 5% of the spreads paid by the users they refer.",
+    info: "Wallets ranked by cumulative referral payouts. Referrers earn 5% of referred users’ spreads. Payouts can continue after a referrer stops trading.",
     source: 'Arbitrum', file: 'rewards', keys: ['claimants'], list: 'claimants', pageSize: 10,
     columns: [
       { label: 'Wallet', field: 'wallet', kind: 'address' },

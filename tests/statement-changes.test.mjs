@@ -44,6 +44,8 @@ test('a period with missing volume cannot inflate implied basis points for the f
   const input = structuredClone(periods);
   input[0].volume = null;
   const rate = 'Gross revenue per dollar of volume, bps';
+  assert.equal(rows(input, 'all', true).Volume[0], '—');
+  assert.equal(rows(input, '30d', true).Volume[0], '$200K');
   assert.equal(rows(input, 'all', true)[rate][0], '—');
   assert.equal(rows(input, '30d', true)[rate][0], '30.00');
 });

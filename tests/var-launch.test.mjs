@@ -28,13 +28,31 @@ test('the launch file: a time and a venue the page reads, every address well for
   assert.equal(readLaunch({}), null);
   assert.equal(readLaunch(null), null);
   assert.equal(readLaunch({ at: AT, venues: [{ venue: 'nowhere', symbol: 'VARUSDT' }] }), null);
-  // the time as the relay reads it (Date.parse; tests/launch-facts.test.mjs): a venue it follows is never refused for it
-  assert.equal(Date.parse(readLaunch({ at: '10 Dec', venues: venueOnly.venues }).at), Date.parse('10 Dec'));
-  assert.equal(readLaunch({ at: 'not a time', venues: venueOnly.venues }).at, null, 'no time: the venues are watched at once');
+  for (const at of ['10 Dec', 'not a time', '2026-13-17T09:00Z', '2026-02-29T09:00Z', '2026-12-17T24:00Z', false]) {
+    const invalid = readLaunch({ ...venueOnly, at });
+    assert.equal(invalid, null);
+    assert.equal(armed(invalid, T0), false);
+    assert.equal(isFirstTrade(kl(0), invalid), false);
+    assert.equal(readLaunch({ ...venueOnly, from_time: at }), null);
+  }
+  assert.ok(readLaunch({ ...venueOnly, at: '2028-02-29T09:00:00Z' }));
   const l = readLaunch({ ...venueOnly, token: 'not an address', distributor: DIST.toUpperCase().replace('0X', '0x') });
   assert.equal(l.token, undefined);
   assert.equal(l.distributor, DIST);
   assert.ok(!armed(l, T0 - 180000) && armed(l, T0 - 120000), 'the venue is watched from two minutes before');
+});
+
+test('a malformed schedule keeps the page before launch despite a trading candle', t => {
+  const stages = [];
+  const s = start({ file: { token: null }, relay: {}, relayOpts: { WS: null, fetchImpl: null },
+    redraw() {}, status() {}, onStage: stage => stages.push(stage) });
+  const { sink } = s;
+  t.after(() => s.stop());
+  sink.launch({ ...venueOnly, at: '2026-02-29T09:00Z' });
+  sink.kline(kl(0));
+  assert.equal(s.stage, 'before');
+  assert.equal(s.file.token, null);
+  assert.equal(stages.length, 0);
 });
 
 test('a trade is a candle with turnover from a minute before the time: a pre-trading ticker or an early candle is not', () => {

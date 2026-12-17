@@ -97,7 +97,8 @@ class Compare(unittest.TestCase):
         self.assertEqual((c["omni_n"], c["omni"], c["hl"]), (2, 1.25, 0.6))   # the compare reading replaced exec's 07:00
         x = doc["range"]["All"]["XAU-SWAP"]["1m"]
         self.assertEqual((x["hl"], x["hl_fee"]), (3.0, 18.0))                  # trade[XYZ] gold, 9 bps a side
-        self.assertEqual(doc["range"]["All"]["XAU-SWAP"]["funding"], {"n": 0, "omni": None, "hl": None, "lighter": None})
+        self.assertEqual(doc["range"]["All"]["XAU-SWAP"]["funding"], {"n": 0, "omni": None, "hl": None, "lighter": None,
+                          "omni_n": 0, "hl_n": 0, "lighter_n": 0, "common_n": None})
 
     def test_a_sample_without_a_fee_reading_does_not_withhold_the_fee(self):
         # 11 Nov 2026: two of a swap's first twelve samples priced the book and read no fee; the other readings stand
@@ -279,6 +280,8 @@ class FloorAndSwitch(unittest.TestCase):
         self.assertEqual((c["hl"], c["hl_round"], c["hl_fee"]), (2.55, 0.0, 9.0))
         self.assertEqual((c["lighter"], c["lighter_fee"]), (None, None))         # seven samples: absent
         f = doc["range"]["7D"]["AAA-PERP"]["funding"]
+        self.assertEqual(c["common_n"], 12)  # third venue below threshold
+        self.assertEqual((f["omni_n"], f["hl_n"], f["lighter_n"], f["common_n"]), (12, 7, 0, None))
         self.assertEqual((f["n"], f["omni"], f["hl"]), (12, 0.1, None))         # seven readings: absent
         bad = json.loads(json.dumps(doc))
         bad["range"]["7D"]["AAA-PERP"]["100k"]["lighter"] = 4.0
@@ -295,6 +298,19 @@ class FloorAndSwitch(unittest.TestCase):
                 self.assertEqual(rep.rows[-1][2], "fail")
         finally:
             gate.STORE = saved
+
+    def test_disjoint_slots_and_bad_coverage_are_detected(self):
+        only_one = [{"omni_funding": 0, "hl_funding": None}] * 8 + [{"hl_funding": 0.2}] * 8
+        f = C.fund(only_one)
+        self.assertEqual((f["omni"], f["hl"], f["common_n"]), (0, 0.2, 0))
+        with mock.patch.dict(os.environ, {"VM_COMPARE_PUBLISH": "on"}), mock.patch.object(gate, "STORE", self.store):
+            doc = C.build(CONFIG, self.store, self.latest)
+            for field, key in (("100k", "common_n"), ("funding", "hl_n")):
+                bad = json.loads(json.dumps(doc))
+                bad["range"]["7D"]["AAA-PERP"][field][key] += 1
+                rep = gate.Report()
+                gate.check_execution_compare(rep, {"execution_compare": bad, "markets_latest": self.latest})
+                self.assertEqual(rep.rows[-1][2], "fail")
 
     def test_with_the_switch_off_compare_is_not_read(self):
         off = C.build(CONFIG, self.store, self.latest, C.read(self.store, CONFIG, wider=False))

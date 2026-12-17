@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Hub } from '../relay/hub.js';
-import { Relay } from '../relay/worker.js';
+import { Relay, factsOf, launchProblems } from '../relay/worker.js';
 import { DIST, TOKEN } from './relay-audit-kit.mjs';
 
 const at = '2026-12-06T12:30:00Z';
@@ -113,4 +113,39 @@ test('public hold does not replace the private rehearsal launch record', async (
   assert.equal(instance.publicVarHeld(), false);
   assert.equal(instance.effectiveFacts().token, TOKEN);
   assert.equal((await instance.fetch(req('/state'))).status, 404, 'anonymous rehearsal remains unavailable');
+});
+
+
+test('OPS schedule is checked on restore and refresh before authorizing a public launch', async t => {
+  t.mock.method(console, 'log', () => {});
+  const config = at => JSON.stringify({ ...facts, public_armed: true, at });
+  const live = await relay({ value: config(at) });
+  live.instance.notify = async () => {};
+  for (const bad of [false, 0, '2026-13-17T09:00Z', '2026-02-29T09:00Z', '2026-12-17T24:00Z', '10 Dec']) {
+    const value = config(bad);
+    const raw = JSON.parse(value);
+    assert.equal(factsOf(raw).at, bad);
+    assert.deepEqual(factsOf(raw).venues, []);
+    assert.ok(launchProblems(raw, value).some(p => p.part === 'at'));
+    const cold = await relay({ value });
+    live.update(value);
+    await live.instance.readOperator();
+    for (const { instance } of [cold, live]) {
+      assert.equal(instance.publicVarHeld(), true);
+      assert.deepEqual(instance.effectiveFacts().venues, []);
+      assert.deepEqual(await (await instance.fetch(req('/var-arm'))).json(), { public_armed: false });
+      const state = await (await instance.fetch(req('/state'))).json();
+      assert.equal(state.launch.at, null);
+      assert.equal(state.launch.public_armed, false);
+      assert.deepEqual(state.launch.venues, []);
+      assert.equal(state.launch.token, null);
+      assert.equal(state.first, null);
+    }
+  }
+  for (const valid of [undefined, null, '', at, '2028-02-29T09:00Z']) {
+    live.update(config(valid));
+    await live.instance.readOperator();
+    assert.equal(live.instance.publicVarHeld(), false);
+    assert.deepEqual(live.instance.effectiveFacts().venues, facts.venues);
+  }
 });

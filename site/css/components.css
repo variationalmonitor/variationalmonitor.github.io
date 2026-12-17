@@ -180,7 +180,7 @@ button.lg:active { opacity: 0.7; }
 /* ---------- popovers and menus (the surface is shared with the tooltip and the toast: base.css) ---------- */
 .pop { position: absolute; animation: pop-in var(--t-fast) var(--ease); }
 @keyframes pop-in { from { opacity: 0; transform: translateY(-2px); } }
-.pop-info { width: 304px; max-width: calc(100vw - 16px); padding: var(--sp-3) var(--sp-4); font: var(--fw-text) var(--fs-13)/var(--lh-13) var(--sans); letter-spacing: var(--tr-13); color: var(--text-2); }
+.pop-info { max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; width: 304px; max-width: calc(100vw - 16px); padding: var(--sp-3) var(--sp-4); font: var(--fw-text) var(--fs-13)/var(--lh-13) var(--sans); letter-spacing: var(--tr-13); color: var(--text-2); }
 .pop-info p + p { margin-top: var(--sp-2); }
 .pop-meta { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--line-strong); font: var(--fw-text) var(--fs-11)/var(--lh-11) var(--sans); letter-spacing: var(--tr-11); font-variant-numeric: var(--nums); color: var(--text-2); }
 .pop-meta-r { display: flex; gap: var(--sp-3); }
@@ -312,6 +312,7 @@ button.lg:active { opacity: 0.7; }
   font: var(--fw-label) var(--fs-13)/1 var(--sans); letter-spacing: var(--tr-13); font-variant-numeric: var(--nums); color: var(--text);
   transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
 }
+.calc-echo { min-height: 1lh; overflow-wrap: anywhere; }
 .calc-in::placeholder { color: var(--text-off); }
 .calc-in:hover { border-color: var(--line-hover); }
 .calc-in:focus { outline: none; border-color: var(--brand-line); background: var(--fill-hover); }
