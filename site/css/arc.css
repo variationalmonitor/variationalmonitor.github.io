@@ -6,8 +6,8 @@
 .rail>.qs-btn {background:#050c18aa;border-color:var(--line-strong);height:34px;padding-inline:10px;margin-bottom:20px;color:var(--text-3)}
 .rail>.qs-btn:hover,.rail>.qs-btn:focus-visible {border-color:var(--brand-line);color:var(--text)}
 .qs-k {background:var(--fill);border-color:var(--line-strong)}
-.nav-a,.nav-p {padding-inline:11px;min-height:33px;color:#b8c8de;font-weight:465}
-.nav-h {font-weight:530;font-size:11.5px;letter-spacing:.016em;margin:22px 0 3px;padding-inline:11px;color:#8196b2}
+.nav-a,.nav-p {padding-inline:11px;min-height:36px;font-size:14px;line-height:18px;padding-block:9px;color:#b8c8de;font-weight:465}
+.nav-h {font-weight:530;font-size:12px;letter-spacing:.016em;margin:22px 0 3px;padding-inline:11px;color:#8196b2}
 .nav-g {margin-left:17px}
 .nav-g::before {background:linear-gradient(#699dff38,#699dff12)}
 .nav-tag {font-size:10px;letter-spacing:.01em;line-height:16px;border-radius:5px;color:#9eafc9;background:#89abed0e;padding:0 6px}
@@ -15,11 +15,15 @@
 .nav-a[aria-current=page]::before {background:#62c6ff;box-shadow:0 0 9px #279bff}
 .nav-g .nav-a[aria-current=page]::before {left:-7.5px}
 .rail-foot {height:55px}
+@media(max-height:940px) {
+ .nav-h {margin-top:14px}
+ .rail>.lockup {height:56px}
+}
 @media(min-width:761px) and (max-height:890px) {
  .rail>.lockup {height:52px}
- .nav-h {margin-top:14px}
- .nav-a,.nav-p{min-height:30px;padding-block:7px}
- .rail>.qs-btn {margin-bottom:14px}
+ .nav-h {margin-top:10px}
+ .nav-a,.nav-p{min-height:32px;padding-block:7px}
+ .rail>.qs-btn {margin-bottom:10px}
 }
 @media(min-width:761px) {
  :root {--hd-h:92px; --hd-tuck:28px}

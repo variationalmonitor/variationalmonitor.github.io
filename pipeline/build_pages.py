@@ -15,9 +15,8 @@ so the copy serves its path as the front page serves `/`. A path without a file 
 Preview images (qa/og/pages.mjs draws them in the publish job, after the gate): og/<page path>.png for every page and
 for the 30 largest markets by the latest table's 24-hour volume (ties by ticker, as market/<TICKER>.json `facts.rank`
 orders them); every other market names the Markets page's image. og/index.json lists the images to draw; ci/live.py og
-keeps the deployed image wherever one was not drawn. The image address carries the data's UTC day (`?v=20261203`): a
-preview cached by its image address is at most a day old, and the 700-odd page files change once a day, not at every
-hourly deploy (the images themselves are redrawn every hour at the same address).
+keeps the deployed image wherever one was not drawn. Each publish gives shared images a new URL based on
+the build time, even if the underlying reading is unchanged.
 
 Descriptions with figures (pages.json `described` and `market_described`): a page's description carries two or three of
 its own headline figures as of the latest complete UTC day, the day before meta.json's data_as_of, read from the files the
@@ -308,8 +307,7 @@ def build(data=SITE_DATA):
     tickers = read_json(os.path.join(data, "market", "index.json")).get("tickers") or []
     origin = origin_of(template)
     as_of = meta.get("data_as_of") or meta.get("built_at") or ""
-    # the data's UTC day (20261203): a cached preview is at most a day old, and the page files change once a day
-    version = re.sub(r"\D", "", as_of[:10]) or "0"
+    version = re.sub(r"\D", "", meta.get("built_at") or as_of) or "0"
     home = pages[0]["id"]
     markets_page = next((p for p in pages if p.get("sub") == "market"), None)
     missing = [p["id"] for p in pages if p["id"] not in cfg["pages"]]
@@ -358,7 +356,8 @@ def build(data=SITE_DATA):
         title = page_title(p, home)
         desc = desc_of(p["id"])
         files[p["id"] + "/index.html"] = shell(head_block(title, desc, "%s/%s" % (origin, p["id"]), image_of(p["id"]), title))
-        images.append({"file": "og/%s.png" % p["id"], "path": "/" + p["id"], "title": title, "name": p["label"],
+        label = "Before launch" if dormant and p["id"] == "token/var" else p["label"]
+        images.append({"file": "og/%s.png" % p["id"], "path": "/" + p["id"], "title": title, "name": label,
                        "section": p["section"], "figures": figures_of(cfg, p["id"], data)})
 
     if markets_page:

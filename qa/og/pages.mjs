@@ -15,6 +15,7 @@
 // else the installed Chrome (VM_BROWSER as in qa/render.mjs).
 
 import { createServer } from 'node:http';
+import { arc, style } from './arc.mjs';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve, extname, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,11 +44,9 @@ async function main() {
   const manifest = JSON.parse(readFileSync(join(SITE, 'og', 'index.json'), 'utf8'));
   const meta = JSON.parse(readFileSync(join(SITE, 'data', 'meta.json'), 'utf8'));
   const items = manifest.images || [];
+  if (!items.length || new Set(items.map(it => it.file)).size !== items.length) throw new Error('Missing or duplicate preview targets');
   const host = String(manifest.origin || 'https://varmonitor.xyz').replace(/^https?:\/\//, '');
-  const index = readFileSync(join(SITE, 'index.html'), 'utf8');
-  const mark = index.match(/<svg class="mark"[\s\S]*?<\/svg>/);
-  if (!mark) throw new Error('index.html: no <svg class="mark">');
-  const card = readFileSync(join(HERE, 'page.html'), 'utf8').replace('<!--MARK-->', mark[0]);
+  const card = readFileSync(join(HERE, 'page.html'), 'utf8').replace('<!--STYLE-->', style).replace('<!--MARK-->', arc);
 
   // the built site as the host serves it: a file, else the page file of a path; the card page from memory
   const server = createServer((req, res) => {
@@ -82,6 +81,12 @@ async function main() {
     await draw.setViewportSize({ width: 1200, height: 630 });
     await draw.goto(`${base}/__og/page.html`);
     await draw.waitForFunction(() => window.__ready === true, null, { timeout: 10000 });
+    // A missing shared asset affects every image. Fail once before writing any files.
+    await draw.evaluate(async () => {
+      for (const img of document.images) {
+        try { await img.decode(); } catch { throw new Error('Cannot decode ' + img.getAttribute('src')); }
+      }
+    });
     log(`browser ${browser.version()}, ${items.length} images to draw`);
 
     const settled = title => site.waitForFunction(t => {
@@ -111,15 +116,17 @@ async function main() {
     }, ids || null);
 
     let first = true;
-    for (const it of items) {
+    // Retry transient failures after giving every other page a first pass.
+    const queue = items.slice();
+    for (const [index, it] of queue.entries()) {
       if (left() < 1500) { log(`budget reached: ${items.length - drawn} images left as they were`); break; }
       try {
-        if (first) { await site.goto(base + it.path, { waitUntil: 'load' }); first = false; }
+        if (first || index >= items.length) { await site.goto(base + it.path, { waitUntil: 'load' }); first = false; }
         else await site.evaluate(h => { history.pushState(null, '', h); dispatchEvent(new PopStateEvent('popstate', { state: null })); }, it.path);
         await settled(it.title);
         const figs = it.figures === false ? [] : await figures(Array.isArray(it.figures) ? it.figures : null);     // a bare page (pages.json `bare`): its name only
         const ok = await draw.evaluate(x => window.draw(x), { ...it, address: host + it.path, asOf: meta.data_as_of, figures: figs });
-        if (!ok) { log(`${it.path}: a face did not load; not saved`); continue; }
+        if (!ok) throw new Error('Preview font unavailable');
         const png = await draw.screenshot({ type: 'png', clip: { x: 0, y: 0, width: 1200, height: 630 } });
         const out = join(SITE, it.file);
         if (!normalize(out).startsWith(join(SITE, 'og') + sep)) throw new Error(`${it.file} is outside og/`);
@@ -128,6 +135,7 @@ async function main() {
         renameSync(out + '.tmp', out);
         drawn++;
       } catch (e) {
+        if (index < items.length) queue.push(it);
         log(`${it.path}: ${String(e && e.message || e).split('\n')[0]}`);
       }
     }

@@ -4230,7 +4230,7 @@ def check_pages(rep, docs):
     origin = re.search(r'<meta property="og:url" content="(https://[^/"]+)/', template).group(1)
     pages, markets = nav_pages()
     as_of = (docs.get("meta") or {}).get("data_as_of") or ""
-    v = as_of[:10].replace("-", "")       # the data's UTC day
+    v = re.sub(r"\D", "", (docs.get("meta") or {}).get("built_at") or as_of) or "0"
     tickers = [t for t in (docs.get("market/index") or {}).get("tickers") or [] if re.match(r"^[A-Za-z0-9._-]{1,80}$", t)]
     rank = {t: ((docs.get("market/" + t) or {}).get("facts") or {}).get("rank") for t in tickers}
     own = {t for t, r in rank.items() if isinstance(r, int) and r <= OWN_IMAGES}
@@ -4347,7 +4347,7 @@ def check_pages(rep, docs):
     rep.check("page", "page files: one per page and market address, the shell with its own head, sitemap, robots, images to draw",
               problems[:40] + (["... and %d more" % (len(problems) - 40)] if len(problems) > 40 else []),
               "%d page and %d market files in %s, %d preview images to draw; %d descriptions carry figures as of %s, each tied to "
-              "its data file" % (len(pages), len(tickers), SITE_ROOT, len(pages) + len(own), described["n"], day))
+              "its data file" % (len(pages), len(tickers), SITE_ROOT, len(pages) - len(asleep) + len(own), described["n"], day))
 
 
 def html_escape(text):

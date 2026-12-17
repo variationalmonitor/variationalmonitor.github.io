@@ -9,6 +9,7 @@
 // so the dev server need not be running. Exits 1 if a face falls back or the card fails to draw.
 // Browser: the installed Google Chrome (Playwright's bundled Chromium is not installed here).
 
+import { arc, style } from './arc.mjs';
 import { readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,11 +41,8 @@ const lo = Math.min(...pick.map(([, v]) => v)), hi = Math.max(...pick.map(([, v]
 const points = pick.map(([i, v]) => [+(i / last).toFixed(4), +((v - lo) / (hi - lo)).toFixed(4)]);
 
 // the page: the mark comes from the site's own lockup, so the two stay identical
-const index = readFileSync(join(SITE, 'index.html'), 'utf8');
-const mark = index.match(/<svg class="mark"[\s\S]*?<\/svg>/);
-if (!mark) throw new Error('site/index.html: no <svg class="mark"> found');
 const html = readFileSync(join(HERE, 'card.html'), 'utf8')
-  .replace('<!--MARK-->', mark[0])
+  .replace('<!--STYLE-->', style).replace('<!--MARK-->', arc)
   .replace('/*POINTS*/null', JSON.stringify(points));
 
 const TYPES = { '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
@@ -81,7 +79,7 @@ try {
   await cdp.send('DOM.enable');
   await cdp.send('CSS.enable');
   const { root } = await cdp.send('DOM.getDocument');
-  const want = { '.lk > span': 'Geist', '#line': 'Inter', '#url': 'Geist Mono', '#by': 'Inter', '#by span': 'Inter' };
+  const want = { '.vm-name span': 'Inter', '.vm-name span + span': 'Inter', '#line': 'Geist', '#url': 'Geist Mono', '#by': 'Geist', '#by span': 'Geist' };
   const used = {};
   for (const [sel, family] of Object.entries(want)) {
     const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: sel });

@@ -112,9 +112,9 @@ class Pages(Fixture):
     def test_the_30_largest_markets_have_their_own_image_the_rest_the_markets_page(self):
         img = lambda t: self.tag("omni/markets/%s/index.html" % t, r'<meta property="og:image" content="([^"]+)"')
         for t in self.top:
-            self.assertEqual(img(t), "https://varmonitor.xyz/og/omni/markets/%s.png?v=20261203" % t)
+            self.assertEqual(img(t), "https://varmonitor.xyz/og/omni/markets/%s.png?v=20261203020500" % t)
         for t in set(self.tickers[:-1]) - set(self.top):
-            self.assertEqual(img(t), "https://varmonitor.xyz/og/omni/markets.png?v=20261203")
+            self.assertEqual(img(t), "https://varmonitor.xyz/og/omni/markets.png?v=20261203020500")
         manifest = json.loads(self.read("og/index.json"))["images"]
         self.awake = [p for p in self.pages if not p.get("live_only")]
         self.assertEqual(len(manifest), len(self.awake) + 30)
@@ -124,6 +124,7 @@ class Pages(Fixture):
         # the $VAR page's first figures are multiples: its image carries its name only, and its text names no FDV
         bare = {m["path"]: m["figures"] for m in manifest[:len(self.awake)]}
         self.assertIs(bare["/token/var"], False)
+        self.assertEqual(next(m["name"] for m in manifest if m["path"] == "/token/var"), "Before launch")
         # the $VAR group's other pages (spec 37) carry their name alone before the launch too
         var_group = {"/token/var", "/token/var/buyback", "/token/var/genesis", "/token/var/holders"}
         self.assertTrue(all(bare[k] is False for k in var_group if k in bare))

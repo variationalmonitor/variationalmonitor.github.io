@@ -14,21 +14,17 @@
   canvas { position: absolute; left: 0; top: 0; width: 1200px; height: 630px; }
   .t { position: absolute; left: 72px; white-space: nowrap; }
 
-  /* the rail's lockup (site/css/base.css .lk), the same rules in em so it scales with one font-size */
-  .lk { display: inline-flex; align-items: center; gap: 0.6em; white-space: nowrap; font: 600 15px/1 var(--sans); letter-spacing: -0.015em; color: var(--text); }
-  .lk .mark { width: 1.7467em; height: 1.2667em; flex: none; }
-
-  /* the line and the credit keep Inter, the face this card was first drawn in (tokens.css keeps it declared) */
-  .line { font: 400 30px/1 "Inter", sans-serif; color: var(--text-2); }
+  .line { font: 400 30px/1 var(--sans); color: var(--text-2); }
   .url { font: 400 20px/1 var(--mono); color: var(--text-3); }
   /* the footer credit (base.css .foot .by), scaled up */
-  .by { left: auto; right: 72px; font: 500 22px/1 "Inter", sans-serif; color: var(--text-3); }
+  .by { left: auto; right: 72px; font: 500 22px/1 var(--sans); color: var(--text-3); }
   .by span { color: var(--text-2); }
 </style>
+<!--STYLE-->
 </head>
 <body>
 <canvas id="c" width="1200" height="630"></canvas>
-<div class="t" id="lockup"><span class="lk"><!--MARK--><span>Variational Monitor</span></span></div>
+<div class="t" id="lockup"><!--MARK--></div>
 <div class="t line" id="line">Independent analytics for Variational</div>
 <div class="t url" id="url">varmonitor.xyz</div>
 <div class="t by" id="by">by <span>Ponyo</span></div>
@@ -49,12 +45,13 @@ const FLOOR = 6;       // the curve's lowest point above the bottom edge, so the
   const ctx = document.getElementById('c').getContext('2d');
 
   await Promise.all([
-    document.fonts.load('600 100px "Geist"', 'Variational Monitor'),
-    document.fonts.load('400 30px "Inter"', 'Independent'),
-    document.fonts.load('500 22px "Inter"', 'by Ponyo'),
+    document.fonts.load('630 100px "Inter"', 'Variational Monitor'),
+    document.fonts.load('400 30px "Geist"', 'Independent'),
+    document.fonts.load('500 22px "Geist"', 'by Ponyo'),
     document.fonts.load('400 20px "Geist Mono"', 'variational'),
   ]);
   await document.fonts.ready;
+  await Promise.all([...document.images].map(img => img.decode()));
 
   // cap height of a face, from the ink of "H"
   const capOf = (font) => { ctx.font = font; return ctx.measureText('H').actualBoundingBoxAscent; };
@@ -62,7 +59,7 @@ const FLOOR = 6;       // the curve's lowest point above the bottom edge, so the
   const baselineOf = (el) => {
     const p = document.createElement('span');
     p.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
-    (el.querySelector('.lk > span') || el).appendChild(p);
+    (el.querySelector('.vm-name > span') || el).appendChild(p);
     const y = p.getBoundingClientRect().top;
     p.remove();
     return y;
@@ -71,17 +68,17 @@ const FLOOR = 6;       // the curve's lowest point above the bottom edge, so the
 
   // lockup: size the name by its cap height, then put the mark's top on the top margin
   const lk = document.querySelector('.lk');
-  const size = CAP / (capOf('600 100px "Geist"') / 100);
+  const size = CAP / (capOf('630 100px "Inter"') / 100);
   lk.style.fontSize = size.toFixed(2) + 'px';
   const lockup = document.getElementById('lockup');
-  moveBy(lockup, M - lk.querySelector('.mark').getBoundingClientRect().top);
+  moveBy(lockup, M - lk.querySelector('img').getBoundingClientRect().top);
   // the lockup's foot: the lower of the name's baseline and the mark's bottom (centred on the name, the mark reaches
   // below the baseline)
-  const lockFoot = Math.max(baselineOf(lockup), lk.querySelector('.mark').getBoundingClientRect().bottom);
+  const lockFoot = Math.max(baselineOf(lockup), lk.querySelector('img').getBoundingClientRect().bottom);
 
   // the line beneath: its cap top GAP below the lockup's foot
   const line = document.getElementById('line');
-  moveBy(line, (lockFoot + GAP + capOf('400 30px "Inter"')) - baselineOf(line));
+  moveBy(line, (lockFoot + GAP + capOf('400 30px "Geist"')) - baselineOf(line));
 
   // bottom texts: baselines on the bottom margin
   for (const id of ['url', 'by']) {
