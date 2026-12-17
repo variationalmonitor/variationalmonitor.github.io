@@ -19,11 +19,25 @@
  .nav-h {margin-top:14px}
  .rail>.lockup {height:56px}
 }
+/* Desktop rail only. Keep the phone bar and drawer at their existing sizes. */
+@media(min-width:761px) {
+ .rail>.lockup {justify-content:center;padding-inline:0}
+ .rail .lk {font-size:20px;gap:8px}
+ .rail .lk img {height:20px}
+ .rail .nav-a,.rail .nav-p {font-size:16px;line-height:20px;padding-block:8px;min-height:36px;align-items:center}
+ .rail .nav-h {font-size:14px;line-height:16px;margin-top:12px}
+ .rail .nav-tag {font-size:11px}
+ .rail>.qs-btn {font-size:14px;margin-bottom:15px}
+}
 @media(min-width:761px) and (max-height:890px) {
  .rail>.lockup {height:52px}
- .nav-h {margin-top:10px}
- .nav-a,.nav-p{min-height:32px;padding-block:7px}
- .rail>.qs-btn {margin-bottom:10px}
+ .rail .nav-h {margin-top:9px}
+ .rail .nav-a,.rail .nav-p {min-height:32px;padding-block:6px}
+ .rail>.qs-btn {margin-bottom:9px}
+}
+@media(min-width:761px) and (min-height:950px) {
+ .rail .nav-a,.rail .nav-p {min-height:39px}
+ .rail .nav-h {margin-top:17px}
 }
 @media(min-width:761px) {
  :root {--hd-h:92px; --hd-tuck:28px}
