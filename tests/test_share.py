@@ -407,6 +407,22 @@ CFG = {"venues": [
 
 
 class Ratios(unittest.TestCase):
+    def test_weekly_change_pairs_the_same_slot_before_rounding(self):
+        t = datetime(2026, 12, 17, 10)
+        old = t - timedelta(days=7)
+        refs = [FakeRef(old, vol="100"), FakeRef(t, vol="120")]
+        prev = reading(old + timedelta(minutes=1), 10, {"binance_futures": (50, 30)})
+        now = reading(t + timedelta(minutes=2), 20, {"binance_futures": (25, 15)})
+        current, _ = share.latest_block(CFG, now, refs[-1])
+        week = share.weekly_change(CFG, [prev, now], refs, current, refs[-1])
+        self.assertEqual(week["omni_at"], share.iso(old))
+        self.assertAlmostEqual(week["delta"]["vol_binance"], 20 / 300, places=9)
+        self.assertEqual(week["delta"]["oi_binance"], 0)
+        self.assertIsNone(week["delta"]["vol_hyperliquid"])
+        self.assertIsNone(share.weekly_change(CFG, [now], refs, current, refs[-1]))
+        self.assertIsNone(share.weekly_change(CFG, [prev], [FakeRef(old - timedelta(minutes=30))], current, refs[-1]))
+
+
     def test_seven_day_ratio_needs_seven_known_days_of_both(self):
         days = ["2026-11-%02d" % d for d in range(1, 11)]
         omni = {d: 10.0 for d in days}

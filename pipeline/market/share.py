@@ -136,6 +136,32 @@ def latest_block(cfg, reading, ref):
     return {"at": iso(reading["fetched_at"]), "omni_at": iso(ref.t), "btc_usd": px, "rows": rows, "tiles": tiles}, missing
 
 
+def weekly_change(cfg, readings, refs, current, ref):
+    """Same UTC snapshot seven days earlier, with its own venue quotes and BTC price."""
+    target = ref.t - timedelta(days=7)
+    candidates = [r for r in readings if target <= r["fetched_at"] <= target + timedelta(minutes=PAIR_MIN)]
+    # Prefer the closest matching collection offset if a publish ran twice.
+    wanted = datetime.strptime(current["at"], "%Y-%m-%dT%H:%M:%SZ") - timedelta(days=7)
+    for rd in sorted(candidates, key=lambda r: abs(r["fetched_at"] - wanted)):
+        reading, prior_ref = pair([rd], refs)
+        if not reading or prior_ref.t != target:
+            continue
+        prior, _ = latest_block(cfg, reading, prior_ref)
+        now, then = ({row["key"]: row for row in block["rows"]} for block in (current, prior))
+        changes = {}
+        for key in current["tiles"]:
+            metric, venue = key.split("_", 1)
+            field = "volume_24h" if metric == "vol" else "oi"
+            # Subtract before rounding. Missing observations never count as zero.
+            def level(rows):
+                denominator = rows.get(venue, {}).get(field)
+                return rows["omni"][field] / denominator if denominator else None
+            a, b = level(now), level(then)
+            changes[key] = round(a - b, 10) if a is not None and b is not None else None
+        return {"at": prior["at"], "omni_at": prior["omni_at"], "delta": changes}
+    return None
+
+
 def window_sums(omni_days, venue_days, days):
     """{day: (Omni's sum, the venue's sum)} over the seven days to each day; every day of both must be known."""
     out = {}
@@ -262,6 +288,7 @@ def build(volume, oi, peers, refs, store=STORE, log=print):
                     "coingecko_volume": min(vol_fetched) if all(vol_fetched) else None, "defillama": peers["as_of"]},
         "venues": [{"key": v["key"], "name": v["name"], "kind": KIND_LABEL[v["kind"]], "chart": bool(v.get("chart"))} for v in venues],
         "latest": latest,
+        "week_ago": weekly_change(cfg, readings, refs, latest, ref) if latest else None,
         "dates": dates,
         "volume_7d": {v["key"]: [series_v[v["key"]].get(d) for d in dates] for v in charted},
         "oi": {v["key"]: [series_o[v["key"]].get(d) for d in dates] for v in charted},

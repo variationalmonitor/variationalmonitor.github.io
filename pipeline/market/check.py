@@ -199,6 +199,8 @@ def check_share(k, s, vol, oi, peers):
     ref = next((r for r in refs if r.key == lt["omni_at"]), None)
     om = next(r for r in rows if r["omni"])
     if k.ok(ref is not None, "share latest: no snapshot %s" % lt["omni_at"]):
+        k.ok(s.get("week_ago") == share_mod.weekly_change(cfg, readings, live_refs, lt, ref),
+             "share: seven-day tile changes differ from the paired readings")
         ov, oo = share_mod.omni_at(ref)
         k.ok(c(om["volume_24h"]) == c(ov) and c(om["oi"]) == c(oo), "share latest: Omni %s / %s, snapshot %s / %s" % (om["volume_24h"], om["oi"], ov, oo))
     rd = next((r for r in readings if share_mod.iso(r["fetched_at"]) == lt["at"]), None)

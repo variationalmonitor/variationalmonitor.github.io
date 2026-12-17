@@ -1436,7 +1436,8 @@ function headlineOf(entry, cfg, file, app, opts = {}) {
     if (o && hd.deltaPath) {
       let d = pick(file, hd.deltaPath), lab = label;
       if (!Number.isFinite(d) && hd.or) { d = pick(file, hd.or.deltaPath); lab = hd.or.label; }
-      o = { ...o, label: lab, delta: Number.isFinite(d) ? { v: d, unit } : null };
+      o = { ...o, label: Number.isFinite(d) && hd.deltaLabel ? hd.deltaLabel : lab,
+        delta: Number.isFinite(d) ? { v: d, unit: hd.deltaUnit || unit } : null };
     }
     return o && typeof sfx === 'string' && /^[A-Za-z0-9$]{1,12}$/.test(sfx) ? { ...o, text: `${fmt(v, unit)}\u00a0${sfx}` } : o;
   }
@@ -2086,7 +2087,7 @@ export class Card {
       const d = hd.delta, txt = fmt(d.v, d.unit, { sign: true });
       const dir = /[1-9]/.test(txt) ? (d.v > 0 ? 'up' : 'down') : 'flat';
       const days = rangeDays(this.app.G.range, refOf(this.app));
-      kids.push(h('span', { class: `hl-d ${dir}`, title: Number.isFinite(days) && view.type === 'time' && view.grain !== 'p' && view.grain !== 'wk' ? `Change versus the preceding ${days} days` : 'Change versus the preceding period' },
+      kids.push(h('span', { class: `hl-d ${dir}`, title: this.entry.headline?.deltaLabel ? 'Change versus seven days earlier' : Number.isFinite(days) && view.type === 'time' && view.grain !== 'p' && view.grain !== 'wk' ? `Change versus the preceding ${days} days` : 'Change versus the preceding period' },
         dir === 'flat' ? null : icon(dir), h('span', { text: txt })));
     }
     const label = shortLabel(this.entry.id, hd.label, view);
