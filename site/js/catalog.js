@@ -190,28 +190,28 @@ export const CATALOG = [
   // figures here are Omni plus Pro. A tile marked `spark` draws its own series (the counter, or the running sum of
   // what it adds up) as a faint line along its bottom edge.
   {
-    id: 'ov.t_volume', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Cumulative volume', pointer: 'mk.volume',
+    id: 'ov.t_volume', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Volume', pointer: 'mk.volume',
     info: "Total USD notional traded on Variational since launch, as reported by the Omni API's cumulative volume counter.",
     source: 'Omni API', file: 'volume_daily',
-    headline: { rule: 'last', col: 'cumulative', label: 'All time', unit: 'usd' },
+    headline: { rule: 'last', col: 'cumulative', label: 'Since launch', unit: 'usd' },
   },
   {
-    id: 'ov.t_revenue', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Cumulative gross revenue', pointer: 'fin.cumulative',
+    id: 'ov.t_revenue', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Gross revenue', pointer: 'fin.cumulative',
     info: "Total spread paid by traders, which Variational reports as spreads paid, summed across its biweekly updates since 6 Mar 2026, the first to disclose it. Company-reported and unaudited.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     headline: { rule: 'sumAll', col: 'spreads_paid', label: 'Since Feb 2026', unit: 'usd' },
   },
   {
-    id: 'ov.t_profit', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Cumulative net profit', pointer: 'fin.cumulative',
+    id: 'ov.t_profit', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Net profit', pointer: 'fin.cumulative',
     info: "Gross revenue less market-making costs and user rewards, summed across Variational's biweekly updates since 6 Mar 2026, the first to disclose it. Company-reported and unaudited.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     headline: { rule: 'sumAll', col: 'net_profit', label: 'Since Feb 2026', unit: 'usd' },
   },
   {
-    id: 'ov.t_accounts', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Accounts funded since launch', pointer: 'ac.new',
+    id: 'ov.t_accounts', tab: 'overview', span: 3, form: 'stat', spark: true, title: 'Funded accounts', pointer: 'ac.new',
     info: "Accounts that have received at least one deposit since launch. Each Omni account holds its funds in its own settlement pool on Arbitrum.",
     source: 'Arbitrum', file: 'accounts',
-    headline: { rule: 'sumAll', col: 'first_funded', label: 'All time', unit: 'count' },
+    headline: { rule: 'sumAll', col: 'first_funded', label: 'Since launch', unit: 'count' },
   },
   {
     id: 'ov.volume', tab: 'overview', span: 12, title: 'Trading volume', pointer: 'mk.volume',
@@ -222,7 +222,7 @@ export const CATALOG = [
     series: [S('total', 'Volume', 'blue')],
     // stacked by the file's crypto and TradFi split where it has one; other days are one grey Not split bar.
     // Until the file carries the split, the total is drawn alone.
-    splitBy: { total: 'total', parts: [S('split.crypto', 'Crypto', 'blue'), S('split.tradfi', 'TradFi', 'coral')] },
+    splitBy: { total: 'total', parts: [S('split.crypto', 'Crypto', 'blue'), S('split.tradfi', 'TradFi', 'amber')] },
     // Cumulative draws the pipeline's own running total, never a sum made in the browser
     cumulative: { col: 'cumulative', label: 'Cumulative volume', headline: 'All time' },
     toggles: ['cum'],

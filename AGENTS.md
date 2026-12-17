@@ -126,8 +126,8 @@ old Cloudflare archive URLs no longer serve data. Roll back to a site-only deplo
 - Navigation names in Title Case, card titles in sentence case. Figures in one colour: the currency sign and the
   magnitude suffix are never toned differently from the digits.
 - No icons beside navigation items, no countdown to the next update, no video, no sentence under a card title. The
-  logo is the one the owner decided on 1 Dec 2026, Variational's mark and the name "Variational Monitor" in one
-  colour, in the page face; it is not to be changed without the owner.
+  navigation logo is the owner's 17 Dec 2026 choice, the official blue mark with "Variational Monitor" in
+  Inter on one line. Any change requires the owner's approval.
 - Two tiles or chart headlines on one page never print the same figure: one measure printed twice, under two
   definitions that are the same number by construction (a tile adding a column up, a chart headline reading the last
   point of its running total), blocks the gate. The rendered check reads the text and the unrounded value each
@@ -2828,6 +2828,14 @@ reports on every build.
 - Operating Results compares consecutive reports and equal report counts for the selected range.
   Margins change in percentage points, revenue per dollar in basis points. For a zero or negative
   comparison base show the change in dollars. Withhold a ratio when its periods do not match.
+
+## Changes on 17 Dec 2026
+
+- Arc uses the dark Midnight background and Satin palette. The header cycles over 24 seconds while visible
+  and stays static with reduced motion or a missing animation frame. Keep freshness warnings visible.
+- Overview joins the four summary tiles visually. Each retains its own history, link and information.
+- Chart axes use Geist and tooltip values use Geist Mono. Standard full-width, single-line plots use 300px
+  on desktop. Preserve the phone height, multi-series plots and the smaller layouts.
 
 ## Checks before a push
 

@@ -98,7 +98,7 @@ const isPhone = () => window.matchMedia('(max-width: 760px)').matches;
 function catTicks(x, plotW, bars, ends, place) {
   const n = x.length, ticks = new Map();
   if (!n) return ticks;
-  const font = `400 11px ${theme().mono}`, GAP = 16;
+  const font = `400 11px ${theme().sans}`, GAP = 16;
   const w = x.map(p => textWidth(p.tick, font));
   const slot = bars ? plotW / n : plotW / Math.max(1, n - 1);
   const pos = place || (i => (bars ? (i + 0.5) * slot : n > 1 ? i * slot : plotW / 2));
@@ -159,7 +159,7 @@ function watermark(x, y, width, height, rows = 0) {
 }
 
 // ---------- option builders ----------
-function baseAxisLabel(t) { return { color: t.text3, fontFamily: t.mono, fontSize: 11, fontWeight: 400 }; }
+function baseAxisLabel(t) { return { color: t.text3, fontFamily: t.sans, fontSize: 11, fontWeight: 400 }; }
 
 function timeOption(m, W, H, small) {
   const t = theme();
@@ -209,17 +209,17 @@ function timeOption(m, W, H, small) {
   // each tick in its natural form; the labels sit flush with the card's text edge
   const yFmt = axisFmt(m.unit, yLo ?? 0, yHi ?? 1, yStep, { abs: m.absAxis });
   const yTicks = yStep ? Array.from({ length: Math.round((yHi - yLo) / yStep) + 1 }, (_, k) => fix(yLo + k * yStep)) : [];
-  const labW = Math.ceil(Math.max(24, ...yTicks.map(v => textWidth(yFmt(v), `400 11px ${t.mono}`))));
+  const labW = Math.ceil(Math.max(24, ...yTicks.map(v => textWidth(yFmt(v), `400 11px ${t.sans}`))));
   const plotW = Math.max(40, W - labW - 12 - right);
   const band = plotW / n;
   // first and last x labels: a bar chart centres them under their bars when there is room; a line chart, or a
   // category axis whose slots are narrower than a label, aligns them to the plot's edges
-  const tickW = m.cat ? Math.max(...m.x.map(p => textWidth(p.tick, `400 11px ${t.mono}`))) : 0;
+  const tickW = m.cat ? Math.max(...m.x.map(p => textWidth(p.tick, `400 11px ${t.sans}`))) : 0;
   // a time axis centres every label under its tick (xTicks keeps them inside the card); a category axis of sampled
   // dates aligns its first and last to the plot's edges when its slots are narrower than a label
   const alignMin = m.cat ? (hasBars && band >= tickW ? null : 'left') : null;
   const alignMax = m.cat ? (ends.length || (hasBars && band >= tickW) ? null : 'right') : null;
-  const tickFont = `400 11px ${t.mono}`;
+  const tickFont = `400 11px ${t.sans}`;
   const geo = {
     plotW, room: { left: labW + 12, right },
     place: i => (hasBars || m.pane ? (i + 0.5) * band : n > 1 ? i * plotW / (n - 1) : plotW / 2),
@@ -274,10 +274,10 @@ function timeOption(m, W, H, small) {
 
   // a single line (or a single area) gets a brand gradient beneath it, fading to nothing at the foot of the plot
   const lone = vis.filter(x => (x.mark === 'line' || x.mark === 'area') && !tops.has(x));
-  const wash = lone.length === 1 && !hasBars && !lone[0].gappy && !lone[0].dim && !m.stacked ? lone[0] : null;
+  const wash = lone.length === 1 && !hasBars && (!lone[0].gappy || lone[0].draw.every(Number.isFinite)) && !lone[0].dim && !m.stacked ? lone[0] : null;
   const gradient = (c, a) => ({ type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: alpha(c, a) }, { offset: 1, color: alpha(c, 0) }] });
-  // the primary line (the one line of a chart, or Omni among its peers) is the accent: 2.5px, blue to cyan, a soft glow
-  const primary = x => x.mark === 'line' && !x.gappy && !x.dim && (x === wash || x.strong);
+  // the primary line (the one line of a chart, or Omni among its peers) is the accent: 2px, blue to cyan, a soft glow
+  const primary = x => x.mark === 'line' && (!x.gappy || x === wash) && !x.dim && (x === wash || x.strong);
   const accentLine = { type: 'linear', x: 0, y: 0, x2: 1, y2: 0, colorStops: [{ offset: 0, color: t.brand }, { offset: 1, color: t.cyan }] };
   const series = vis.map(s => {
     const color = colorOf(s.color);
@@ -285,7 +285,7 @@ function timeOption(m, W, H, small) {
     if (s.mark === 'bar') {
       const si = bars.indexOf(s);
       // a bar is lit from above: a lighter top running to its own colour at the base; the latest bar is lit brighter
-      const lit = (c, k) => ({ type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: lighten(c, k) }, { offset: 1, color: lighten(c, k * 0.25) }] });
+      const lit = (c, k) => ({ type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: lighten(c, k * 0.36) }, { offset: 1, color: lighten(c, k * 0.04) }] });
       const lastI = lastOf(s.draw);
       return {
         ...common, type: 'bar', stack: m.paired ? `bar${si}` : 'bars', stackStrategy: 'samesign', barWidth: barW, barGap: m.paired ? '12%' : undefined, barMinHeight: 0,
@@ -319,11 +319,11 @@ function timeOption(m, W, H, small) {
       showSymbol: !!s.gappy || !!s.path, showAllSymbol: true, symbol: 'circle',
       symbolSize: s.path ? (_, p) => { const i = p.dataIndex; return s.draw[i] != null && (s.gappy || (s.path[i - 1] == null && s.path[i + 1] == null)) ? 7 : 0; } : s.gappy ? 7 : 8,
       lineStyle: primary(s)
-        ? { color: s.color === 'blue' ? accentLine : color, width: 2.5, cap: 'round', join: 'round', opacity: s.faint ? 0.5 : 1, shadowBlur: 12, shadowColor: alpha(color, 0.55) }
+        ? { color: s.color === 'blue' ? accentLine : color, width: 2, cap: 'round', join: 'round', opacity: s.faint ? 0.5 : 1, shadowBlur: 5, shadowColor: alpha(color, 0.23) }
         : { color, width: s.dim ? 1.5 : 2, cap: 'round', join: 'round', opacity: s.faint ? 0.5 : 1 },
       itemStyle: { color, borderColor: t.card, borderWidth: s.gappy ? 1.5 : 2, opacity: s.faint ? 0.5 : 1 },
-      areaStyle: s === wash ? { color: gradient(color, s.faint ? 0.1 : 0.2), origin: 'start' } : area ? { color, opacity: s.wash ?? 0.1 } : undefined,
-      emphasis: { scale: false, lineStyle: { width: primary(s) ? 2.5 : s.dim ? 1.5 : 2 }, areaStyle: s === wash ? { color: gradient(color, s.faint ? 0.1 : 0.2), origin: 'start' } : area ? { color, opacity: s.wash ?? 0.1 } : undefined },
+      areaStyle: s === wash ? { color: gradient(color, s.faint ? 0.1 : 0.225), origin: 'start' } : area ? { color, opacity: s.wash ?? 0.1 } : undefined,
+      emphasis: { scale: false, lineStyle: { width: primary(s) ? 2.5 : s.dim ? 1.5 : 2 }, areaStyle: s === wash ? { color: gradient(color, s.faint ? 0.1 : 0.225), origin: 'start' } : area ? { color, opacity: s.wash ?? 0.1 } : undefined },
       data: m.positionAxis ? s.draw.flatMap((value, i) => value == null && !s.breaks ? [] : [[m.x[i].position, value]]) : banded ? tops.get(s) : s.path || s.draw,
     };
   });
@@ -427,7 +427,7 @@ function hbarOption(m, W) {
   // values below zero run left of a zero line, with their figure at the left tip
   const lo = Math.min(0, ...all.map(v => v || 0)), pad = lo < 0 ? valW : 0;
   // a figure at the end of each row (`tail`), in a column of its own right of the bars' figures
-  const tailW = m.tail ? Math.ceil(Math.max(textWidth(m.tail.title, font), ...m.tail.labels.map(x => textWidth(x, vfont)))) + 16 : 0;
+  const tailW = m.tail ? Math.ceil(Math.max(textWidth(m.tail.title, font), ...m.tail.labels.map(x => textWidth(x, font)))) + 16 : 0;
   // a reference value (1.0x, parity) is marked by a dashed rule, and the axis always reaches it
   const refMax = m.ref != null ? Math.max(m.ref * 1.08, ...all.map(v => v || 0)) : m.max;
   const bars = (vals, k) => ({
@@ -441,7 +441,7 @@ function hbarOption(m, W) {
     label: { show: true, position: 'right', distance: 8, color: t.text, fontFamily: t.mono, fontSize: 12, fontWeight: 500, formatter: p => f(p.value) },
     markLine: !k && m.ref != null ? {
       silent: true, symbol: 'none', animation: false,
-      label: { show: true, position: 'start', formatter: fmt(m.ref, 'times'), color: t.text3, fontFamily: t.mono, fontSize: 11, distance: 4 },
+      label: { show: true, position: 'start', formatter: fmt(m.ref, 'times'), color: t.text3, fontFamily: t.sans, fontSize: 11, distance: 4 },
       lineStyle: { color: t.text3, width: 1, type: [3, 3], opacity: 0.8 }, data: [{ xAxis: m.ref }],
     } : !k && lo < 0 ? { silent: true, symbol: 'none', animation: false, label: { show: false }, lineStyle: { color: t.lineStrong, width: 1, type: 'solid' }, data: [{ xAxis: 0 }] } : undefined,
   });
@@ -453,7 +453,7 @@ function hbarOption(m, W) {
       axisLabel: { color: t.text2, fontFamily: t.sans, fontSize: 12, fontWeight: 500, align: 'left', margin: labW + pad },
     }].concat(m.tail ? [{
       type: 'category', inverse: true, position: 'right', offset: valW, data: m.tail.labels, axisLine: { show: false }, axisTick: { show: false },
-      axisLabel: { color: t.text, fontFamily: t.mono, fontSize: 12, fontWeight: 500, align: 'right', margin: tailW },
+      axisLabel: { color: t.text, fontFamily: t.sans, fontSize: 12, fontWeight: 500, align: 'right', margin: tailW },
     }] : []),
     xAxis: { type: 'value', show: false, min: lo < 0 ? lo : 0, max: refMax },
     series: two ? [bars(m.values, 0), bars(m.values2, 1)] : [bars(m.values, 0)],
@@ -496,7 +496,7 @@ function dotsOption(m, W) {
     sc = scaleOf(lo, Math.max(hi, lo + 1e-9));
   }
   const xFmt = ax.kind === 'log' ? v => fmt(10 ** v, m.unit, { axis: true }) : axisFmt(m.unit, sc.lo, sc.hi, sc.step);
-  const tickR = Math.ceil(textWidth(xFmt(sc.hi), `400 11px ${t.mono}`) / 2) + 8;
+  const tickR = Math.ceil(textWidth(xFmt(sc.hi), `400 11px ${t.sans}`) / 2) + 8;
   // Keep x exact. Separate adjacent markers only where their circles would overlap at this width.
   const px = (W - labW - tickR) / (sc.hi - sc.lo);
   const offsets = m.cats.map((_, i) => {
@@ -840,7 +840,7 @@ export class Chart {
     const late = entering ? { enterFrom: { style: { opacity: 0 } }, enterAnimation: { duration: t.mid, delay: t.slow * 0.8, easing: 'cubicOut' } } : {};
     if (m && m.type === 'dots' && r && m.logTicks) {
       // a log axis: a label for every tick that has room, powers of ten first, then 5s, then 2s; a grid line under each
-      const font = `400 11px ${t.mono}`, at = v => this.ec.convertToPixel({ xAxisIndex: 0 }, Math.log10(v));
+      const font = `400 11px ${t.sans}`, at = v => this.ec.convertToPixel({ xAxisIndex: 0 }, Math.log10(v));
       const rank = v => { const d = v / 10 ** Math.floor(Math.log10(v) + 1e-9); return Math.abs(d - 1) < 1e-6 ? 0 : Math.abs(d - 5) < 1e-6 ? 1 : 2; };
       const kept = [];
       [...m.logTicks].sort((a, b) => rank(a) - rank(b) || a - b).forEach(v => {
@@ -888,7 +888,7 @@ export class Chart {
       const ends = { min: 'left', max: 'right' }, last = m.x.length - 1;
       const ticks = catTicks(m.x, r.width, false, ends, i => px(i) - r.x);
       ticks.forEach((text, i) => g.push({ type: 'text', silent: true, z: 1, x: px(i), y: r.y + r.height + 10,
-        style: { text, fill: t.text3, font: `400 11px ${t.mono}`, textAlign: i === 0 ? 'left' : i === last ? 'right' : 'center' } }));
+        style: { text, fill: t.text3, font: `400 11px ${t.sans}`, textAlign: i === 0 ? 'left' : i === last ? 'right' : 'center' } }));
     }
 
     // the zero line reads one step stronger than the grid: over the grid's own line where zero is the foot of

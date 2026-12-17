@@ -2134,6 +2134,9 @@ export class Card {
         this.chart = new Chart(plot, { label: `${this.title()}. Use the arrow keys to read values.`, onHover: this.onHover || null });
       }
       // category plots have a natural height; a short one keeps it, a long one may grow with its row
+      const marks = view.type === 'time' ? (view.series || []).filter(series => series.mark !== 'marker') : [];
+      this.chart.host.classList.toggle('arc-single', !view.plotH && !view.candles && !view.pane &&
+        marks.length === 1 && marks[0].mark === 'line');
       const s = this.chart.host.style;
       s.minHeight = view.plotH ? `${view.plotH}px` : '';
       s.flex = view.plotH && view.fit !== false && (view.fit || view.type === 'dots' || view.type === 'waterfall') ? '0 0 auto' : '';
@@ -2552,22 +2555,22 @@ function fundingHeat(view, caption) {
 const rate2 = v => `${v < 0 ? '−' : ''}${Math.abs(v * 100).toFixed(2)}%`;
 // Fixed 0–100% scale, with wider steps through the middle of the range.
 const TRADER_HEAT = [
-  '#edf7ff', '#e0f1ff', '#b9d9f7', '#86b5e2', '#548bc6', '#386fab',
-  '#2d5e98', '#234e86', '#1b4073', '#12305e', '#0a2049',
+  '#d7e6f7', '#c9dff5', '#99c1ec', '#72a3db', '#5086c6', '#3769a9',
+  '#2e5994', '#244b83', '#1a3d70', '#122f5a', '#0b2349',
 ];
 function traderHeatColor(v) {
   const point = v * (TRADER_HEAT.length - 1);
   const band = Math.min(TRADER_HEAT.length - 2, Math.floor(point));
   return mixHex(TRADER_HEAT[band], TRADER_HEAT[band + 1], point - band);
 }
-const TRADER_NAVY = '#010612';
+const TRADER_NAVY = '#000000';
 const traderHeatInk = background => (lum(background) + 0.05) / (lum(TRADER_NAVY) + 0.05) >= 4.5 ? TRADER_NAVY : '#ffffff';
 const REVENUE_BANDS = [
-  { min: 0, label: '<$100K', color: '#daeaf9' },
-  { min: 100000, label: '$100K', color: '#aacbed' },
-  { min: 200000, label: '$200K', color: '#739ece' },
-  { min: 400000, label: '$400K', color: '#4475ac' },
-  { min: 800000, label: '$800K+', color: '#224577' },
+  { min: 0, label: '<$100K', color: TRADER_HEAT[0] },
+  { min: 100000, label: '$100K', color: TRADER_HEAT[2] },
+  { min: 200000, label: '$200K', color: TRADER_HEAT[3] },
+  { min: 400000, label: '$400K', color: TRADER_HEAT[5] },
+  { min: 800000, label: '$800K+', color: TRADER_HEAT[8] },
 ];
 const cohortUSD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const compactCohortUSD = digits => new Intl.NumberFormat('en-US', {

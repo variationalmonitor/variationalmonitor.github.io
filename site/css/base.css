@@ -48,12 +48,20 @@ h1, h2, h3, p { margin: 0; }
 }
 
 /* ---------- left rail (drawn from the nav config) ---------- */
-/* the lockup (the owner's, 1 Dec 2026): Variational's mark, then the name as one run in the page face, all one colour,
-   centred on each other. In em of the name's size: mark 1.7467 x 1.2667, gap 0.6 (chart.js lockup, qa/og/card.html) */
+/* The Inter wordmark and the supplied blue symbol use the same layout in both navigation bars. */
 .lockup { display: flex; align-items: center; color: var(--text); }
 .lockup:hover { color: var(--text); text-decoration: none; }
-.lk { display: inline-flex; align-items: center; gap: 9px; white-space: nowrap; font: var(--fw-strong) var(--fs-15)/1 var(--sans); letter-spacing: -0.015em; color: var(--text); }
-.lk .mark { width: 26.2px; height: 19px; flex: none; }
+.lk {
+  display: inline-flex; align-items: center; gap: 8px; color: #fff; white-space: nowrap;
+  font: 630 18.3px/1.1 Inter, sans-serif; letter-spacing: -.042em; font-kerning: normal; font-synthesis: none;
+}
+.lk img { flex: none; height: 18px; width: auto; }
+.vm-name { display: flex; align-items: baseline; }
+.vm-name span + span { font-weight: 500; letter-spacing: -.037em; color: #4c9af8; margin-left: .24em; }
+@media (max-width: 760px) {
+  .lk { font-size: 17px; gap: 7px; }
+  .lk img { height: 17px; }
+}
 
 .rail {
   position: fixed; top: var(--fx-h); left: 0; bottom: 0; z-index: 60;

@@ -406,7 +406,7 @@ test('a card model reads one date of its file as it is: the split total, the par
   // the volume card: crypto and TradFi beside the day's total
   const vol = { dates, total: [10, 20, 30], split: { crypto: [6, 15, 30], tradfi: [4, 5, 0] } };
   const m = buildTime(byId('ov.volume'), vol, { share: false, cum: false }, app);
-  assert.deepEqual(m.at('2026-11-21'), { parts: [{ col: 'split.crypto', label: 'Crypto', color: 'blue', value: 15 }, { col: 'split.tradfi', label: 'TradFi', color: 'coral', value: 5 }], total: 20 });
+  assert.deepEqual(m.at('2026-11-21'), { parts: [{ col: 'split.crypto', label: 'Crypto', color: 'blue', value: 15 }, { col: 'split.tradfi', label: 'TradFi', color: 'amber', value: 5 }], total: 20 });
   assert.equal(m.at('2026-11-19'), null);
   // in the Share view the bars are shares; `at` still reads the file's figures
   assert.equal(buildTime(byId('ov.volume'), vol, { share: true, cum: false }, app).at('2026-11-20').total, 10);
