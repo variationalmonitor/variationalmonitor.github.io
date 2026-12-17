@@ -21,11 +21,11 @@
 }
 /* Desktop rail only. Keep the phone bar and drawer at their existing sizes. */
 @media(min-width:761px) {
- :root {--rail-w:248px}
+ :root {--rail-w:264px}
  .rail {overscroll-behavior-y:contain}
  .rail>.lockup {justify-content:center;padding-inline:0}
- .rail .lk {font-size:20px;gap:8px}
- .rail .lk img {height:20px}
+ .rail .lk {font-size:22px;gap:8px}
+ .rail .lk img {height:22px}
  .rail .nav-a,.rail .nav-p {font-size:16px;line-height:20px;padding-block:10px;min-height:40px;align-items:center}
  .rail .nav-h {font-size:14px;line-height:16px;margin-top:12px}
  .rail .nav-tag {font-size:11px}
