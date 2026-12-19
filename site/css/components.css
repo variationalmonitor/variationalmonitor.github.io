@@ -448,14 +448,22 @@ a.addr:hover { color: var(--brand); text-decoration: none; }
   .hm-retention .hm-v { height: 42px; line-height: 42px; font-size: var(--fs-12); }
 }
 /* the funding heatmap: markets as rows, days or weeks as columns, a coloured block per cell and no figure in it */
-.fh { table-layout: fixed; width: 100%; border-collapse: separate; border-spacing: 0; }
+.fh { --fh-market: 128px; --fh-summary: 72px; table-layout: fixed; width: 100%; border-collapse: separate; border-spacing: 0; }
 .fh-box { position: relative; }
 .fh-box > .tscroll .tbl.fh:not(.tbl-mk) th, .fh-box > .tscroll .tbl.fh:not(.tbl-mk) td { height: 22px; padding: 1px 0.5px; border: 0; background: none; }
-.fh-box > .tscroll .tbl.fh:not(.tbl-mk) .fh-l { position: sticky; left: 0; z-index: 1; width: 128px; padding: 0 var(--sp-3) 0 var(--sp-5); text-align: left;
+.fh-box > .tscroll .tbl.fh:not(.tbl-mk) .fh-l { position: sticky; left: 0; z-index: 1; width: var(--fh-market); padding: 0 var(--sp-3) 0 var(--sp-5); text-align: left;
   background: var(--card-solid); font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); color: var(--text-2); white-space: nowrap; }
 /* the latest rate, printed at the right end of each row; it stays in view when the days scroll sideways */
-.fh-box > .tscroll .tbl.fh:not(.tbl-mk) .fh-x { position: sticky; right: 0; z-index: 1; width: 72px; padding: 0 var(--sp-5) 0 var(--sp-2); text-align: right;
+.fh-box > .tscroll .tbl.fh:not(.tbl-mk) .fh-x { position: sticky; right: 0; z-index: 1; width: var(--fh-summary); padding: 0 var(--sp-5) 0 var(--sp-2); text-align: right;
   background: var(--card-solid); font: var(--fw-label) var(--fs-12)/var(--lh-12) var(--mono); font-variant-numeric: var(--nums); color: var(--text); white-space: nowrap; }
+.fh-box > .tscroll .tbl.fh:not(.tbl-mk) .fh-x-prev { right: var(--fh-summary); }
+.fh td.fh-x[tabindex]:focus-visible { outline: 1px solid var(--text-3); outline-offset: -2px; }
+.fh-tip-detail { color:var(--text-3); font-size:var(--fs-11); margin-top:var(--sp-2); }
+@media(max-width:760px){
+  .fh { --fh-market: 86px; --fh-summary: 64px; }
+  .fh-box > .tscroll .tbl.fh:not(.tbl-mk) .fh-l { padding-inline:4px; font-size:11px; }
+  .fh-box > .tscroll .tbl.fh:not(.tbl-mk) .fh-x { padding-inline:2px 4px; font-size:11px; }
+}
 .fh-box > .tscroll .tbl.fh:not(.tbl-mk) thead th { position: relative; z-index: 1; height: 22px; vertical-align: bottom; overflow: visible; }
 .fh-box > .tscroll .tbl.fh:not(.tbl-mk) thead th.fh-l, .fh-box > .tscroll .tbl.fh:not(.tbl-mk) thead th.fh-x { position: sticky; z-index: 3; }
 .fh-box > .tscroll .tbl.fh:not(.tbl-mk) thead th.fh-x { padding-bottom: 6px; font: var(--fw-text) var(--fs-11)/1 var(--sans); color: var(--text-3); }
@@ -1042,11 +1050,4 @@ tr[data-retention-focus] > * {background:var(--brand-fill)}
 }
 
 
-.quote-snapshot .q-market-plot {min-height:0;flex:0 0 auto}
-.quote-snapshot .q-market-plot .tip {max-width:100%}
-.quote-snapshot .q-market-plot .q-aside {margin-top:7px;padding-top:5px;border-top:1px solid var(--line-strong);color:var(--text-3);font-size:11px}
-.quote-snapshot .q-n[hidden],.quote-snapshot .q-market-pager[hidden],.quote-snapshot .q-market-plot[hidden],.quote-snapshot .q-plot[hidden] {display:none!important}
-.quote-snapshot.q-market-mode .legend {order:-1;margin-top:0;margin-bottom:var(--sp-3)}
 .q-missing {position:absolute;top:50%;transform:translateY(-50%);font-size:11px;color:var(--text-3)}
-
-.quote-snapshot .q-market-plot:has(>.nodata){min-height:110px}

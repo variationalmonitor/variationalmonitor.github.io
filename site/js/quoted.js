@@ -1,13 +1,40 @@
 import {h,icon,openPop,closePop,menu,download,toast,copyText} from './ui.js';
-import {Chart} from './chart.js';
 
 const baseVenues=['Omni','Hyperliquid','Lighter'];
 const kinds={crypto:['Crypto','blue'],equity:['Stocks','amber'],etf:['ETFs','sand'],index:['Indices','teal'],commodity:['Commodities','sky'],fx:['FX','coral'],pre_ipo:['Pre-IPO','grey-2']};
 const buckets={all:'All',crypto:'Crypto',tradfi:'TradFi'};
-const views={dist:'Snapshot',market:'By market',history:'History'};
-const venueColors={Omni:'blue',Hyperliquid:'teal',Lighter:'sky'};
+const views={dist:'Snapshot',market:'By market'};
+export const binanceCredit='Source: Binance USDⓈ-M live order books, adapted into cost estimates.';
 const sizes={'100k':'$100K','1m':'$1M'};
 const missingSample={asof:null,venues:baseVenues,rows:[]};
+// Public readers independently enforce the same reviewed identity catalogue as pipeline/cex.py.
+const binanceCrypto=new Set(`1000FLOKI 1000PEPE AAVE ADA AERO ALGO ARB AVAX BCH BNB BTC CASHCAT CC DOGE DOT DRV EIGEN ENA ETC
+ETH ETHFI FARTCOIN FIL HYPE INIT LINK LTC MNT MON NEAR NOT ONDO PONS QNT RIVER RUNE SOL STRK SUI
+TAO TIA TRUMP TRX UNI USELESS VIRTUAL VVV WLD WLFI XMR XPL XRP ZEC ZRO`.split(/\s+/));
+const binanceTradFi=new Set(`AAPL AMD AMZN ANT ARM ASML AVGO BABA BBX BE BMNR BOT CBRS CIEN COIN CRCL CRWD CRWV DELL DKNG
+DRAM EBAY EWT EWY GLW GME GOOGL HOOD IBM INTC IONQ IREN IWM LITE LLY META MRNA MRVL MSFT MSTR MU
+NBIS NFLX NOW NVDA ORCL PLTR QQQ RIVN RKLB SNDK SOFI SOXL STRC TER TSLA TSM TTWO US500 WEN XAG
+XAU XBI XLE XPD XPT ZM`.split(/\s+/));
+export function binanceIdentity(id,group){
+ if(group==='swap'&&(id==='EURUSD-SWAP'||id==='GBPUSD-SWAP'))return {symbol:id.slice(0,-5)+'USDC',unit:'USDC',fee:4};
+ if(typeof id!=='string'||!id.endsWith('-PERP'))return null;
+ const ticker=id.slice(0,-5);
+ if(group==='crypto'&&binanceCrypto.has(ticker))return {symbol:ticker+'USDT',unit:'USDT',fee:5};
+ if(group==='tradfi_perp'&&binanceTradFi.has(ticker))return {symbol:(ticker==='US500'?'SPY':ticker)+'USDT',unit:'USDT',fee:4};
+ return null;
+}
+const exactBinanceTime=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)&&
+ Number.isFinite(Date.parse(value))&&new Date(value).toISOString()===value;
+const exactUtc=value=>{
+ const match=typeof value==='string'&&/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?Z$/.exec(value);
+ return !!match&&exactBinanceTime(match[1]+'.'+(match[2]||'').padEnd(3,'0').slice(0,3)+'Z');
+};
+export function binanceFeeLabels(points){
+ return ['crypto','tradfi'].flatMap(group=>{
+   const rates=[...new Set(points.filter(p=>(p.group==='crypto'?'crypto':'tradfi')===group&&Number.isFinite(p.fee)).map(p=>p.fee))].sort((a,b)=>a-b);
+   return rates.length?[rates.join(', ')+' bps '+(group==='crypto'?'crypto':'TradFi')]:[];
+ });
+}
 const fmt=n=>n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const fmtTick=n=>n>=1000?(n/1000)+'K':String(n);
 const day=t=>new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(t));
@@ -22,25 +49,47 @@ export function readSnapshot(raw, expectedBoundary=null){
  if(expectedBoundary&&raw.boundary!==expectedBoundary)return missingSample;
  const boundary=Date.parse(raw.boundary??raw.asof);
  if(!Number.isFinite(boundary))return missingSample;
- const venues=raw.venues??baseVenues;
- if(!Array.isArray(venues)||venues.length!==baseVenues.length||!baseVenues.every((name,i)=>venues[i]===name))return missingSample;
+ const offered=raw.venues??baseVenues;
+ if(!Array.isArray(offered)||!baseVenues.every((name,i)=>offered[i]===name))return missingSample;
+ const complete=exactUtc(raw.boundary)&&exactUtc(raw.asof)&&Date.parse(raw.asof)-boundary>=-90000&&Date.parse(raw.asof)-boundary<=120000;
+ const venues=complete&&offered.length===4&&offered[3]==='Binance'?offered:baseVenues;
  const seen=new Set(),rows=[];
- const quote=(v)=>{
+ const quote=(v,i,r)=>{
    if(!v||typeof v!=='object'||!Number.isFinite(v.bps)||v.bps<=0||v.bps>20000||!Number.isFinite(v.fee)||v.fee<0||v.fee>20||v.bps<v.fee*2||
       typeof v.symbol!=='string'||!/^[A-Za-z0-9_.:/-]{1,48}$/.test(v.symbol)||typeof v.at!=='string'||!Number.isFinite(Date.parse(v.at)))return null;
    const offset=Date.parse(v.at)-boundary;
-   if(v.unit!=='USD'||offset< -90000||offset>120000)return null;
-   return {bps:v.bps,fee:v.fee,symbol:v.symbol,at:v.at,unit:v.unit,coarse:!!v.coarse,
+   if(offset< -90000||offset>120000)return null;
+   if(i===3){
+     const identity=binanceIdentity(r.id,r.group);
+     if(!identity||!raw.boundary||!exactBinanceTime(v.at)||Date.parse(v.at)>Date.parse(raw.asof)||
+       v.symbol!==identity.symbol||v.unit!==identity.unit||v.fee!==identity.fee||v.bps<=2*v.fee||
+       v.feeAssumed!==true||v.coarse!==false||typeof v.split!=='boolean')return null;
+   }else if(v.unit!=='USD')return null;
+   return {bps:v.bps,fee:v.fee,symbol:v.symbol,at:v.at,unit:v.unit,coarse:!!v.coarse,split:i===3&&v.split===true,feeAssumed:i===3&&v.feeAssumed===true,
      matched:v.matched===true,roundingBps:Number.isFinite(v.roundingBps)&&v.roundingBps>=0?v.roundingBps:0};
  };
  for(const r of raw.rows){
    if(!r||typeof r.id!=='string'||!/^[A-Z0-9.-]{1,32}$/.test(r.id)||seen.has(r.id)||!['crypto','tradfi_perp','swap'].includes(r.group)||
       !(r.group==='crypto'?['crypto_majors','other_crypto']:['equity','etf','index','commodity','fx','pre_ipo']).includes(r.kind)||
-      !Array.isArray(r['100k'])||r['100k'].length!==venues.length||!Array.isArray(r['1m'])||r['1m'].length!==venues.length)continue;
+      !Array.isArray(r['100k'])||r['100k'].length<3||!Array.isArray(r['1m'])||r['1m'].length<3)continue;
    seen.add(r.id);
-   rows.push({id:r.id,group:r.group,kind:r.kind,'100k':r['100k'].map(quote),'1m':r['1m'].map(quote)});
+   const cells=size=>{
+     const incoming=r[size];
+     const result=baseVenues.map((_,i)=>quote(incoming[i],i,r));
+     if(venues.length===4){
+       const other=incoming.length===4?quote(incoming[3],3,r):null;
+       if(other)other.matched=other.matched&&!!result[0]&&Math.abs(Date.parse(other.at)-Date.parse(result[0].at))<=45000;
+       result.push(other);
+     }
+     return result;
+   };
+   rows.push({id:r.id,group:r.group,kind:r.kind,'100k':cells('100k'),'1m':cells('1m')});
  }
- return {asof:raw.asof,venues:baseVenues,rows};
+ if(venues.length===4&&!rows.some(r=>r['100k'][3]||r['1m'][3])){
+   for(const r of rows){r['100k'].pop();r['1m'].pop();}
+   return {asof:raw.asof,venues:baseVenues,rows};
+ }
+ return {asof:raw.asof,venues:[...venues],rows};
 }
 function control(key,label,list,selected,set){
  const ctl=h('button',{class:'ctl',type:'button','aria-label':label+' '+list[selected],'data-pick':key,'aria-expanded':'false','aria-haspopup':'menu'},h('span',{class:'ctl-k',text:label}),' ',h('span',{class:'ctl-v',text:list[selected]}),icon('chev'));
@@ -71,7 +120,6 @@ export function quoteProbe(rawSnapshot,st={}){
  const size=Object.hasOwn(sizes,st.quoteSize)?st.quoteSize:'100k';
  const values=(g,s)=>{
    const rows=sample.rows.filter(r=>match(r,g));
-   if(st.quoteView==='market')return JSON.stringify(rows.filter(r=>r[s].some(Boolean)).map(r=>[r.id,r[s].map(v=>v?.bps??null)]));
    return JSON.stringify(arrange(rows,s,sample.venues).map(b=>[b.name,b.marks.map(p=>[p.v.symbol,p.v.bps])]));
  };
  return [
@@ -139,55 +187,46 @@ function geometry(series,width,small){
  return {bands,ticks:scale.ticks,diam:Math.max(3.9,step-(small?1.15:1.55))};
 }
 
-// Own the presentation of the current quote block on the native execution Card. Historical models continue
-// through Card.update and have their own state. One panel owns its DOM, Chart and listeners for that Card's lifetime.
+// Own the presentation of the current quote block on the native execution Card. The native By market models continue
+// through Card.update and have their own state. One panel owns the snapshot DOM and listeners for that Card's lifetime.
 export class QuotedPanel {
  constructor(card){
  const host=card.el,actions=card.ctlEl,info=card.infoBtn;
  const title='Quoted round-trip cost';
- let sample=missingSample,venues=baseVenues,scope='all',size='100k',mode='dist',expanded=false,marketChart=null,locked=null,active=null,drawn=null;
+ let sample=missingSample,venues=baseVenues,scope='all',size='100k',mode='dist',locked=null,active=null,drawn=null;
  const plot=h('div',{class:'q-plot',role:'group','aria-label':'Round-trip costs by venue, in basis points'});
  const legend=h('div',{class:'legend'});
- const marketPlot=h('div',{class:'plot q-market-plot',hidden:true});
- const pagerBtn=h('button',{class:'ctl',type:'button',onclick:()=>{expanded=!expanded;drawMarket();pagerBtn.focus({preventScroll:true});if(!expanded)host.scrollIntoView({block:'start'})}});
- const pager=h('div',{class:'pager q-market-pager',hidden:true},pagerBtn);
  const body=card.bodyEl;
  const tip=h('div',{class:'tip q-tip',role:'tooltip',hidden:true});
  const abort=new AbortController();
  const isLive=()=>!card.dead;
  const closeOwnPop=()=>{if(info.getAttribute('aria-expanded')==='true'||actions.querySelector('[aria-expanded="true"]'))closePop()};
- const dropMarket=()=>{if(marketChart){marketChart.dispose();marketChart=null;}};
  const detach=()=>{
-   closeOwnPop();clear();dropMarket();tip.remove();plot.remove();marketPlot.remove();legend.remove();pager.remove();
-   host.classList.remove('quote-snapshot','q-market-mode');
+   closeOwnPop();clear();tip.remove();plot.remove();legend.remove();
+   host.classList.remove('quote-snapshot');
  };
  this.update=file=>{
    closeOwnPop();
-   mode=Object.hasOwn(views,card.st.quoteView)?card.st.quoteView:'dist';
-   if(mode==='history'){detach();return false;}
-   const previousScope=scope,previousSize=size;
+   mode=card.st.quoteView==='market'||card.st.quoteView==='history'?'market':'dist';
+   if(mode==='market'){detach();return false;}
    scope=Object.hasOwn(buckets,card.st.quoteGroup)?card.st.quoteGroup:'all';
    size=Object.hasOwn(sizes,card.st.quoteSize)?card.st.quoteSize:'100k';
-   if(previousScope!==scope||previousSize!==size)expanded=false;
    card.st.quoteView=mode;card.st.quoteGroup=scope;card.st.quoteSize=size;
    sample=readSnapshot(file?.snapshot,card.app.meta?.data_as_of);venues=sample.venues;
    if(!host.classList.contains('quote-snapshot')){
      card.dropCharts();host.append(tip);
      host.classList.add('quote-snapshot');
    }
-   if(mode!=='market')dropMarket();
-   // Mount only the active plot, so a hidden canvas cannot retain an old chart or intercept layout.
-   const activePlot=mode==='market'?marketPlot:plot;
-   if(body.firstElementChild!==activePlot)body.replaceChildren(activePlot,legend,pager);
+   if(body.firstElementChild!==plot)body.replaceChildren(plot,legend);
    host.classList.remove('is-empty','is-stat','lg-held');host.classList.add('is-fit');host.hidden=false;
    card.setTitle(title);info.setAttribute('aria-label','About: '+title);
    card.legendEl.replaceChildren();card.legendEl.hidden=true;card.hlEl.replaceChildren();card.hlEl.hidden=true;card.headline=null;card.drawn=null;card.view=null;
-   body.hidden=false;plot.hidden=mode==='market';marketPlot.hidden=mode!=='market';pager.hidden=true;
+   body.hidden=false;
    rebuild();
    return true;
  };
- this.openInfo=()=>{if(mode==='history')return false;explain(info);return true;};
- this.historyControl=()=>control('view','View',views,'history',swapMode);
+ this.openInfo=()=>{if(mode==='market')return false;explain(info);return true;};
+ this.marketControl=()=>control('view','View',views,'market',swapMode);
  this.dispose=()=>{abort.abort();resize.disconnect();detach()};
  let allRows=[],series=[],flat=[],categories=[],onKeys=[];
  const groupData=()=>{
@@ -199,15 +238,21 @@ export class QuotedPanel {
  function explain(el){
    clear();
    const common=allRows.filter(r=>r[size].every(v=>v&&v.matched!==false)&&Math.max(...r[size].map(c=>Date.parse(c.at)))-Math.min(...r[size].map(c=>Date.parse(c.at)))<=45000).length;
+   const hasBinance=flat.some(p=>p.venue===3);
+   const assumed=binanceFeeLabels(flat.filter(p=>p.venue===3&&p.v.feeAssumed).map(p=>({group:p.row.group,fee:p.v.fee})));
+   const split=hasBinance&&flat.some(p=>p.venue===3&&p.v.split);
    const text=[
-     mode==='market'?'Each row compares available quotes for one market.':'Each dot is one contract. The horizontal scale is logarithmic. Lower costs sit further left.',
+     'Each dot is one contract. The horizontal scale is logarithmic. Lower costs sit further left.',
      'Costs include taker fees on both sides and exclude funding. A missing dot means no usable quote at that size.',
      'Markets include the comparison sample, all Omni swaps and other markets with a $1M quote. TradFi includes swaps and perpetuals.',
      flat.some(p=>p.v.coarse)?'Grouped Hyperliquid prices can overstate cost.':'',
-     allRows.some(r=>r.group==='swap')?'Swaps and perpetuals can differ in reference price and roll date.':''
+     allRows.some(r=>r.group==='swap')?'Swaps and perpetuals can differ in reference price and roll date.':'',
+     hasBinance?'Binance uses nominal USDT or USDC, without currency conversion. Order sizes round up to the next lot, within 1% of target.':'',
+     split?'Large orders may require splitting. Costs assume quoted depth stays available.':''
    ];
-   const meta=[['Sample',span(flat)],['Overlap',common+' of '+allRows.length+' markets matched across all three venues within 45s'],
-     ['Source','Omni quotes, Hyperliquid and Lighter order books'],['Details','Open ⋯ for costs, fees and times.']];
+   const meta=[['Sample',span(flat)],['Overlap',common+' of '+allRows.length+' markets matched across all '+venues.length+' venues within 45s'],
+     ['Source','Omni quotes, Hyperliquid and Lighter order books'+(hasBinance?', Binance USDⓈ-M live order books':'')],
+     assumed.length?['Binance fees','Illustrative regular tier per side, '+assumed.join(', ')]:null,['Details','Open ⋯ for costs, fees and times.']];
    const paragraphs=text.filter(Boolean).map(p=>h('p',{text:p}));
    const rows=meta.filter(m=>m&&m[1]).map(([k,v])=>h('div',{class:'pop-meta-r'},h('span',{class:'pop-meta-k',text:k}),h('span',{text:v})));
    if(openPop(el,h('div',{class:'pop pop-info',role:'tooltip',id:'pop-info'},paragraphs,h('div',{class:'pop-meta'},rows)),{align:'side'}))el.setAttribute('aria-describedby','pop-info');
@@ -215,58 +260,23 @@ export class QuotedPanel {
  const rebuild=()=>{
   clear();groupData();
   const newCtl=(key,label,list,v)=>control(key,label,list,v,x=>{
-    expanded=false;
-    const patch=key==='scope'?{quoteGroup:x}:{quoteSize:x};
+    const patch=key==='scope'?{quoteGroup:x,group:x}:{quoteSize:x,size:x};
     card.set(patch).then(()=>{if(isLive())actions.querySelector('[data-pick="'+key+'"]')?.focus({preventScroll:true})});
   });
   actions.replaceChildren(control('view','View',views,mode,swapMode),newCtl('scope','Markets',buckets,scope),newCtl('size','Size',sizes,size),iconBtn('cam','camera','Download PNG',save),iconBtn('more','more','More chart options',more));
-  if(mode==='market')drawMarket();else draw();
+  draw();
  };
  function swapMode(next){
    if(next===mode)return;
-   expanded=false;
    const patch={quoteView:next,iso:null};
-   if(next==='history'){
-     Object.assign(patch,{group:scope,size,metric:'cost',all:false});
-   }else if(mode==='history'){
+   if(next==='market'){
+     patch.group=scope;
+     if(!card.st.size)patch.size=size;
+   }else if(mode==='market'){
      if(Object.hasOwn(buckets,card.st.group))patch.quoteGroup=card.st.group;
      if(Object.hasOwn(sizes,card.st.size))patch.quoteSize=card.st.size;
    }
    card.set(patch).then(()=>{if(isLive())actions.querySelector('[data-pick=view]')?.focus({preventScroll:true})});
- }
- function drawMarket(){
-   if(mode!=='market')return;
-   const quotedRows=allRows.filter(r=>r[size].some(Boolean));
-   const rows=expanded?quotedRows:quotedRows.slice(0,15);
-   host.classList.add('q-market-mode');
-   if(!rows.length){
-     dropMarket();card.view=null;marketPlot.style.height='';
-     marketPlot.replaceChildren(h('div',{class:'nodata',text:'No quotes at this size'}));
-     legend.hidden=true;pager.hidden=true;
-     return;
-   }
-   marketPlot.style.height=rows.length*56+44+'px';
-   if(!marketChart)marketChart=new Chart(marketPlot,{label:'Quoted round-trip costs by market. Use arrow keys to read values.'});
-   const model={
-     type:'dots',unit:'bps',unitLabel:'bps',axis:{kind:'log'},
-     cats:rows.map(r=>r.id),
-     tipTitles:rows.map(r=>r.id+' / '+r[size].filter(Boolean).length+' of '+venues.length+' quotes'),
-     unavailable:rows.map(r=>venues.filter((_,i)=>!r[size][i]).map(name=>name+' (missing)')),
-     rowOk:rows.map(r=>r[size].some(Boolean)),missing:'Missing quotes',
-     series:venues.map((name,i)=>({
-       label:name,color:venueColors[name],
-       values:rows.map(r=>r[size][i]?.bps??null),
-     })),
-     quoteNotes:rows.map(r=>{
-       const q=r[size].filter(Boolean),times=q.map(v=>Date.parse(v.at));
-       return [Math.max(...times)-Math.min(...times)>45000?'Different quote times':q.some(v=>v.matched===false)?'Unmatched quotes':'',r.group==='swap'&&r[size].slice(1).some(Boolean)?'Swap vs perps':'',q.some(v=>v.coarse)?'Grouped book':''].filter(Boolean).join(' / ');
-     }),
-   };
-   card.view=model;marketChart.render(model,true);
-   legend.hidden=false;legend.replaceChildren(...venues.map((n,i)=>h('span',{class:'lg'},h('i',{class:'lg-key dot',style:{background:'var(--s-'+venueColors[n]+')'}}),n)));
-   pager.hidden=quotedRows.length<=15;
-   pagerBtn.textContent=expanded?'Show fewer':'Show all '+quotedRows.length;
-   pagerBtn.setAttribute('aria-expanded',String(expanded));
  }
  function reportOf(row){
    return row[size].map((v,i)=>v?{venue:venues[i],v}:null);
@@ -288,7 +298,7 @@ export class QuotedPanel {
     for(const [i,f] of reportOf(r).entries()){
      if(!f){table.append(h('div',{class:'q-item q-meta'},h('strong',{text:venues[i]}),h('span',{class:'q-fine',text:'Missing'})));continue;}
      const {venue,v}=f;
-     const note=[v.coarse?'Grouped book, up to '+((Math.ceil((v.roundingBps||0)*100))/100).toFixed(2)+' bps higher':''].filter(Boolean);
+     const note=[v.coarse?'Grouped book, up to '+((Math.ceil((v.roundingBps||0)*100))/100).toFixed(2)+' bps higher':'',v.split?'Split order':'',v.feeAssumed?'Illustrative fee':''].filter(Boolean);
      table.append(h('div',{class:'q-item'},h('div',{class:'q-meta'},h('strong',{text:venue}),h('strong',{text:fmt(v.bps)+' bps'})),h('div',{class:'q-meta q-fine'},h('span',{text:v.symbol}),h('span',{text:fmt(v.bps*(size==='100k'?10:100))+' '+v.unit})),h('div',{class:'q-meta q-fine'},h('span',{text:v.at.slice(11,19)+' UTC'}),h('span',{text:v.fee+' bps each way'})),note.length?h('div',{class:'q-fine',text:note.join(' / ')}):null));
     }
     const basis=r.group==='swap'&&r[size].slice(1).some(Boolean)?'Omni swap and related perpetuals. Reference prices and roll dates may differ.':'';
@@ -333,7 +343,7 @@ export class QuotedPanel {
    for(const [i,cell] of cells.entries()){
      const cellCopy=cell?fmt(cell.v.bps)+' bps':'Missing';
      items.append(h('div',{class:'tip-row'},h('span',{class:'tip-key dot',style:{background:i===p.venue?ink(term(market)):'var(--line-strong)'}}),
-       h('span',{class:'tip-v',text:cellCopy}),h('span',{class:'tip-n',text:venues[i]})));
+       h('span',{class:'tip-v',text:cellCopy}),h('span',{class:'tip-n',text:venues[i]+(cell?.v.split?' / split':'')})));
    }
    tip.append(items);
    if(!timed||present.some(c=>c.v.matched===false)||market.group==='swap'||p.ids.length>1){
@@ -388,7 +398,6 @@ export class QuotedPanel {
  function draw(){
    const full=plot.clientWidth;
    if(!full||mode!=='dist')return;
-   host.classList.remove('q-market-mode');
    clear();plot.replaceChildren();legend.replaceChildren();
    if(!flat.length){card.view=null;plot.append(h('div',{class:'nodata',text:'No quotes at this size'}));legend.hidden=true;drawn=null;return}
    const small=full<520,narrow=full<310,left=narrow?83:small?97:128,right=small?10:18;
@@ -450,34 +459,12 @@ export class QuotedPanel {
  const resize=new ResizeObserver(()=>{if(mode==='dist'&&plot.clientWidth!==plot.__width){plot.__width=plot.clientWidth;draw()}});
  resize.observe(plot);
 
- function saveMarket(){
-   if(!marketChart?.ec)return;
-   marketChart.hide();
-   const plotCanvas=marketChart.snapshot(2);
-   const w=plotCanvas.width/2,height=plotCanvas.height/2,wide=Math.max(700,w+48);
-   const canvas=h('canvas',{width:wide*2,height:(height+155)*2}),ctx=canvas.getContext('2d');
-   ctx.scale(2,2);ctx.fillStyle='#081224';ctx.fillRect(0,0,wide,height+155);
-   ctx.fillStyle='#e6edf6';ctx.font='500 19px Geist,sans-serif';ctx.fillText(title+' / By market / '+sizes[size],24,28);
-   ctx.font='13px Geist,sans-serif';ctx.fillStyle='#aebdd1';ctx.fillText(buckets[scope]+' / '+span(flat),24,50);
-   ctx.drawImage(plotCanvas,24,63,w,height);
-   const styles=getComputedStyle(host);
-   let x=24,y=height+81;
-   for(const [i,name] of venues.entries()){
-     ctx.fillStyle=styles.getPropertyValue('--s-'+venueColors[name]);ctx.beginPath();ctx.arc(x+4,y-4,4,0,Math.PI*2);ctx.fill();
-     ctx.fillStyle='#e6edf6';ctx.fillText(name,x+13,y);x+=ctx.measureText(name).width+31;
-   }
-   ctx.fillStyle='#aebdd1';ctx.font='11px Geist,sans-serif';
-   ctx.fillText('Missing quotes have no dot. Quote times and contract terms may differ.',24,height+107);
-   ctx.fillText('Costs include taker fees and exclude funding.',24,height+126);
-   canvas.toBlob(blob=>{if(blob)download('varmonitor-by-market-'+scope+'-'+size+'.png',blob);else toast('Image unavailable')});
- }
  async function save(){
-  if(mode==='market'){saveMarket();return;}
   if(!drawn||!flat.length)return;
   clear();
   const width=1240,left=183,right=55,gw=width-left-right;
   const g=geometry(series,gw,false),end=g.bands.reduce((y,b)=>y+b.height,88);
-  const height=end+153,canvas=h('canvas',{width:width*2,height:height*2}),ctx=canvas.getContext('2d');
+  const hasBinance=flat.some(p=>p.venue===3),height=end+153+(hasBinance?46:0),canvas=h('canvas',{width:width*2,height:height*2}),ctx=canvas.getContext('2d');
   ctx.scale(2,2);
   const t=getComputedStyle(host),colors=new Map(),col=k=>{if(!colors.has(k))colors.set(k,t.getPropertyValue(k).trim());return colors.get(k)};
   function text(msg,x,y,sz=14,c='--text-2',align='left',weight=450){
@@ -510,6 +497,11 @@ export class QuotedPanel {
   }
   text('Different markets, quote times and contract terms may limit comparability.',32,end+99,14,'--text-3');
   text('Costs include taker fees and exclude funding.',32,end+122,14,'--text-3');
+  if(hasBinance){
+    const rates=binanceFeeLabels(flat.filter(p=>p.venue===3&&p.v.feeAssumed).map(p=>({group:p.row.group,fee:p.v.fee})));
+    text('Binance USDⓈ-M, nominal USDT/USDC'+(rates.length?', estimated regular-tier fees per side, '+rates.join(', '):'')+'.',32,end+142,14,'--text-3');
+    text(binanceCredit,32,end+164,14,'--text-3');
+      }
   const filename='varmonitor-cost-'+scope+'-'+size+'.png';canvas.toBlob(blob=>{if(blob)download(filename,blob);else toast('Image unavailable')});
  }
 }

@@ -117,7 +117,7 @@ DEFAULT_DOMAIN = "varmonitor.xyz"    # ci/live.py's default; the repository vari
 BASE_REF = "refs/standby/base"       # in store/: the origin/data commit the store's own commits sit on
 LOG_MAX = 2 * 1000 * 1000
 DECISIONS_KEPT = 20
-CAPTURE_PATHS = ("snapshots/", "capture/", "exec/", "books/", "panel/")    # what the collector writes (ci/datastore.py)
+CAPTURE_PATHS = ("snapshots/", "capture/", "exec/", "books/", "panel/", "compare/", "binance/")    # what the collector writes (ci/datastore.py)
 GIT_LOCKS = ("index.lock", "shallow.lock", "HEAD.lock", "ORIG_HEAD.lock", "FETCH_HEAD.lock", "config.lock",
              "packed-refs.lock")    # in a clone's .git/, with every *.lock under .git/refs/ (clear_git_locks)
 ENV_PASS = ("HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "SHELL", "SSH_AUTH_SOCK",

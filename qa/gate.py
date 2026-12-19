@@ -84,6 +84,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, ROOT)
 from pipeline.onchain import retention  # noqa: E402
 from pipeline.market import participation  # noqa: E402
+from pipeline import cex  # noqa: E402
 
 SITE_DATA = os.environ.get("VM_SITE_DATA") or os.path.join(ROOT, "site", "data")
 STORE = os.environ.get("VM_STORE") or os.path.join(ROOT, ".cache", "store")
@@ -181,7 +182,8 @@ REQUIRED = {
     "rewards-daily": ["as_of", "source", "ledgerThrough", "rows"],
     "rewards-depth": ["as_of", "source", "contract", "ledgerThrough", "rows", "weeks"],
     "share_levels": ["as_of", "volume_7d", "oi_exchange", "oi_dex", "peers"],
-    "funding_map": ["as_of", "window_days", "groups", "tickers", "vol_window", "dates", "rate"],
+    "funding_map": ["as_of", "window_days", "groups", "tickers", "vol_window", "dates", "rate",
+                    "avg7d_as_of", "avg7d", "avg7d_count", "swaps"],
     # range_end: the day every range ends on, the build's (spec 50); as_of and readings keep the newest reading apart
     "execution_compare": ["as_of", "window_s", "sizes", "venues", "markets", "range", "readings", "range_end", "snapshot"],
     # one file per UTC day, day/<YYYY-MM-DD>.json beside it (pipeline/build_days.py; check_days)
@@ -2059,6 +2061,69 @@ COMPARE_CAP, COMPARE_SIZES = 50, ("1k", "100k", "1m")
 COMPARE_RANGES = (("7D", 7), ("30D", 30), ("90D", 90), ("180D", 180), ("YTD", "ytd"), ("1Y", 365), ("All", None))
 
 
+def funding_detail_errors(fm, latest, markets):
+    """Independent replay from published intraday samples and the two normalized daily financing legs."""
+    errors = []
+    clock = latest.get("as_of")
+    if not clock or fm.get("avg7d_as_of") != clock:
+        return ["7D funding clock differs from the latest market snapshot"]
+    end = dt.datetime.strptime(clock, "%Y-%m-%dT%H:%M:%SZ")
+    leaders = set(fm.get("tickers", []))
+    means, counts = fm.get("avg7d") or {}, fm.get("avg7d_count") or {}
+    if set(means) != leaders or set(counts) != leaders:
+        errors.append("7D funding has a different universe from the heatmap")
+    for ticker in leaders:
+        intra = markets.get(ticker, {}).get("intraday", {})
+        slots = {}
+        # The market-file gate checks that the samples are sorted. Last valid sample wins each slot.
+        for ts, rate in zip(intra.get("ts", []), intra.get("funding_ann", [])):
+            try:
+                delta = end - dt.datetime.strptime(ts, "%Y-%m-%dT%H:%MZ")
+                valid_rate = type(rate) in (float, int) and math.isfinite(rate)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            slot = delta // dt.timedelta(minutes=30)
+            if 0 <= slot < 336 and valid_rate:
+                slots[slot] = rate
+        count = len(slots)
+        complete = count / 336 >= .8 and all(any(i in slots for i in range(first, first + 48))
+                                              for first in range(0, 336, 48))
+        got = means.get(ticker)
+        valid = (type(got) in (float, int) and abs(got - math.fsum(slots.values()) / count) <= 5.01e-10
+                 if complete else got is None)
+        if not valid or type(counts.get(ticker)) is not int or counts[ticker] != count:
+            errors.append("%s: 7D funding or valid slot count differs" % ticker)
+
+    active = {r["ticker"] for r in latest.get("rows", []) if r.get("type") == "swap"}
+    last = max(m["dates"][-1] for m in markets.values() if m.get("dates"))
+    cutoff = (dt.date.fromisoformat(last) - dt.timedelta(days=29)).isoformat()
+    volumes, legs, first = {}, {}, None
+    for ticker in active:
+        m = markets.get(ticker, {})
+        if m.get("type") != "swap":
+            errors.append("%s: expected an active swap file" % ticker)
+        ds = m.get("dates", [])
+        volumes[ticker] = sum(round(100 * v) for d, v in zip(ds, m.get("vol24h", [])) if d >= cutoff and v)
+        for side in ("long", "short"):
+            values = dict(zip(ds, m.get("fin_" + side + "_ann", [])))
+            legs[ticker, side] = values
+            for d, value in values.items():
+                if value is not None and (first is None or d < first):
+                    first = d
+    dates = []
+    while first and first <= last:
+        dates.append(first)
+        first = (dt.date.fromisoformat(first) + dt.timedelta(days=1)).isoformat()
+    swaps = fm.get("swaps") or {}
+    if swaps.get("tickers") != sorted(active, key=lambda t: (-volumes[t], t)) or swaps.get("dates") != dates:
+        errors.append("active swaps, 30-day volume order or financing date coverage differs")
+    for side in ("long", "short"):
+        expected = {t: [legs[t, side].get(d) for d in dates] for t in active}
+        if swaps.get(side) != expected:
+            errors.append("swap %s financing differs from normalized market files" % side)
+    return errors
+
+
 def check_funding_map(rep, docs):
     """funding_map against the market files: the 15 perpetuals with the most volume over the last 30 days of the files,
     overall and among crypto and among TradFi perpetuals, and each one's end-of-day funding on every date."""
@@ -2090,7 +2155,8 @@ def check_funding_map(rep, docs):
             bad.append("%s: %d dates differ from market/%s.json (%s)" % (t, len(off), t, ", ".join(off[:3])))
         if abs((fm.get("vol_window") or {}).get(t, -1) - vol.get(t, 0)) > 0.05:
             bad.append("%s: vol_window %s, the market files give %.2f" % (t, (fm.get("vol_window") or {}).get(t), vol.get(t, 0)))
-    rep.check("ties", "funding_map against the market files (30-day leaders by group, end-of-day funding)", bad,
+    bad.extend(funding_detail_errors(fm, docs.get("markets_latest") or {}, market_files(docs)))
+    rep.check("ties", "funding_map against the market files (30-day leaders, daily and 7D funding, swap financing)", bad,
               "%d markets, %s to %s" % (len(fm.get("tickers") or []), dates[0] if dates else "-", dates[-1] if dates else "-"))
 
 
@@ -2183,6 +2249,7 @@ def compare_obs(lines, win):
         o[v] = next((r for r in rows if compare_counts(r, v, win) and quote(r)), None) or next((r for r in rows if compare_counts(r, v, win)), None)
     q = next((r for r in rows if quote(r) and (compare_counts(r, "hl", win) or compare_counts(r, "lighter", win))), None)
     o["omni"] = q["omni_bps"] if q else None
+    o["clock"] = (q or rows[0]).get("omni_at")
     return o
 
 
@@ -2251,6 +2318,57 @@ def compare_fees(rates, t, v, rows):
     return out
 
 
+def compare_optional_samples(cost, obs, through, window, markets):
+    """Join optional quotes to the same reading's clock, without affecting the baseline medians."""
+    if not through or not compare_wider():
+        return
+    end = str(through).replace("-", "").replace(":", "")[:13] + "Z"
+    files = {os.path.basename(p)[:-5] for p in glob.glob(os.path.join(STORE, "binance", "*.json"))}
+    if not files:
+        return
+    by_slot = {}
+    for key, readings in obs.items():
+        if not cex.agrees(key[0], markets[key[0]].get("group")):
+            continue
+        for stamp, entry in zip(sorted(cost[key]), readings):
+            if stamp in files and stamp <= end and entry["clock"]:
+                by_slot.setdefault(stamp, {})[key] = entry
+    for stamp, entries in by_slot.items():
+        quotes = cex.read_snapshot(STORE, stamp).get("Binance", {})
+        for (ticker, size), row in entries.items():
+            price = quotes.get(ticker, {}).get(size)
+            if price:
+                try:
+                    observed = dt.datetime.fromisoformat(price["at"].replace("Z", "+00:00"))
+                    reference = dt.datetime.fromisoformat(row["clock"].replace("Z", "+00:00"))
+                    if abs((observed - reference).total_seconds()) < window:
+                        row["binance"] = price
+                except (TypeError, ValueError, AttributeError):
+                    continue
+
+
+def compare_optional_costs(observations, omni, lower, expected):
+    quotes = [o["binance"] for o in observations if "binance" in o]
+    if not quotes:
+        return {}
+    orders = [p for p in quotes if not p["split"]]
+    result = dict(binance=None, binance_all=None, binance_fee=None, binance_n=len(orders),
+                  binance_split_n=len(quotes) - len(orders), cheapest_binance=None,
+                  cheapest_fee_binance=None, binance_common_n=None)
+    if len(orders) >= COMPARE_FLOOR:
+        fee = 2 * orders[-1]["fee"]
+        price = median([x["bps"] for x in orders])
+        book = median([x["bps"] - 2 * x["fee"] for x in orders])
+        result.update(binance=round(book, 2), binance_all=round(price, 2), binance_fee=fee)
+        if omni is not None:
+            result["binance_common_n"] = sum(all(o[v] is not None for v in ["omni", *lower])
+                                              for o in observations if o.get("binance") and not o["binance"]["split"])
+            result["cheapest_binance"] = omni < min([book] + [bounds[0] for bounds in lower.values()])
+            if all(expected[v + "_all"] is not None for v in lower):
+                result["cheapest_fee_binance"] = omni < min([price] + [bounds[1] for bounds in lower.values()])
+    return result
+
+
 def check_execution_compare(rep, docs):
     """execution_compare recomputed from the sample store: compare/ readings and the nine pairs' exec/ lines, one observation
     per venue and reading; rows ranked by the latest table's 24-hour volume; ranges ending on the build's day (the latest
@@ -2317,6 +2435,7 @@ def check_execution_compare(rep, docs):
     if days:
         last = dt.date.fromisoformat(end)
         obs = {(t, size): [compare_obs(held[s], win or 0) for s in sorted(held)] for (t, size), held in cost.items() if t in want}
+        compare_optional_samples(cost, obs, (docs.get("markets_latest") or {}).get("as_of"), win or 0, rows)
         for label, span in COMPARE_RANGES:
             start = None if span is None else (last.replace(month=1, day=1) if span == "ytd" else last - dt.timedelta(days=span - 1)).isoformat()
             block = (doc.get("range") or {}).get(label) or {}
@@ -2349,6 +2468,9 @@ def check_execution_compare(rep, docs):
                             # finest book): the page says `coarser book` where it is above 0
                             exp["hl_round"] = med(rnd)
                         low[v] = (med([b - x for b, x in zip(book, rnd)]), med([a - x for a, x in zip(allin or book, rnd)]))
+                    optional = compare_optional_costs(os_, om, low, exp)
+                    if {k: v for k, v in c.items() if "binance" in k} != optional:
+                        bad.append("%s %s %s: Binance medians, fees, eligibility or verdicts differ" % (label, t, size))
                     for k, x in exp.items():
                         n += 1
                         if (x is None) != (c.get(k) is None) or (x is not None and abs(x - c[k]) > 0.011):

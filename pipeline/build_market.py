@@ -266,7 +266,7 @@ def main(argv):
     stamp = out["volume_daily.json"]["as_of"]
     out["flow.json"] = extra.flow_json(rows_days, {r["ticker"] for r in latest["rows"]}, stamp)
     # Execution's funding heatmap: the most traded perpetuals' end-of-day funding, from the market files
-    out["funding_map.json"] = outputs.funding_map_json(files, stamp)
+    out["funding_map.json"] = outputs.funding_map_json(files, stamp, latest)
     # A market page names its listing date from its own file rather than from the whole latest table; a listing not
     # in that table (closed) has none, as before.
     listed_at = {r["ticker"]: r["listed"] for r in latest["rows"]}

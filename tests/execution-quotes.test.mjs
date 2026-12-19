@@ -26,8 +26,7 @@ test('three venues preserve ordering and missing cells across both sizes', () =>
 });
 
 test('unavailable snapshots and invalid venue mappings degrade to absence', () => {
-  for (const fixture of [undefined, { asof: null, rows: [] }, { asof, venues: ['Lighter', 'Omni', 'Hyperliquid'], rows: [] },
-    { asof, venues: [...base, 'Unreviewed'], rows: [] }, { asof, venues: [...base, 'Extra', 'Extra'], rows: [] }]) {
+  for (const fixture of [undefined, { asof: null, rows: [] }, { asof, venues: ['Lighter', 'Omni', 'Hyperliquid'], rows: [] }]) {
     assert.deepEqual(readSnapshot(fixture), { asof: null, venues: base, rows: [] });
   }
 });
@@ -57,8 +56,8 @@ test('quote probe distinguishes the figures disclosed by group and size with the
   assert.deepEqual(markets.options.map(o=>o.label), ['All','Crypto','TradFi']);
   assert.equal(new Set(markets.options.map(o=>o.sig)).size,3);
   assert.equal(new Set(size.options.map(o=>o.sig)).size,2);
-  const [market] = quoteProbe({ asof, venues:base, rows }, {quoteView:'market',quoteSize:'1m'});
-  assert.deepEqual(JSON.parse(market.options[0].sig), [['ABC-PERP',[null,12,null]]]);
+  const [small] = quoteProbe({ asof, venues:base, rows }, {quoteSize:'1m'});
+  assert.deepEqual(JSON.parse(small.options[0].sig), [['Omni',[]],['Hyperliquid',[['X-PERP',12]]],['Lighter',[]]]);
 });
 
 test('invalid categories are isolated, unverified matches are never reported, and stale data drops out', () => {
@@ -73,4 +72,61 @@ test('invalid categories are isolated, unverified matches are never reported, an
   assert.deepEqual(sample.rows[0]['100k'].map(v=>v.matched),[false,true,false]);
   assert.deepEqual(sample.rows[0]['1m'],[null,null,null]);
   assert.deepEqual(readSnapshot(data,'2026-12-18T13:00:00Z').rows,[]);
+});
+
+test('Binance is the only optional venue and only appears when an eligible quote exists', () => {
+  const venues=[...base,'Binance'];
+  const bnb={...estimate('USDT'),symbol:'BTCUSDT',at:'2026-12-18T12:00:00.000Z',fee:5,feeAssumed:true,split:true,matched:true};
+  const fresh=readSnapshot({asof,boundary:asof,venues,rows:[row([estimate(),null,null,bnb],[null,null,null,null],'BTC-PERP')]},asof);
+  assert.deepEqual(fresh.venues,venues);
+  assert.deepEqual([fresh.rows[0]['100k'][3].feeAssumed,fresh.rows[0]['100k'][3].split], [true,true]);
+  const stale=readSnapshot({asof,boundary:asof,venues,rows:[row([estimate(),null,null,{...bnb,at:'2026-12-18T11:58:29.000Z'}],[null,null,null,null],'BTC-PERP')]},asof);
+  assert.deepEqual(stale.venues,base);
+  assert.equal(stale.rows[0]['100k'].length,3);
+  const forbidden=readSnapshot({asof,venues:[...base,'Bybit'],rows:[row([estimate(),null,null,bnb],[null,null,null,null],'BTC-PERP')]});
+  assert.deepEqual(forbidden.venues,base);
+  assert.equal(forbidden.rows[0]['100k'][0].bps,12);
+});
+
+
+test('invalid Binance identities, fee assumptions, timestamps and extras leave the valid base cells intact', ()=>{
+  const market=(id,group,kind='equity')=>({id,group,kind});
+  const valid={bps:12,fee:5,at:'2026-12-18T12:00:00.000Z',unit:'USDT',symbol:'BTCUSDT',feeAssumed:true,coarse:false,split:false,matched:true};
+  const data=(m,cell,extra=[])=>({...m,'100k':[estimate(),null,null,cell,...extra],'1m':[null,null,null,null]});
+  const crypto=market('BTC-PERP','crypto','crypto_majors'),sp500=market('US500-PERP','tradfi_perp','index');
+  const fx=market('EURUSD-SWAP','swap','fx');
+  const validFX={...valid,symbol:'EURUSDUSDC',unit:'USDC',fee:4};
+  const validSP={...valid,symbol:'SPYUSDT',fee:4};
+  const rows=[data(crypto,valid),data(sp500,validSP),data(fx,validFX)];
+  const project=rows=>readSnapshot({asof,boundary:asof,venues:[...base,'Binance'],rows},asof);
+  assert.deepEqual(project(rows).rows.map(r=>r['100k'][3].symbol),['BTCUSDT','SPYUSDT','EURUSDUSDC']);
+  const failures=[
+    data(crypto,{...valid,symbol:'ETHUSDT'}),
+    data(crypto,{...valid,unit:'USDC'}),
+    data(crypto,{...valid,fee:4}),
+    data(crypto,{...valid,feeAssumed:false}),
+    data(crypto,{...valid,coarse:true}),
+    data(crypto,{...valid,split:undefined}),
+    data(crypto,{...valid,bps:10}),
+    data(crypto,{...valid,at:'2026-12-18T12:00:00Z'}),
+    data(crypto,{...valid,at:'2026-12-18T12:00:01.000Z'}),
+    data(crypto,{...valid,at:'2026-12-18T11:58:29.000Z'}),
+    data(crypto,valid,[valid]),
+    data(sp500,{...validSP,symbol:'US500USDT'}),
+    data(fx,{...validFX,symbol:'EURUSDUSDT',unit:'USDT'}),
+    data(market('US100-SWAP','swap','index'),{...validFX,symbol:'US100USDC'}),
+  ];
+  for(const faulty of failures){
+    const sample=project([faulty]);
+    assert.deepEqual(sample.venues,base);
+    assert.equal(sample.rows[0]['100k'][0].bps,12);
+    assert.equal(sample.rows[0]['100k'].length,3);
+  }
+  const mixed=project([rows[0],failures[11]]);
+  assert.equal(mixed.rows[1]['100k'][3],null);
+  assert.equal(mixed.rows[0]['100k'][3].matched,true);
+  const unmatched=project([data(crypto,{...valid,at:'2026-12-18T11:59:14.000Z'})]);
+  assert.equal(unmatched.rows[0]['100k'][3].matched,false);
+  const stale=readSnapshot({asof,boundary:'2026-12-18T11:50:00Z',venues:[...base,'Binance'],rows},asof);
+  assert.deepEqual(stale.rows,[]);
 });

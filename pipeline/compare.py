@@ -1,7 +1,8 @@
 """Execution snapshot and historical comparison: execution_compare.json (Execution, ex.venue).
 The snapshot shows one observed all-in cost per market, size and venue at markets_latest's UTC
 boundary. Only a validated, contemporary quote may contribute a point.
-Historical ranges and daily market files continue to use only Omni, Hyperliquid and Lighter.
+Binance readings join matching slots without changing existing medians, verdicts or funding.
+Daily market files retain the original three venues.
 Python standard library only. Built by pipeline/build_execution.py, after the market builder (it ranks by the latest
 table's 24-hour volume).
 
@@ -16,6 +17,8 @@ Input, from the store
     one build, a private preview), so the owner sees the wider set before the public does. Off, only:
   exec/YYYY-MM-DD.jsonl           the collector's samples of the nine pairs in pipeline/config/venues.json at $100K
                                   and $1M (pipeline/capture_hl.py), mapped to their Omni tickers. No funding.
+  binance/YYYYMMDDTHHMMZ.json     optional, validated single-slot aggregates in the schema of cex.py.
+                                  No raw books, no funding. Uses the existing historical universe and clock.
   Every line of a reading (snap), market and size is kept: observe() takes one observation per venue from them.
 
 Rows: the Omni markets with at least one sample, listed in the latest table, ranked by its 24-hour volume. Keep up to CAP
@@ -78,6 +81,7 @@ import sys
 from datetime import date, datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cex  # noqa: E402
 from market.classify import sum_group  # noqa: E402
 from market.common import MAX_SPREAD_BPS  # noqa: E402  (the market pages' two-sided rule)
 
@@ -250,7 +254,7 @@ def usable(row):
     return q is not None and q <= SPREAD_LIMIT
 
 
-def observe(lines):
+def observe(lines, binance=None):
     """One reading's lines (read(): the compare line first, then the exec lines as written) -> one observation per venue:
     {"snap", "day", "omni": Omni's bps or None, "hl": line or None, "lighter": line or None}. A venue's line is the first
     on which its cost counts against a usable Omni quote, else the first on which it counts at all; Omni's quote comes
@@ -260,12 +264,18 @@ def observe(lines):
         out[v] = next((r for r in lines if counts(r, v) and usable(r)), None) or next((r for r in lines if counts(r, v)), None)
     om = next((r for r in lines if usable(r) and any(counts(r, v) for v in VENUES)), None)
     out["omni"] = om["omni_bps"] if om else None
+    # Use the very same Omni clock selected above. As for existing peer-only costs, the
+    # listing's quote clock is usable when that size is unavailable. Never add an Omni sample.
+    if binance:
+        clock = _utc((om or lines[0]).get("omni_at"))
+        if clock and abs((_utc(binance["at"]) - clock).total_seconds()) < WINDOW_S:
+            out["binance"] = binance
     return out
 
 
-def observations(held):
+def observations(held, binance=None):
     """{snap: [line, ...]} -> [observation], oldest reading first."""
-    return [observe(held[snap]) for snap in sorted(held)]
+    return [observe(held[snap], binance.get(snap) if binance else None) for snap in sorted(held)]
 
 
 def fee_rates(config, ticker):
@@ -366,6 +376,23 @@ def cell(rates, obs, floor=0):
         # A coverage diagnostic only. Medians and verdicts retain their original populations.
         out["common_n"] = (sum(o["omni"] is not None and all(o[v] is not None for v in low) for o in obs)
                            if om is not None and low else None)
+    if floor and any("binance" in o for o in obs):
+        # Preserve the original medians and verdicts. Split orders belong in Snapshot only.
+        samples = [o["binance"] for o in obs if "binance" in o]
+        eligible = [p for p in samples if not p["split"]]
+        out.update(binance_n=len(eligible), binance_split_n=len(samples) - len(eligible),
+                   binance=None, binance_fee=None, binance_all=None, binance_common_n=None,
+                   cheapest_binance=None, cheapest_fee_binance=None)
+        if len(eligible) >= floor:
+            book = median([p["bps"] - 2 * p["fee"] for p in eligible])
+            total = median([p["bps"] for p in eligible])
+            out.update(binance=r2(book), binance_fee=r2(2 * eligible[-1]["fee"]), binance_all=r2(total))
+            if om is not None:
+                out["binance_common_n"] = sum(o["omni"] is not None and "binance" in o and not o["binance"]["split"]
+                                              and all(o[v] is not None for v in low) for o in obs)
+                out["cheapest_binance"] = om < book and all(om < lo for lo, _ in low.values())
+                if all(out[v + "_all"] is not None for v in low):
+                    out["cheapest_fee_binance"] = om < total and all(om < lo for _, lo in low.values())
     return out
 
 
@@ -430,7 +457,7 @@ def _point(symbol, at, book, fee, rounding=0, gap=0, matched=True):
     return point
 
 
-def snapshot(config, latest, cost):
+def snapshot(config, latest, cost, store=None):
     """Single readings from the latest market boundary, independent of historical median eligibility.
 
     Prefer the wider simultaneous capture, otherwise the latest exec refresh at this boundary.
@@ -444,6 +471,8 @@ def snapshot(config, latest, cost):
         return out
     out["boundary"] = latest["as_of"]
     snap = boundary.strftime("%Y%m%dT%H%MZ")
+    peers = cex.read_snapshot(store, snap).get("Binance", {}) if publish_wider() else {}
+    has_peer = False
     pairs = {m["omni"]: m for m in reviewed(config)}
     hl_pairs = {m["omni"]: m["hl"] for m in _pairs(os.path.join(os.path.dirname(PAIRS), "hl_pairs.json"), "pairs", [])}
     lt_pairs = _pairs(LIGHTER_PAIRS, "pairs", {})
@@ -470,9 +499,10 @@ def snapshot(config, latest, cost):
     for market in latest.get("rows", []):
         ticker, group = market["ticker"], group_of(market)
         kind = sum_group(market.get("group")) if group == "crypto" else market.get("cls")
-        if ticker in ("EURUSD-SWAP", "GBPUSD-SWAP"):
+        if ticker in cex.FX:
             kind = "fx"
-        if kind not in ("crypto_majors", "other_crypto", "index", "equity", "etf", "commodity", "fx", "pre_ipo"):
+        kinds = ("crypto_majors", "other_crypto") if group == "crypto" else ("index", "equity", "etf", "commodity", "fx", "pre_ipo")
+        if kind not in kinds:
             continue
         row = {"id": ticker, "group": group, "kind": kind}
         sampled = False
@@ -505,6 +535,15 @@ def snapshot(config, latest, cost):
                 paired = captured and sample.get(FLAG[venue]) is True
                 matched = gap is not None and gap <= WINDOW_S and bool(paired)
                 cells[i] = _point(symbol, stamp, book, fee, rounding, gap, matched)
+            if peers:
+                price = peers.get(ticker, {}).get(size) if cex.agrees(ticker, market.get("group")) else None
+                if price:
+                    gap = abs((_utc(price["at"]) - _utc(omni["at"])).total_seconds()) if omni else None
+                    matched = gap is not None and gap <= (WINDOW_S if captured else WINDOW_S - 1)
+                    # Project only the named fields from the validated aggregate.
+                    price = dict(price, gap_s=gap, matched=matched)
+                    has_peer = sampled = True
+                cells.append(price)
         # Use the reviewed comparison universe, plus every swap and any other market
         # quoting $1M. Keep this universe constant when switching between quote sizes.
         if not sampled and group != "swap" and not row["1m"][0]:
@@ -516,7 +555,37 @@ def snapshot(config, latest, cost):
             out["asof"] = max(stamps + ([out["asof"]] if out["asof"] else []), key=_utc)
     if not out["asof"]:
         out["rows"] = []
+    if has_peer:
+        out["venues"].append("Binance")
+    elif peers:
+        for row in out["rows"]:
+            for size in ("100k", "1m"):
+                row[size].pop()
     return out
+
+
+def _binance_history(store, cost, ranked, latest):
+    """Only exact shared readings, read each eligible file once. No historical store migration."""
+    result = {}
+    through = _utc(latest.get("as_of"))
+    if not through or not store or not publish_wider():
+        return result
+    last = through.strftime("%Y%m%dT%H%MZ")
+    files = glob.glob(os.path.join(store, "binance", "*.json"))
+    if not files:
+        return result
+    groups = {m["ticker"]: m.get("group") for m in latest["rows"]}
+    eligible = {tk for tk in ranked if cex.agrees(tk, groups[tk])}
+    slots = {snap for tk in eligible for size in SIZES for snap in cost.get((tk, size), {}) if snap <= last}
+    for path in files:
+        snap = os.path.basename(path)[:-5]
+        if snap not in slots:
+            continue
+        for tk, cells in cex.read_snapshot(store, snap).get("Binance", {}).items():
+            for size, point in cells.items():
+                if point and tk in eligible and snap in cost.get((tk, size), {}):
+                    result.setdefault((tk, size), {})[snap] = point
+    return result
 
 
 def build(config, store, latest, samples=None):
@@ -535,7 +604,7 @@ def build(config, store, latest, samples=None):
            "readings": dict(n_snaps, first=days[0] if days else None, last=days[-1] if days else None),
            "range_end": range_end(latest, days[-1]) if days else None}
     # Snapshot quotes are independent of range selection, sample floors and historical rankings.
-    doc["snapshot"] = snapshot(config, latest, cost)
+    doc["snapshot"] = snapshot(config, latest, cost, store)
     for tk in ranked:
         p = pairing.get(tk, {})
         doc["markets"].append({"key": tk, "name": rows[tk].get("name"), "type": rows[tk].get("type"), "group": group_of(rows[tk]),
@@ -544,7 +613,8 @@ def build(config, store, latest, samples=None):
     if not days:
         return doc
     last = date.fromisoformat(doc["range_end"])
-    obs = {(tk, size): observations(cost.get((tk, size)) or {}) for tk in ranked for size in SIZES}
+    extra = _binance_history(store, cost, ranked, latest)
+    obs = {(tk, size): observations(cost.get((tk, size)) or {}, extra.get((tk, size))) for tk in ranked for size in SIZES}
     rates = {tk: fee_rates(config, tk) for tk in ranked}
     for label, span in RANGES:
         start = start_of(label, span, last)
@@ -555,6 +625,13 @@ def build(config, store, latest, samples=None):
                 m[size] = cell(rates[tk], [o for o in obs[(tk, size)] if start is None or o["day"] >= start], FLOOR)
             m["funding"] = fund([f for f in (funding.get(tk) or {}).values() if start is None or f["day"] >= start])
             block[tk] = m
+    for market in doc["markets"]:
+        ticker = market["key"]
+        if any(doc["range"]["All"][ticker][size].get("binance") is not None for size in SIZES):
+            market["binance"] = cex.instrument(ticker)[2]
+    if any("binance" in m for m in doc["markets"]):
+        doc["venues"].append({"key": "binance", "label": "Binance",
+                              "fee_note": "Regular taker fees per side are 5 bps for crypto and 4 bps for TradFi. USDT except USDC for FX. No conversion or discounts. Split orders excluded."})
     return doc
 
 

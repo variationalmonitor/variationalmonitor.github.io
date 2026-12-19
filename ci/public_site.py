@@ -13,7 +13,7 @@ from pipeline.reports import trader_cohorts, size_cohorts, payer_migration
 
 
 PRIVATE_PATHS = frozenset({
-    "store", "snapshots", "snapshots_seed", "capture", "exec", "books", "panel", "compare", "days", "onchain",
+    "store", "snapshots", "snapshots_seed", "capture", "exec", "books", "panel", "compare", "binance", "days", "onchain",
     "coingecko", "defillama", "docs", "polymarket", "telegram", "wayback", "reports.json", "housekeeping.json",
     "platform.jsonl", "listings_seen.json",
 })

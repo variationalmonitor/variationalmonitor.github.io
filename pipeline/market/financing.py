@@ -24,6 +24,7 @@ Rule applied here (the multiple is either established or the rate is stored as n
      test, so they use the schedule only and are null whenever the schedule is not trusted.
 """
 from datetime import date, datetime, timedelta
+import math
 
 PAY_HOUR, PAY_MINUTE = 17, 5
 REF_MAX_AGE_DAYS = 10
@@ -130,6 +131,25 @@ def schedule_trusted(pay_date, roll):
     return not (is_holiday(pay_date) or any(is_holiday(x) for x in _next_business_days(pay_date, ahead)))
 
 
+def recover_fx(cfg, boundary, row):
+    """Recover both sides of an unconfigured FX close without changing the sealed day.
+
+    Only a known Wednesday-roll payment can be recovered. Missing and holiday
+    observations remain unavailable, just as for newly collected payments.
+    """
+    if (not cfg or cfg.get("roll") != "wed" or row.get("fin_basis") != "unconfigured"
+            or row.get("fin_long_ann") is not None or row.get("fin_short_ann") is not None):
+        return row
+    a, b = row.get("fin_raw_long"), row.get("fin_raw_short")
+    if type(a) not in (float, int) or type(b) not in (float, int):
+        return row
+    rate = normalise(cfg, boundary, {"annualized_long_rate": a, "annualized_short_rate": b})
+    if rate["mult"] is None or row.get("fin_pay") != rate["pay"]:
+        return row
+    return dict(row, fin_long_ann=rate["long"], fin_short_ann=rate["short"],
+                fin_mult=rate["mult"], fin_basis=rate["basis"])
+
+
 def normalise(cfg, snapshot_utc, last, ref=None):
     """Normalise one swap's last applied financing.
 
@@ -144,8 +164,18 @@ def normalise(cfg, snapshot_utc, last, ref=None):
     if not last:
         out["basis"] = "no_payment"
         return out
-    raw_long = float(last["annualized_long_rate"])
-    raw_short = float(last["annualized_short_rate"])
+    # The API sends decimal strings. The archive keeps numbers. One bad leg
+    # invalidates the pair, including JSON booleans which float() accepts.
+    try:
+        amounts = (last["annualized_long_rate"], last["annualized_short_rate"])
+        if any(type(x) not in (str, int, float) for x in amounts):
+            raise ValueError
+        raw_long, raw_short = map(float, amounts)
+        if not math.isfinite(raw_long) or not math.isfinite(raw_short):
+            raise ValueError
+    except (ValueError, KeyError, TypeError, OverflowError):
+        out["basis"] = "invalid_payment"
+        return out
     out["raw_long"], out["raw_short"] = raw_long, raw_short
     pay_utc, pay_date = last_payment(snapshot_utc)
     out["pay"] = pay_utc.strftime("%Y-%m-%dT%H:%M:%SZ")

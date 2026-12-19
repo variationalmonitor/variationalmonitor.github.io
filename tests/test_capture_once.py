@@ -579,6 +579,19 @@ class SameSnapshotPush(GitCase):
             result = ds.commit_push(d, "capture 20261124T1000Z")
         return result, out.getvalue()
 
+    def test_first_binance_observation_survives_parallel_writers(self):
+        a, b = self.clone("a"), self.clone("b")
+        slot = "binance/20261124T1000Z.json"
+        self.capture_into(a, "first")
+        self.capture_into(b, "second")
+        write(a, slot, b'{"first":true}')
+        write(b, slot, b'{"first":false}')
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ds.commit_push(a, "capture 20261124T1000Z"), "pushed")
+        result, out = self.push_second(b)
+        self.assertEqual(result, "pushed", out)
+        self.assertEqual(self.remote_file(slot), b'{"first":true}')
+
     def test_the_branch_s_snapshot_is_kept_and_the_rest_still_goes_out(self):
         loop, tick = self.clone("loop"), self.clone("tick")
         self.capture_into(loop, "loop")

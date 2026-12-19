@@ -553,6 +553,8 @@ def _run(k):
     on_disk = sorted(f[:-5] for f in os.listdir(os.path.join(OUT, "market")) if f.endswith(".json") and f != "index.json")
     k.ok(on_disk == sorted(tick), "market/: files on disk differ from index (%d vs %d)" % (len(on_disk), len(tick)))
     per_day, vols, tf_listed = {}, {}, {}
+    funding_inputs = {}
+    leaders = set(data["funding_map.json"]["tickers"])
     perp_series, perp_group = {}, {}  # ticker: (dates, vol24h, funding_ann) and group, for funding_map
     # Tie rule. A finished day's volume, open interest and rates are its boundary snapshot (the one
     # nearest the day's end, normally stamped 00:00 of the next day): they must equal the intraday
@@ -611,6 +613,8 @@ def _run(k):
             continue
         f = read_json(p_)
         k.ok("fixture" not in f and f["ticker"] == t, "market/%s: ticker or fixture" % t)
+        if t in leaders or f.get("type") == "swap":
+            funding_inputs[t] = f
         if f.get("type") == "perp" and f.get("dates"):
             perp_series[t] = (f["dates"], f["vol24h"], f["funding_ann"])
             perp_group[t] = f.get("group")
@@ -1156,6 +1160,20 @@ def _run(k):
         firsts_ = [d for t in fm["tickers"] if t in perp_series for d, v in zip(perp_series[t][0], perp_series[t][2])
                    if v is not None and d >= "2026-01-24"]
         k.ok(not firsts_ or fm["dates"][0] == min(firsts_), "funding_map: first date is not the first rate")
+
+    # Re-read only the heatmap's columns from the written files, never from the raw store.
+    latest_ = data["markets_latest.json"]
+    through_ = datetime.strptime(latest_["as_of"], "%Y-%m-%dT%H:%M:%SZ")
+    k.ok(fm.get("avg7d_as_of") == latest_["as_of"], "funding_map: trailing funding ends at a different snapshot")
+    for field in ("avg7d", "avg7d_count"):
+        k.ok(set(fm.get(field) or {}) == leaders, "funding_map: wrong %s markets" % field)
+    for ticker in leaders:
+        mean, count = outputs._funding_week(funding_inputs.get(ticker, {}), through_)
+        k.ok((fm.get("avg7d") or {}).get(ticker) == mean and (fm.get("avg7d_count") or {}).get(ticker) == count,
+             "funding_map %s: 7-day mean or observation count differs from intraday" % ticker)
+    end_ = max([last_ or ""] + [f["dates"][-1] for f in funding_inputs.values() if f.get("dates")])
+    k.ok(fm.get("swaps") == outputs._swap_financing(funding_inputs, latest_, end_),
+         "funding_map: active swaps, daily financing or order differs from market files")
 
     # ---- meta
     me = data["meta.json"]

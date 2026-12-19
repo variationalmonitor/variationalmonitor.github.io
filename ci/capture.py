@@ -355,6 +355,34 @@ def finish_compare(reader):
     log("  venues: %s" % text)
 
 
+def start_binance(raw, stamp):
+    """Concurrent, credential-free child. A failure must not interfere with the original capture."""
+    try:
+        sys.path.insert(0, os.path.join(ROOT, "pipeline"))
+        import capture_binance
+        return capture_binance.Reader(raw, stamp)
+    except Exception:
+        log("  venues: Binance reader unavailable")
+        return None
+
+
+def finish_binance(reader, store):
+    """Keep only a bounded status in the private capture log so a missing venue is diagnosable."""
+    if reader is None:
+        return "unavailable"
+    try:
+        result = reader.finish(store)
+        if result in ("HTTP 401", "HTTP 403", "HTTP 418", "HTTP 429", "HTTP 451", "no quotes",
+                      "timeout", "duplicate", "invalid destination"):
+            return result
+        count, _, unit = result.partition(" ")
+        if unit == "instruments" and count.isdigit():
+            return "saved"
+    except Exception:
+        pass
+    return "unavailable"
+
+
 def tick(store, url=STATS_URL, push=True, skip_hl=False, budget_s=FETCH_BUDGET_S):
     """One capture. Returns True when a snapshot was saved."""
     raw, info = fetch_stats(url, budget_s)
@@ -388,17 +416,36 @@ def tick(store, url=STATS_URL, push=True, skip_hl=False, budget_s=FETCH_BUDGET_S
                     entry.update(hl="timed out", hl_ok=False)
                 panel = start_panel(store, raw, stamp)     # the venues' panel, read while the refresh waits
                 compare = start_compare(store, raw, stamp, panel, fetched_at)   # VM_COMPARE: every shared market
-                hand = {"on_fresh": getattr(compare, "release", None)} if compare is not None else {}   # the fresh copy
+                # Start Binance on the same copy as the comparison, once. A refresh can
+                # replace a stale first copy. No extra Omni request, no new job.
+                binance = None
+                fresh_used = False
+                enabled = url == STATS_URL and os.environ.get("VM_COMPARE") == "on" and compare is not None
+
+                def hand_over(body, at):
+                    nonlocal binance, fresh_used
+                    if fresh_used:
+                        return
+                    fresh_used = True
+                    compare.release(body, at)
+                    if enabled:
+                        binance = start_binance(body, stamp)
+
+                hand = {"on_fresh": hand_over} if compare is not None else {}
                 try:                        # a stale Omni copy: one more sampling against a fresh one, never fatal
                     text = refresh(store, url, raw, fetched_at, stamp, **hand)
                 except Exception as exc:
                     text = "refresh failed, tick goes on: %s: %s" % (type(exc).__name__, str(exc)[:200])
                 release_compare(compare)    # no fresh copy handed over: the read pairs with this reading
+                if enabled and not fresh_used:
+                    binance = start_binance(raw, stamp)
                 if text:
                     log("  " + text)
                     entry["refresh"] = text
                 finish_panel(panel, store, stamp)
                 finish_compare(compare)
+                if enabled:
+                    entry["binance"] = finish_binance(binance, store)
     log("tick %s %s" % (stamp or "FAILED", json.dumps({k: v for k, v in entry.items() if k not in ("t", "stamp")}, sort_keys=True)))
     write_log(store, entry)
     if os.path.isdir(os.path.join(store, ".git")):

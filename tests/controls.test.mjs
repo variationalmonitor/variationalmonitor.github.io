@@ -297,9 +297,12 @@ test('quoted snapshot opens on All at $100K, round-trips both quote views and re
     assert.deepEqual(Object.fromEntries(paramsOf(venue)), expected);
   }
   const legacy = open('metric=funding&group=swap');
-  assert.deepEqual([legacy.quoteView, legacy.group, legacy.metric], ['history', 'tradfi', 'funding']);
-  assert.equal(Object.fromEntries(paramsOf(venue)).view, 'history');
-  assert.equal(open('size=1k').quoteView, 'history');
+  assert.deepEqual([legacy.quoteView, legacy.group, legacy.metric], ['market', 'tradfi', 'funding']);
+  assert.equal(Object.fromEntries(paramsOf(venue)).view, 'market');
+  assert.equal(open('size=1k').quoteView, 'market');
+  assert.deepEqual(Object.fromEntries(paramsOf(venue)), { view:'market',size:'1k' });
+  assert.equal(open('view=history&size=1k&fees=0').quoteView,'market');
+  assert.deepEqual(Object.fromEntries(paramsOf(venue)),{view:'market',size:'1k',fees:'0'});
   const reset = open('view=unknown&group=__proto__&size=100b');
   assert.deepEqual([reset.quoteView, reset.quoteGroup, reset.quoteSize], ['dist', 'all', '100k']);
 });
@@ -320,4 +323,179 @@ test('Markets All volume preserves unsplit totals without inventing a fourth mar
   assert.deepEqual(sum(view.series),volume.total);
   assert.ok(buildTime(cfg, file, {}, {...app,scopeKey:()=> 'tradfi.all'}).legend.some(s=>s.id === 'notsplit'));
   function sum(series) {return file.dates.map((_,i)=>series.reduce((a,s)=>a+(s.values[i]??0),0));}
+});
+
+
+test('native market plot retains its original geometry and qualifies the optional Binance series, verdict, fees and funding', async () => {
+  const {buildDots,venueOffer}=await cardModule();
+  const peers=[...FILE.venues,{key:'binance',label:'Binance'}];
+  const rows=[
+    {key:'BTC-PERP',group:'crypto',binance:'BTCUSDT'},
+    {key:'ETH-PERP',group:'crypto',binance:'ETHUSDT'},
+    {key:'NVDA-PERP',group:'tradfi_perp',binance:'NVDAUSDT'},
+  ];
+  const file={venues:peers,markets:rows,range:{All:{
+    'BTC-PERP':{'100k':cell(5,6,{omni_n:13,hl_n:13,binance:4,binance_all:14,binance_fee:10,binance_n:13,binance_common_n:10,binance_split_n:2,cheapest:true,cheapest_fee:true,cheapest_binance:false,cheapest_fee_binance:true}),funding:{omni:0.1,hl:0.2,binance:0.3,binance_n:50}},
+    'ETH-PERP':{'100k':cell(3,4,{binance:1,binance_all:11,binance_fee:10,binance_n:7,cheapest:true,cheapest_fee:true})},
+    'NVDA-PERP':{'100k':cell(4,null,{omni_n:8,binance:5,binance_all:13,binance_fee:8,binance_n:8,binance_split_n:0,binance_common_n:8,cheapest_binance:true,cheapest_fee_binance:true})},
+  }}};
+  const app={G:{range:'all'},open:(...args)=>calls.push(args)};const calls=[];
+  const cfg={...venue,group:'all',size:'100k',metric:'cost',fees:'1'};
+  const included=buildDots(cfg,file,{},app);
+  assert.equal(included.plotH,3*34+44);
+  assert.equal(included.headline.text,'3 of 3');
+  assert.deepEqual(included.series.map(s=>s.label),['Omni','Hyperliquid','Binance']);
+  assert.deepEqual(included.series.find(s=>s.label==='Binance').values,[14,null,13]);
+  assert.equal(included.binanceData,true);
+  assert.deepEqual(included.binanceFees,['5 bps crypto','4 bps TradFi']);
+  included.onRow(0);assert.deepEqual(calls,[['omni/markets','BTC-PERP']]);
+  assert.ok(included.table().cols.some(c=>c.label==='Binance, bps'));
+  assert.equal(venueOffer(file,'all','fee',cfg),true);
+  const excluded=buildDots({...cfg,fees:'0'},file,{},app);
+  assert.deepEqual(excluded.series.find(s=>s.label==='Binance').values,[4,null,5]);
+  assert.equal(excluded.headline.text,'2 of 3');
+  const funding=buildDots({...cfg,metric:'funding'},file,{},app);
+  assert.deepEqual(funding.series.map(s=>s.label),['Omni','Hyperliquid']);
+  assert.equal(funding.headline,null);
+  assert.ok(!funding.table().cols.some(c=>c.label.includes('Binance')));
+  assert.ok(!funding.unavailable.flat().some(name=>name.includes('Binance')));
+  assert.equal(buildDots({...cfg,group:'tradfi'},file,{},app).cats[0],'NVDA-PERP');
+});
+
+
+test('malformed Binance medians or verdicts cannot alter qualified native figures or cheapest count', async ()=>{
+  const {buildDots}=await cardModule();
+  const peer={key:'binance',label:'Binance'};
+  const baseCell={...cell(5,6,{omni_n:12,hl_n:12,cheapest:true,cheapest_fee:true}),binance:4,binance_all:14,binance_fee:10,binance_n:12,binance_common_n:10,binance_split_n:1,cheapest_binance:false,cheapest_fee_binance:true};
+  const market={key:'BTC-PERP',group:'crypto',binance:'BTCUSDT'};
+  const file=(m,c)=>({venues:[...FILE.venues,peer],markets:[m],range:{All:{[m.key]:{'100k':c}}}});
+  const cfg={...venue,group:'all',size:'100k',metric:'cost',fees:'1'},app={G:{range:'all'}};
+  const draw=(m,c,fees='1')=>buildDots({...cfg,fees},file(m,c),{},app);
+  assert.deepEqual(draw(market,baseCell).series.find(s=>s.label==='Binance').values,[14]);
+  for(const patch of [{binance_all:3},{binance_all:11},{binance_fee:8},{binance_n:7},{binance_n:8.5},{binance_common_n:13},{binance_common_n:-1},{hl_n:9},{binance_split_n:-1},{binance:NaN}]){
+    const bad=draw(market,{...baseCell,...patch});
+    assert.ok(!bad.series.some(s=>s.label==='Binance'));
+    assert.equal(bad.headline.text,'1 of 1');
+  }
+  const misidentified=draw({...market,binance:'ETHUSDT'},baseCell);
+  assert.equal(misidentified.binanceData,undefined);
+  for(const patch of [{cheapest_fee_binance:'true'},{cheapest_fee_binance:1},{cheapest_fee:false,cheapest_fee_binance:true}]){
+    const malformed=draw(market,{...baseCell,...patch});
+    assert.equal(malformed.headline,null);
+  }
+  // A supplied win that contradicts the displayed prices beyond rounding is excluded, rather than counted.
+  assert.equal(draw(market,{...baseCell,cheapest_binance:true},'0').headline,null);
+  assert.equal(draw(market,{...baseCell,cheapest_fee_binance:false}).headline,null);
+});
+
+test('funding keeps exact zero, fresh seven-day averages and tiny nonzero rates without mixing swaps', async ()=>{
+  const {Card}=await cardModule(),entry=CATALOG.find(c=>c.id==='ex.funding');
+  const asof='2026-12-18T10:00:00Z';
+  const file={dates:['2026-12-16','2026-12-17'],tickers:['BTC-PERP','NVDA-PERP','EURUSD-SWAP'],
+    groups:{all:['BTC-PERP','NVDA-PERP'],crypto:['BTC-PERP'],tradfi_perp:['NVDA-PERP']},
+    rate:{'BTC-PERP':[0.000001,0],'NVDA-PERP':[0.01,0]},
+    avg7d:{'BTC-PERP':0.000001,'NVDA-PERP':0},avg7d_count:{'BTC-PERP':336,'NVDA-PERP':269},avg7d_as_of:asof,
+    '@markets_latest':{as_of:asof,rows:[{ticker:'BTC-PERP',type:'perp',funding_ann:0.000001},{ticker:'NVDA-PERP',type:'perp',funding_ann:0},{ticker:'EURUSD-SWAP',type:'swap',funding_ann:0.1}]}
+  };
+  const app={G:{range:'7d'},meta:{data_as_of:asof}};
+  const draw=(cfg,source=file)=>Card.prototype.viewOf.call({},cfg,source,{},app,false,0);
+  const perp=draw({...entry,group:'all'});
+  assert.deepEqual(perp.rows.map(r=>r.label),['BTC-PERP','NVDA-PERP']);
+  assert.deepEqual(perp.rows.map(r=>[r.latest,r.avg7d,r.avg7dCount]),[[0.000001,0.000001,336],[0,0,269]]);
+  assert.deepEqual(perp.table().rows[0].slice(-2),['0.00%','0.0001%']);
+  assert.deepEqual(perp.table().rows[1].slice(-2),['0.00%','0.00%']);
+  assert.deepEqual(draw({...entry,group:'all'},{...file,avg7d_as_of:'stale'}).rows.map(r=>r.avg7d),[null,null]);
+  assert.deepEqual(draw({...entry,group:'all'},{...file,avg7d_count:{'BTC-PERP':268,'NVDA-PERP':0}}).rows.map(r=>r.avg7d),[null,null]);
+});
+
+test('all perpetual groups show and export only the trailing seven-day average and retain independent latest rates', async () => {
+  const { Card } = await cardModule(), entry = CATALOG.find(c => c.id === 'ex.funding');
+  const asOf = '2026-12-19T10:00:00Z';
+  const tradfi = ['NVDA-PERP', 'TSLA-PERP', 'AAPL-PERP'];
+  const file = {
+    dates: ['2026-12-17', '2026-12-18'],
+    tickers: ['BTC-PERP', ...tradfi],
+    groups: { all: ['BTC-PERP', ...tradfi], crypto: ['BTC-PERP'], tradfi_perp: tradfi },
+    rate: { 'BTC-PERP': [0.01, -0.01], 'NVDA-PERP': [0.03, 0], 'TSLA-PERP': [0, 0], 'AAPL-PERP': [0.02, 0] },
+    avg7d: { 'BTC-PERP': 0.01, 'NVDA-PERP': -0.015, 'TSLA-PERP': 0, 'AAPL-PERP': 0.05 },
+    avg7d_count: { 'BTC-PERP': 336, 'NVDA-PERP': 269, 'TSLA-PERP': 336, 'AAPL-PERP': 268 },
+    avg7d_as_of: asOf,
+    '@markets_latest': { as_of: asOf, rows: [
+      { ticker: 'BTC-PERP', type: 'perp', funding_ann: -0.05 },
+      { ticker: 'NVDA-PERP', type: 'perp', funding_ann: 0.02 },
+      { ticker: 'TSLA-PERP', type: 'perp', funding_ann: 0 },
+    ] },
+  };
+  const app = { G: { range: '7d' }, meta: { data_as_of: asOf } };
+  const compose = group => Card.prototype.compose.call({ entry }, file, { group }, app).cfg;
+  const draw = (group, source = file) => Card.prototype.viewOf.call({}, compose(group), source, {}, app, false, 0);
+  const keys = view => view.summary.map(c => c.key);
+  for (const range of ['7d', 'all']) {
+    app.G.range = range;
+    const view = draw('tradfi_perp');
+    assert.deepEqual(keys(view), ['avg7d']);
+    assert.deepEqual(view.rows.map(r => r.label), tradfi);
+    assert.deepEqual(view.rows.map(r => r.avg7d), [-0.015, 0, null]);
+    assert.deepEqual(view.rows.map(r => r.latest), [0.02, 0, null]);
+    assert.equal(view.avgThrough, asOf);
+    assert.equal(view.observedThrough, asOf);
+    assert.equal(view.table().cols.length, view.cols.length + 2);
+    assert.equal(view.table().cols.at(-1).label, 'Trailing seven-day funding average');
+    assert.deepEqual(view.table().rows.map(row => row.at(-1)), ['−1.50%', '0.00%', '—']);
+    assert.ok(view.table().rows.every(row => row.length === view.table().cols.length));
+    assert.deepEqual(keys(draw('all')), ['avg7d']);
+    assert.deepEqual(keys(draw('crypto')), ['avg7d']);
+    assert.deepEqual(draw('all').rows.map(row => row.latest), [-0.05, 0.02, 0, null]);
+    assert.deepEqual(draw('crypto').table().rows.map(row => row.at(-1)), ['1.00%']);
+  }
+  for (const group of ['all', 'crypto', 'tradfi_perp']) {
+    assert.match(compose(group).info, /trailing seven-day mean.*269 of 336/);
+    assert.match(compose(group).info, /Hover over or tap the average for the latest rate/);
+  }
+  const unavailable = draw('tradfi_perp', { ...file, avg7d_as_of: 'stale' });
+  assert.deepEqual(unavailable.table().rows.map(row => row.at(-1)), ['—', '—', '—']);
+  assert.equal(unavailable.avgThrough, null);
+  assert.equal(unavailable.observedThrough, asOf);
+  assert.deepEqual(unavailable.rows.map(row => row.latest), [0.02, 0, null]);
+  // A current hourly snapshot cannot stand in for a missing average, and vice versa.
+  for (const snapshot of [null, { ...file['@markets_latest'], as_of: 'stale' }]) {
+    const noSnapshot = draw('tradfi_perp', { ...file, '@markets_latest': snapshot });
+    assert.deepEqual(noSnapshot.table().rows, draw('tradfi_perp').table().rows);
+    assert.deepEqual(noSnapshot.rows.map(row => row.latest), [null, null, null]);
+    assert.equal(noSnapshot.avgThrough, asOf);
+    assert.ok(!noSnapshot.observedThrough);
+  }
+  const noMean = draw('tradfi_perp', { ...file, avg7d: { 'NVDA-PERP': null, 'TSLA-PERP': NaN } });
+  assert.deepEqual(noMean.table().rows.map(row => row.at(-1)), ['—', '—', '—']);
+});
+
+test('swap financing has independent long and short history and latest, native side selection, nulls and signs', async ()=>{
+  const {Card,applyParams,paramsOf}=await cardModule(),entry=CATALOG.find(c=>c.id==='ex.funding');
+  const asof='2026-12-18T10:00:00Z';
+  const file={dates:['2026-12-16','2026-12-17'],tickers:['BTC-PERP'],
+    groups:{all:['BTC-PERP'],crypto:['BTC-PERP']},rate:{'BTC-PERP':[0,0]},
+    swaps:{dates:['2026-12-16','2026-12-17'],tickers:['EURUSD-SWAP','XAU-SWAP'],
+      long:{'EURUSD-SWAP':[-0.03,0],'XAU-SWAP':[0.07,null]},short:{'EURUSD-SWAP':[-0.02,null],'XAU-SWAP':[0.04,0.000001]}},
+    '@markets_latest':{as_of:asof,rows:[{ticker:'BTC-PERP',type:'perp',funding_ann:0.1},{ticker:'EURUSD-SWAP',type:'swap',fin_long_ann:-0.03,fin_short_ann:-0.02}]}
+  };
+  const app={G:{range:'7d'},meta:{data_as_of:asof}};
+  const draw=(cfg,source=file)=>Card.prototype.viewOf.call({},cfg,source,{},app,false,0);
+  const long=draw({...entry,group:'swap',side:'long'}),short=draw({...entry,group:'swap',side:'short'});
+  assert.deepEqual(short.summary.map(c=>c.key),['latestLong','latestShort']);
+  assert.deepEqual(long.rows.map(r=>r.label),['EURUSD-SWAP','XAU-SWAP']);
+  assert.deepEqual(long.rows[0].cells,[-0.03,0]);
+  assert.deepEqual(short.rows[0].cells,[-0.02,null]);
+  assert.deepEqual(short.rows[0].sides,{long:[-0.03,0],short:[-0.02,null]});
+  assert.deepEqual(short.rows.map(r=>[r.latestLong,r.latestShort]),[[-0.03,-0.02],[null,null]]);
+  assert.deepEqual(short.table().rows[0].slice(-2),['−3.00%','−2.00%']);
+  assert.equal(short.table().rows[1][2],'0.0001%');
+  const stale=draw({...entry,group:'swap',side:'short'},{...file,'@markets_latest':{...file['@markets_latest'],as_of:'stale'}});
+  assert.deepEqual(stale.rows.map(r=>[r.latestLong,r.latestShort]),[[null,null],[null,null]]);
+  const ctx={entry},make=(group,side)=>Card.prototype.compose.call(ctx,file,{group,side},app);
+  const native=make('swap','short');
+  assert.equal(native.title,'Annualised swap financing');
+  assert.ok(native.shown.some(({ctl})=>ctl.key==='side'));
+  assert.ok(!make('all','short').shown.some(({ctl})=>ctl.key==='side'));
+  applyParams(entry,new URLSearchParams('group=swap&side=short'));
+  assert.deepEqual(Object.fromEntries(paramsOf(entry)),{group:'swap',side:'short'});
 });

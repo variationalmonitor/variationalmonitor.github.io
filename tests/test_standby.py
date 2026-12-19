@@ -826,6 +826,8 @@ class Store(unittest.TestCase):
 
     def test_a_run_cut_short_leaves_its_reading_committed_and_its_build_discarded(self):
         write(self.s.store, "snapshots/20261201T1000Z.json.gz", "1000")
+        write(self.s.store, "binance/20261201T1000Z.json", "{}")
+        write(self.s.store, "compare/2026-12-01.jsonl.gz", "pair")
         write(self.s.store, "days/2026-11-30.json", "{}")                 # an unchecked build's file
         write(self.s.store, "capture/2026-12-01.log", "changed by a build\n")   # capture-owned: kept
         self.s.tidy_store()
@@ -833,6 +835,8 @@ class Store(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.s.store, "days", "2026-11-30.json")))
         shown = git(self.s.store, "show", "--name-only", "--format=", "HEAD").split()
         self.assertIn("snapshots/20261201T1000Z.json.gz", shown)
+        self.assertIn("binance/20261201T1000Z.json", shown)
+        self.assertIn("compare/2026-12-01.jsonl.gz", shown)
 
 
 class GitLocks(unittest.TestCase):

@@ -5,9 +5,10 @@ the way out. Extra key beyond the contract: `approx` (one flag per date) on ever
 from snapshots, true where the day's boundary snapshot was not taken at 00:00 UTC.
 """
 import hashlib
+import math
 import os
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from . import history, store
@@ -362,18 +363,66 @@ FUNDING_MAP_FROM = "2026-01-24"   # the first day of daily funding per market (t
 FUNDING_MAP_GROUPS = {"crypto": ("crypto_majors", "other_crypto", "unclassified"), "tradfi_perp": ("tradfi_perp",)}
 
 
-def funding_map_json(files, stamp):
+def _funding_week(file, through):
+    """One observed rate per half-hour in (through - 7 days, through], most recent valid one.
+    Require 80% of 336 slots and representation in each of seven rolling 24-hour blocks.
+    """
+    slots = {}
+    intra = file.get("intraday") or {}
+    for ts, rate in zip(intra.get("ts", []), intra.get("funding_ann", [])):
+        try:
+            if type(rate) not in (float, int) or not math.isfinite(rate):
+                continue
+            when = datetime.strptime(ts, "%Y-%m-%dT%H:%MZ")
+        except (TypeError, ValueError, OverflowError):
+            continue
+        age = (through - when).total_seconds()
+        if 0 <= age < 7 * 86400:
+            slot = int(age // 1800)
+            if slot not in slots or when > slots[slot][0]:
+                slots[slot] = (when, rate)
+    enough = len(slots) >= 269 and len({slot // 48 for slot in slots}) == 7
+    mean = math.fsum(rate for _, rate in slots.values()) / len(slots) if enough else None
+    return (round(mean, 9) if enough else None), len(slots)
+
+
+def _swap_financing(files, latest, last):
+    """Preserve both normalized financing legs for every active swap, including new listings."""
+    swaps = {r["ticker"]: files.get(r["ticker"], {}) for r in latest["rows"] if r["type"] == "swap"}
+    since = (to_date(last) - timedelta(days=FUNDING_MAP_WINDOW - 1)).isoformat() if last else None
+    volume, points = {}, {}
+    for tk, f in swaps.items():
+        ds = f.get("dates", [])
+        volume[tk] = round(sum(v or 0 for d, v in zip(ds, f.get("vol24h", [])) if since <= d <= last), 2)
+        points[tk] = {d: (a, b) for d, a, b in zip(ds, f.get("fin_long_ann", []), f.get("fin_short_ann", []))
+                      if a is not None and b is not None}
+    tickers = sorted(swaps, key=lambda t: (-volume[t], t))
+    first = min((d for data in points.values() for d in data), default=None)
+    dates = [(to_date(first) + timedelta(days=i)).isoformat()
+             for i in range((to_date(last) - to_date(first)).days + 1)] if first else []
+    out = {"tickers": tickers, "dates": dates}
+    for i, side in enumerate(("long", "short")):
+        out[side] = {tk: [points[tk].get(d, (None, None))[i] for d in dates] for tk in tickers}
+    return out
+
+
+def funding_map_json(files, stamp, latest=None):
     """funding_map.json: the end-of-day annualised funding of the FUNDING_MAP_ROWS perpetuals with the most volume over
     the last FUNDING_MAP_WINDOW days, overall and in each group the page's Markets control offers (crypto perpetuals,
     TradFi perpetuals), one value per UTC day, from the market files.
 
     {as_of, window_days, groups {all, crypto, tradfi_perp: [tickers by that volume, largest first]}, tickers (their
     union, by volume), vol_window {ticker: USD}, dates (gap-free, from the first day any row has a rate, not before
-    FUNDING_MAP_FROM, to the latest day of the market files), rate {ticker: [annualised funding | null]}}
+    FUNDING_MAP_FROM, to the latest day of the market files), rate {ticker: [annualised funding | null]}}.
+    avg7d and avg7d_count end at the latest snapshot. Swaps have separate daily normalized financing legs.
     """
     perps = {tk: f for tk, f in files.items() if f.get("type") == "perp" and f.get("dates")}
     last = max((f["dates"][-1] for f in perps.values()), default=None)
-    out = {"as_of": stamp, "window_days": FUNDING_MAP_WINDOW, "groups": {"all": [], "crypto": [], "tradfi_perp": []},
+    latest = latest or {"rows": [], "as_of": stamp}
+    daily_end = max((f["dates"][-1] for f in files.values() if f.get("dates")), default=None)
+    out = {"avg7d_as_of": latest["as_of"], "avg7d": {}, "avg7d_count": {},
+           "swaps": _swap_financing(files, latest, daily_end),
+           "as_of": stamp, "window_days": FUNDING_MAP_WINDOW, "groups": {"all": [], "crypto": [], "tradfi_perp": []},
            "tickers": [], "vol_window": {}, "dates": [], "rate": {}}
     if last is None:
         return out
@@ -387,6 +436,9 @@ def funding_map_json(files, stamp):
     at = {tk: dict(zip(perps[tk]["dates"], perps[tk]["funding_ann"])) for tk in tickers}
     firsts = [d for tk in tickers for d, v in at[tk].items() if v is not None and d >= FUNDING_MAP_FROM]
     out.update({"groups": groups, "tickers": tickers, "vol_window": {tk: vol[tk] for tk in tickers}})
+    through = datetime.strptime(latest["as_of"], "%Y-%m-%dT%H:%M:%SZ")
+    for tk in tickers:
+        out["avg7d"][tk], out["avg7d_count"][tk] = _funding_week(perps[tk], through)
     if not firsts:
         return out
     day, end, dates = to_date(min(firsts)), to_date(last), []

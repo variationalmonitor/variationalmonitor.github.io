@@ -142,7 +142,7 @@ export const GROUPS = [
 ];
 export const TYPES = { perp: 'Perpetual', swap: 'Swap' };
 // venue colours on the execution dot plot, by venue key; Omni is always blue
-export const VENUE_COLOR = { hl: 'teal', lighter: 'sky' };
+export const VENUE_COLOR = { hl: 'teal', lighter: 'sky', binance: 'amber' };
 
 // The Interval control, in the form of the cards' controls: every card that draws bars over days carries it (card.js
 // buildTime decides, so a card that comes to draw them takes it without an entry here). It offers only the intervals that
@@ -586,13 +586,13 @@ export const CATALOG = [
     // perpetuals paired by symbol as the venue panel pairs them, TradFi swaps where venues.json carries a reviewed pair,
     // TradFi perpetuals from hl_pairs.json and lighter_pairs.json. The title says what is drawn: it follows the Metric control (`set.title`);
     // the Data page lists the card once, under this cost title
-    id: 'ex.venue', tab: 'omni/execution', span: 12, form: 'dots', dots: 'venue', title: 'Median round-trip cost by market',
+    id: 'ex.venue', tab: 'omni/execution', span: 12, form: 'dots', dots: 'venue', title: 'Round-trip cost by venue',
     defaults: { quoteView: 'dist', quoteGroup: 'all', quoteSize: '100k' },
-    info: "Median cost to open and close a position, using Omni’s spread and order books sampled within 45 seconds. Each venue needs eight samples. Fees apply when selected and verified.",
+    info: "Median cost to open and close a position, using Omni’s spread and order books sampled within 45 seconds. Each venue needs eight samples. Omni wins only when its unrounded median beats every displayed rival after allowing for book rounding. Fees apply when selected and verified.",
     // a row's market name opens that market's page (`opens`), as a row of the Markets table does
     source: 'Omni API and venue order books', file: 'execution_compare', unit: 'bps', keys: ['range'], showFirst: 15, compactCtl: true, opens: 'omni/markets',
     controls: [
-      // History shares the snapshot's market groups and defaults to All. Every option is judged on
+      // By market shares the snapshot's market groups and defaults to All. Every option is judged on
       // the rows in view (card.js venueOffer): a group with another venue's figure in the range, All where its rows hold two
       // groups or more, and below, a metric or size with another venue's figure in the group shown
       { key: 'group', label: 'Markets', default: 'all', options: [{ v: 'all', label: 'All', needs: 'groups' }, { v: 'crypto', label: 'Crypto', needs: 'group:crypto' }, { v: 'tradfi', label: 'TradFi', needs: 'group:tradfi' }] },
@@ -611,11 +611,14 @@ export const CATALOG = [
     // the most traded perpetuals over the last 30 days, overall or in one group, a column per UTC day (weekly averages past
     // 90 days): funding_map.json
     id: 'ex.funding', tab: 'omni/execution', span: 12, form: 'heatmap', heat: 'funding', title: 'Annualised funding rates',
-    info: "Positive funding means longs pay shorts. Latest uses the last hourly rate. Cells show UTC closing rates, averaged by week for ranges over 90 days. Coverage starts 24 Jan 2026.",
+    info: "Positive funding means longs pay shorts. 7D avg is the trailing seven-day mean requiring at least 269 of 336 half-hour observations across all seven days. Hover over or tap the average for the latest rate. Payments depend on position and holding time. Cells show UTC closes (weekly means beyond 90D).",
     source: 'Omni API', file: 'funding_map', also: 'markets_latest', keys: ['rate'],
-    // perpetuals only: swaps carry financing, not funding
-    controls: [{ key: 'group', label: 'Markets', default: 'all', options: [{ v: 'all', label: 'All' }, { v: 'crypto', label: 'Crypto perpetuals', needs: 'groups.crypto' },
-      { v: 'tradfi_perp', label: 'TradFi perpetuals', needs: 'groups.tradfi_perp' }] }],
+    controls: [
+      { key: 'group', label: 'Markets', default: 'all', options: [{ v: 'all', label: 'All' }, { v: 'crypto', label: 'Crypto perpetuals', needs: 'groups.crypto' },
+        { v: 'tradfi_perp', label: 'TradFi perpetuals', needs: 'groups.tradfi_perp' }, { v: 'swap', label: 'Swaps', needs: 'swaps.tickers',
+          set: { title: 'Annualised swap financing', info: 'Positive long rates mean longs pay. Positive short rates mean shorts receive. Negative rates reverse payments. Annualised rates exclude weekend multipliers. Cells show UTC closes for the selected side, averaged weekly for ranges over 90 days. Latest shows both sides.' } }] },
+      { key: 'side', label: 'Side', default: 'long', only: { group: 'swap' }, options: [{ v: 'long', label: 'Long' }, { v: 'short', label: 'Short' }] },
+    ],
   },
 
   // ------------------------------------------------------------------ Products · Omni · Accounts

@@ -24,7 +24,7 @@ import os
 from datetime import timedelta
 from decimal import Decimal
 
-from . import store
+from . import financing, store
 from .classify import sum_group
 from .common import (ROOT, STORE, GROUPS, CLASSES, TRADFI_CLASSES, TRADFI_GROUPS, MIDNIGHT_TOLERANCE, MAX_SPREAD_BPS, allocate, cents,
                      day_start, daterange, parse_iso, read_json, to_date)
@@ -111,6 +111,11 @@ def load_days(classifier):
         rows = {}
         for tk, r in raw["listings"].items():
             group, cls = classifier.get(tk, r["type"], r["name"])[:2]
+            # Newly configured FX financing can be read from the original payments.
+            # Asset-class history is an independent series and never selects a payment rule.
+            if (r.get("fin_basis") == "unconfigured" and r["type"] == "swap"
+                    and classifier.fin_cfg.get(tk, {}).get("family") == "fx"):
+                r = financing.recover_fx(classifier.fin_cfg.get(tk), parse_iso(raw["boundary"]), r)
             lc, sc = cents(r["oi_long"]) or 0, cents(r["oi_short"]) or 0
             rows[tk] = dict(r, group=group, cls=cls, sgroup=sum_group(group),
                             vol_c=cents(r["vol24h"]) or 0, long_c=lc, short_c=sc)

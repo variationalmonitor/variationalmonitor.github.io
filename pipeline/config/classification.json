@@ -6,9 +6,9 @@
     "tokenised_gold": "PAXG-PERP and XAUT-PERP are crypto (tokens, funding at the crypto floor).",
     "etf_on_crypto": "ZCSH-PERP (Grayscale Zcash ETF) is a listed fund with a 0% interest rate: tradfi_perp, etf.",
     "us500_perp": "US500-PERP is named after the SPDR S&P 500 ETF Trust and the docs give its underlying as 'an ETF composed of a basket of the leading 500 US stocks': etf. US500-SWAP references CME E-mini S&P 500 futures: index.",
-    "dollar_and_volatility": "DXI-SWAP (ICE U.S. Dollar Index futures) and VXI-SWAP (Cboe VIX futures) are index, following Variational's docs ('equity, volatility, and dollar indices'). No FX listing exists yet.",
+    "dollar_and_volatility": "DXI-SWAP (ICE U.S. Dollar Index futures) and VXI-SWAP (Cboe VIX futures) are index, following Variational's docs ('equity, volatility, and dollar indices'). The historical asset class series is separate from the financing schedule.",
     "pre_ipo": "OPENAI-PERP and ANTHROPIC-PERP (last seen 11 Nov 2026) fund at the fixed pre-IPO rate: pre_ipo. ANT-PERP (Anthropic PBC, first seen 20 Nov 2026) and QNTX-PERP (Quantinuum Inc. Class A Common Stock, called pre-IPO in the 12 Jun 2026 update) now fund as regular TradFi perpetuals: equity.",
-    "swap_financing": "roll: weekday whose payment covers the weekend (fri for indices and commodities, wed for FX and precious metals; docs, Swaps Funding). benchmark: true where financing is a benchmark rate plus a spread (equity indices on SOFR, precious metals), false where it is futures-curve carry (other commodities, VXI, DXI). See pipeline/market/financing.py.",
+    "swap_financing": "roll: weekday whose payment covers the weekend (fri for indices and commodities, wed for FX and precious metals; docs, Swaps Funding). benchmark: true where financing is a benchmark rate plus a spread (equity indices on SOFR, precious metals), false for futures-curve carry and FX, where a changing rate differential is unsuitable for the positive-rate ratio test. See pipeline/market/financing.py.",
     "equity_or_etf": "A fund, trust or leveraged product is etf; a company share is equity, including ADRs (ARM, TSM, BABA, NVO, NOK, SONY, ASML) and Strategy's preferred share STRC-PERP. Named as funds without the word ETF: QQQ-PERP (Invesco QQQ Trust), SQQQ-PERP and TBT-PERP (ProShares), all etf. SPCX-PERP carries the name 'SPAC and New Issue ETF': etf by name, although Variational's May and June 2026 updates list a 'SpaceX' market and no other ticker fits it."
   },
   "swap_financing": {
@@ -28,8 +28,18 @@
       "roll": "fri",
       "benchmark": false
     },
+    "EURUSD-SWAP": {
+      "family": "fx",
+      "roll": "wed",
+      "benchmark": false
+    },
     "GASOL-SWAP": {
       "roll": "fri",
+      "benchmark": false
+    },
+    "GBPUSD-SWAP": {
+      "family": "fx",
+      "roll": "wed",
       "benchmark": false
     },
     "HOIL-SWAP": {

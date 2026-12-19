@@ -1,4 +1,4 @@
-import { QuotedPanel, quoteProbe } from './quoted.js';
+import { QuotedPanel, quoteProbe, binanceCredit, binanceFeeLabels, binanceIdentity } from './quoted.js';
 import {combine as bundleReports,calendar as periodsFor,adjacent as earlierGroup,amount as periodValue,diff as comparing} from './financial-periods.js';
 
 import { detailAction, shortLabel, shortUnit } from './chart-labels.js';
@@ -71,8 +71,9 @@ export function applyParams(entry, params) {
     const legacy = !view && entry.controls.some(c => params.has(c.key));
     Object.assign(st, entry.defaults);
     for (const c of entry.controls) st[c.key] = c.default;
-    st.quoteView = legacy || view === 'history' ? 'history' : view === 'market' ? 'market' : 'dist';
+    st.quoteView = legacy || view === 'history' || view === 'market' ? 'market' : 'dist';
     if (['crypto', 'tradfi'].includes(group)) st.quoteGroup = group;
+    else if (group === 'swap' || group === 'tradfi_perp') st.quoteGroup = 'tradfi';
     if (size === '1m') st.quoteSize = size;
     if (group === 'swap' || group === 'tradfi_perp') st.group = 'tradfi';
   }
@@ -101,8 +102,8 @@ export function intervalParam(st) {
 export function paramsOf(entry) {
   const st = stateOf(entry), out = [], d = entry.defaults || {};
   if (entry.id === 'ex.venue') {
-    if (st.quoteView !== 'history') return [['view', st.quoteView === 'market' ? 'market' : 'snapshot'], ['group', st.quoteGroup], ['size', st.quoteSize]];
-    out.push(['view', 'history']);
+    if (st.quoteView !== 'market' && st.quoteView !== 'history') return [['view', 'snapshot'], ['group', st.quoteGroup], ['size', st.quoteSize]];
+    out.push(['view', 'market']);
   }
   if (entry.id === 'fin.table' || entry.id === 'fin.waterfall') {
     if (financeChoice.group !== 'report') out.push(['comparison', financeChoice.group]);
@@ -819,11 +820,37 @@ function buildHbar(cfg, file) {
 // (execution_compare.json); the browser picks the block for the global range, the metric and the size. Rows are the
 // markets Omni shares with either venue, ranked by Omni volume: the first `showFirst`, expandable to 50. A venue
 // with no figure in a row (it cannot fill the size, or Omni does not quote it) simply has no dot there.
-const venuesOf = file => (Array.isArray(file.venues) && file.venues.length ? file.venues : [{ key: 'hl', label: 'Hyperliquid' }]);
+const venuesOf = file => (Array.isArray(file.venues) && file.venues.length ? file.venues.filter(v => ['hl','lighter','binance'].includes(v.key)) : [{ key: 'hl', label: 'Hyperliquid' }]);
+const safeCount=n=>Number.isSafeInteger(n)&&n>=0;
+const binanceMarket=m=>{
+  const identity=binanceIdentity(m?.key,m?.group);
+  return identity&&m.binance===identity.symbol?identity:null;
+};
+const binanceQualified=(cell,m)=>{
+  const identity=binanceMarket(m);
+  if(!identity||!cell||!Number.isFinite(cell.binance)||cell.binance<0||!Number.isFinite(cell.binance_all)||
+     cell.binance_all>20000||cell.binance_fee!==identity.fee*2||Math.abs(cell.binance_all-cell.binance-cell.binance_fee)>0.011||
+     !safeCount(cell.binance_n)||cell.binance_n<8||!safeCount(cell.binance_split_n)||!safeCount(cell.binance_n+cell.binance_split_n))return false;
+  if(cell.omni!=null&&(!Number.isFinite(cell.omni)||cell.omni<0||!safeCount(cell.omni_n)||cell.omni_n<8||
+      !safeCount(cell.binance_common_n)||cell.binance_common_n>Math.min(cell.binance_n,cell.omni_n)))return false;
+  if(cell.binance_common_n!=null&&['hl','lighter'].some(k=>cell[k]!=null&&(!safeCount(cell[`${k}_n`])||cell.binance_common_n>cell[`${k}_n`])))return false;
+  return cell.binance_common_n===null||safeCount(cell.binance_common_n)&&cell.binance_common_n<=cell.binance_n;
+};
+const binanceCount=(c,m)=>binanceMarket(m)&&safeCount(c.binance_n)&&(c.binance_n<8||binanceQualified(c,m))?c.binance_n:null;
+const binanceVerdict=(c,fees)=>{
+  const verdict=c[fees?'cheapest_fee_binance':'cheapest_binance'];
+  if(typeof verdict!=='boolean')return null;
+  const base=c[fees?'cheapest_fee':'cheapest'];
+  const cost=fees?c.binance_all:c.binance;
+  // Builder verdicts use unrounded values. A printed tie can still be a valid win; a material reversal cannot.
+  if(verdict&&(base===false||c.omni>cost+0.011))return null;
+  if(!verdict&&base===true&&c.omni<cost-0.011)return null;
+  return verdict;
+};
 const SIZE_LABEL = { '1k': '$1K', '100k': '$100K', '1m': '$1M' };
 const COST_SIZES = Object.keys(SIZE_LABEL);
 // The builder publishes a value only once it clears the sample floor. Require both sides in the same cell.
-const comparable = c => c?.omni != null && (c.hl != null || c.lighter != null);
+const comparable = (c, hasBinance, m) => c?.omni != null && (c.hl != null || c.lighter != null || (hasBinance && binanceQualified(c,m)));
 /** A Period control's options (the waterfall): the latest two weeks, the selected range where it holds more than the
  *  latest period (with one it is the latest two weeks again, with none it draws nothing), then each report date but the
  *  latest, which is the latest two weeks again, latest first. */
@@ -837,7 +864,10 @@ export function periodChoices(options, file, range, ref) {
 // displace a working comparison while it collects its first samples.
 const groupRows = (file, group) => (file.markets || []).filter(m => !group || group === 'all' || (group === 'tradfi' ? ['swap', 'tradfi_perp'].includes(m.group) : m.group === group));
 const DISPLAY_LIMIT = 50;
-const eligibleRows = (file, group, block, key) => groupRows(file, group).filter(m => comparable(block[m.key]?.[key]));
+const eligibleRows = (file, group, block, key) => {
+  const hasBinance = key !== 'funding' && venuesOf(file).some(v => v.key === 'binance');
+  return groupRows(file, group).filter(m => comparable(block[m.key]?.[key], hasBinance,m));
+};
 const comparedRows = (...args) => eligibleRows(...args).slice(0, DISPLAY_LIMIT);
 
 /** Whether a choice of the venue comparison (ex.venue) draws something different on the rows in view: the page's range,
@@ -865,8 +895,10 @@ export function venueOffer(file, range, path, cfg = {}) {
   if (path === 'fee') {
     return comparedRows(file, cfg.group, block, cfg.size).some(m => {
       const c = block[m.key][cfg.size];
-      if ('cheapest' in c) return c.cheapest !== c.cheapest_fee || ['hl', 'lighter'].some(k => c[k] != null && c[`${k}_all`] != null && c[`${k}_all`] !== c[k]);
-      return ['hl', 'lighter'].some(k => c[k] != null && c[`${k}_fee`] > 0);
+      const keys = venuesOf(file).filter(v => v.key !== 'binance' || binanceQualified(c,m)).map(v => v.key);
+      if ('cheapest' in c) return c.cheapest !== c.cheapest_fee || (keys.includes('binance') && c.cheapest_binance !== c.cheapest_fee_binance) ||
+        keys.some(k => c[k] != null && c[`${k}_all`] != null && c[`${k}_all`] !== c[k]);
+      return keys.some(k => c[k] != null && c[`${k}_fee`] > 0);
     });
   }
   return undefined;
@@ -889,14 +921,15 @@ export function inWindow(file, entry, range, path) {
 
 function buildDots(cfg, file, st, app) {
   const block = (file.range || {})[RANGE_KEY[app.G.range]] || {};
-  const venues = venuesOf(file), funding = cfg.metric === 'funding', fees = !funding && cfg.fees === '1';
+  const funding = cfg.metric === 'funding', fees = !funding && cfg.fees === '1';
   const key = funding ? 'funding' : cfg.size;
   const eligible = eligibleRows(file, cfg.group, block, key);
+  const venues = venuesOf(file).filter(v => v.key !== 'binance' || (!funding && eligible.slice(0, DISPLAY_LIMIT).some(m => binanceQualified(block[m.key][key],m))));
   const capped = eligible.length > DISPLAY_LIMIT;
   const all = eligible.slice(0, DISPLAY_LIMIT).map(m => {
     const c = block[m.key][key];
     const other = venues.map(v => {
-      const book = c[v.key] ?? null, fee = funding ? null : c[`${v.key}_fee`] ?? null;
+      const book = v.key === 'binance' && !binanceQualified(c,m) ? null : c[v.key] ?? null, fee = funding ? null : c[`${v.key}_fee`] ?? null;
       // with fees: the median of the samples' own all-in costs (`<venue>_all`, compare.py); a file written before 5 Dec
       // 2026 carries the fee alone, added to the book cost
       const allIn = funding || book == null ? null : `${v.key}_all` in c ? c[`${v.key}_all`] ?? null : fee == null ? null : book + fee;
@@ -904,7 +937,7 @@ function buildDots(cfg, file, st, app) {
       // fill the size; 0 on the finest, and for a venue whose books are exact)
       const round = funding || book == null ? 0 : c[`${v.key}_round`] || 0;
       const notes = (round > 0 ? ['coarser book'] : []).concat(fees && book != null && allIn == null ? ['fee not included'] : []);
-      const count = c[`${v.key}_n`];
+      const count = v.key==='binance'?binanceCount(c,m):c[`${v.key}_n`];
       const reason = !m[v.key] && !count ? 'no matched market'
         : funding ? 'fewer than 8 samples' : count == null ? 'no quote' : `${count} of 8 samples`;
       return {
@@ -914,11 +947,14 @@ function buildDots(cfg, file, st, app) {
       };
     });
     const omni = c.omni ?? null;
-    const counts = [c.omni_n, ...venues.map(v => c[`${v.key}_n`]), c.common_n];
+    const counts = [c.omni_n, ...venues.map(v => v.key==='binance'?binanceCount(c,m):c[`${v.key}_n`]), c.common_n];
+    if (venues.some(v=>v.key==='binance')) counts.push(binanceQualified(c,m)?c.binance_common_n:null,binanceCount(c,m)!=null&&safeCount(c.binance_split_n)?c.binance_split_n:null);
     // the builder's verdict for the fee setting shown (compare.py: sample by sample, before rounding); undefined on a file
     // written before spec 50
-    const verdict = !funding && 'cheapest' in c ? c[fees ? 'cheapest_fee' : 'cheapest'] ?? null : undefined;
-    return { label: String(m.key), title: m.name ? `${m.key}, ${m.name}` : String(m.key), omni, other, verdict, counts };
+    const withBinance = venues.some(v => v.key === 'binance') && binanceQualified(c,m);
+    const verdict = !funding ? (withBinance ? binanceVerdict(c,fees)
+      : 'cheapest' in c ? c[fees ? 'cheapest_fee' : 'cheapest'] ?? null : undefined) : undefined;
+    return { label: String(m.key), group:m.group, withBinance, title: m.name ? `${m.key}, ${m.name}` : String(m.key), omni, other, verdict, counts };
   });
   if (!all.length) return null;
   // cost only: markets cheapest on Omni, of the markets where both sides have a figure, as the builder decided them
@@ -947,16 +983,21 @@ function buildDots(cfg, file, st, app) {
   const feeNotes = [];
   if (fees) {
     for (const v of venues) {
-      const priced = all.map(r => block[r.label][key]).filter(c => c[v.key] != null);
+      const priced = all.filter(r=>v.key==='binance'?r.withBinance:block[r.label][key][v.key]!=null).map(r=>block[r.label][key]);
       if (!priced.length) continue;
       if (v.key === 'hl') {
         const rates = [...new Set(priced.map(c => c.hl_fee).filter(Number.isFinite).map(f => f / 2))].sort((a, b) => a - b);
         if (rates.length) feeNotes.push(`Hyperliquid’s latest verified taker fees in this selection are ${rates.join(', ')} bps per side. Each sample uses its own base fee before discounts.`);
+      } else if (v.key==='binance') {
+        const rates=binanceFeeLabels(all.filter(r=>r.withBinance).map(r=>({group:r.group,fee:Number.isFinite(block[r.label][key].binance_fee)?block[r.label][key].binance_fee/2:null})));
+        if(rates.length)feeNotes.push('Binance assumes regular-tier taker fees per side, '+rates.join(', ')+', excluding discounts.');
       } else if (v.fee_note) feeNotes.push(v.fee_note);
       if (priced.some(c => c[`${v.key}_fee`] == null)) feeNotes.push(`${v.label} shows book cost alone where a fee is unverified.`);
     }
   }
+  const hasBinance=venues.some(v=>v.key==='binance');
   const countLabels = ['Omni', ...venues.map(v => v.label)].map(label => label + (funding ? ' readings' : ' samples')).concat('Shared slots');
+  if(hasBinance)countLabels.push('Slots including Binance','Binance split orders omitted');
   const extra = countLabels.map((label, i) => ({ label, unit: 'count', values: rows.map(r => r.counts[i] ?? null) }))
     .filter(x => x.values.some(v => v != null));
   const model = {
@@ -975,7 +1016,8 @@ function buildDots(cfg, file, st, app) {
     // The coverage diagnostic never changes the ranking.
     notes: [
       capped ? `The comparison covers the top ${all.length} of ${eligible.length} eligible markets by Omni’s 24-hour volume.` : null,
-      extra.some(x => x.label === 'Shared slots') ? 'Shared slots count half-hours with data for all venues showing a figure. Each venue uses its own full sample.' : 'Sample periods can differ by venue.',
+      extra.some(x => x.label === 'Shared slots') ? (hasBinance?'Shared slots count half-hours with data for the base venues. Each venue uses its own full sample.':'Shared slots count half-hours with data for all venues showing a figure. Each venue uses its own full sample.') : 'Sample periods can differ by venue.',
+      hasBinance?'Binance costs use live USDⓈ-M order books (USDT or USDC), without currency conversion. Order sizes round up to the next lot, within 1% of target. Split orders are excluded. Slots including Binance count matched observations across eligible venues.':null,
       ...feeNotes,
     ].filter(Boolean),
   };
@@ -984,6 +1026,10 @@ function buildDots(cfg, file, st, app) {
   // a venue with no value in this range, metric and size has no dots, so it has no legend entry either
   model.series = model.series.filter((s, i) => i === 0 || s.values.some(v => v != null));
   model.legend = model.series.map((s, i) => ({ id: 's' + i, label: s.label, color: s.color, key: 'dot', fixed: true }));
+  if(model.series.some(s=>s.label==='Binance')){
+    model.binanceData=true;
+    model.binanceFees=fees?binanceFeeLabels(rows.filter(r=>r.withBinance).map(r=>({group:r.group,fee:Number.isFinite(block[r.label][key].binance_fee)?block[r.label][key].binance_fee/2:null}))):[];
+  }
   const cellOf = v => (funding ? fmt(v, 'rate') : bare(v));
   const u = funding ? '' : ', bps';
   model.table = () => ({
@@ -1066,32 +1112,59 @@ function buildMultiples(cfg, file, st, app) {
 // capped at plus and minus FUND_CAP, so one extreme market does not wash out the rest.
 const FUND_CAP = 0.3;
 function buildFundingHeat(cfg, file, st, app) {
-  const list = (file.groups || {})[cfg.group || 'all'] || file.tickers || [];
-  const fr = frame(file), tickers = list.filter(t => fr && fr.col(`rate.${t}`));
+  const swap = cfg.group === 'swap';
+  const side = cfg.side === 'short' ? 'short' : 'long';
+  const source = swap ? file.swaps : file;
+  if (!source) return null;
+  const list = swap ? source.tickers || [] : (file.groups || {})[cfg.group || 'all'] || file.tickers || [];
+  const fr = frame(source);
+  const tickers = list.filter(t => fr && (swap ? fr.col(`long.${t}`) || fr.col(`short.${t}`) : fr.col(`rate.${t}`)));
   if (!fr || !fr.dates.length || !tickers.length) return null;
   const win = windowOf(fr, app.G.range);
   const weekly = rangeDays(app.G.range, fr.dates[fr.dates.length - 1]) > 90;
   const bks = buckets(fr, win, weekly ? 'w' : 'd');
-  const mean = (arr, b) => { let t = 0, k = 0; for (let i = b.i0; i <= b.i1; i++) if (arr[i] != null) { t += arr[i]; k++; } return k ? t / k : null; };
-  // The current snapshot and the historical closes run on different clocks. A missed
-  // snapshot or ticker must never turn yesterday's close into a current rate.
+  const mean = (arr, b) => {
+    if(!arr)return null;
+    let sum=0,count=0;
+    for(let i=b.i0;i<=b.i1;i++)if(Number.isFinite(arr[i])){sum+=arr[i];count++;}
+    return count?sum/count:null;
+  };
+  // Historical UTC closes, current hourly rates, and the trailing seven-day means have separate clocks.
   const snapshot = file['@markets_latest'];
   const current = snapshot?.as_of && snapshot.as_of === app.meta?.data_as_of && Array.isArray(snapshot.rows);
+  const avgCurrent = !!file.avg7d_as_of && file.avg7d_as_of === app.meta?.data_as_of;
   const rates = new Map();
-  if (current) {
-    for (const row of snapshot.rows) {
-      if (Number.isFinite(row?.funding_ann)) rates.set(row.ticker, row.funding_ann);
+  const numberOrNull = v => Number.isFinite(v)?v:null;
+  if(current){
+    for(const row of snapshot.rows){
+      if(swap && row?.type==='swap')rates.set(row.ticker,{long:numberOrNull(row.fin_long_ann),short:numberOrNull(row.fin_short_ann)});
+      else if(!swap && row?.type!=='swap' && Number.isFinite(row?.funding_ann))rates.set(row.ticker,row.funding_ann);
     }
   }
-  const rows = tickers.map(t => {
-    const arr = fr.col(`rate.${t}`);
-    return { label: t, cells: bks.map(b => mean(arr, b)), latest: rates.get(t) ?? null };
+  const rows = tickers.map(t=>{
+    if(swap){
+      const long=fr.col(`long.${t}`),short=fr.col(`short.${t}`);
+      const sides={long:bks.map(b=>mean(long,b)),short:bks.map(b=>mean(short,b))};
+      const latest=rates.get(t)||{long:null,short:null};
+      return {label:t,cells:sides[side],sides,latestLong:latest.long,latestShort:latest.short};
+    }
+    const arr=fr.col(`rate.${t}`);
+    const count=avgCurrent&&Number.isInteger(file.avg7d_count?.[t])&&file.avg7d_count[t]>=0&&file.avg7d_count[t]<=336?file.avg7d_count[t]:null;
+    const avg7d=count>=269?numberOrNull(file.avg7d?.[t]):null;
+    return {label:t,cells:bks.map(b=>mean(arr,b)),avg7d,avg7dCount:count,latest:rates.get(t)??null};
   });
-  // the tooltip names a daily cell by its day and a weekly one by the first and last day it averages
-  const cols = bks.map(b => ({ key: b.key, label: weekly ? (b.from === b.to ? fmtDate(b.from) : fmtSpan(b.from, b.to)) : fmtDate(b.key), tick: fmtDay(b.key) }));
+  // A daily tooltip names the UTC day, and a weekly tooltip names the span of daily closes.
+  const cols=bks.map(b=>({key:b.key,label:weekly?(b.from===b.to?fmtDate(b.from):fmtSpan(b.from,b.to)):fmtDate(b.key),tick:fmtDay(b.key)}));
+  const summary=swap?[{key:'latestLong',label:'Long',title:'Latest long financing'}, {key:'latestShort',label:'Short',title:'Latest short financing'}]:
+    [{key:'avg7d',label:'7D avg',title:'Trailing seven-day funding average'}];
+  const value=v=>v==null?'—':rate2(v);
   return {
-    type: 'heatmap', heat: 'funding', rows, cols, weekly, cap: FUND_CAP, observedThrough: current ? snapshot.as_of : null, legend: [], fit: true,
-    table: () => ({ cols: [{ label: 'Market' }].concat(cols.map(c => ({ label: c.label, num: true }))), rows: rows.map(r => [r.label].concat(r.cells.map(v => fmt(v, 'rate')))) }),
+    type:'heatmap',heat:'funding',rows,cols,weekly,swap,side:swap?side:null,summary,cap:FUND_CAP,
+    observedThrough:current?snapshot.as_of:null,avgThrough:avgCurrent?file.avg7d_as_of:null,legend:[],fit:true,
+    table:()=>({
+      cols:[{label:'Market'}].concat(cols.map(c=>({label:c.label,num:true})),summary.map(c=>({label:c.title,num:true}))),
+      rows:rows.map(r=>[r.label].concat(r.cells.map(value),summary.map(c=>value(r[c.key])))),
+    }),
   };
 }
 
@@ -1895,7 +1968,7 @@ export class Card {
     this.el.hidden = false;
     this.el.classList.toggle('is-stat', view.type === 'stat');   // a bare figure is a tile: title, value, label
     this.el.classList.toggle('is-fit', !!view.fit);              // content height; never stretched to match a neighbour
-    this.headline = this.quoted ? null : this.headlineFor(view, cfg, file, st, app, this.cumLock, extra);
+    this.headline = this.headlineFor(view, cfg, file, st, app, this.cumLock, extra);
     if (view.type === 'stat' && !this.headline) { this.empty(true); return; }
     this.renderHeadline(view);
     if (view.type === 'stat') this.renderSpark(file);
@@ -2165,7 +2238,7 @@ export class Card {
     this.el.hidden = !!(this.entry.hideEmpty || this.entry.state === 'live');
     this.el.classList.remove('is-stat', 'is-fit');
     this.dropCharts();
-    if (!keepControls) this.ctlEl.replaceChildren();
+    if (!keepControls) this.ctlEl.replaceChildren(...(this.quoted ? [this.quoted.marketControl()] : []));
     this.view = null;
     this.hlEl.replaceChildren(); this.hlEl.hidden = true;
     this.legendEl.replaceChildren(); this.legendEl.hidden = true;
@@ -2200,7 +2273,7 @@ export class Card {
 
   renderControls(cfg, shown, view) {
     const e = this.entry, st = this.st, out = [];
-    if (this.quoted && st.quoteView === 'history') out.push(this.quoted.historyControl());
+    if (this.quoted && (st.quoteView === 'market' || st.quoteView === 'history')) out.push(this.quoted.marketControl());
     const control = (ctl, opts, cur, pick) => {
       const compact = ctl.nameOnly || ctl.compact;
       const b = h('button', { class: 'ctl', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': `${ctl.label}: ${cur.label}` },
@@ -2755,60 +2828,96 @@ function rateColor(v, cap) {
   return mixHex(zero, v >= 0 ? colorOf('blue') : colorOf('coral'), k);
 }
 function fundingHeat(view, caption) {
-  const n = view.cols.length;
-  // a label under every column that has room: about one in every (n / 8) columns, the first and the last always
-  const every = Math.max(1, Math.ceil(n / 8));
-  const head = h('tr', null, h('th', { scope: 'col', class: 'fh-l' }, h('span', { class: 'sr', text: 'Market' })),
-    view.cols.map((c, i) => h('th', { scope: 'col', class: 'fh-c', 'aria-label': c.label },
-      (i % every === 0 && n - 1 - i >= every) || i === n - 1 ? h('span', { class: 'fh-t' + (i === n - 1 && n > 1 ? ' is-last' : ''), text: c.tick }) : null)),
-    h('th', { scope: 'col', class: 'fh-x', title: view.observedThrough ? `Latest, ${fmtStamp(view.observedThrough)}` : 'Latest unavailable' }, h('span', { text: 'Latest' })));
-  // every cell can be read exactly: a tooltip in the charts' style on hover, on keyboard focus (arrow keys move it) and on
-  // a tap; one cell of the grid takes the Tab stop (the newest column of the first row)
-  const body = view.rows.map((r, ri) => h('tr', null, h('th', { scope: 'row', class: 'fh-l', text: r.label }),
-    r.cells.map((v, i) => h('td', {
-      class: 'fh-c' + (v == null ? ' is-none' : ''), tabindex: ri === 0 && i === n - 1 ? '0' : '-1', 'data-r': String(ri), 'data-c': String(i), 'data-cell': '',
-      'aria-label': `${r.label}, ${view.cols[i].label}, ${v == null ? 'no reading' : rate2(v)}`,
-    }, v == null ? null : h('span', { class: 'fh-v', style: { background: rateColor(v, view.cap) } }))),
-    h('td', { class: 'fh-x', text: r.latest == null ? '—' : rate2(r.latest) })));
-  const table = h('div', { class: 'tscroll hscroll fh-wrap' }, h('table', { class: 'tbl fh', role: 'grid', style: { minWidth: `${128 + 72 + n * 7}px` } },
-    h('caption', { class: 'sr', text: caption }), h('thead', null, head), h('tbody', null, body)));
-  const tip = h('div', { class: 'tip fh-tip', role: 'status' });
-  const box = h('div', { class: 'fh-box' }, table, tip);
-  const show = td => {
-    const ri = +td.dataset.r, ci = +td.dataset.c, r = view.rows[ri], v = r.cells[ci];
-    const key = h('span', { class: 'tip-key sq' });
-    if (v == null) key.style.visibility = 'hidden'; else key.style.background = rateColor(v, view.cap);
-    tip.replaceChildren(h('div', { class: 'tip-d', text: view.cols[ci].label }),
-      h('div', { class: 'tip-rows' }, h('div', { class: 'tip-row' }, key, h('span', { class: 'tip-v', text: v == null ? '—' : rate2(v) }), h('span', { class: 'tip-n', text: r.label }))));
-    const b = box.getBoundingClientRect(), c = td.getBoundingClientRect(), tw = tip.offsetWidth, th = tip.offsetHeight;
-    let left = c.right - b.left + 10;
-    if (left + tw > b.width) left = c.left - b.left - 10 - tw;
-    left = Math.max(0, Math.min(left, b.width - tw));
-    const top = Math.max(0, Math.min(c.top - b.top + c.height / 2 - th / 2, b.height - th));
-    tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
-    tip.style.opacity = '1';
+  const n=view.cols.length,last=n+view.summary.length-1;
+  const reading=v=>v==null?'—':rate2(v);
+  // The direction in “Shorts pay” already encodes the sign. Keep signed
+  // rates in the neutral Long and Short columns and the colour scale.
+  const amount=v=>reading(v==null?null:Math.abs(v));
+  const swapLabel=(side,v)=>side==='long'?(v>0?'Longs pay':v<0?'Longs receive':'Long'):(v>0?'Shorts receive':v<0?'Shorts pay':'Short');
+  const summaryClock=c=>c.key==='avg7d'?view.avgThrough:view.observedThrough;
+  const summaryTitle=c=>c.title+(summaryClock(c)?`, ${fmtStamp(summaryClock(c))}`:' unavailable');
+  const summaryClass=i=>'fh-x'+(i===0&&view.summary.length>1?' fh-x-prev':'');
+  const dated=(label,clock)=>label+(clock?`, ${fmtStamp(clock)}`:' unavailable');
+  const perpSummary=r=>[
+    [r.avg7d,'7D avg',view.avgThrough],
+    [r.latest,'Latest',view.observedThrough],
+  ];
+  const summaryLabel=(r,c)=>view.swap?`${r.label}, ${c.title}, ${reading(r[c.key])}`:
+    `${r.label}, ${perpSummary(r).map(([v,label,clock])=>`${dated(label,clock)}, ${v==null?'no reading':reading(v)}`).join(', ')}`;
+  const cellLabel=(r,c,i)=>view.swap?`${r.label}, ${c.label}, ${swapLabel('long',r.sides.long[i])} ${amount(r.sides.long[i])}, ${swapLabel('short',r.sides.short[i])} ${amount(r.sides.short[i])}`:
+    `${r.label}, ${c.label}, ${r.cells[i]==null?'no reading':rate2(r.cells[i])}`;
+  // Label the time columns sparsely. The summary columns remain pinned to the right.
+  const every=Math.max(1,Math.ceil(n/8));
+  const head=h('tr',null,h('th',{scope:'col',class:'fh-l'},h('span',{class:'sr',text:'Market'})),
+    view.cols.map((c,i)=>h('th',{scope:'col',class:'fh-c','aria-label':c.label},
+      (i%every===0&&n-1-i>=every)||i===n-1?h('span',{class:'fh-t'+(i===n-1&&n>1?' is-last':''),text:c.tick}):null)),
+    view.summary.map((c,i)=>h('th',{scope:'col',class:summaryClass(i),title:summaryTitle(c),'aria-label':c.title},h('span',{text:c.label}))));
+  const body=view.rows.map((r,ri)=>h('tr',null,h('th',{scope:'row',class:'fh-l',text:r.label}),
+    r.cells.map((v,i)=>h('td',{
+      class:'fh-c'+(v==null?' is-none':''),tabindex:ri===0&&i===n-1?'0':'-1','data-r':String(ri),'data-c':String(i),'data-cell':'',
+      'aria-label':cellLabel(r,view.cols[i],i),
+    },v==null?null:h('span',{class:'fh-v',style:{background:rateColor(v,view.cap)}}))),
+    view.summary.map((c,i)=>h('td',{class:summaryClass(i),tabindex:ri===0&&n===0&&i===0?'0':'-1','data-r':String(ri),'data-c':String(n+i),
+      'aria-label':summaryLabel(r,c),text:reading(r[c.key])}))));
+  const width=`calc(var(--fh-market) + ${view.summary.length} * var(--fh-summary) + ${n*7}px)`;
+  const table=h('div',{class:'tscroll hscroll fh-wrap'},h('table',{class:'tbl fh',role:'grid',style:{minWidth:width}},
+    h('caption',{class:'sr',text:caption}),h('thead',null,head),h('tbody',null,body)));
+  const tip=h('div',{class:'tip fh-tip',role:'status'});
+  const box=h('div',{class:'fh-box'},table,tip);
+  const item=(v,label,mark)=>{
+    const key=h('span',{class:'tip-key sq'});
+    if(v==null||!mark)key.style.visibility='hidden';else key.style.background=rateColor(v,view.cap);
+    return h('div',{class:'tip-row'},key,h('span',{class:'tip-v',text:view.swap?amount(v):reading(v)}),h('span',{class:'tip-n',text:label}));
   };
-  const hide = () => { tip.style.opacity = '0'; };
-  const cellOf = e => (e.target && e.target.closest ? e.target.closest('td.fh-c') : null);
-  table.addEventListener('mouseover', e => { const td = cellOf(e); if (td) show(td); else hide(); });
-  table.addEventListener('mouseleave', () => { if (!table.contains(document.activeElement)) hide(); });
-  table.addEventListener('focusin', e => { const td = cellOf(e); if (td) show(td); });
-  table.addEventListener('focusout', e => { if (!table.contains(e.relatedTarget)) hide(); });
-  // a sideways scroll moves the tooltip with the focused cell (arrow keys scroll it into view), or hides it
-  table.addEventListener('scroll', () => { const f = document.activeElement; if (f && table.contains(f) && f.matches('td.fh-c')) show(f); else hide(); }, { passive: true });
-  table.addEventListener('keydown', e => {
-    const td = cellOf(e);
-    if (!td) return;
-    let ri = +td.dataset.r, ci = +td.dataset.c;
-    if (e.key === 'ArrowRight') ci++; else if (e.key === 'ArrowLeft') ci--; else if (e.key === 'ArrowDown') ri++; else if (e.key === 'ArrowUp') ri--;
-    else if (e.key === 'Home') ci = 0; else if (e.key === 'End') ci = n - 1; else if (e.key === 'Escape') { hide(); return; } else return;
+  const show=td=>{
+    const ri=+td.dataset.r,ci=+td.dataset.c,r=view.rows[ri],history=ci<n;
+    const summary=history?null:view.summary[ci-n];
+    const clock=view.avgThrough||view.observedThrough;
+    const heading=history?view.cols[ci].label:view.swap?summaryTitle(summary):r.label+(clock?`, ${fmtStamp(clock)}`:'');
+    let items,detail=null;
+    if(view.swap){
+      const long=history?r.sides.long[ci]:r.latestLong,short=history?r.sides.short[ci]:r.latestShort;
+      items=[item(long,swapLabel('long',long),view.side==='long'),item(short,swapLabel('short',short),view.side==='short')];
+      detail=r.label;
+    }else if(history){
+      items=[item(r.cells[ci],r.label,true)];
+    }else{
+      items=perpSummary(r).map(([v,label])=>item(v,label,false));
+      if(r.avg7dCount!=null&&r.avg7dCount<336)detail=`${r.avg7dCount} of 336 half-hour readings`;
+    }
+    tip.replaceChildren(h('div',{class:'tip-d',text:heading}),h('div',{class:'tip-rows'},items));
+    if(detail)tip.append(h('div',{class:'fh-tip-detail',text:detail}));
+    const b=box.getBoundingClientRect(),c=td.getBoundingClientRect(),tw=tip.offsetWidth,th=tip.offsetHeight;
+    let left=c.right-b.left+10;
+    if(left+tw>b.width)left=c.left-b.left-10-tw;
+    left=Math.max(0,Math.min(left,b.width-tw));
+    const top=Math.max(0,Math.min(c.top-b.top+c.height/2-th/2,b.height-th));
+    tip.style.transform=`translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+    tip.style.opacity='1';
+  };
+  const hide=()=>{tip.style.opacity='0';};
+  const cellOf=e=>e.target?.closest?.('td[data-c]')||null;
+  table.addEventListener('mouseover',e=>{const td=cellOf(e);if(td)show(td);else hide();});
+  table.addEventListener('click',e=>{const td=cellOf(e);if(td)show(td);else hide();});
+  table.addEventListener('mouseleave',()=>{if(!table.contains(document.activeElement))hide();});
+  table.addEventListener('focusin',e=>{const td=cellOf(e);if(td)show(td);});
+  table.addEventListener('focusout',e=>{if(!table.contains(e.relatedTarget))hide();});
+  table.addEventListener('scroll',()=>{
+    updateLabels();
+    const focus=document.activeElement;
+    if(focus&&table.contains(focus)&&focus.matches('td[data-c]'))show(focus);else hide();
+  },{passive:true});
+  table.addEventListener('keydown',e=>{
+    const td=cellOf(e);
+    if(!td)return;
+    let ri=+td.dataset.r,ci=+td.dataset.c;
+    if(e.key==='ArrowRight')ci++;else if(e.key==='ArrowLeft')ci--;else if(e.key==='ArrowDown')ri++;else if(e.key==='ArrowUp')ri--;
+    else if(e.key==='Home')ci=0;else if(e.key==='End')ci=last;else if(e.key==='Escape'){hide();return;}else return;
     e.preventDefault();
-    const next = table.querySelector(`td.fh-c[data-r="${Math.max(0, Math.min(view.rows.length - 1, ri))}"][data-c="${Math.max(0, Math.min(n - 1, ci))}"]`);
-    if (!next) return;
-    td.tabIndex = -1; next.tabIndex = 0;
-    next.focus({ preventScroll: true });
-    next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    show(next);
+    const next=table.querySelector(`td[data-r="${Math.max(0,Math.min(view.rows.length-1,ri))}"][data-c="${Math.max(0,Math.min(last,ci))}"]`);
+    if(!next)return;
+    table.querySelector('td[tabindex="0"]')?.setAttribute('tabindex','-1');
+    next.tabIndex=0;next.focus({preventScroll:true});next.scrollIntoView({block:'nearest',inline:'nearest'});show(next);
   });
   // the scale: from the cap below zero to the cap above it, the colours the cells use
   const stops = [-1, -0.5, -0.25, 0, 0.25, 0.5, 1].map(k => `${rateColor(k * view.cap, view.cap)} ${((k + 1) / 2) * 100}%`).join(', ');
@@ -2816,21 +2925,39 @@ function fundingHeat(view, caption) {
   const scale = h('div', { class: 'fh-scale', 'aria-hidden': 'true' },
     h('span', { class: 'fh-k', text: `\u2212${pct} or less` }), h('span', { class: 'fh-bar', style: { background: `linear-gradient(90deg, ${stops})` } }),
     h('span', { class: 'fh-k', text: `${pct} or more` }));
-  // a narrow card scrolls the columns sideways: it opens on the latest days. Column labels that would touch the next one
-  // to their right are hidden (the last always shows), so the dates never run into each other at any width.
-  requestAnimationFrame(() => {
-    table.scrollLeft = table.scrollWidth;
-    let left = Infinity;
-    [...table.querySelectorAll('.fh-t')].reverse().forEach(t => {
-      const r = t.getBoundingClientRect();
-      if (r.right + 8 > left) t.style.visibility = 'hidden';
-      else left = r.left;
+  // The pinned summary and market columns must never obscure part of a date.
+  function updateLabels(){
+    if(!table.isConnected||!table.clientWidth)return;
+    const market=table.querySelector('thead .fh-l')?.getBoundingClientRect();
+    const summary=table.querySelector('thead .fh-x')?.getBoundingClientRect();
+    if(!market||!summary)return;
+    const bounds=table.getBoundingClientRect();
+    const min=Math.max(bounds.left,market.right),max=Math.min(bounds.right,summary.left);
+    let left=max+8;
+    [...table.querySelectorAll('.fh-t')].reverse().forEach(t=>{
+      const r=t.getBoundingClientRect();
+      const visible=r.left>=min-0.5&&r.right<=max+0.5&&r.right+8<=left;
+      t.style.visibility=visible?'':'hidden';
+      if(visible)left=r.left;
     });
+  }
+  requestAnimationFrame(()=>{
+    table.scrollLeft=table.scrollWidth;
+    updateLabels();
   });
+  const resize=new ResizeObserver(()=>{
+    if(!table.isConnected){resize.disconnect();return;}
+    updateLabels();
+  });
+  resize.observe(table);
   return [box, scale];
 }
 // an annualised rate to two decimals, with the page's minus sign
-const rate2 = v => `${v < 0 ? '−' : ''}${Math.abs(v * 100).toFixed(2)}%`;
+const rate2=v=>{
+  const percent=Math.abs(v*100);
+  const magnitude=percent===0||percent>=0.005?percent.toFixed(2):percent>=0.00005?percent.toFixed(4):percent.toExponential(1).replace('e-','e−');
+  return `${v<0?'−':''}${magnitude}%`;
+};
 // Fixed 0–100% scale, with wider steps through the middle of the range.
 const TRADER_HEAT = [
   '#d7e6f7', '#c9dff5', '#99c1ec', '#72a3db', '#5086c6', '#3769a9',
@@ -3062,7 +3189,7 @@ export async function exportPng(card) {
   const W = plotW + pad * 2;
   // An exported image has no controls. Restore any caption omitted from the plot on screen.
   const exportUnit = card.chart && card.chart.model?.unitLabel !== v.unitLabel ? v.unitLabel : null;
-  const H = (exportUnit ? 18 : 0) + pad + 20 + (hd ? 44 : 0) + 16 + plotH + (legend.length ? 34 : 0) + 30 + pad;
+  const H = (exportUnit ? 18 : 0) + pad + 20 + (hd ? 44 : 0) + 16 + plotH + (legend.length ? 34 : 0) + 30 + pad + (v.binanceData ? 36 : 0);
   const cv = document.createElement('canvas');
   cv.width = W * s; cv.height = H * s;
   const c = cv.getContext('2d');
@@ -3129,5 +3256,9 @@ export async function exportPng(card) {
   const src = card.source() || '', when = card.asOf() ? `As of ${card.asOf()}` : '';
   c.fillText(src, pad, y);
   if (when) c.fillText(when, pad + (src ? c.measureText(src).width + 16 : 0), y);
+  if(v.binanceData){
+    c.fillText('Binance USDⓈ-M, nominal USDT/USDC'+(v.binanceFees.length?', estimated regular-tier fees per side, '+v.binanceFees.join(', '):'')+'.',pad,y+16,plotW);
+    c.fillText(binanceCredit,pad,y+30,plotW);
+  }
   cv.toBlob(b => { if (b) share(`variational-monitor_${card.entry.id}_${card.app.G.range}.png`, b, card.title()); }, 'image/png');
 }

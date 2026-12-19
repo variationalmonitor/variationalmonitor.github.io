@@ -94,8 +94,10 @@
       "VXI-SWAP",
       "COCOA-SWAP",
       "GASOL-SWAP",
-      "HOIL-SWAP"
+      "HOIL-SWAP",
+      "EURUSD-SWAP",
+      "GBPUSD-SWAP"
     ],
-    "note": "The docs' swap reference also lists XPT, XPD, NTGAS and EURUSD swaps; none is in the API yet. When one appears, add the pair here."
+    "note": "The docs' swap reference also lists XPT, XPD and NTGAS swaps; none is in the API yet. When one appears, add the pair here."
   }
 }

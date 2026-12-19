@@ -5,7 +5,7 @@ The orphan branch `data` is the pipeline's store (VM_STORE is a checkout of it).
 never touch the same file:
 
   capture   snapshots/<stamp>.json.gz, exec/<day>.jsonl, capture/<day>.log,       every 30 minutes
-            books/<day>.jsonl.gz, panel/<day>.jsonl.gz
+            books/<day>.jsonl.gz, panel/<day>.jsonl.gz, compare/<day>.jsonl.gz, binance/<stamp>.json
             (raw snapshots are kept, see RETENTION_DAYS; the builders read the last seven days for the
             intraday series)
   publish   everything else (platform.jsonl, days/, source caches, reports.json, onchain/)
@@ -139,7 +139,7 @@ def reapply(d, stash, present, deleted, old_base):
         os.makedirs(os.path.dirname(dst) or d, exist_ok=True)
         if theirs_now is not None and theirs_now != theirs_then:
             # the same file changed on the branch while this job held it: not expected (each job owns its files)
-            if path.startswith("snapshots/"):
+            if path.startswith(("snapshots/", "binance/")):
                 # two captures of the same boundary (the loop and a tick, say): a snapshot is written once, the
                 # first one pushed stays; this job's other files (its book samples, its log line) still go out
                 log("  %s is already on the branch; the branch's copy is kept%s" % (
