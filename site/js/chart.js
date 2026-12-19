@@ -575,19 +575,27 @@ function dotsOption(m, W) {
 
 // Horizontal waterfall: totals as full bars from zero, deductions as floating bars that take one total down
 // to the next, parts of the last total beneath it. The value sits at each bar's end; hairlines carry the level.
+function waterfallLayout(W, solo) {
+  const slim = W < 560, compact = W < 380;
+  const labW = compact ? 90 : slim ? 124 : 151;
+  if (solo) return { slim, compact, labW, valW: compact ? 65 : 95, centres: [W - 1, 0, W - 1] };
+  // The phone layout keeps the current value and change. The tooltip retains the prior value.
+  const valW = compact ? 126 : slim ? 160 : W < 750 ? 252 : 290;
+  const centres = compact ? [W - 67, 0, W - 1] : slim ? [W - 82, 0, W - 1]
+    : W < 750 ? [W - 171, W - 85, W - 1] : [W - 194, W - 98, W - 1];
+  return { slim, compact, labW, valW, centres };
+}
 function waterfallOption(m, W) {
   const t = theme();
-  const font = `500 12px ${t.sans}`, vfont = `500 12px ${t.mono}`;
-  const labW = Math.ceil(Math.max(...m.cats.map(c => textWidth(c, font)))) + 20;
-  const valW = Math.ceil(Math.max(...m.bars.map(b => textWidth(b.text, vfont)))) + 14;
+  const {slim,compact,labW,valW,centres}=waterfallLayout(W,m.solo);
+  const vfont=(compact?'500 11px ':'500 12px ')+t.mono;
   const lo = Math.min(0, ...m.bars.map(b => Math.min(b.x0, b.x1))), hi = Math.max(0, ...m.bars.map(b => Math.max(b.x0, b.x1)));
-  const neg = lo < 0;
   return {
     backgroundColor: 'transparent', textStyle: { fontFamily: t.sans },
-    grid: { left: labW + (neg ? valW : 0), right: valW, top: m.unitLabel ? 20 : 6, bottom: 6, containLabel: false },
+    grid: { left: labW, right: valW, top: m.unitLabel ? 20 : 6, bottom: 6, containLabel: false },
     yAxis: {
       type: 'category', inverse: true, data: m.cats, axisLine: { show: false }, axisTick: { show: false },
-      axisLabel: { color: t.text2, fontFamily: t.sans, fontSize: 12, fontWeight: 500, align: 'left', margin: labW + (neg ? valW : 0) },
+      axisLabel: { color: t.text2, fontFamily: t.sans, fontSize: compact?11:12, fontWeight: 500, lineHeight:14, formatter:x=>compact?x.replace("making costs","making\ncosts").replace("Protocol Treasury","Protocol\nTreasury"):x, align: 'left', margin: labW },
     },
     xAxis: { type: 'value', show: false, min: lo, max: hi },
     series: [{
@@ -600,9 +608,10 @@ function waterfallOption(m, W) {
           type: 'rect', shape: { x: left, y: y - hgt / 2, width: w, height: hgt, r: b.x1 < 0 && b.x0 === 0 ? [r, 0, 0, r] : b.x0 === 0 ? [0, r, r, 0] : [r, r, r, r] },
           style: { fill: b.color },
         }];
-        // the value at the bar's end: right of a bar, left of one that runs below zero
-        const below = b.x1 < 0 && b.x0 === 0;
-        kids.push({ type: 'text', x: below ? left - 8 : left + w + 8, y: y - 7, style: { text: b.text, fill: t.text, font: vfont, textAlign: below ? 'right' : 'left' } });
+        const label=(col,txt,shade)=>kids.push({type:'text',x:centres[col],y:y-6,style:{text:txt,fill:shade,font:vfont,align:'right'}});
+        label(0,b.text,t.text);
+        if(!slim&&!m.solo)label(1,b.prev,t.text2);
+        if(!m.solo)label(2,b.diff?.label||'—',!b.diff||!b.diff.v||b.cost?t.text2:b.diff.v>0?t.up:t.down);
         // a hairline carries this row's level down to the next row
         if (b.link != null && i < m.bars.length - 1) {
           const x = Math.round(api.coord([b.link, i])[0]) + 0.5, y2 = api.coord([b.link, i + 1])[1];
@@ -862,7 +871,13 @@ export class Chart {
       });
     }
     // a cross-section says which date it shows, where a bar chart says what one bar is
-    if (m && (m.type === 'hbar' || m.type === 'waterfall' || m.type === 'dots') && m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: `400 11px ${t.sans}` } });
+    if(m?.type==='waterfall' && this.ec){
+      const w=this.ec.getWidth(),{slim,compact,centres}=waterfallLayout(w,m.solo);
+      const text=(x,align,txt)=>g.push({type:'text',silent:true,z:1,x,y:1,style:{text:txt,fill:t.text3,font:(compact?'400 10px ':'400 11px ')+t.sans,align}});
+      text(0,'left',slim?m.mobileSpan:m.unitLabel);
+      m.headers.forEach((v,i)=>{if(i!==1||!slim)text(centres[i],'right',slim?v.replace(/ [()].*/, ''):v)});
+    }
+    if (m && (m.type === 'hbar' || m.type === 'dots') && m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: `400 11px ${t.sans}` } });
     // the heading of a bar chart's end column (`tail`), right-aligned over it
     if (m && m.type === 'hbar' && m.tail && this.ec) g.push({ type: 'text', silent: true, z: 1, x: this.ec.getWidth(), y: 1, style: { text: m.tail.title, fill: t.text3, font: `400 11px ${t.sans}`, align: 'right' } });
     // The watermark: the site's address, inside the plot and over the series, so the marks do not cut it into
@@ -1218,6 +1233,8 @@ function tipContent(m, i) {
   const rows = el('div', 'tip-rows');
   if (m.type === 'waterfall') {
     rows.append(tipRow(m.bars[i].color, m.bars[i].text, m.name, '', 'sq'));
+    if(m.previous)rows.append(tipRow(null,m.bars[i].prev,m.previous));
+    if(m.bars[i].diff)rows.append(tipRow(null,m.bars[i].diff.label,m.headers[2]));
   } else if (m.type === 'hbar') {
     rows.append(tipRow(m.colors[i], fmt(m.values[i], m.unit, m.sign ? { sign: true } : {}), m.values2 ? m.names[0] : m.name, '', 'sq'));
     if (m.values2) rows.append(tipRow(m.colors[i], fmt(m.values2[i], m.unit), m.names[1], '', 'sq'));

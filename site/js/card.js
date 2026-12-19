@@ -1,3 +1,5 @@
+import {combine as bundleReports,calendar as periodsFor,adjacent as earlierGroup,amount as periodValue,diff as comparing} from './financial-periods.js';
+
 import { detailAction, shortLabel, shortUnit } from './chart-labels.js';
 import { buildTrend, segmentOptions } from './retention.js';
 // The generic card renderer. A card is: title, ⓘ, view controls, one headline figure,
@@ -6,8 +8,8 @@ import { buildTrend, segmentOptions } from './retention.js';
 import { load, peek, previewed, loadScope, frame, windowOf, buckets, aggregate, barGran, barsOf, intervalsOf, INTERVALS, sumRange, lastAt, firstIndex, snapshotBlock, sumCols, treasuryReceiptTail } from './data.js';
 import { fmt, fmtDate, fmtDay, fmtPoint, fmtSpan, fmtMonth, fmtStamp, fmtTime, RANGE_LABEL, rangeDays, dayNum, isoDay } from './format.js';
 import { Chart, cue, drawCharts, colorOf, ramp, rampAt, theme } from './chart.js';
-import { VENUE_COLOR, CLASSES, INTERVAL } from './catalog.js';
-import { h, icon, infoPop, menu, toast, download, copyText } from './ui.js';
+import { byId, VENUE_COLOR, CLASSES, INTERVAL } from './catalog.js';
+import { h, icon, infoPop, menu, closePop, toast, download, copyText } from './ui.js';
 import { fillInfo } from './publishers.js';
 import { renderTable } from './table.js';
 import { readGenesisTrading } from './genesis.js';
@@ -63,6 +65,7 @@ export function stateOf(entry) {
 }
 export function applyParams(entry, params) {
   const st = stateOf(entry);
+  if(entry.id==='fin.table'||entry.id==='fin.waterfall')restoreFinancialPeriod(params);
   const coverage = COVERAGE[entry.coverage];
   if (coverage) {
     st.coverageView = params.get('view') === coverage.view ? coverage.view : null;
@@ -86,6 +89,10 @@ export function intervalParam(st) {
 }
 export function paramsOf(entry) {
   const st = stateOf(entry), out = [], d = entry.defaults || {};
+  if (entry.id === 'fin.table' || entry.id === 'fin.waterfall') {
+    if (financeChoice.group !== 'report') out.push(['comparison', financeChoice.group]);
+    if (financeChoice.key !== 'latest') out.push(['period', financeChoice.key]);
+  }
   const coverage = COVERAGE[entry.coverage];
   if (coverage && st.coverageView === coverage.view) {
     return [['view', coverage.view], ...Object.keys(coverage.controls).flatMap(key => st[key] ? [[key, st[key]]] : [])];
@@ -1261,16 +1268,166 @@ export { buildDots };
 
 // Spreads paid to net profit as a horizontal waterfall. Totals are full bars from zero; deductions float from
 // one total down to the next; the two parts of net profit sit beneath it (a negative part runs left of zero).
+// Shared financial period controls and calendar results.
+const financeChoice = { group: "report", key: "latest" };
+function restoreFinancialPeriod(params) {
+  const requested = params.get("comparison"), key = params.get("period") || "";
+  const group = Object.hasOwn(timeLabels, requested) ? requested : "report";
+  const allowed = group === "report" ? /^(range|[0-9]{4}-[0-9]{2}-[0-9]{2})$/ : /^[0-9]{4}-[0-9]{2}$/;
+  Object.assign(financeChoice, { group, key: allowed.test(key) ? key : "latest" });
+}
+const keyName = (x) => !x ? "—" : x.key === "range" ? "Range" : x.group === "report" ? fmtDay(x.end) : x.label.split(" ")[0];
+const fullLabel = (x) => x.group === "report" ? fmtDate(x.end) : x.label;
+function financialPeriods(file, app) {
+  const P = file.periods || [], options = periodsFor(P, file["@volume_daily"]);
+  const ix = periodsIn(P.map((r) => r.end), app.G.range, refOf(app)).idx;
+  let { group, key } = financeChoice;
+  const list = options[group] || options.report;
+  if (!options[group]) {
+    group = "report";
+    key = "latest";
+  }
+  let i = list.findIndex((x) => x.key === key);
+  if (i < 0) i = list.length - 1;
+  let a = list[i], b = earlierGroup(list, i);
+  const range = ix?.length > 1 && bundleReports(ix.map((i2) => P[i2]));
+  if (group === "report" && key === "range" && range) {
+    a = { ...range, key: "range", group: "report" };
+    b = bundleReports(ix.map((i2) => P[i2 - ix.length]));
+    b = b?.end === a.start ? { ...b, key: "before", group: "report" } : null;
+  }
+  // Pin a fallback to the displayed date. A missing date must not silently take effect on a later refresh.
+  // Either linked card may finish first, so let the page update the URL of whichever card owns focus.
+  if (a && (a.group !== financeChoice.group || (key !== 'latest' && key !== a.key))) {
+    Object.assign(financeChoice, { group: a.group, key: a.key });
+    app.reparam?.(byId('fin.waterfall'));
+    app.reparam?.(byId('fin.table'));
+  }
+  return { options, list, a, b, range };
+}
+function financialChange(a, b, line) {
+  const o = comparing(a, b, line);
+  if (!o) return null;
+  const v = o.value;
+  let label = "";
+  if (o.unit === "bps") label = (v >= 5e-3 ? "+" : v <= -5e-3 ? "−" : "") + Math.abs(v).toFixed(2) + " bps";
+  else label = fmt(v, o.unit, { sign: true });
+  return { v, label };
+}
+const selectedDate = {};
+const timeLabels = { report: "Reports", month: "MoM", quarter: "QoQ", half: "HoH", year: "YoY" };
+const timeHelp = { report: "Two-week reports", month: "Month over month", quarter: "Quarter over quarter", half: "Half-year over half-year", year: "Year over year" };
+const shortSpan = (x) => fmtSpan(x.from, x.end).replace(" " + x.end.slice(0, 4), "").replace(/ – /g, "–");
+const selectFinancialPeriod = (group, key, entryId, viaTab = false) => {
+  closePop();
+  selectedDate[financeChoice.group] = financeChoice.key;
+  Object.assign(financeChoice, { group, key });
+  const nodes = [...document.querySelectorAll('[data-card="fin.waterfall"],[data-card="fin.table"]')];
+  const owner = nodes.find((el) => el.dataset.card === entryId)?.__card;
+  if (owner) owner.app.onState(owner.entry);
+  Promise.all(nodes.map((el) => el.__card?.update())).then(() => {
+    const ctl = document.querySelector('[data-card="' + entryId + '"] ' + (viaTab ? '[data-period-kind="' + group + '"]' : ".financial-period"));
+    if (ctl) ctl.focus({ preventScroll: true });
+  });
+};
+function financialPicker(card) {
+  const { options, a, range } = financialPeriods(card.file, card.app);
+  if (!a) return null;
+  const newest = options.report.at(-1);
+  const current = a.key === "range" ? "Selected range" : a.group === "report" && a.key === newest.key ? "Latest two weeks" : fullLabel(a);
+  const set = h("div", { class: "seg financial-groups", role: "group", "aria-label": "Comparison period" });
+  for (const [time, short] of Object.entries(timeLabels)) {
+    const disabled = !options[time]?.length;
+    const b = h("button", {
+      type: "button",
+      text: short,
+      "data-period-kind": time,
+      disabled,
+      title: timeHelp[time],
+      "aria-label": short + " — " + timeHelp[time],
+      "aria-pressed": String(time === a.group),
+      onclick: () => {
+        if (a.group !== time) selectFinancialPeriod(time, selectedDate[time] ?? "latest", card.entry.id, true);
+      }
+    });
+    set.append(b);
+  }
+  const periods = options[a.group].slice().reverse();
+  if (a.group === "report" && range) periods.splice(1, 0, { ...range, key: "range", group: "report" });
+  const items = periods.map((x) => ({
+    kind: "radio",
+    value: x.key,
+    checked: a.key === x.key,
+    label: x.key === "range" ? "Selected range" : x.group === "report" ? fmtSpan(x.from, x.end) : x.group === "month" ? fullLabel(x) : x.label + "  (" + shortSpan(x) + ")"
+  }));
+  let ctl;
+  if (items.length > 1) {
+    ctl = h(
+      "button",
+      { class: "ctl financial-period", type: "button", "aria-label": "Period: " + current, "aria-haspopup": "menu", "aria-expanded": "false" },
+      h("span", { class: "ctl-v", text: current }),
+      icon("chev")
+    );
+    ctl.onclick = () => {
+      menu(ctl, items, (it) => selectFinancialPeriod(a.group, it.value, card.entry.id), { align: "right" });
+      if (ctl.getAttribute("aria-expanded") !== "true") return;
+      const el = document.querySelector(".pop.menu:last-child");
+      if (!el) return;
+      el.classList.add("report-menu");
+      el.setAttribute("aria-label", "Period");
+      const btns = Array.from(el.querySelectorAll("button"));
+      btns.forEach((button, i) => button.dataset.period = items[i].value);
+      const sel = btns.find((b) => b.getAttribute("aria-checked") === "true");
+      if (sel) el.scrollTop = Math.max(0, sel.offsetTop - el.clientHeight / 2);
+      el.style.top = Math.max(8, Math.min(parseFloat(el.style.top) - window.scrollY, innerHeight - el.offsetHeight - 8)) + scrollY + "px";
+    };
+  } else ctl = h("span", { class: "single-period", text: current });
+  return h("div", { class: "financial-choice" }, set, ctl);
+}
+function calendarStatement(cfg, mode) {
+  const { a, list } = mode, rev = list.slice().reverse();
+  const cols = rev.map((x) => ({ key: x.key, label: x.label, days: x.days, span: fmtSpan(x.from, x.end), focus: a.key === x.key, partial: x.partial, short: shortSpan(x) }));
+  const rows = cfg.lines.map((l) => {
+    const cells = rev.map((x) => {
+      const n = periodValue(x, l);
+      return n == null ? "—" : l.unit === "bare" ? n.toFixed(2) : fmt(n, l.unit);
+    });
+    const deltas = rev.map((x, i) => financialChange(x, earlierGroup(list, list.length - 1 - i), l));
+    return { ...l, label: l.field === "treasury_inflow" ? "Treasury allocation" : l.label, cells, deltas };
+  });
+  return { type: "statement", cols, rows, legend: [], fit: true, headline: null, grouped: true, group: a.group, anyPartial: rev.some((x) => x.partial), compare: rev.some((x, i) => earlierGroup(list, list.length - 1 - i)) };
+}
+const calTitle = { month: "Monthly operating results", quarter: "Quarterly operating results", half: "Half-year operating results", year: "Annual operating results" };
+const calDiff = { month: "MoM", quarter: "QoQ", half: "HoH", year: "YoY" };
+const estimateInfo = {
+  "fin.waterfall": "Estimates split each unaudited report evenly across its days. Each period includes only covered days. Changes require two complete periods. Market-making costs and rewards reduce gross revenue. Net profit splits between the Treasury and OLP. Actual daily results can differ.",
+  "fin.table": "Calendar estimates split reports evenly by day. Volume uses daily totals from Variational and Omni. Treasury figures reflect allocations. Margins use period totals. Changes require complete periods. Margins change in percentage points and rates in basis points."
+};
+function calendarTable(v, caption) {
+  const head = h("tr", null, h("th", { scope: "col", class: "st-l" }, "USD", h("small", { text: v.compare ? calDiff[v.group] + " change" : v.anyPartial ? "Partial periods" : "Estimates" })), v.cols.map((c, i) => h("th", { scope: "col", class: "num" + (c.focus ? " st-s" : "") }, h("button", { class: "calendar-date", type: "button", disabled: v.cols.length === 1, title: c.span, "data-column": i, "aria-pressed": String(c.focus), onclick: () => selectFinancialPeriod(v.group, c.key, "fin.table") }, h("span", { text: c.label }), c.partial ? h("small", { text: c.short }) : null))));
+  const body = v.rows.map((row) => h(
+    "tr",
+    { class: (row.strong ? "is-strong " : "") + (row.rule ? "is-rule" : "") },
+    h("th", { scope: "row", class: "st-l", text: row.label }),
+    row.cells.map((cell, i) => h("td", { class: "num" + (v.cols[i].focus ? " st-s" : ""), title: v.cols[i].span }, cell, v.compare ? deltaNode(row.deltas[i]) : null))
+  ));
+  const shell = h("div", { class: "tscroll hscroll calendar-grid" + (!v.compare ? " no-comparison" : "") }, h("table", { class: "tbl st" }, h("caption", { class: "sr", text: caption }), h("thead", null, head), h("tbody", null, body)));
+  requestAnimationFrame(() => {
+    const el = shell.querySelector("thead .st-s");
+    if (!el) return;
+    const x = el.getBoundingClientRect().left - shell.getBoundingClientRect().left;
+    if (x + el.offsetWidth > shell.clientWidth) shell.scrollLeft = x - shell.querySelector(".st-l").offsetWidth;
+  });
+  return shell;
+}
+
 function buildWaterfall(cfg, file, st, app) {
   const P = file.periods || [];
   if (!P.length) return null;
-  const ends = P.map(p => p.end);
-  let idx = [P.length - 1];
-  if (cfg.period === 'range') idx = periodsIn(ends, app.G.range, refOf(app)).idx;
-  if (!idx.length) return null;
-  else if (cfg.period && cfg.period !== 'latest' && ends.includes(cfg.period)) idx = [ends.indexOf(cfg.period)];
-  const sum = f => idx.reduce((a, i) => a + (P[i][f] || 0), 0);
-  const steps = cfg.steps.filter(sp => idx.some(i => P[i][sp.field] != null));
+  const {a,b}=financialPeriods(file,app);
+  if(!a)return null;
+  const sum=f=>a[f];
+  const steps = cfg.steps;
   if (!steps.length) return null;
   let level = 0, at = 0;
   const bars = steps.map((sp, k) => {
@@ -1284,21 +1441,33 @@ function buildWaterfall(cfg, file, st, app) {
     at += v;
     return b;
   });
-  const a = P[idx[0]], z = P[idx[idx.length - 1]];
+  const span=fmtSpan(a.from,a.end);
+  const dates=a.partial?'Partial, '+span:(a.estimate?'Estimated, ':'USD, ')+span+(b&&a.estimate?' vs '+shortSpan(b)+(a.end.slice(0,4)===b.end.slice(0,4)?'':' '+b.end.slice(0,4)):'');
+  const heading=g=>g.key==='range'?'Selected':g.key==='before'?'Previous':keyName(g);
+  for(const [i,row] of bars.entries()){
+    const sp=steps[i],invert=sp.kind==='minus';
+    row.prev=b?fmt(b[sp.field]*(invert?-1:1),cfg.unit):'—';
+    row.diff=financialChange(a,b,{field:sp.field,unit:'usd'});
+    row.cost=invert;
+  }
   const model = {
-    type: 'waterfall', unit: cfg.unit, name: 'Reported', cats: steps.map(sp => sp.label), bars, legend: [], headline: null, period: z.end,
-    unitLabel: idx.length === 1 ? `USD, ${fmtSpan(z.start || z.end, z.end)}` : `USD, ${idx.length} periods, ${fmtSpan(a.start || a.end, z.end)}`,
+    type:'waterfall',unit:'usd',name:dates,cats:steps.map(sp=>sp.label),bars,legend:[],headline:null,period:a.end,estimate:!!a.estimate,
+    headers:b?[heading(a),heading(b),calDiff[a.group]||'Change']:['','','USD'],solo:!b,
+    previous:b?(a.estimate?'Est. ':'')+fmtSpan(b.from,b.end):null,days:a.days,unitLabel:dates,
+    mobileSpan:(a.partial?'Partial, ':a.estimate?'Est. ':'')+shortSpan(a),
     plotH: steps.length * 40 + 26,
   };
   model.table = () => ({
-    cols: [{ label: 'Line' }, { label: 'USD', num: true }],
-    rows: steps.map((sp, k) => [sp.label, bars[k].text]),
+    cols: b?[{label:a.estimate?'Est. USD':'USD'},...model.headers.map(label=>({label,num:true}))]:[{label:dates},{label:'USD',num:true}],
+    rows: steps.map((sp,k)=>!b?[sp.label,bars[k].text]:[sp.label,bars[k].text,bars[k].prev,bars[k].diff?.label||'—']),
   });
   return model;
 }
 
 // The statement: line items as rows, periods as columns (latest first), with `Selected range` and `Latest × 26`.
 function buildStatement(cfg, file, st, app) {
+  const selected=financialPeriods(file,app);
+  if(selected.a?.estimate)return calendarStatement(cfg,selected);
   const P = file.periods || [];
   if (!P.length) return null;
   const w = periodsIn(P.map(p => p.end), app.G.range, refOf(app)), last = P[P.length - 1], ann = file.annualised || {};
@@ -1324,7 +1493,7 @@ function buildStatement(cfg, file, st, app) {
   });
   const cols = [{ label: 'Selected range' }, { label: 'Latest \u00d7 26' }].concat(rev.map(p => ({ label: fmtDate(p.end), href: typeof p.source_url === 'string' && /^https:\/\//.test(p.source_url) ? p.source_url : null })));
   return {
-    type: 'statement', cols, rows, legend: [], fit: true, headline: null,
+    type: 'statement', cols, rows, legend: [], fit: true, headline: null, activePeriod: selected.a?.key==='range'?0:rev.findIndex(x=>x.end===(selected.a?.end||last.end))+2,
   };
 }
 
@@ -1470,6 +1639,15 @@ function headlineOf(entry, cfg, file, app, opts = {}) {
     const c = fr.col(hd.col);
     if (!c) return null;
     const w = periodsIn(fr.dates, range, refOf(app)), add = ix => ix.reduce((a, i) => a + (c[i] || 0), 0);
+    if (entry.tab === 'financials/results' && file.periods) {
+      const covered = bundleReports(w.idx.map(i => file.periods[i]));
+      if (!covered) return null;
+      const prev = bundleReports(w.prev.map(i => file.periods[i]));
+      const compactDate = day => fmtDay(day) + '’' + day.slice(2, 4);
+      const span = covered.from.slice(0, 4) === covered.end.slice(0, 4)
+        ? shortSpan(covered) : compactDate(covered.from) + '–' + compactDate(covered.end);
+      return out(covered[hd.col], prev?.end === covered.start ? prev[hd.col] : null, span);
+    }
     return w.idx.length ? out(add(w.idx), w.prev.length ? add(w.prev) : null) : null;
   }
   if (hd.rule === 'sumAll') { const c = fr.col(hd.col); return c ? out(sumRange(c, 0, c.length - 1)) : null; }
@@ -1580,6 +1758,7 @@ export class Card {
     this.titleEl.setAttribute('aria-label', text);
   }
   source() {
+    if (this.view?.grouped && this.entry.id === 'fin.table') return 'Variational reports and Omni API';
     // `sourceFrom`: a source the file names (the token's chain, read on chain)
     const e = this.entry, named = e.sourceFrom && this.file ? pick(this.file, e.sourceFrom) : null;
     return typeof named === 'string' && named ? named : (this.cfg || e).source;
@@ -1609,7 +1788,8 @@ export class Card {
     const also = this.entry.asOfAlso, at = also && this.file ? pick(this.file, also.path) : null;
     // the exchanges named in an info text are the config's for the token's chain (publishers.js, generated)
     const chain = this.file && this.file.token && this.file.token.chain;
-    infoPop(this.infoBtn, [fillInfo(this.cfg?.info || this.entry.info, chain)].concat((this.view && this.view.notes) || []),
+    const estimate = this.view?.estimate || this.view?.grouped;
+    infoPop(this.infoBtn, [fillInfo((estimate && estimateInfo[this.entry.id]) || this.cfg?.info || this.entry.info, chain)].concat((this.view && this.view.notes) || []),
       [['Source', this.source()], [clock, this.asOf()]].concat(typeof at === 'string' && at ? [[also.label, fmtStamp(at)]] : []));
   }
 
@@ -1652,6 +1832,10 @@ export class Card {
     this.cumOff = cumOff;
     // a title that says what the chosen view draws (`set: { title }` on a control's option: Funding on ex.venue)
     if (title !== e.title) this.setTitle(title);
+    if (e.id === 'fin.waterfall' || e.id === 'fin.table') {
+      const { a } = financialPeriods(file, app);
+      if (a?.estimate) this.setTitle((e.id === 'fin.table' ? calTitle[a.group] : e.title) + ' (est.)');
+    }
     this.infoBtn.setAttribute('aria-label', `About: ${this.title()}`);
     this.cfg = cfg;
     // the market map's code loads with the first map drawn (treemap.js)
@@ -2014,6 +2198,10 @@ export class Card {
       out.push(archiveControl({ key: 'coverageView', label: 'View', nameOnly: e.span === 6 }, opts, opts[Number(!!this.coverageActive)]));
     }
     this.headlineControl = null;
+    if (this.file && (e.id === 'fin.waterfall' || e.id === 'fin.table')) {
+      const picker = financialPicker(this);
+      if (picker) out.push(picker);
+    }
     shown.forEach(({ ctl, opts, cur }) => {
       if (ctl.inlineHeadline && !this.coverageActive) {
         if (opts.length > 1 && cur) this.headlineControl = control(ctl, opts, cur, v => this.set({ [ctl.key]: v, iso: null }));
@@ -2508,15 +2696,24 @@ function deltaNode(d) {
   return h('span',{class:'delta '+dir,text:d.label});
 }
 function statementTable(view, caption) {
+  if(view.grouped)return calendarTable(view,caption);
   const order = view.cols.map((_,i)=>i);
   if (matchMedia('(max-width:760px)').matches) order.splice(2,0,...order.splice(0,2));
   const head = h('tr', null, h('th', { scope: 'col', class: 'st-l' }),
-    order.map(i=>[view.cols[i],i]).map(([c,i]) => h('th', { scope: 'col', class: 'num' + (i < 2 ? ' st-s' : '') + (i === 1 ? ' st-e' : '') },
+    order.map(i=>[view.cols[i],i]).map(([c,i]) => h('th', { scope: 'col', class: 'num' + (i===view.activePeriod ? ' selected-report':'') + (i < 2 ? ' st-s' : '') + (i === 1 ? ' st-e' : '') },
       c.href ? h('a', { href: c.href, target: '_blank', rel: 'noopener noreferrer', text: c.label }) : c.label)));
   const body = view.rows.map(r => h('tr', { class: (r.strong ? 'is-strong' : '') + (r.rule ? ' is-rule' : '') },
     h('th', { scope: 'row', class: 'st-l', text: r.label }),
-    order.map(i=>[r.cells[i],i]).map(([v,i]) => h('td', { class: 'num' + (i < 2 ? ' st-s' : '') + (i === 1 ? ' st-e' : '') }, v, deltaNode(r.deltas[i])))));
-  return h('div', { class: 'tscroll hscroll' }, h('table', { class: 'tbl st' }, h('caption', { class: 'sr', text: caption }), h('thead', null, head), h('tbody', null, body)));
+    order.map(i=>[r.cells[i],i]).map(([v,i]) => h('td', { class: 'num' + (i===view.activePeriod ? ' selected-report':'') + (i < 2 ? ' st-s' : '') + (i === 1 ? ' st-e' : '') }, v, deltaNode(r.deltas[i])))));
+  const container = h('div', { class: 'tscroll hscroll' }, h('table', { class: 'tbl st' }, h('caption', { class: 'sr', text: caption }), h('thead', null, head), h('tbody', null, body)));
+  requestAnimationFrame(()=>{
+   const cell=container.querySelector('thead .selected-report'),first=container.querySelector('.st-l');
+   if(!cell||!first)return;
+   const x=cell.getBoundingClientRect().x - container.getBoundingClientRect().x;
+   if(x+cell.offsetWidth>container.clientWidth||x<first.offsetWidth-1)
+     container.scrollLeft+=x-first.offsetWidth;
+  });
+  return container;
 }
 
 // Diverging colour for a rate: the card's faint neutral at zero, towards blue for longs paying and coral for shorts

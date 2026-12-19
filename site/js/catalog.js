@@ -890,23 +890,21 @@ export const CATALOG = [
     headline: { rule: 'periodSum', col: 'net_revenue', label: '{range} total', unit: 'usd', delta: 'pct' },
   },
   {
-    id: 'fin.t_rewards', tab: 'financials/results', span: 3, form: 'stat', title: 'Revenue allocated to rewards',
-    info: "Referral allocations and loss refunds in reports ending in the selected period. Referrals count transfers to the reward pool, which can precede payouts. Refunds ended 24 Mar 2026. Figures are unaudited.",
-    source: 'Variational reports', file: 'financials', shape: 'periods',
-    headline: { rule: 'periodSum', col: 'rewards', label: '{range} total', unit: 'usd', delta: 'pct' },
-  },
-  {
     id: 'fin.t_profit', tab: 'financials/results', span: 3, form: 'stat', title: 'Net profit',
     info: "Trading spreads less market-making costs and rewards, summed across reports ending in the selected period. Variational’s figures are unaudited.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
     headline: { rule: 'periodSum', col: 'net_profit', label: '{range} total', unit: 'usd', delta: 'pct' },
   },
   {
+    id: 'fin.t_olp', tab: 'financials/results', span: 3, form: 'stat', title: 'OLP PnL',
+    info: "OLP’s profit or loss equals net profit less the Treasury allocation. The tile sums unaudited reports ending in the selected range.",
+    source: 'Variational reports', file: 'financials', shape: 'periods',
+    headline: { rule: 'periodSum', col: 'olp_pnl', label: '{range} total', unit: 'usd', delta: 'pct' },
+  },
+  {
     id: 'fin.waterfall', tab: 'financials/results', span: 12, form: 'waterfall', title: 'Gross revenue to net profit',
     info: "Market-making costs equal gross less net revenue. Deducting rewards from net revenue gives net profit, split between the Treasury and OLP. Variational’s figures are unaudited.",
     source: 'Variational reports', file: 'financials', unit: 'usd',
-    // Period: the latest two weeks, the report periods ending inside the selected range, or any one report
-    controls: [{ key: 'period', label: 'Period', default: 'latest', periods: true, options: [{ v: 'latest', label: 'Latest two weeks' }, { v: 'range', label: 'Selected range' }] }],
     steps: [
       { label: 'Gross revenue', field: 'spreads_paid', kind: 'total' },
       { label: 'Market-making costs', field: 'mm_costs', kind: 'minus' },
@@ -961,7 +959,7 @@ export const CATALOG = [
   {
     id: 'fin.table', tab: 'financials/results', span: 12, form: 'statement', title: 'Operating results by two-week period',
     info: "Changes compare consecutive reports or equal report counts. Periods span 13–15 days without adjustment. Annualised figures use the latest report × 26. Changes use percentage points for margins, basis points for rates and dollars for nonpositive bases. Volume requires two cumulative readings.",
-    source: 'Variational reports', file: 'financials',
+    source: 'Variational reports', file: 'financials', also: 'volume_daily',
     // line items as rows; `sum` rows add over periods, ratio rows divide two sums
     lines: [
       { label: 'Volume', field: 'volume', unit: 'usd' },

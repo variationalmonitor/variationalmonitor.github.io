@@ -939,3 +939,38 @@ tr[data-retention-focus] > * {background:var(--brand-fill)}
       linear-gradient(90deg, #4a9aff26, #499bfd99 28% 72%, #4a9aff26);
   }
 }
+
+/* Financial report controls and calendar columns */
+.report-menu{max-height:min(336px,calc(100dvh - 16px));overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
+.calendar-grid .st thead th{height:56px;line-height:18px}
+.calendar-grid .st small{display:block;font:400 11px/16px var(--sans);color:var(--text-3)}
+.calendar-date{color:inherit;background:none;line-height:18px;font:inherit;text-align:right}
+.calendar-date:hover,.calendar-date:focus-visible{color:var(--brand)}
+.calendar-grid .st td{min-width:108px;padding-inline:14px}
+.calendar-grid th.st-s{color:var(--brand)}
+@media(max-width:760px){
+  .calendar-grid .st td{min-width:84px;padding:0 8px}
+  .calendar-grid .st .st-l{min-width:132px;max-width:132px;padding-left:9px}
+  .calendar-grid .st thead .st-l small{white-space:normal}
+
+}
+
+.st td.selected-report,.st th.selected-report{background:rgba(92,158,254,.075)}.st thead .selected-report a{color:#81b5ff}
+
+.financial-choice{display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap}
+.financial-choice .seg.financial-groups button{font-size:12px;padding:0 10px;min-width:42px;height:26px;letter-spacing:var(--tr-12)}
+.financial-choice .financial-groups button[aria-pressed=true]{background:var(--accent-fill);color:var(--brand);box-shadow:inset 0 0 0 1px rgba(95,155,250,.24)}
+.single-period{font-size:13px;line-height:28px;font-weight:500;color:var(--text-2)}
+.no-comparison .st thead th{height:56px}
+.no-comparison .st td{width:29%;height:36px}
+.no-comparison .st .calendar-date:disabled{opacity:1;cursor:default;color:inherit}
+@media(max-width:760px){
+ .financial-choice{width:100%;gap:6px;justify-content:space-between}
+ .financial-choice .financial-groups.seg button{font-size:11px;min-width:0;padding:0 6px;height:28px}
+ .financial-choice .ctl.financial-period{font-size:12px;min-width:0;gap:3px;padding-inline:8px}
+ .financial-choice .financial-period svg{width:12px}
+ .financial-choice .financial-groups.seg{max-width:100%}
+ .no-comparison .st .calendar-date small{font-size:10px}
+ .no-comparison .st thead th.num{padding:0 8px}
+ .no-comparison .st td{width:auto;height:36px}
+}
