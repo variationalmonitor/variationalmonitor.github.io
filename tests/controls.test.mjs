@@ -282,3 +282,42 @@ test('Execution discloses independent counts, overlap and only applicable fees',
   file.range.All['USOIL-SWAP'].funding = { n: 800, omni: 0, hl: 0.2 };
   assert.deepEqual(draw('funding', '1').extra, []);
 });
+
+test('quoted snapshot opens on All at $100K, round-trips both quote views and respects older execution links', async () => {
+  const { applyParams, stateOf, paramsOf } = await cardModule();
+  const open = query => {
+    applyParams(venue, new URLSearchParams(query));
+    return stateOf(venue);
+  };
+  const initial = open('');
+  assert.deepEqual([initial.quoteView, initial.quoteGroup, initial.quoteSize], ['dist', 'all', '100k']);
+  for (const view of ['snapshot', 'market']) {
+    const expected = { view, group: 'tradfi', size: '1m' };
+    open(expected);
+    assert.deepEqual(Object.fromEntries(paramsOf(venue)), expected);
+  }
+  const legacy = open('metric=funding&group=swap');
+  assert.deepEqual([legacy.quoteView, legacy.group, legacy.metric], ['history', 'tradfi', 'funding']);
+  assert.equal(Object.fromEntries(paramsOf(venue)).view, 'history');
+  assert.equal(open('size=1k').quoteView, 'history');
+  const reset = open('view=unknown&group=__proto__&size=100b');
+  assert.deepEqual([reset.quoteView, reset.quoteGroup, reset.quoteSize], ['dist', 'all', '100k']);
+});
+
+test('Markets All volume preserves unsplit totals without inventing a fourth market category', async () => {
+  const { buildTime } = await cardModule();
+  const app = { G: {range: '7d', f:{}}, scopeKey: () => 'all.all' };
+  const volume = {total:[60, 77, 66], bands:{
+    crypto_majors: [30, null, 33], tradfi_perp: [20, null, 22], swap: [10, null, 11],
+  }};
+  const file = { dates: ['2026-12-12', '2026-12-13', '2026-12-14'], volume };
+  const cfg = CATALOG.find(c => c.id === 'mk.volume');
+  const view = buildTime(cfg, file, {}, app);
+  assert.deepEqual(view.legend.map(s=>s.label), ['Crypto perpetuals', 'TradFi perpetuals', 'Swaps']);
+  const grey = view.series.find(s=>s.lg === 'notsplit');
+  assert.equal(grey.label,'Breakdown unavailable');
+  assert.deepEqual(grey.values,[null,77,null]);
+  assert.deepEqual(sum(view.series),volume.total);
+  assert.ok(buildTime(cfg, file, {}, {...app,scopeKey:()=> 'tradfi.all'}).legend.some(s=>s.id === 'notsplit'));
+  function sum(series) {return file.dates.map((_,i)=>series.reduce((a,s)=>a+(s.values[i]??0),0));}
+});

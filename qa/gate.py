@@ -183,7 +183,7 @@ REQUIRED = {
     "share_levels": ["as_of", "volume_7d", "oi_exchange", "oi_dex", "peers"],
     "funding_map": ["as_of", "window_days", "groups", "tickers", "vol_window", "dates", "rate"],
     # range_end: the day every range ends on, the build's (spec 50); as_of and readings keep the newest reading apart
-    "execution_compare": ["as_of", "window_s", "sizes", "venues", "markets", "range", "readings", "range_end"],
+    "execution_compare": ["as_of", "window_s", "sizes", "venues", "markets", "range", "readings", "range_end", "snapshot"],
     # one file per UTC day, day/<YYYY-MM-DD>.json beside it (pipeline/build_days.py; check_days)
     "day/index": ["as_of", "first", "last", "markets_from"],
     "market_cost/index": ["as_of", "tickers"],

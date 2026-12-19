@@ -1,4 +1,7 @@
-"""Omni against Hyperliquid and Lighter on every market they share: execution_compare.json (Execution, ex.venue).
+"""Execution snapshot and historical comparison: execution_compare.json (Execution, ex.venue).
+The snapshot shows one observed all-in cost per market, size and venue at markets_latest's UTC
+boundary. Only a validated, contemporary quote may contribute a point.
+Historical ranges and daily market files continue to use only Omni, Hyperliquid and Lighter.
 Python standard library only. Built by pipeline/build_execution.py, after the market builder (it ranks by the latest
 table's 24-hour volume).
 
@@ -70,10 +73,12 @@ import gzip
 import json
 import math
 import os
+import re
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from market.classify import sum_group  # noqa: E402
 from market.common import MAX_SPREAD_BPS  # noqa: E402  (the market pages' two-sided rule)
 
 CAP = 50
@@ -400,6 +405,120 @@ def range_end(latest, last):
     return max(d for d in (built, last) if d) if (built or last) else None
 
 
+def _utc(value):
+    """Keep milliseconds for the match test. Stored public timestamps must be UTC."""
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,6})?Z", value):
+        return None
+    try:
+        return datetime.fromisoformat(value[:-1] + "+00:00")
+    except ValueError:
+        return None
+
+
+def _number(value):
+    # Do not coerce booleans or untrusted large integers to floats.
+    return type(value) is int or (type(value) is float and math.isfinite(value))
+
+
+def _point(symbol, at, book, fee, rounding=0, gap=0, matched=True):
+    """The complete public projection. Never copy a capture, price level, order or response."""
+    point = {"symbol": symbol, "at": at, "bps": round(book + 2 * fee, 6), "fee": fee,
+             "unit": "USD", "coarse": rounding > 0,
+             "gap_s": gap, "matched": matched}
+    if rounding:
+        point["roundingBps"] = rounding
+    return point
+
+
+def snapshot(config, latest, cost):
+    """Single readings from the latest market boundary, independent of historical median eligibility.
+
+    Prefer the wider simultaneous capture, otherwise the latest exec refresh at this boundary.
+    Never mix book levels or fees across observations. The market table can supply a fresh Omni
+    quote where the paired capture has none. Its timestamp is whole seconds, so a match at the
+    45-second edge requires the collector's own verdict on the exact observation.
+    """
+    out = {"boundary": None, "asof": None, "venues": ["Omni", "Hyperliquid", "Lighter"], "rows": []}
+    boundary = _utc(latest.get("as_of"))
+    if not boundary:
+        return out
+    out["boundary"] = latest["as_of"]
+    snap = boundary.strftime("%Y%m%dT%H%MZ")
+    pairs = {m["omni"]: m for m in reviewed(config)}
+    hl_pairs = {m["omni"]: m["hl"] for m in _pairs(os.path.join(os.path.dirname(PAIRS), "hl_pairs.json"), "pairs", [])}
+    lt_pairs = _pairs(LIGHTER_PAIRS, "pairs", {})
+
+    def fresh(at, regular=False):
+        when = _utc(at)
+        # Regular quotes precede the boundary. The comparison can finish just after the boundary.
+        return when and -90 <= (when - boundary).total_seconds() <= (0 if regular else 120)
+
+    def verified(ticker, group, venue, symbol):
+        if not isinstance(symbol, str) or not symbol:
+            return False
+        pair = pairs.get(ticker)
+        if pair:
+            spec = pair if venue == "hl" else pair.get("lighter") or {}
+            return spec.get("underlying", {}).get("match") != "proxy" and symbol == spec.get("hl" if venue == "hl" else "symbol")
+        if group == "tradfi_perp":
+            return symbol in hl_pairs.get(ticker, []) if venue == "hl" else symbol == lt_pairs.get(ticker, {}).get("symbol")
+        # Same native units as capture_compare.hl_symbol, including contracts on 1,000 tokens.
+        if venue == "hl" and symbol.startswith("k") and symbol[1:2].isupper():
+            symbol = "1000" + symbol[1:]
+        return group == "crypto" and ticker == symbol + "-PERP"
+
+    for market in latest.get("rows", []):
+        ticker, group = market["ticker"], group_of(market)
+        kind = sum_group(market.get("group")) if group == "crypto" else market.get("cls")
+        if ticker in ("EURUSD-SWAP", "GBPUSD-SWAP"):
+            kind = "fx"
+        if kind not in ("crypto_majors", "other_crypto", "index", "equity", "etf", "commodity", "fx", "pre_ipo"):
+            continue
+        row = {"id": ticker, "group": group, "kind": kind}
+        sampled = False
+        rates = fee_rates(config, ticker)
+        for size in ("100k", "1m"):
+            lines = cost.get((ticker, size), {}).get(snap, [])
+            same = [r for r in lines if r.get("omni") == ticker]
+            sample = next((r for r in same if r.get("src_store") == "compare"), same[-1] if same else {})
+            sampled |= bool(sample)
+            quote, at = sample.get("omni_bps"), sample.get("omni_at")
+            omni = None
+            captured = sample.get("omni_status") == "ok" and _number(quote) and 0 < quote <= SPREAD_LIMIT and fresh(at)
+            if captured:
+                omni = _point(ticker, at, quote, 0)
+            else:
+                quote, at = market.get("ba" + size + "_bps"), market.get("quote_at")
+                if _number(quote) and 0 < quote <= round(MAX_SPREAD_BPS, 2) and fresh(at, regular=True):
+                    omni = _point(ticker, at, quote, 0)
+            cells = row[size] = [omni, None, None]
+            for i, venue in enumerate(VENUES, 1):
+                symbol, stamp = sample.get(venue), sample.get(venue + "_at")
+                fee, book = sample.get(FEE[venue]), sample.get(BOOK[venue])
+                rounding = sample.get(ROUND[venue]) if venue in ROUND else 0
+                if (sample.get(venue + "_status") != "ok" or not fresh(stamp) or
+                        not verified(ticker, group, venue, symbol) or not _number(fee) or fee not in rates(venue, symbol) or
+                        not _number(book) or not 0 < book <= 20000 - 2 * fee or
+                        not _number(rounding) or not 0 <= rounding <= 20000):
+                    continue
+                gap = abs((_utc(stamp) - _utc(at)).total_seconds()) if omni else None
+                paired = captured and sample.get(FLAG[venue]) is True
+                matched = gap is not None and gap <= WINDOW_S and bool(paired)
+                cells[i] = _point(symbol, stamp, book, fee, rounding, gap, matched)
+        # Use the reviewed comparison universe, plus every swap and any other market
+        # quoting $1M. Keep this universe constant when switching between quote sizes.
+        if not sampled and group != "swap" and not row["1m"][0]:
+            continue
+        stamps = [p["at"] for size in ("100k", "1m") for p in row[size] if p]
+        if stamps or group == "swap":
+            out["rows"].append(row)
+        if stamps:
+            out["asof"] = max(stamps + ([out["asof"]] if out["asof"] else []), key=_utc)
+    if not out["asof"]:
+        out["rows"] = []
+    return out
+
+
 def build(config, store, latest, samples=None):
     """The document, from the store (or `samples`, what read() returned) and the latest table (markets_latest.json, as
     written)."""
@@ -415,6 +534,8 @@ def build(config, store, latest, samples=None):
            "venues": notes(config, ranked, cost), "markets": [], "range": {label: {} for label, _ in RANGES},
            "readings": dict(n_snaps, first=days[0] if days else None, last=days[-1] if days else None),
            "range_end": range_end(latest, days[-1]) if days else None}
+    # Snapshot quotes are independent of range selection, sample floors and historical rankings.
+    doc["snapshot"] = snapshot(config, latest, cost)
     for tk in ranked:
         p = pairing.get(tk, {})
         doc["markets"].append({"key": tk, "name": rows[tk].get("name"), "type": rows[tk].get("type"), "group": group_of(rows[tk]),
@@ -551,7 +672,7 @@ def notes(config, ranked, cost):
 def check(config, store, doc, latest):
     """Failures of the written document: its shape, its counts and medians, and equality with a rebuild."""
     errors = []
-    for name in ("as_of", "window_s", "sizes", "venues", "markets", "range", "readings", "range_end"):
+    for name in ("as_of", "window_s", "sizes", "venues", "markets", "range", "readings", "range_end", "snapshot"):
         if name not in doc:
             errors.append("execution_compare: missing key " + name)
     if errors:

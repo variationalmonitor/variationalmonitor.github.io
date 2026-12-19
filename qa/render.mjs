@@ -482,7 +482,19 @@ const inspect = waterfalls => {
         break;
       }
     }
-    const plots = [...el.querySelectorAll('.plot')].map(p => {
+    // Execution's snapshot consists of interactive DOM marks. Inspect actual visible,
+    // positive-cost dots, alongside the existing canvas checks for every other view.
+    const plots = [...el.querySelectorAll('.plot, .q-plot')].map(p => {
+      if (p.classList.contains('q-plot')) {
+        const r = p.getBoundingClientRect();
+        const points = [...p.querySelectorAll('.q-dot')].filter(dot => {
+          const box = dot.getBoundingClientRect(), cost = Number(dot.dataset.bps);
+          return Number.isFinite(cost) && cost > 0 && box.width > 0 && box.height > 0 &&
+            getComputedStyle(dot).visibility === 'visible' && box.right > r.left && box.left < r.right &&
+            box.bottom > r.top && box.top < r.bottom;
+        }).length;
+        return { points, w: Math.round(r.width), h: Math.round(r.height), canvas: false };
+      }
       const host = p.querySelector('.plot-canvas') || p;
       const inst = window.echarts && (window.echarts.getInstanceByDom(host) || window.echarts.getInstanceByDom(p));
       let points = null;
@@ -1181,6 +1193,7 @@ async function main() {
             continue;
           }
           if (((!entry && isSummary(route) && c.plots.length === 0) || (entry && entry.form === 'table')) && c.rows === 0) found.empty.push(`${where}: card ${c.id} has no rows`);
+          if (c.id === 'ex.venue' && c.plots.length !== 1) found.blank.push(`${where}: Execution needs one active plot, found ${c.plots.length}`);
           c.plots.forEach((p, i) => {
             if (p.points === 0) found.blank.push(`${where}: card ${c.id} chart ${i + 1} has no point`);
             else if (p.points === null && !p.canvas) found.inspect.push(`${c.id}: chart ${i + 1} could not be inspected`);

@@ -335,11 +335,11 @@ export const CATALOG = [
   // and is identical in every scope; three cards appear only in the scope they belong to.
   {
     id: 'mk.volume', tab: 'omni/markets', span: 6, scoped: true, title: 'Trading volume',
-    info: "Daily USD volume in the selected markets. Market splits start 24 Jan 2026. Earlier daily figures are two-week averages. All volume was crypto before 19 May 2026.",
+    info: "Daily USD volume in the selected markets. Market splits start 24 Jan 2026. Earlier daily figures are two-week averages. All volume was crypto before 19 May 2026. Grey bars preserve reported totals when the breakdown is unavailable.",
     source: 'Omni API, Variational reports', file: 'markets_scope', keys: ['volume'],
     drill: ['markets'],
     // a flow: always bars, stacked by band (crypto is one band, Crypto perpetuals); a day whose total is known without
-    // its split is one grey Not split bar. `legendRow`: with one band (Crypto Perpetuals) there is no legend and the
+    // its split is one grey bar. `legendRow`: with one band (Crypto Perpetuals) there is no legend and the
     // plot takes its row
     unit: 'usd', agg: 'sum', mark: 'bar', bands: 'volume', valueName: 'Volume', legendRow: true,
     toggles: ['share', 'cum'],
@@ -586,17 +586,16 @@ export const CATALOG = [
     // perpetuals paired by symbol as the venue panel pairs them, TradFi swaps where venues.json carries a reviewed pair,
     // TradFi perpetuals from hl_pairs.json and lighter_pairs.json. The title says what is drawn: it follows the Metric control (`set.title`);
     // the Data page lists the card once, under this cost title
-    id: 'ex.venue', tab: 'omni/execution', span: 12, form: 'dots', dots: 'venue', title: 'Round-trip cost by venue',
-    info: "Median cost to open and close a position, using Omni’s spread and order books sampled within 45 seconds. Each venue needs eight samples. Omni wins only when its unrounded median beats every displayed rival after allowing for book rounding. Fees apply when selected and verified.",
+    id: 'ex.venue', tab: 'omni/execution', span: 12, form: 'dots', dots: 'venue', title: 'Median round-trip cost by market',
+    defaults: { quoteView: 'dist', quoteGroup: 'all', quoteSize: '100k' },
+    info: "Median cost to open and close a position, using Omni’s spread and order books sampled within 45 seconds. Each venue needs eight samples. Fees apply when selected and verified.",
     // a row's market name opens that market's page (`opens`), as a row of the Markets table does
     source: 'Omni API and venue order books', file: 'execution_compare', unit: 'bps', keys: ['range'], showFirst: 15, compactCtl: true, opens: 'omni/markets',
     controls: [
-      // one group of markets at a time, as the Markets tabs: the 15 largest compared markets of the group, Show all for the
-      // rest; the card opens on Swaps (the owner, 2 Dec 2026), or on All when no swap is compared. Every option is judged on
+      // History shares the snapshot's market groups and defaults to All. Every option is judged on
       // the rows in view (card.js venueOffer): a group with another venue's figure in the range, All where its rows hold two
       // groups or more, and below, a metric or size with another venue's figure in the group shown
-      { key: 'group', label: 'Markets', default: 'swap', options: [{ v: 'all', label: 'All', needs: 'groups' }, { v: 'crypto', label: 'Crypto perpetuals', needs: 'group:crypto' },
-        { v: 'tradfi_perp', label: 'TradFi perpetuals', needs: 'group:tradfi_perp' }, { v: 'swap', label: 'Swaps', needs: 'group:swap' }] },
+      { key: 'group', label: 'Markets', default: 'all', options: [{ v: 'all', label: 'All', needs: 'groups' }, { v: 'crypto', label: 'Crypto', needs: 'group:crypto' }, { v: 'tradfi', label: 'TradFi', needs: 'group:tradfi' }] },
       { key: 'metric', label: 'Metric', default: 'cost', options: [{ v: 'cost', label: 'Round-trip cost', needs: 'cost' },
         { v: 'funding', label: 'Funding', needs: 'funding', set: { title: 'Annualised funding rates by venue', source: 'Omni, Hyperliquid and Lighter',
           info: 'Mean annualised rates from at least eight readings per venue. Longs pay when rates are positive. Omni swaps use long financing, while perpetuals use funding. Triangles mark rates beyond the scale.' } }] },

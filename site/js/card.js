@@ -1,3 +1,4 @@
+import { QuotedPanel, quoteProbe } from './quoted.js';
 import {combine as bundleReports,calendar as periodsFor,adjacent as earlierGroup,amount as periodValue,diff as comparing} from './financial-periods.js';
 
 import { detailAction, shortLabel, shortUnit } from './chart-labels.js';
@@ -65,6 +66,16 @@ export function stateOf(entry) {
 }
 export function applyParams(entry, params) {
   const st = stateOf(entry);
+  if (entry.id === 'ex.venue') {
+    const view = params.get('view'), group = params.get('group'), size = params.get('size');
+    const legacy = !view && entry.controls.some(c => params.has(c.key));
+    Object.assign(st, entry.defaults);
+    for (const c of entry.controls) st[c.key] = c.default;
+    st.quoteView = legacy || view === 'history' ? 'history' : view === 'market' ? 'market' : 'dist';
+    if (['crypto', 'tradfi'].includes(group)) st.quoteGroup = group;
+    if (size === '1m') st.quoteSize = size;
+    if (group === 'swap' || group === 'tradfi_perp') st.group = 'tradfi';
+  }
   if(entry.id==='fin.table'||entry.id==='fin.waterfall')restoreFinancialPeriod(params);
   const coverage = COVERAGE[entry.coverage];
   if (coverage) {
@@ -89,6 +100,10 @@ export function intervalParam(st) {
 }
 export function paramsOf(entry) {
   const st = stateOf(entry), out = [], d = entry.defaults || {};
+  if (entry.id === 'ex.venue') {
+    if (st.quoteView !== 'history') return [['view', st.quoteView === 'market' ? 'market' : 'snapshot'], ['group', st.quoteGroup], ['size', st.quoteSize]];
+    out.push(['view', 'history']);
+  }
   if (entry.id === 'fin.table' || entry.id === 'fin.waterfall') {
     if (financeChoice.group !== 'report') out.push(['comparison', financeChoice.group]);
     if (financeChoice.key !== 'latest') out.push(['period', financeChoice.key]);
@@ -247,6 +262,7 @@ function latestBars(cfg, fr, defs, cols, li) {
 
 // ---------- the time-series model ----------
 export function buildTime(cfg, file, st, app) {
+  const totalOnly = cfg.id === 'mk.volume' && app.scopeKey?.() === 'all.all';
   // `byRange`: settings of a range (net buy volume: per hour to 7D, per day beyond, no headline at 24H)
   if (cfg.byRange) cfg = { ...cfg, ...(cfg.byRange[app.G.range] || cfg.byRange.other || {}) };
   // `hourlyWhileYoung`: per hour at every range while the token has traded seven days or fewer (one day is not one bar)
@@ -284,7 +300,7 @@ export function buildTime(cfg, file, st, app) {
       oneBand = !!cfg.bands && parts.length === 1 && tc.every((t, i) => t == null || pc[0][i] != null);
       if ((parts.length >= sp.min || oneBand) && seen) {
         const rest = tc.map((t, i) => (t != null && !pc.some(c => c[i] != null) ? t : null));
-        defs = parts.concat(rest.some(v => v != null) ? [{ col: NOT_SPLIT, label: 'Not split', color: 'slate', arr: rest }] : []);
+        defs = parts.concat(rest.some(v => v != null) ? [{ col: NOT_SPLIT, label: totalOnly ? 'Breakdown unavailable' : 'Not split', color: 'slate', arr: rest }] : []);
         stackOn = true; totalCol = tc;
       } else if (cfg.bands) {
         defs = [{ col: sp.total, label: cfg.valueName || 'Total', color: 'blue' }]; single = true;
@@ -509,6 +525,7 @@ export function buildTime(cfg, file, st, app) {
   // legend: one entry per legend group, in the series' order; click isolates
   const legend = [];
   series.forEach(s => {
+    if (totalOnly && s.lg === NOT_SPLIT) return; // an unsplit total is not a market category
     if (!legend.some(l => l.id === s.lg)) legend.push({ id: s.lg, label: s.lgLabel || s.label, color: s.color, opacity: s.opacity, key: s.mark === 'marker' ? 'ring' : s.mark === 'line' ? 'line' : 'rect' });
   });
   const iso = legend.some(l => l.id === st.iso) ? st.iso : null;
@@ -818,7 +835,7 @@ export function periodChoices(options, file, range, ref) {
 
 // Apply the display limit after checking coverage at this size. A newly tracked market cannot
 // displace a working comparison while it collects its first samples.
-const groupRows = (file, group) => (file.markets || []).filter(m => !group || group === 'all' || m.group === group);
+const groupRows = (file, group) => (file.markets || []).filter(m => !group || group === 'all' || (group === 'tradfi' ? ['swap', 'tradfi_perp'].includes(m.group) : m.group === group));
 const DISPLAY_LIMIT = 50;
 const eligibleRows = (file, group, block, key) => groupRows(file, group).filter(m => comparable(block[m.key]?.[key]));
 const comparedRows = (...args) => eligibleRows(...args).slice(0, DISPLAY_LIMIT);
@@ -836,7 +853,7 @@ export function venueOffer(file, range, path, cfg = {}) {
   // All must actually include multiple groups at the chosen metric and size, even in a sparse range.
   const available = (key, group = cfg.group) => {
     const rows = comparedRows(file, group, block, key);
-    return group === 'all' ? new Set(rows.map(m => m.group)).size > 1 : rows.length > 0;
+    return group === 'all' ? new Set(rows.map(m => m.group === 'crypto' ? 'crypto' : 'tradfi')).size > 1 : rows.length > 0;
   };
   if (path === 'groups' || path.startsWith('group:')) {
     const group = path === 'groups' ? 'all' : path.slice(6);
@@ -1742,6 +1759,7 @@ export class Card {
     this.el = h('section', { class: `card span-${entry.span}${size}${entry.compactCtl ? ' ctl-compact' : ''}`, id: `card-${entry.id}`, 'data-card': entry.id, 'aria-labelledby': `t-${entry.id}` },
       h('header', { class: 'card-head' }, h('div', { class: 'card-t' }, this.titleEl, this.infoBtn), this.ctlEl),
       this.hlEl, this.bodyEl, this.legendEl);
+    if (entry.id === 'ex.venue') this.quoted = new QuotedPanel(this);
     this.el.__card = this; // the inspector finds a clicked chart's card from its element
   }
 
@@ -1779,6 +1797,7 @@ export class Card {
   // the ⓘ: catalog text, any note the file carries for this card, then Source and As of beneath a hairline; a card with
   // a second clock (`asOfAlso`: the treasury's, beside a rehearsal's token figures) names it on its own line
   openInfo() {
+    if (this.quoted?.openInfo()) return;
     if (this.coverageActive) {
       const { info, source } = COVERAGE[this.entry.coverage];
       infoPop(this.infoBtn, info, [['Source', source], ['As of', this.asOf()], ...(this.coverageDetails || [])]);
@@ -1822,6 +1841,13 @@ export class Card {
     }
     const by = e.titleBy && Object.values(this.app.G.f).find(v => e.titleBy[v]);
     this.setTitle(by ? e.titleBy[by] : e.title);
+    if (this.quoted) {
+      this.file = file || null;
+      if (this.quoted.update(file)) {
+        this.drawn = file ? { file, app, extra, plotW: this.plotWidth() } : null;
+        return;
+      }
+    }
     if (!file) { this.file = null; this.drawn = null; this.empty(); return; }
     // a title that names what the file says (`titleFrom`: the largest shared market's ticker)
     const named = e.titleFrom && pick(file, e.titleFrom.path);
@@ -1869,7 +1895,7 @@ export class Card {
     this.el.hidden = false;
     this.el.classList.toggle('is-stat', view.type === 'stat');   // a bare figure is a tile: title, value, label
     this.el.classList.toggle('is-fit', !!view.fit);              // content height; never stretched to match a neighbour
-    this.headline = this.headlineFor(view, cfg, file, st, app, this.cumLock, extra);
+    this.headline = this.quoted ? null : this.headlineFor(view, cfg, file, st, app, this.cumLock, extra);
     if (view.type === 'stat' && !this.headline) { this.empty(true); return; }
     this.renderHeadline(view);
     if (view.type === 'stat') this.renderSpark(file);
@@ -2098,7 +2124,8 @@ export class Card {
     const base = { ...this.st }, now = this.compose(d.file, base, d.app);
     if (now.cfg.form === 'treemap' && !BUILD.treemap) BUILD.treemap = (await import('./treemap.js')).buildTreemap;
     const shown = this.viewOf(now.cfg, d.file, base, d.app, now.cumOff, d.plotW);
-    if (!shown) return [];
+    const quotes = this.quoted && d.file.snapshot?.rows?.length ? quoteProbe(d.file.snapshot, base) : [];
+    if (!shown) return quotes;
     const sig = patch => {
       try {
         const st = { ...base, ...patch, iso: null };
@@ -2114,7 +2141,7 @@ export class Card {
     if (iv && iv.offered.length > 1) out.push({ key: INTERVAL.key, label: INTERVAL.label, options: iv.offered.map(g => ({ v: g, label: (INTERVAL.options.find(o => o.v === g) || {}).label || g, sig: sig({ interval: g }) })) });
     togglesOf(e, now.cfg, shown, now.cumLock && !shown.scattered, now.cumOff)
       .forEach(k => out.push({ key: k, label: TOGGLES[k], options: [false, true].map(on => ({ v: on ? '1' : '0', label: on ? 'On' : 'Off', sig: sig({ [k]: on }) })) }));
-    return out;
+    return quotes.concat(out);
   }
 
   sleep() {
@@ -2173,6 +2200,7 @@ export class Card {
 
   renderControls(cfg, shown, view) {
     const e = this.entry, st = this.st, out = [];
+    if (this.quoted && st.quoteView === 'history') out.push(this.quoted.historyControl());
     const control = (ctl, opts, cur, pick) => {
       const compact = ctl.nameOnly || ctl.compact;
       const b = h('button', { class: 'ctl', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': `${ctl.label}: ${cur.label}` },
@@ -2566,6 +2594,7 @@ export class Card {
 
   dispose() {
     this.dead = true;
+    this.quoted?.dispose();
     clearTimeout(this.tradingExpiry);
     if (this.lazyIo) this.lazyIo.disconnect();
     if (this.ivWatched) widths().unobserve(this.bodyEl);

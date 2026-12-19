@@ -462,7 +462,7 @@ function hbarOption(m, W) {
 
 // A logarithmic value axis for the dot plot (`axis: { kind: 'log' }`): round ticks 1, 2 and 5 in each decade, as far as
 // the data reaches; the plot draws log10 of each value and its own grid lines and labels (overlays).
-const LOG_TICKS = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
+const LOG_TICKS = [0.000001, 0.000002, 0.000005, 0.00001, 0.00002, 0.00005, 0.0001, 0.0002, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
 function logRange(values) {
   const pos = values.filter(v => v != null && v > 0);
   if (!pos.length) return { lo: 1, hi: 10, ticks: [1, 2, 5, 10] };
@@ -860,6 +860,7 @@ export class Chart {
         const x = Math.round(k.x) + 0.5;
         g.push({ type: 'line', silent: true, z: 0, shape: { x1: x, y1: r.y, x2: x, y2: r.y + r.height }, style: { stroke: GRID, lineWidth: 1 } });
         g.push({ type: 'text', silent: true, z: 1, x: k.x, y: r.y + r.height + 12, style: { text: fmt(k.v, m.unit, { axis: true }), fill: t.text3, font, textAlign: 'center' } });
+        if(m.quoteNotes)g.push({ type:'text',silent:true,z:1,x:k.x,y:r.y-12,style:{text:fmt(k.v,m.unit,{axis:true}),fill:t.text3,font,textAlign:'center'} });
       });
     }
     if (m && m.type === 'dots' && r && m.missing) {
@@ -877,7 +878,7 @@ export class Chart {
       text(0,'left',slim?m.mobileSpan:m.unitLabel);
       m.headers.forEach((v,i)=>{if(i!==1||!slim)text(centres[i],'right',slim?v.replace(/ [()].*/, ''):v)});
     }
-    if (m && (m.type === 'hbar' || m.type === 'dots') && m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: `400 11px ${t.sans}` } });
+    if (m && (m.type === 'hbar' || m.type === 'dots') && m.unitLabel && !m.quoteNotes) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: `400 11px ${t.sans}` } });
     // the heading of a bar chart's end column (`tail`), right-aligned over it
     if (m && m.type === 'hbar' && m.tail && this.ec) g.push({ type: 'text', silent: true, z: 1, x: this.ec.getWidth(), y: 1, style: { text: m.tail.title, fill: t.text3, font: `400 11px ${t.sans}`, align: 'right' } });
     // The watermark: the site's address, inside the plot and over the series, so the marks do not cut it into
@@ -1241,10 +1242,11 @@ function tipContent(m, i) {
     (m.extra || []).forEach(x => rows.append(tipRow(null, fmt(x.values[i], x.unit), x.label)));
   } else {
     if (!m.rowOk[i]) rows.append(tipRow(null, '\u2014', m.missing || 'No observation'));
-    else m.series.forEach(s => { if (s.values[i] != null) rows.append(tipRow(colorOf(s.color), fmt(s.values[i], m.unit), s.labels ? s.labels[i] : s.label, '', 'dot')); });
+    else m.series.forEach(s => { if (s.values[i] != null) rows.append(tipRow(colorOf(s.color), m.quoteNotes ? s.values[i].toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+' bps' : fmt(s.values[i], m.unit), s.labels ? s.labels[i] : s.label, '', 'dot')); });
     for (const label of m.unavailable?.[i] || []) rows.append(tipRow(null, '—', label));
     (m.extra || []).forEach(x => rows.append(tipRow(null, fmt(x.values[i], x.unit), x.label)));
   }
   out.push(rows);
+  if(m.quoteNotes?.[i])out.push(el('div','q-aside',m.quoteNotes[i]));
   return out;
 }
