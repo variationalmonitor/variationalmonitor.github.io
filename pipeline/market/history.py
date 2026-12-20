@@ -22,14 +22,14 @@ one scale factor per interval makes the line meet both readings exactly (`build_
 """
 import os
 from datetime import timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from . import financing, store
-from .classify import sum_group
+from .classify import first_tradfi, sum_group
 from .common import (ROOT, STORE, GROUPS, CLASSES, TRADFI_CLASSES, TRADFI_GROUPS, MIDNIGHT_TOLERANCE, MAX_SPREAD_BPS, allocate, cents,
                      day_start, daterange, parse_iso, read_json, to_date)
 
-SPLIT_TOLERANCE = 0.01            # exact days: listing 24h volumes must sum to within 1% of the day
+SPLIT_TOLERANCE_PCT = 1           # inclusive, using integer cents on both sides
 COVER_TOLERANCE = timedelta(minutes=30)
 # "Total Tokens Currently Listed" (reports to 29 May 2026) and "Total Markets Currently Listed"
 # (from 12 Jun 2026) are read as one counter: the count rose 456 -> 465 across the first RWA
@@ -221,6 +221,52 @@ TEAM = VOLUME_SOURCES.index("variational")
 assert OI_SOURCES.index("variational") == TEAM
 
 
+def _market_close(day, ds, total_c):
+    """Unallocated closing-market volumes in cents, only from a complete exact sealed snapshot."""
+    raw = day.get("raw") or {}
+    end = day_start(to_date(ds)) + timedelta(days=1)
+    if (day.get("approx") is not False or raw.get("approx") is not False or raw.get("date") != ds
+            or day.get("boundary") != end or raw.get("boundary") != end.strftime("%Y-%m-%dT%H:%M:%SZ")
+            or raw.get("offset_minutes") != 0):
+        return None
+    platform, listings, rows = raw.get("platform") or {}, raw.get("listings"), day.get("rows")
+    if (platform.get("vol_method") != "cumulative_diff" or not isinstance(listings, dict) or not listings
+            or type(platform.get("markets")) is not int or platform["markets"] != len(listings)
+            or not isinstance(rows, dict) or set(rows) != set(listings)):
+        return None
+
+    def amount(value):
+        if type(value) not in (str, int, float):
+            raise ValueError("missing volume")
+        value = Decimal(str(value))
+        if not value.is_finite() or value < 0:
+            raise ValueError("invalid volume")
+        return value
+
+    groups = {"crypto": Decimal(0), "tradfi_perp": Decimal(0), "swap": Decimal(0)}
+    try:
+        for ticker, listing in listings.items():
+            vol = amount(listing["vol24h"])
+            row = rows[ticker]
+            group = row["sgroup"]
+            if (group not in GROUPS or listing["type"] not in ("perp", "swap")
+                    or (listing["type"] == "swap") != (group == "tradfi_swap") or row["vol_c"] != cents(vol)):
+                return None
+            key = "swap" if group == "tradfi_swap" else "tradfi_perp" if group == "tradfi_perp" else "crypto"
+            groups[key] += vol
+        close = amount(platform["volume_24h_close"])
+        total = amount(platform["volume_utc_day"])
+        summed = sum(groups.values())
+        rounded = {name: cents(vol) for name, vol in groups.items()}
+        if (cents(summed) != cents(close) or summed >= total or cents(total) != total_c
+                or not 0 < sum(rounded.values()) == cents(close) < total_c
+                or total_c - cents(close) != cents(total - close)):
+            return None
+        return rounded
+    except (KeyError, TypeError, ValueError, InvalidOperation, OverflowError):
+        return None
+
+
 def build_volume(reports, days, platform_rows, log=print, team=None):
     """Daily volume in integer cents. `team`: the supplied days (team_days), whose rows sum to the day."""
     team = team or {}
@@ -235,9 +281,10 @@ def build_volume(reports, days, platform_rows, log=print, team=None):
         candidates.append(to_date(max(team)))
     last = max(candidates)
 
-    out = {"dates": [], "total": [], "src": [], "approx": [], "tradfi_cls": [],
+    out = {"dates": [], "total": [], "src": [], "approx": [], "tradfi_cls": [], "market_close": {},
            "group": {g: [] for g in GROUPS}, "cls": {c: [] for c in CLASSES}}
     notes = {"split_days": [], "split_dropped": [], "gaps": [], "provisional": [], "team_days": []}
+    first_tf = first_tradfi()
     newest = None
     for d in daterange(first, last):
         ds = d.isoformat()
@@ -274,9 +321,12 @@ def build_volume(reports, days, platform_rows, log=print, team=None):
             weights = {tk: r["vol_c"] for tk, r in rows_day["rows"].items() if r["vol_c"] > 0}
             wsum = sum(weights.values())
             if wsum > 0:
-                k = total_c / float(wsum)
-                if src in (0, TEAM) and abs(k - 1) > SPLIT_TOLERANCE:
-                    notes["split_dropped"].append((ds, k))
+                if src in (0, TEAM) and 100 * abs(total_c - wsum) > SPLIT_TOLERANCE_PCT * wsum:
+                    notes["split_dropped"].append((ds, total_c / wsum))
+                    if src == 0 and total_c > wsum and first_tf and ds >= first_tf:
+                        close = _market_close(sd, ds, total_c)
+                        if close is not None:
+                            out["market_close"][ds] = close
                 else:
                     alloc = allocate(total_c, weights)
                     g = {x: 0 for x in GROUPS}
@@ -292,7 +342,7 @@ def build_volume(reports, days, platform_rows, log=print, team=None):
                     if src != TEAM:
                         notes["split_days"].append({"date": ds, "boundary": sd["raw"]["boundary"],
                                                     "approx": sd["approx"], "snapshot_24h": wsum / 100.0,
-                                                    "total": total_c / 100.0, "factor": k,
+                                                    "total": total_c / 100.0, "factor": total_c / wsum,
                                                     "src": VOLUME_SOURCES[src]})
         out["dates"].append(ds)
         out["total"].append(total_c)

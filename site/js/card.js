@@ -204,6 +204,31 @@ function bandSeries(cfg, file) {
 // (`splitBy: { total, parts }`). Days where the total is known and no part is draw as one dark slate `Not split` bar,
 // present and quiet, so the split data leads.
 const NOT_SPLIT = 'notsplit';
+// A UTC counter and a closing 24h snapshot can cover slightly different trades.
+// Keep the measured market amounts. Never spread the difference across products.
+function withMarketClose(parts, colOf, dates, totals, close, overview) {
+  if (!close || !Object.keys(close).length) return parts;
+  const columns = parts.map(p => ({ ...p, arr: colOf(p).slice() }));
+  const gap = Array(totals.length).fill(null);
+  const cents = n => Math.round(n * 100);
+  dates.forEach((date, i) => {
+    const row = close[date];
+    if (!row || !Number.isFinite(totals[i]) || columns.some(p => p.arr[i] != null)) return;
+    const amounts = [row.crypto, row.tradfi_perp, row.swap];
+    if (!amounts.every(v => Number.isFinite(v) && v >= 0)) return;
+    const [crypto, perps, swaps] = amounts.map(cents);
+    const observed = crypto + perps + swaps, diff = cents(totals[i]) - observed;
+    if (observed <= 0 || diff <= 0) return;
+    const values = overview ? { 'split.crypto': crypto, 'split.tradfi': perps + swaps }
+      : { 'volume.bands.crypto': crypto, 'volume.bands.tradfi_perp': perps, 'volume.bands.swap': swaps };
+    if (columns.length !== Object.keys(values).length || !columns.every(p => Number.isFinite(values[p.col]))) return;
+    columns.forEach(p => { p.arr[i] = values[p.col] / 100; });
+    gap[i] = diff / 100;
+  });
+  if (gap.some(v => v != null)) columns.push({ col: 'volumeGap', label: 'Gap to total', color: 'slate', arr: gap });
+  return columns;
+}
+
 function splitOf(cfg, file) {
   if (cfg.bands) return { total: `${cfg.bands}.total`, parts: bandSeries(cfg, file), min: 2 };
   if (cfg.splitBy && typeof cfg.splitBy === 'object') return { total: cfg.splitBy.total, parts: cfg.splitBy.parts, min: 1 };
@@ -263,7 +288,7 @@ function latestBars(cfg, fr, defs, cols, li) {
 
 // ---------- the time-series model ----------
 export function buildTime(cfg, file, st, app) {
-  const totalOnly = cfg.id === 'mk.volume' && app.scopeKey?.() === 'all.all';
+  const platformVolume = cfg.id === 'ov.volume' || (cfg.id === 'mk.volume' && app.scopeKey?.() === 'all.all');
   // `byRange`: settings of a range (net buy volume: per hour to 7D, per day beyond, no headline at 24H)
   if (cfg.byRange) cfg = { ...cfg, ...(cfg.byRange[app.G.range] || cfg.byRange.other || {}) };
   // `hourlyWhileYoung`: per hour at every range while the token has traded seven days or fewer (one day is not one bar)
@@ -303,13 +328,15 @@ export function buildTime(cfg, file, st, app) {
     if (!tc && cfg.bands) return null;
     if (tc) {
       const w0 = windowOf(fr, range, cfg.minPoints), a = Math.max(w0.i0, firstIndex(tc)), z = Math.min(w0.i1, lastIndex(tc));
-      const parts = sp.parts.filter(d => colOf(d)), pc = parts.map(colOf);
+      let parts = sp.parts.filter(d => colOf(d));
+      if (platformVolume) parts = withMarketClose(parts, colOf, fr.dates, tc, file.market_close, cfg.id === 'ov.volume');
+      const pc = parts.map(colOf);
       let seen = false;
       for (let i = a; i <= z && !seen; i++) if (tc[i] != null && pc.some(c => c[i] != null)) seen = true;
       oneBand = !!cfg.bands && parts.length === 1 && tc.every((t, i) => t == null || pc[0][i] != null);
       if ((parts.length >= sp.min || oneBand) && seen) {
         const rest = tc.map((t, i) => (t != null && !pc.some(c => c[i] != null) ? t : null));
-        defs = parts.concat(rest.some(v => v != null) ? [{ col: NOT_SPLIT, label: totalOnly ? 'Breakdown unavailable' : 'Not split', color: 'slate', arr: rest }] : []);
+        defs = parts.concat(rest.some(v => v != null) ? [{ col: NOT_SPLIT, label: platformVolume ? 'Breakdown unavailable' : 'Not split', color: 'slate', arr: rest }] : []);
         stackOn = true; totalCol = tc;
       } else if (cfg.bands) {
         defs = [{ col: sp.total, label: cfg.valueName || 'Total', color: 'blue' }]; single = true;
@@ -534,7 +561,7 @@ export function buildTime(cfg, file, st, app) {
   // legend: one entry per legend group, in the series' order; click isolates
   const legend = [];
   series.forEach(s => {
-    if (totalOnly && s.lg === NOT_SPLIT) return; // an unsplit total is not a market category
+    if (platformVolume && (s.lg === NOT_SPLIT || s.lg === 'volumeGap')) return;
     if (!legend.some(l => l.id === s.lg)) legend.push({ id: s.lg, label: s.lgLabel || s.label, color: s.color, opacity: s.opacity, key: s.mark === 'marker' ? 'ring' : s.mark === 'line' ? 'line' : 'rect' });
   });
   const iso = legend.some(l => l.id === st.iso) ? st.iso : null;

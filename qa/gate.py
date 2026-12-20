@@ -137,7 +137,7 @@ VAR_FILES = {"var_live": ["as_of", "token"], "var_launch": [], "var_treasury": [
 REQUIRED = {
     "meta": ["built_at", "code", "data_as_of", "publication_date", "article_url", "split_start", "continuous_start",
              "stale_after_minutes", "sources"],
-    "volume_daily": ["as_of", "sources", "dates", "total", "cumulative", "src", "group", "cls", "top", "split", "approx"],
+    "volume_daily": ["as_of", "sources", "dates", "total", "cumulative", "src", "group", "cls", "top", "split", "approx", "market_close"],
     "oi_daily": ["as_of", "sources", "dates", "total", "src", "group", "cls", "top", "long", "short", "dual"],
     "peers_oi": ["as_of", "dates", "variational", "venues"],
     "markets_latest": ["as_of", "rows"],
@@ -1457,11 +1457,46 @@ def unfiled_listing_dates(rows, data_day):
     return bad
 
 
+def close_volume_matches(day, markets, actual, total):
+    """Check the three displayed amounts against unrounded readings and drill-down classifications."""
+    keys = ("crypto", "tradfi_perp", "swap")
+    if (not isinstance(actual, dict) or set(actual) != set(keys)
+            or any(not num(v) or v < 0 or not decimals_ok(v, 2) for v in actual.values())):
+        return False
+    platform, listings = day["platform"], day["listings"]
+    if (day["boundary"] != _day(day["date"], 1) + "T00:00:00Z"
+            or day.get("offset_minutes") != 0 or day.get("approx") is not False
+            or platform.get("vol_method") != "cumulative_diff"
+            or not markets or len(markets) != len(listings) or len(listings) != platform["markets"]):
+        return False
+    groups = {m[0]: m[1] for m in markets}
+    if groups.keys() != listings.keys() or not set(groups.values()) <= set(keys):
+        return False
+    sums = dict.fromkeys(keys, decimal.Decimal(0))
+    weights = 0
+    for ticker, row in listings.items():
+        value = decimal.Decimal(str(row["vol24h"]))
+        if not value.is_finite() or value < 0:
+            return False
+        sums[groups[ticker]] += value
+        weights += round(value * 100)
+    cents = lambda v: round(decimal.Decimal(str(v)) * 100)
+    close = decimal.Decimal(str(platform["volume_24h_close"]))
+    raw_total = decimal.Decimal(str(platform["volume_utc_day"]))
+    return (0 < weights * 101 < cents(total) * 100 and cents(raw_total) == cents(total)
+            and all(cents(sums[k]) == cents(actual[k]) for k in keys)
+            and cents(sum(sums.values())) == cents(close)
+            and 0 < sum(map(cents, actual.values())) == cents(close) < cents(total)
+            and cents(total) - cents(close) == cents(raw_total - close))
+
+
 def check_sealed_volume(rep, docs):
     """volume_daily against the sealed day files for days measured as the change in the API counter."""
     from decimal import Decimal
     vol = docs.get("volume_daily") or {}
     at = {d: i for i, d in enumerate(vol.get("dates", []))}
+    closes = vol.get("market_close", {})
+    checked = set()
     bad, n = [], 0
     for path in sorted(glob.glob(os.path.join(STORE, "days", "*.json"))):
         try:
@@ -1481,6 +1516,15 @@ def check_sealed_volume(rep, docs):
             bad.append("%s: volume_daily %.2f, change in the API counter %.2f" % (day["date"], vol["total"][i], want))
         elif abs(vol["cumulative"][i] - float(Decimal(p["cumulative_volume_close"]))) > 0.011:
             bad.append("%s: cumulative %.2f, API counter at the day's end %.2f" % (day["date"], vol["cumulative"][i], float(p["cumulative_volume_close"])))
+        elif day["date"] in closes:
+            d = day["date"]
+            if vol["split"]["crypto"][i] is not None or not close_volume_matches(
+                    day, docs.get("day/" + d, {}).get("markets"), closes[d], vol["total"][i]):
+                bad.append("%s: volume breakdown differs from the closing market readings" % d)
+            checked.add(d)
+    scope = (docs.get("markets_scope") or {}).get("scopes", {}).get("all.all", {})
+    if not isinstance(closes, dict) or set(closes) != checked or scope.get("market_close", {}) != closes:
+        bad.append("volume_daily: unverified closing volumes or different breakdowns on Overview and Markets")
     rep.check("ties", "volume_daily against the API counter on exactly measured days (sealed day files)", bad,
               "%d exactly measured days so far" % n)
 

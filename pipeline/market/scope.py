@@ -208,6 +208,8 @@ def build(vj, oj, tj, sj, days, classifier, seen, swaps_launch, intra=None, rows
         }
         # volume to open interest per band (extra.py)
         extra.add_scope_series(out[scope], band_keys)
+        if scope == "all.all":
+            out[scope]["market_close"] = vj.get("market_close", {})
     newest = max((days[d]["boundary"] for d in days), default=None)
     notes = NOTES
     return {"as_of": iso(newest) if newest else vj["as_of"], "sources": sources, "notes": notes, "scopes": out}

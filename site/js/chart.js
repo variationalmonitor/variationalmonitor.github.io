@@ -294,7 +294,7 @@ function timeOption(m, W, H, small) {
         data: s.draw.map((v, i) => (v == null ? null : {
           value: v,
           itemStyle: {
-            ...(!m.payerRows && i === lastI && s.id !== 'notsplit' ? { color: lit(color, 0.42) } : {}),
+            ...(!m.payerRows && i === lastI && s.id !== 'notsplit' && s.id !== 'volumeGap' ? { color: lit(color, 0.42) } : {}),
             // `bySign`: above zero in the up colour, below in the down (net buy volume, spec 42)
             ...(s.bySign ? { color: lit(v >= 0 ? t.up : t.down, i === lastI ? 0.42 : 0.2) } : {}),
             borderRadius: m.paired ? (v >= 0 ? [rad, rad, 0, 0] : [0, 0, rad, rad]) : outerPos[i] === si ? [rad, rad, 0, 0] : outerNeg[i] === si ? [0, 0, rad, rad] : 0,
@@ -1237,7 +1237,12 @@ function tipContent(m, i) {
       return [...out,rows];
     }
     const order = m.stacked ? [...vis].reverse() : vis;
-    order.forEach(s => rows.append(tipRow(colorOf(s.color), fmt(s.values[i], s.unit || m.unit), s.label, '', s.mark === 'line' ? '' : s.mark === 'marker' ? 'dot' : 'sq')));
+    for (const s of order) {
+      if (s.id === 'volumeGap') continue;
+      rows.append(tipRow(colorOf(s.color), fmt(s.values[i], s.unit || m.unit), s.label, '', s.mark === 'line' ? '' : s.mark === 'marker' ? 'dot' : 'sq'));
+    }
+    const gap = vis.find(s => s.id === 'volumeGap');
+    if (gap) rows.append(tipRow(null, fmt(gap.values[i], m.unit), gap.label));
     if (!vis.length) rows.append(tipRow(null, '—', m.emptyTip?.(i) || 'No observation'));
     if (m.total && m.total.values[i] != null && vis.length > 1) rows.append(tipRow(null, fmt(m.total.values[i], m.total.unit || m.unit), m.total.label, 'is-total'));
     // figures behind the plotted one (long, short and their difference behind a ratio)

@@ -62,6 +62,69 @@ def c(x):
     return 0 if x is None else int(round(x * 100))
 
 
+def check_market_close(k, volume, scopes, raw_days, classifier, first_tf):
+    """Independently reconstruct closing-volume evidence from sealed days, without the builder's allocation."""
+    expected = {}
+    at = {d: i for i, d in enumerate(volume["dates"])}
+    for ds, raw in raw_days.items():
+        if not first_tf or ds < first_tf or ds not in at:
+            continue
+        p, listings = raw.get("platform") or {}, raw.get("listings")
+        end = (date.fromisoformat(ds) + timedelta(days=1)).isoformat() + "T00:00:00Z"
+        if (raw.get("date") != ds or raw.get("approx") is not False or raw.get("boundary") != end
+                or raw.get("offset_minutes") != 0 or p.get("vol_method") != "cumulative_diff"
+                or not isinstance(listings, dict) or not listings or type(p.get("markets")) is not int
+                or p["markets"] != len(listings)):
+            continue
+        try:
+            amounts = [p["volume_24h_close"], p["volume_utc_day"]] + [row["vol24h"] for row in listings.values()]
+            if any(type(x) not in (str, int, float) for x in amounts):
+                continue
+            values = [Decimal(str(x)) for x in amounts]
+            if any(not x.is_finite() or x < 0 for x in values):
+                continue
+            close, total, *listing_volumes = values
+            weights = sum(cents(x) for x in listing_volumes)
+            # The existing split was dropped, for a shortfall rather than an overcount.
+            if not weights or cents(total) * 100 <= weights * (100 + history.SPLIT_TOLERANCE_PCT):
+                continue
+            summed = sum(listing_volumes)
+            if cents(summed) != cents(close) or summed >= total:
+                continue
+            parts = {"crypto": Decimal(0), "tradfi_perp": Decimal(0), "swap": Decimal(0)}
+            for (ticker, row), amount in zip(listings.items(), listing_volumes):
+                typ = row["type"]
+                group = classifier.get(ticker, typ, row.get("name"))[0]
+                if typ not in ("perp", "swap") or (typ == "swap") != (group == "tradfi_swap"):
+                    raise ValueError("invalid product type")
+                label = "swap" if group == "tradfi_swap" else "tradfi_perp" if group == "tradfi_perp" else "crypto"
+                parts[label] += amount
+            rounded = {name: cents(amount) for name, amount in parts.items()}
+            if (not 0 < sum(rounded.values()) == cents(close) < cents(total)
+                    or cents(total) - cents(close) != cents(total - close)):
+                continue
+        except (KeyError, TypeError, ValueError, ArithmeticError, AssertionError):
+            continue
+        i = at[ds]
+        k.ok(volume["src"][i] == 0 and c(volume["total"][i]) == cents(total) and volume["approx"][i] is False,
+             "volume_daily %s: market_close lacks its exact UTC total" % ds)
+        k.ok(all(series[i] is None for label in ("group", "cls", "top", "split") for series in volume[label].values()),
+             "volume_daily %s: market_close has an official split" % ds)
+        expected[ds] = {name: value / 100 for name, value in rounded.items()}
+
+    got = volume.get("market_close")
+    if k.ok(isinstance(got, dict), "volume_daily: market_close missing or not an object"):
+        k.ok(set(got) == set(expected), "volume_daily: market_close dates differ from verified rejected splits")
+        for ds, parts in got.items():
+            valid = (isinstance(parts, dict) and set(parts) == {"crypto", "tradfi_perp", "swap"}
+                     and all(type(x) in (int, float) and Decimal(str(x)).is_finite() and x >= 0 for x in parts.values()))
+            k.ok(valid and parts == expected.get(ds), "volume_daily %s: market_close differs from original market values" % ds)
+    if k.ok(isinstance(scopes, dict) and isinstance(scopes.get("all.all"), dict), "markets_scope: all.all missing"):
+        k.ok(scopes["all.all"].get("market_close") == got, "markets_scope all.all: market_close differs from volume_daily")
+        k.ok(all("market_close" not in block for name, block in scopes.items() if name != "all.all"),
+             "markets_scope: market_close present outside all.all")
+
+
 class Checker:
     def __init__(self):
         self.fail = []
@@ -292,8 +355,11 @@ def _run(k):
     # Variational's days are the sum of its supplied rows for the day, to the cent; and every supplied day used is one
     supplied = variational.load()[0]
     team_tot = variational.day_totals(supplied)
-    own_exact = {ds for ds in store.sealed_days() if not store.load_day(ds)["approx"]}
-    own_all = set(store.sealed_days())
+    own_days = {ds: store.load_day(ds) for ds in store.sealed_days()}
+    own_exact = {ds for ds, raw in own_days.items() if not raw["approx"]}
+    own_all = set(own_days)
+    close_classifier = classify.Classifier(store.load_seen(), variational.marks(supplied))
+    check_market_close(k, v, data["markets_scope.json"]["scopes"], own_days, close_classifier, first_tf)
     TEAM = history.TEAM
     # DefiLlama is never a source of Omni's own volume (code 1 is reserved); a reported average only before the first
     # day the supplied rows or our own exact days reach

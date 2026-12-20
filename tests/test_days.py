@@ -304,6 +304,27 @@ class Builder(unittest.TestCase):
 
 
 class Gate(unittest.TestCase):
+    def test_observed_close_requires_the_complete_same_market_set_and_no_extra_fields(self):
+        day = {'boundary':'2026-12-14T00:00:00Z', 'date':'2026-12-13', 'approx':False, 'offset_minutes':0,
+               'platform':{'vol_method':'cumulative_diff','volume_utc_day':'94','volume_24h_close':'91.23','markets':3}, 'listings':{
+                   'ONE':{'vol24h':'81.003'}, 'TWO':{'vol24h':'10.227'}, 'THREE':{'vol24h':'0'}}}
+        markets = [['ONE','crypto'],['TWO','tradfi_perp'],['THREE','swap']]
+        row = {'crypto':81,'tradfi_perp':10.23,'swap':0}
+        self.assertTrue(gate.close_volume_matches(day, markets, row, 94))
+        self.assertFalse(gate.close_volume_matches(dict(day,offset_minutes=2), markets, row, 94))
+        inside = dict(day, platform=dict(day['platform'],volume_utc_day='91.70'))
+        self.assertFalse(gate.close_volume_matches(inside, markets, row, 91.70))
+        mismatch = dict(day, platform=dict(day['platform'],volume_24h_close='100.002',volume_utc_day='120'),
+                        listings={t: {'vol24h':'33.334'} for t in day['listings']})
+        self.assertFalse(gate.close_volume_matches(mismatch, markets, dict.fromkeys(row,33.33), 120))
+        for wrong in [dict(row, other=1), dict(row, swap=False), dict(row, crypto=80.99), dict(row, swap=-1)]:
+            self.assertFalse(gate.close_volume_matches(day, markets, wrong, 94))
+        self.assertFalse(gate.close_volume_matches(day, markets[:-1], row, 94))
+        self.assertFalse(gate.close_volume_matches(day, markets, row, 91))
+        self.assertFalse(gate.close_volume_matches(dict(day,boundary='2026-12-14T00:30:00Z'), markets, row, 94))
+        day['platform']['volume_24h_close'] = '91.25'
+        self.assertFalse(gate.close_volume_matches(day, markets, row, 94))
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         write_site(self.tmp.name, site_files())

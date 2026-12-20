@@ -228,6 +228,8 @@ def volume_json(v, first_tradfi=None):
             "group": {k: _usd_list(v["group"][k]) for k in GROUPS},
             "top": _top(v["group"]),
             "split": _split(v["group"], v["dates"], v["total"], first_tradfi),
+            "market_close": {d: {k: usd(x) for k, x in parts.items()} for d, parts in v.get("market_close", {}).items()
+                             if not first_tradfi or d >= first_tradfi},
             "cls": {k: _usd_list(v["cls"][k]) for k in CLASSES},
             "approx": v["approx"]}
 

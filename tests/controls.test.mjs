@@ -326,6 +326,36 @@ test('Markets All volume preserves unsplit totals without inventing a fourth mar
 });
 
 
+test('Overview and All Markets use the observed market amounts and keep the UTC gap out of both legends', async () => {
+  const {buildTime} = await cardModule();
+  const app = {G:{range:'7d',f:{}},scopeKey:()=>'all.all'};
+  const dates = ['2026-12-11','2026-12-12','2026-12-13'];
+  const total = [100,100,513069653.30];
+  const close = {crypto:376866777.98,tradfi_perp:65805142.38,swap:63594785.84};
+  const market_close = {[dates[1]]:{crypto:1,tradfi_perp:1,swap:1},[dates[2]]:close};
+  for (const id of ['ov.volume','mk.volume']) {
+    const ov = id === 'ov.volume';
+    const cfg = CATALOG.find(c=>c.id===id);
+    const file = {dates,market_close,...(ov ? {total,split:{crypto:[70,80,null],tradfi:[30,20,null]}}
+      : {volume:{total,bands:{crypto_majors:[70,80,null],tradfi_perp:[20,15,null],swap:[10,5,null]}}})};
+    const initial = JSON.stringify(file);
+    const view = buildTime(cfg,file,{},app);
+    assert.deepEqual(view.legend.map(s=>s.label),ov ? ['Crypto','TradFi'] : ['Crypto perpetuals','TradFi perpetuals','Swaps']);
+    assert.deepEqual(view.series.map(s=>s.values[2]),ov
+      ? [376866777.98,129399928.22,6802947.10] : [376866777.98,65805142.38,63594785.84,6802947.10]);
+    assert.deepEqual(view.series[0].values.slice(0,2),[70,80]);
+    assert.deepEqual(view.total.values.map(v=>Math.round(v*100)),total.map(v=>Math.round(v*100)));
+    assert.equal(view.at(dates[2]).total,total[2]);
+    assert.equal(JSON.stringify(file),initial);
+    for (const row of [null,{...close,crypto:1e9},{...close,swap:null},{...close,tradfi_perp:-1}]) {
+      const fallback = buildTime(cfg,{...file,market_close:{[dates[2]]:row}},{},app);
+      assert.deepEqual(fallback.legend,view.legend);
+      assert.equal(fallback.series.find(s=>s.id==='notsplit').values[2],total[2]);
+      assert.ok(fallback.series.every(s=>s.label!=='Not split'));
+    }
+  }
+});
+
 test('native market plot retains its original geometry and qualifies the optional Binance series, verdict, fees and funding', async () => {
   const {buildDots,venueOffer}=await cardModule();
   const peers=[...FILE.venues,{key:'binance',label:'Binance'}];

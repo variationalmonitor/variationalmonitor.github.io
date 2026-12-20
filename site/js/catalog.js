@@ -215,7 +215,7 @@ export const CATALOG = [
   },
   {
     id: 'ov.volume', tab: 'overview', span: 12, title: 'Trading volume', pointer: 'mk.volume',
-    info: "Total USD traded across all products per UTC day. Before 24 Jan 2026, daily values are two-week averages. All volume was crypto before 19 May 2026.",
+    info: "USD traded per UTC day. Grey marks volume above the sum of 24h market readings or a missing breakdown. Before 24 Jan 2026, daily figures are two-week averages. All volume was crypto before 19 May 2026.",
     source: 'Omni API, Variational reports', file: 'volume_daily',
     drill: ['markets'],
     unit: 'usd', agg: 'sum', mark: 'bar',
@@ -335,7 +335,7 @@ export const CATALOG = [
   // and is identical in every scope; three cards appear only in the scope they belong to.
   {
     id: 'mk.volume', tab: 'omni/markets', span: 6, scoped: true, title: 'Trading volume',
-    info: "Daily USD volume in the selected markets. Market splits start 24 Jan 2026. Earlier daily figures are two-week averages. All volume was crypto before 19 May 2026. Grey bars preserve reported totals when the breakdown is unavailable.",
+    info: "Daily USD volume in the selected markets. Grey marks volume above the sum of 24h market readings or a missing breakdown. Before 24 Jan 2026, daily figures are two-week averages. All volume was crypto before 19 May 2026.",
     source: 'Omni API, Variational reports', file: 'markets_scope', keys: ['volume'],
     drill: ['markets'],
     // a flow: always bars, stacked by band (crypto is one band, Crypto perpetuals); a day whose total is known without

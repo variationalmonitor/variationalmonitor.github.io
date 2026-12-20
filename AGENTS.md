@@ -556,20 +556,15 @@ How it works:
   saying the rest are held until the hour is out. A venue that drops and returns every few minutes for six hours sends
   about a dozen lines, not fifty. `src.alerts` lists the troubles told and the count this hour; `src.ticks.last_at` is
   the time of the last tick, kept with `src` across a wake.
-- The watch (`watch/worker.js`, `relay3`; the change of 5 Dec 2026 below is on branch `gate2` until it is reviewed and
-  deployed) is the outside check that the relay is alive at all, and the earlier word on
-  a held build. It runs at :15 and :45 (`15,45 * * * *`): the hourly publish starts at about :01 and its deploy lands at
-  about :06 to :10 (the treasury read for the `$VAR` page takes up to 150 s), so with 12 minutes allowed (`LAND_MS`) a run follows
-  it. (1) It reads `/live/state.json` (three tries, 5 s apart): unreachable, or `src.ticks.last_at` more than five
+- The watch (`watch/worker.js`) checks the relay and the site's publication time at :15 and :45 UTC. It reads `/live/state.json` (three tries, 5 s apart): unreachable, or `src.ticks.last_at` more than five
   minutes old, is "The live relay has stopped: ...". One message when it stops and one when it is back ("The live relay
   is back: ... it had stopped about 40 min ago"), remembered under the key `watch` in the relay's KV namespace, which the
   watch now binds as `OPS` (no secret; it reads and writes nothing else there); without that binding, one message an
-  hour while it lasts. (2) A build missed: at the first run after an hourly build should have landed, when exactly one is
-  missing (`data_as_of` an hour behind), "The 10:00 UTC build has not reached varmonitor.xyz: the data is still as of
-  ... 09:00 UTC, so the gate has probably held it", whether the site itself still answers, and the link to the open
-  `qa-gate` issues (`GATE_ISSUES_URL`), where the gate writes its first failing lines; the watch has no token and reads
-  nothing there. Two builds missed and more are the stale message as before (data older than `stale_after_minutes`),
-  now with the same two lines; an unreadable `meta.json` is told once an hour, on the :15 run. Since 5 Dec 2026 (audit
+  hour while it lasts.
+  A single missed hourly publish is silent. When data exceeds `stale_after_minutes` (120 minutes), the first
+  scheduled check and one every six hours while stale report the age and whether the site answers. The link
+  (`PUBLISH_RUNS_URL`) leads to Publish history. The watch cannot tell which step failed. An unreadable
+  `meta.json` is reported once an hour, on the :15 run. Since 5 Dec 2026 (audit
   B35, B36): every read has a deadline (10 s for an answer and its body, `LIMITS`), the build's check and the relay's
   run side by side so one that never answers cannot silence the other, the memo says told only once Telegram took the
   message (a refused one goes again on the next run, dated from the first), and "back" needs a tick under five minutes
@@ -1907,8 +1902,7 @@ For the page builder (what readers are sent that changed in `relay5`; field, bef
   day, so Overview draws no Not split bar. markets_scope's group scopes still carry the band `all_crypto` for days
   whose crypto is not split into majors and other (before 24 Jan 2026, 22 Jan aside), and the crypto scopes reach
   back as far as the total; the page adds the three crypto bands into one (see the legends line below). The builder's
-  check and the gate hold crypto to the total exactly on those days. The Not split code in `card.js` is kept for a
-  future gap, though nothing draws it now.
+  check and the gate hold crypto to the total exactly on those days. Overview and All Markets show only product categories in their volume legends. See 20 Dec for missing splits.
 - A scope starts on the first day one of its markets has a row (TradFi 19 May, swaps 31 Aug 2026). `tradfi.json`
   starts on 19 May 2026 too, keeping our own 22 Jan 2026 day, which was published; its seven-day shares count earlier
   days as TradFi zero, so they start on 19 May. `share_volume_range` is TradFi volume over ALL volume per range (the
@@ -2855,6 +2849,18 @@ reports on every build.
   counts against the weekly tiers and activity totals. The gate repeats the private calculation.
   Withhold cohort revenue when its reporting dates disagree with the corresponding trader counts.
 - At 1001–1100px, multi-column chart headers can wrap their controls. The sidebar stays at 264px.
+
+## Changes on 20 Dec 2026
+
+- The GitHub jobs retry an early connection failure while cloning the private archive up to twice. Each retry
+  starts in a fresh private directory within a 30-second window and rechecks the private repository. A running
+  transfer can finish after that window. Authentication, access, certificate and identity failures stop the job.
+  Capture, seed processing and writes run only after a successful checkout and are never retried by this logic.
+- Overview and All Markets retain the UTC counter as trading volume. If the normal 1% check rejects a split,
+  `market_close` can supply the three observed market sums from a complete midnight snapshot. These must match
+  Omni's own trailing 24h figure to the cent and fall below the UTC total. Only the difference stays grey.
+  The original split remains null. Incomplete or conflicting evidence keeps the total without attributing it.
+- The watch no longer alerts on one late build. Its stale, unreadable, relay and recovery checks remain separate.
 
 ## Checks before a push
 
