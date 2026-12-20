@@ -55,6 +55,16 @@ def stamp(value):
     return value.strftime('%Y%m%dT%H%MZ')
 
 
+def capture_minute(value):
+    """The market clock is the actual UTC response minute, including late ticks."""
+    at = utc(value)
+    return at if at and not at.second and iso(at) == value else None
+
+
+def slot_start(at):
+    return at.replace(minute=at.minute // 30 * 30)
+
+
 def number(value):
     if type(value) not in (int, float):
         return False
@@ -252,10 +262,38 @@ def record_slot(cell, ticker, group, size, time, i, quote, rows, verified, fees)
                     cell['matched'][venue][mode][i] = (paired_omni, peer)
 
 
+def capture_times(boundary, folders, costs, funding):
+    """One real minute per scheduled slot, oldest first. Missing slots stay empty.
+
+    Match the collector's half-open UTC intervals. Prefer the first saved snapshot
+    in each interval, falling back to a comparison-only stamp when necessary.
+    Use the current market snapshot for the final slot. Never combine timestamps.
+    """
+    end = slot_start(boundary)
+    schedule = [end - timedelta(minutes=30*i) for i in reversed(range(SLOTS))]
+    lo, hi = stamp(schedule[0]), stamp(boundary)
+    raw = {p.name[:-8] for folder in folders for p in folder.glob('*.json.gz') if p.is_file()}
+    peers = set()
+    for source in (costs, funding):
+        for held in source.values():
+            peers.update(held)
+    selected = {end: boundary}
+    for keys in (raw, peers):
+        for key in sorted(k for k in keys if isinstance(k, str) and lo <= k <= hi):
+            if not re.fullmatch(r'[0-9]{8}T[0-9]{4}Z', key):
+                continue
+            try:
+                at = datetime.strptime(key, '%Y%m%dT%H%MZ').replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
+            selected.setdefault(slot_start(at), at)
+    return [selected.get(t) for t in schedule]
+
+
 def collect(config, tickers, groups, boundary, samples, folders):
-    times = [boundary - timedelta(minutes=30*(SLOTS-1-i)) for i in range(SLOTS)]
-    slots = {stamp(t) for t in times}
     costs, funding, _, _ = samples
+    times = capture_times(boundary, folders, costs, funding)
+    slots = {stamp(t) for t in times if t is not None}
     captured = {v: set() for v in ('compare', 'exec')}
     for held in costs.values():
         for key, lines in held.items():
@@ -271,6 +309,8 @@ def collect(config, tickers, groups, boundary, samples, folders):
     book = {t: {size: new_cell() for size in SIZES} for t in tickers}
     raw_slots = 0
     for i, time in enumerate(times):
+        if time is None:
+            continue
         listings = raw_at(folders, time)
         if listings is not None:
             raw_slots += 1
@@ -283,7 +323,7 @@ def collect(config, tickers, groups, boundary, samples, folders):
                 record_slot(cell, ticker, groups[ticker], size, time, i, quote, rows, verified, fees[ticker])
     coverage = dict(omni_snapshot_slots=raw_slots, compare_slots=len(captured['compare']), exec_slots=len(captured['exec']))
     latest_funding = {t: funding.get(t, {}).get(stamp(boundary), {}) for t in tickers}
-    return book, coverage, latest_funding, verified, times
+    return book, coverage, latest_funding, verified
 
 
 def method(mode):
@@ -292,10 +332,10 @@ def method(mode):
                      + fees + '. Coarse Hyperliquid book can overstate cost.',
                 availability='Count of eligible quote slots divided by 336 scheduled half-hour slots, including closed and missing slots. '
                              'Included-fee costs require verified fees. quoted_n counts valid book quotes regardless of fee; observed_n includes contemporary observations with insufficient or no depth. '
-                             'Freshness is -90 seconds to the boundary for original Omni quotes, -90 to +120 seconds for captured quotes. This is observed quote coverage.',
+                             'A delayed capture counts once in its scheduled UTC half hour. Freshness uses the actual capture minute: -90 to 0 seconds for original Omni quotes, -90 to +120 seconds for captured quotes.',
                 identity='Reviewed non-proxy markets or symbol-matched crypto. Same commodity can use different rolls. Proxy pair estimates omitted.',
                 matching='Pairwise values from the same capture row with valid Omni and peer quotes and collector match flag within 45 seconds. Independent venue availability includes unmatched quotes.',
-                statistics='Nearest-rank 95th percentile and ordinary sample median, both withheld below eight valid slots. Each day is a rolling 24-hour window ending at the boundary time.',
+                statistics='Nearest-rank 95th percentile and ordinary sample median, both withheld below eight valid slots. Each day includes the 48 scheduled slot starts in its rolling 24-hour window.',
                 carry='Illustrative 24-hour carry in bps at the boundary, positive pays and negative receives; perpetual funding annualized /365, normalized Omni swap financing /360 (short sign inverted). '
                       'Weekend multiples excluded. Latest Hyperliquid observed funding and Lighter last payment; Lighter next estimate omitted. Rates may change.')
 
@@ -304,10 +344,9 @@ def build(config, store, latest, comparison, samples, *, folders=None):
     """Return the four public documents, with both fee views derived in one pass."""
     clock = latest.get('as_of')
     snapshot = comparison.get('snapshot') or {}
-    boundary = utc(clock)
-    if snapshot.get('boundary') != clock or (clock is not None and (
-            not boundary or iso(boundary) != clock or boundary.minute not in (0, 30) or boundary.second)):
-        raise ValueError('execution depth boundary differs from the current half-hour market snapshot')
+    boundary = capture_minute(clock)
+    if snapshot.get('boundary') != clock or (clock is not None and boundary is None):
+        raise ValueError('execution depth boundary differs from the current market snapshot minute')
     now = {r['ticker']: r for r in latest.get('rows', [])}
     snapshot_rows = {r['id']: r for r in snapshot.get('rows', [])}
     universe = set(snapshot_rows) | {r['key'] for r in comparison.get('markets', [])}
@@ -316,13 +355,15 @@ def build(config, store, latest, comparison, samples, *, folders=None):
     tickers = sorted(universe, key=lambda t: (-(now[t].get('vol24h') or 0), t))
     groups = {t: compare.group_of(now[t]) for t in tickers}
     if boundary is not None:
-        book, coverage, funding, verified, times = collect(config, tickers, groups, boundary, samples,
-                                                            [Path(p) for p in folders] if folders is not None else snapshot_folders(store))
+        book, coverage, funding, verified = collect(config, tickers, groups, boundary, samples,
+                                                    [Path(p) for p in folders] if folders is not None else snapshot_folders(store))
     else:
-        book, funding, times = {}, {}, []
+        book, funding = {}, {}
         coverage = dict(omni_snapshot_slots=0, compare_slots=0, exec_slots=0)
         verified = identity(config)
     start = iso(boundary - timedelta(days=7)) if boundary else None
+    # These are the rolling cutoffs for scheduled slot starts, not capture times.
+    ends = [iso(boundary - timedelta(days=d)) for d in range(6, -1, -1)] if boundary else []
     whole = set(range(SLOTS))
     daily = [set(range(i, i+DAY_SLOTS)) for i in range(0, SLOTS, DAY_SLOTS)]
     documents = {}
@@ -345,8 +386,8 @@ def build(config, store, latest, comparison, samples, *, folders=None):
         meta = dict(as_of=clock, start_exclusive=start, slots=SLOTS, sizes=list(SIZES), venues=list(VENUES),
                     coverage=coverage, method=method(mode))
         documents[folder + '/summary'] = {**meta, 'rows': summary}
-        documents[folder + '/history'] = {**meta, 'days': [iso(t)[:10] for t in times[DAY_SLOTS-1::DAY_SLOTS]],
-                                          'day_ends': [iso(t) for t in times[DAY_SLOTS-1::DAY_SLOTS]],
+        documents[folder + '/history'] = {**meta, 'days': [t[:10] for t in ends],
+                                          'day_ends': ends,
                                           'slots_per_day': DAY_SLOTS, 'rows': history}
     return documents
 
@@ -413,13 +454,12 @@ def check_public(doc, *, history=False):
     require(all(count(v, SLOTS) for v in doc['coverage'].values()), 'invalid source coverage')
     require(doc['method'] in (method(0), method(1)), 'unrecognized methodology')
     net = doc['method'] == method(1)
-    boundary = utc(doc['as_of'])
+    boundary = capture_minute(doc['as_of'])
     if doc['as_of'] is None:
         require(doc['start_exclusive'] is None and not any(doc['coverage'].values()) and doc['rows'] == [], 'invalid missing boundary')
         ends = []
     else:
-        require(boundary is not None and iso(boundary) == doc['as_of'] and boundary.minute in (0, 30) and
-                not boundary.second and doc['start_exclusive'] == iso(boundary-timedelta(days=7)), 'invalid rolling window')
+        require(boundary is not None and doc['start_exclusive'] == iso(boundary-timedelta(days=7)), 'invalid rolling window')
         ends = [iso(boundary-timedelta(days=d)) for d in range(6, -1, -1)]
     if history:
         require(doc['day_ends'] == ends and doc['days'] == [v[:10] for v in ends] and

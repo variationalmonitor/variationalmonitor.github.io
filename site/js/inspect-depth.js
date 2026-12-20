@@ -20,7 +20,7 @@ function grid(cols,rows,cl=''){
 function chart(k,title,dates,unit,items,info,source,clock=null) {
  const weekly = clock === null;
  const x=dates.map(s=>({from:weekly?day(s,-6):day(s,-1),to:s,key:s,tick:fmtDay(s),
-    label:weekly?fmtSpan(day(s,-6),s):fmtDay(day(s,-1))+'–'+fmtDay(s)+' '+clock+' UTC'}));
+    label:weekly?fmtSpan(day(s,-6),s):fmtDay(s)+' · '+clock+' UTC slot'}));
  const series=items.filter(([,a])=>a.some(numeric)).map(([label,values,color],i)=>({
     label,values,draw:values,id:'s'+i,lg:'s'+i,mark:'line',gappy:true,breaks:true,path:values.includes(null)?values:null,color
  }));
@@ -80,6 +80,7 @@ export function execution(vm,lv,c) {
  const amount={'1k':1000,'100k':100000,'1m':1000000}[size];
  const snap=c.file.snapshot.boundary;
  const clock=snap.slice(11,16);
+ const slotClock=clock.slice(0,3)+(Number(clock.slice(3))<30?'00':'30');
  const section=m?.sizes?.[size];
  vm.mark=null;vm.own=null;vm.title=lv.detail+'  /  '+unitMap[size];
  vm.when='7 days to '+fmtDay(snap)+', '+clock+' UTC'+(net?' / Fees excluded':'');
@@ -97,7 +98,7 @@ export function execution(vm,lv,c) {
  const hdata=history?.as_of===snap && Array.isArray(history.day_ends) && history.day_ends.at(-1)===snap && Array.isArray(history.days) && history.days.length===7
    ? hrow?.sizes?.[size] : null;
  const series=hdata && venues.every(k=>Array.isArray(hdata[k]) && hdata[k].length===7)?chart('ex-trend','Daily median cost',history.days,'bps',venues.map((k,j)=>[names[j],hdata[k].map(z=>z?.n>=8?z.median:null),cols[j]]),
-   'Each point covers 24 hours ending at '+clock+' UTC. Medians use available quotes for each venue independently. '+fees+' At least eight quotes are needed for each daily median.',src,clock):null;
+   'Each day covers 48 half-hour slots, ending with the '+slotClock+' UTC slot. A late reading counts once in its scheduled slot. Daily medians require eight quotes per venue. '+fees,src,slotClock):null;
  function cash(bps) {
    if(!numeric(bps))return '—';
    const v=Math.abs(bps)*amount/10000;

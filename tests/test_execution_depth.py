@@ -66,18 +66,90 @@ class ExecutionDepth(unittest.TestCase):
         self.folder = self.store / 'snapshots'
         self.folder.mkdir()
 
-    def snapshot(self, age, ticker='EURUSD-SWAP', quote=None):
-        at = when(age)
+    def snapshot(self, age, ticker='EURUSD-SWAP', quote=None, delay=0):
+        at = when(age) + timedelta(minutes=delay)
         if quote is None:
             quote = {'updated_at': depth.iso(at-timedelta(seconds=30)), 'size_100k': {'bid': '99.99', 'ask': '100.01'}}
         with gzip.open(self.folder / (depth.stamp(at) + '.json.gz'), 'wt') as f:
             json.dump({'listings': [{'ticker': ticker, 'quotes': quote, 'private_attachment': 'sentinel'}]}, f)
 
-    def build(self, markets, values):
+    def build(self, markets, values, end=END):
         latest, doc = inputs(markets)
+        latest['as_of'] = doc['snapshot']['boundary'] = depth.iso(end)
         output = depth.build(CONFIG, self.store, latest, doc, values, folders=[self.folder])
         depth.check_documents(output)
         return output
+
+    def test_late_latest_retains_336_slots_and_does_not_shift_a_week_of_quotes(self):
+        # A late 14:01 response must not make previous lookups run at :01/:31.
+        late = END + timedelta(minutes=1)
+        self.snapshot(0, delay=1)
+        self.snapshot(1)
+        records = [line(i, omni_bps=2, hl_book_bps=1) for i in range(1, 336)]
+        records.extend([line(0, snap=depth.stamp(late), omni_at=depth.iso(late),
+                             hl_at=depth.iso(late+timedelta(seconds=15)), omni_bps=2),
+                        line(336), line(-1)])
+        funding = {'BTC-PERP': {depth.stamp(late): {'hl': 'BTC', 'hl_at': depth.iso(late),
+                                                    'hl_funding': .0365}}}
+        result = self.build([market('BTC-PERP'), market('EURUSD-SWAP')], samples(records, funding), late)
+        for folder in depth.FOLDERS:
+            summary, history = result[folder+'/summary'], result[folder+'/history']
+            self.assertEqual(summary['as_of'], depth.iso(late))
+            self.assertEqual(summary['start_exclusive'], depth.iso(late-timedelta(days=7)))
+            self.assertEqual(history['day_ends'], [depth.iso(late-timedelta(days=d)) for d in range(6,-1,-1)])
+            self.assertEqual(summary['coverage'], dict(omni_snapshot_slots=2, compare_slots=336, exec_slots=0))
+            btc = rows(result, folder+'/summary')['BTC-PERP']
+            self.assertEqual(btc['sizes']['100k']['matched']['hl']['n'], 336)
+            self.assertEqual(btc['sizes']['100k']['omni']['available_pct'], 100)
+            self.assertEqual(btc['carry']['hl'], dict(at=depth.iso(late), long=1, short=-1))
+            self.assertEqual(btc['carry']['omni']['at'], depth.iso(late))
+            self.assertEqual(rows(result, folder+'/summary')['EURUSD-SWAP']['sizes']['100k']['omni']['n'], 2)
+            daily = rows(result, folder+'/history')['BTC-PERP']['sizes']['100k']['hl']
+            self.assertEqual([x['n'] for x in daily], [48]*7)
+
+    def test_historical_retries_share_a_slot_and_keep_real_quote_clocks(self):
+        def retry(age, delay, **extra):
+            at = when(age) + timedelta(minutes=delay)
+            return line(age, snap=depth.stamp(at), omni_at=depth.iso(at),
+                        hl_at=depth.iso(at+timedelta(seconds=40)), **extra)
+        self.snapshot(1, delay=6)
+        self.snapshot(1, delay=7)
+        self.snapshot(49, delay=29)
+        # Stale relative to the actual capture, even though fresh at its scheduled start.
+        self.snapshot(2, delay=10, quote={'updated_at': depth.iso(when(2)),
+                                        'size_100k': {'bid': '99.99', 'ask': '100.01'}})
+        records = [retry(1, 7, src_store='exec'), retry(1, 6), retry(49, 29),
+                   retry(0, 1), retry(336, 29), retry(3, 6), retry(3, 5),
+                   line(2, snap=depth.stamp(when(2)+timedelta(minutes=10)))]
+        result = self.build([market('EURUSD-SWAP'), market('BTC-PERP')], samples(records))
+        self.assertEqual(result['ex-depth/summary']['coverage'],
+                         dict(omni_snapshot_slots=3, compare_slots=4, exec_slots=0))
+        btc = rows(result)['BTC-PERP']['sizes']['100k']
+        self.assertEqual(btc['matched']['hl']['n'], 3)
+        self.assertEqual(btc['omni']['quoted_pct'], round(300/336, 6))
+        self.assertEqual(rows(result)['EURUSD-SWAP']['sizes']['100k']['omni']['quoted_n'], 2)
+        trail = rows(result, 'ex-depth/history')['BTC-PERP']['sizes']['100k']['omni']
+        self.assertEqual([r['n'] for r in trail], [0,0,0,0,0,1,2])
+
+    def test_capture_minute_is_exact_and_the_cutoff_does_not_leak_later_readings(self):
+        late = END + timedelta(minutes=1)
+        for delay in (0, 1, 2):
+            self.snapshot(0, delay=delay)
+        self.snapshot(1, delay=6)
+        self.snapshot(1, delay=8)
+        times = depth.capture_times(late, [self.folder], {}, {})
+        self.assertEqual(len(times), 336)
+        self.assertEqual([v for v in times if v], [when(1)+timedelta(minutes=6), late])
+        for bad in ('2026-12-21T14:01:01Z','2026-12-21T14:01:00.000Z','2026-12-21T14:01Z',
+                    '2026-12-21T14:01:00+00:00', '2026-12-21T14:60:00Z'):
+            latest, doc = inputs([market('BTC-PERP')])
+            latest['as_of'] = doc['snapshot']['boundary'] = bad
+            with self.assertRaisesRegex(ValueError, 'market snapshot'):
+                depth.build(CONFIG, self.store, latest, doc, samples([]), folders=[self.folder])
+            summary = self.build([market('BTC-PERP')], samples([]), late)['ex-depth/summary']
+            summary['as_of'] = bad
+            with self.assertRaisesRegex(ValueError, 'invalid rolling window'):
+                depth.check_public(summary)
 
     def test_nanosecond_snapshot_precision_on_the_standby(self):
         for fraction, micro in [('1', 100000), ('123', 123000), ('123456', 123456), ('123456789', 123456)]:

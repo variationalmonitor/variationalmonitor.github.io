@@ -550,3 +550,30 @@ test('execution details follow the quote clock, market and fees, and reject stal
   c.cfg.fees='0';
   assert.deepEqual(execution({},lv,c).needs,['ex-depth-net/summary','ex-depth-net/history']);
 });
+
+test('execution details keep a delayed capture minute and reject a rounded history', async t => {
+  await cardModule();
+  const { execution, executionLevel } = await import('../site/js/inspect-depth.js');
+  const { pin, unpin } = await import('../site/js/data.js');
+  const id='BTC-PERP', boundary='2026-12-20T14:01:00Z', rounded='2026-12-20T14:00:00Z';
+  const c={file:{snapshot:{boundary,rows:[{id}]}},view:{type:'dots',execution:true,cats:[id]},cfg:{fees:'1',size:'100k'}};
+  const lv=executionLevel(c,id), days=[14,15,16,17,18,19,20].map(d=>'2026-12-'+d);
+  const points=days.map(()=>({n:9,median:3}));
+  for (const [fees,folder] of [['1','ex-depth'],['0','ex-depth-net']]) {
+    c.cfg.fees=fees;
+    const key=folder+'/summary', history=folder+'/history';
+    t.after(()=>{unpin(key);unpin(history);});
+    pin(key,{as_of:boundary,slots:336,rows:[{id,sizes:{'100k':{omni:{},hl:{},lighter:{}}}}]});
+    const doc={as_of:boundary,days,day_ends:days.map(d=>d+'T14:01:00Z'),
+      rows:[{id,sizes:{'100k':{omni:points,hl:points,lighter:points}}}]};
+    pin(history,doc);
+    const vm=execution({},lv,c);
+    assert.match(vm.when,/14:01 UTC/);
+    const trend=vm.sections.find(s=>s.k==='ex-trend');
+    assert.equal(trend.model.x.length,7);
+    assert.match(trend.info,/14:00 UTC slot/);
+    assert.ok(trend.model.x.every(point=>point.label.endsWith('14:00 UTC slot')));
+    pin(history,{...doc,as_of:rounded});
+    assert.ok(!execution({},lv,c).sections.some(s=>s.k==='ex-trend'));
+  }
+});
