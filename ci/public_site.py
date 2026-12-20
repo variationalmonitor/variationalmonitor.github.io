@@ -9,7 +9,7 @@ from pathlib import Path
 import confidential
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pipeline.reports import trader_cohorts, size_cohorts, payer_migration
+from pipeline.reports import execution_depth, financials, trader_cohorts, size_cohorts, payer_migration
 
 
 PRIVATE_PATHS = frozenset({
@@ -29,7 +29,9 @@ DATA_FILES = frozenset("""
     share_levels.json spread_majors.json spreads_daily.json swap_pairs.json token.json tradfi.json treasury.json tvl.json
     var.json var_launch.json var_live.json var_trading.json var_treasury.json venues.json volume_daily.json
 """.split())
+DEPTH_DIRS = execution_depth.FOLDERS
 DATA_PARTITIONS = {
+    **{key: re.compile(r"(?:summary|history)\.json") for key in DEPTH_DIRS},
     "day": re.compile(r"(?:index|\d{4}-\d{2}-\d{2})\.json"),
     "month": re.compile(r"(?:index|\d{4}-\d{2})\.json"),
     "market": re.compile(r"(?:index|[A-Za-z0-9_.-]+-(?:PERP|SWAP))\.json"),
@@ -61,6 +63,7 @@ def verify(site):
             raise ValueError("public package is missing " + name)
     rels = []
     cohorts = {}
+    depth = {}
     for directory, folders, files in os.walk(root):
         base = Path(directory)
         for name in folders + files:
@@ -74,6 +77,16 @@ def verify(site):
                 raise ValueError("public package contains an unrecognized data output")
             if relative.parts[0] != "data" and relative.suffix in {".json", ".csv"} and relative != Path("og/index.json"):
                 raise ValueError("public package contains data outside the designated output paths")
+            if relative.parent.name in DEPTH_DIRS or relative == Path("data/financials.json"):
+                try:
+                    doc = json.loads((base / name).read_text(), object_pairs_hook=unique_fields)
+                    if relative.stem == "financials":
+                        if "attribution" not in doc or financials.check(doc):
+                            raise ValueError("invalid financial statement")
+                    else:
+                        depth[relative.parent.name + "/" + relative.stem] = doc
+                except (KeyError, ValueError, TypeError, OverflowError, IndexError, AttributeError) as exc:
+                    raise ValueError("invalid public " + relative.stem + " payload") from exc
             if relative.parent == Path("data") and relative.stem in (*trader_cohorts.FILES, size_cohorts.NAME, size_cohorts.TRENDS, "payer-migration"):
                 try:
                     doc = json.loads((base / name).read_text(), object_pairs_hook=unique_fields)
@@ -87,6 +100,11 @@ def verify(site):
                 except (KeyError, ValueError, TypeError, OverflowError) as exc:
                     raise ValueError("invalid public trader cohort payload") from exc
             rels.append(str(relative))
+    if depth or "data/execution_compare.json" in rels:
+        try:
+            execution_depth.check_documents(depth)
+        except (KeyError, IndexError, ValueError, TypeError, OverflowError, AttributeError) as exc:
+            raise ValueError("invalid public execution history") from exc
     if "payer-migration" in cohorts:
         try:
             payer_migration.check_public(cohorts["payer-migration"], cohorts[size_cohorts.NAME], cohorts[size_cohorts.TRENDS])

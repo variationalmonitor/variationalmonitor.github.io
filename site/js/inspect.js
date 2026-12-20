@@ -1,3 +1,4 @@
+import {retentionMoves,execution,executionKeys,executionLevel,addMethod} from './inspect-depth.js';
 // The inspector: a click on a bar, a point or a period opens a panel beside the page (a sheet from the bottom on a
 // phone) that answers what the chart cannot: what moved the point, and what is inside it. It never prints a figure the
 // card, its tooltip or its headline already gives for the point; only its header repeats the point's own figure, to
@@ -52,7 +53,7 @@ const sorts = new Map();      // each table's sort while the panel is open on it
 let roomy = null;             // the full-width card whose plot is kept clear of the panel
 let TREE = null;              // treemap.js's model builder (the market map), loaded with the first map a panel draws
 const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const phone = () => window.matchMedia('(max-width: 760px)').matches;
+const phone = () => window.matchMedia('(max-width: 760px)').matches || (root?.classList.contains('has-depth')&&window.innerWidth<=960);
 const top = () => stack[stack.length - 1] || null;
 const isOpen = () => !!root && !root.hidden && stack.length > 0;
 const pathOf = address => String(address || '').split('?')[0];
@@ -61,7 +62,7 @@ const MARKETS = PAGES.find(p => p.sub === 'market');
 /** Start with the shell; resolves once the stylesheet is in, so the panel never shows unstyled. */
 export function start(app) {
   A = app;
-  const ctl = { pick, sync, refresh, address };
+  const ctl = { pick, sync, refresh, address, selected: id => isOpen() && top()?.card === id };
   app.inspector = ctl;
   return stylesheet('css/inspect.css').then(() => ctl);
 }
@@ -180,6 +181,10 @@ function bucketFig(lv) {
 
 /** The level beside this one (dir -1 or +1): its new key (and a bucket's days), or null at either end. */
 function neighbour(lv, dir) {
+  if(lv?.v==='execution'){
+    const c=cardOf(lv.card),keys=executionKeys(c),k=keys.indexOf(lv.detail);
+    return k>=0&&keys[k+dir]?executionLevel(c,keys[k+dir]):null;
+  }
   if(lv?.detail)return moveLevel(cardOf(lv.card),lv,dir);
   if (!lv) return null;
   if (lv.v === 'bucket') {
@@ -527,6 +532,7 @@ function retentionPanel(vm,c,m,key) {
       prior:history.series[0].values[history.x.findIndex(x=>x.key===before)],
     };
     head(measure.label+(name?' ('+name+')':''),measure.value,measure.prior,'pct');
+    sections.push(...retentionMoves(vm,file,cfg,key,name));
     const past=Array.from({length:8},(_,j)=>groups(file,cfg.tier,shiftDays(key,7*(j-7))).map(fmtRow));
     const high=Math.max(1,...past.flat().map(r=>r.rev??0));
     for(const r of rows) {
@@ -591,6 +597,7 @@ function basicView() {
   // the card's own headline as it prints it: its figure and its change
   const hl = c && c.el && c.el.querySelector('.hl');
   vm.own = hl ? { v: ((hl.querySelector('.hl-v') || {}).textContent || '').replace(/\s/g, ''), d: ((hl.querySelector('.hl-d') || {}).textContent || '').replace(/\s/g, '') } : null;
+  if(lv.v==='execution')return execution(vm,lv,c);
   if(lv.detail){vm.own=null;vm.sections=detailPanel(vm,c,lv).map(s=>drawn(s,c));return vm;}
   if(weekly(c)){vm.own=null;return retentionPanel(vm,c,m,lv.key);}
   const cmp = compareOf(lv), names = cmpNames(lv, cmp, c);
@@ -768,7 +775,7 @@ function make(s) {
 function fill(el, s, how) {
   const instant = how !== 'step' || calm();
   if (s.kind === 'tiles') { fillTiles(el, s, how); return; }
-  el.querySelector('.card-title').textContent = s.title;
+  el.querySelector('.card-title').textContent = s.title;addMethod(el,s);
   const bodyEl = el.querySelector(':scope > .card-body');
   if(s.kind==='migration'){bodyEl.replaceChildren(s.render());return;}
   if (s.kind === 'bars') {
@@ -846,6 +853,8 @@ async function show(how, push) {
     root.classList.remove('is-tall');
     root.hidden = false;
   }
+  root.classList.toggle('has-depth',top()?.v==='execution'||top()?.card==='rt.trend');
+  if(opening&&phone()&&(top()?.v==='execution'||top()?.card==='rt.trend'))root.classList.add('is-tall');
   place();
   highlightPoint();
   let vm = viewModel();
@@ -901,15 +910,17 @@ const placeSoon = () => { if (!placing) placing = requestAnimationFrame(() => { 
 // The card keeps its place and its height; nothing else on the page changes. On a phone the sheet is below the chart.
 function room() {
   const lv = top(), c = isOpen() && lv && lv.page === pathOf(current()) ? cardOf(lv.card) : null;
-  const el = c && !phone() && (lv?.v==='firstAge'||lv?.v==='fixedAge'||c.chart || (c.charts && c.charts.length)) ? c.el : null;
+  const el = c && !phone() && (lv?.v==='firstAge'||lv?.v==='fixedAge'||lv?.v==='execution'||c.chart || (c.charts && c.charts.length)) ? c.el : null;
   let px = 0;
   if (el) {
     const r = el.getBoundingClientRect(), edge = window.innerWidth - root.offsetWidth;
     // only a card the panel would cut into across most of its width: a full-width one
-    if (r.right > edge && edge - r.left >= 480) px = Math.ceil(r.right - edge + 16);
+    const special = lv?.v === 'execution'||lv?.card==='rt.trend';
+    const full=r.right+(special ? parseFloat(el.style.getPropertyValue('--ins-room'))||0 : 0);
+    if (full > edge && edge - r.left >= (special ? 298 : 480)) px = Math.ceil(full - edge + 16);
   }
-  if (roomy && (roomy !== el || !px)) { roomy.classList.remove('ins-room'); roomy.style.removeProperty('--ins-room'); roomy = null; }
-  if (el && px) { el.style.setProperty('--ins-room', `${px}px`); el.classList.add('ins-room'); roomy = el; }
+  if (roomy && (roomy !== el || !px)) { roomy.parentElement?.style.removeProperty('--rd-offset');roomy.classList.remove('ins-room'); roomy.style.removeProperty('--ins-room'); roomy = null; }
+  if (el && px) { if(lv?.v==='execution'||lv?.card==='rt.trend')el.parentElement.style.setProperty('--rd-offset',px+'px');el.style.setProperty('--ins-room', `${px}px`); el.classList.add('ins-room'); roomy = el; }
 }
 
 function enter() {
@@ -926,10 +937,15 @@ function slide(dir) {
 /** Close the panel: the marker goes, focus returns to where it came from, and the address drops the level (a new
  *  history entry, so Back opens it again). */
 function highlightPoint(clear=false){
+  document.querySelectorAll('[data-quote-focus]').forEach(n=>n.removeAttribute('data-quote-focus'));
   document.querySelectorAll('[data-retention-focus]').forEach(el=>el.removeAttribute('data-retention-focus'));
   const lv=top();
   document.documentElement.classList.toggle('rd-sheet',!clear&&!!lv?.detail);
   if(clear||!lv?.detail)return;
+  if(lv.v==='execution'){
+    cardOf(lv.card)?.el.querySelectorAll('.q-dot').forEach(n=>{if(n.dataset.market===lv.detail)n.setAttribute('data-quote-focus','')});
+    return;
+  }
   const c=cardOf(lv.card);if(!c)return;
   const m=c.view;
   let selected;
@@ -977,6 +993,11 @@ function close({ write = true, from = 0 } = {}) {
 // a click on a chart: the point it opens (a day, a week or a month of a daily card, a period, a month of a monthly file)
 function pick(d, target) {
   const chart = d && d.chart, m = chart && chart.model, el = target && target.closest && target.closest('[data-card]'), c = el && el.__card;
+  if(c?.entry.id==='ex.venue' && (d?.quote || m?.execution)){
+    const level=executionLevel(c,d.quote||m.cats[d.index]);if(!level)return;
+    const opening=!isOpen();stack=[level];more=false;sorts.clear();
+    show(opening?'open':'swap',true);return;
+  }
   if(d?.point&&weekly(c)){
     const level=detailAt(c,d.row,d.age);
     if(!level)return;
@@ -1057,6 +1078,9 @@ function clean() { quiet = true; A.write(history.state, false); quiet = false; }
 function derive(w) {
   const at = pathOf(current()), pre = MARKETS ? pathTo(`${MARKETS.id}/`) : null;
   if (pre && at.startsWith(pre)) return null;
+  if(w.card==='ex.venue'){
+    const level=executionLevel(cardOf(w.card),w.detail);return level&&level.key===w.at?[level]:null;
+  }
   const e = w.card ? byId(w.card) : null;
   if (!e || !drillsOf(e).length || !cardOf(w.card)) return null;
   const c = cardOf(w.card), m = viewOf({}, c), shape = e.shape || '';
@@ -1084,6 +1108,14 @@ function derive(w) {
 function refresh() {
   if (!isOpen()) return;
   const lv = top(), c = cardOf(lv.card), m = viewOf(lv, c);
+  if (lv.v === 'execution') {
+    const current = executionLevel(c, lv.detail);
+    if (!current) { close(); return; }
+    // The snapshot rolls over at midnight. Replace the selected date without a history entry.
+    const rolled = lv.key !== current.key;
+    lv.key = current.key;
+    return show('fill', rolled ? false : undefined);
+  }
   if (!c || (lv.v === 'bucket' && m && m.grain !== lv.by) || (m && m.pick === false) || (weekly(c)&&(lv.detail?!findLevel(c,lv):!weeklyObserved(m,lv.key)))) { close(); return; }
   show('fill');
 }
@@ -1106,7 +1138,7 @@ function onDocKey(e) {
 // on a phone a tap outside the sheet closes it, except on a chart, whose tap opens its own level, and a menu
 function onOutside(e) {
   if (!isOpen() || !phone() || root.contains(e.target)) return;
-  if (e.target.closest && e.target.closest('.plot, #layer, .qs, .toast')) return;
+  if (e.target.closest && e.target.closest('.plot,.q-plot, #layer, .qs, .toast')) return;
   close();
 }
 // The sheet opens at about half the height, so the chart it came from stays in view above it; dragged up by its handle

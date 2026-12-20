@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from pipeline.reports import size_cohorts as sc
 
@@ -89,6 +89,23 @@ class SizeReport(unittest.TestCase):
             row = doc["weeks"][-1][kind][-1]
             self.assertEqual((row["n"], row["base"], row["active"], row["revenue"]), (1, 25_000, [1], [25_000]))
 
+    def test_movement_uses_same_tier_and_combination_counts_and_dollars(self):
+        doc = history(True)
+        week = doc["weeks"][-1]
+        highest = week["attribution"]["spend0"]
+        self.assertEqual(highest, {"prior": 300000, "now": 125000, "count": 12, "back": 5,
+                                   "continuing": 0, "inactive": -175000})
+        combined = week["attribution"]["spend6"]
+        self.assertEqual(combined, {"prior": 330000, "now": 137500, "count": 24, "back": 10,
+                                    "continuing": 0, "inactive": -192500})
+        for field, value in (("wallet", 71), ("upN", 1), ("back", 4), ("inactive", -1)):
+            with self.subTest(field=field):
+                week["attribution"]["spend0"] = dict(highest, **{field: value})
+                with self.assertRaises(ValueError):
+                    sc.check_public(doc)
+        week["attribution"]["spend0"] = highest
+        sc.check_public(doc)
+
     def test_reject_merged_or_reordered_groups(self):
         doc = history()
         spend = doc["weeks"][-1]["spend"]
@@ -137,15 +154,18 @@ class SizeReport(unittest.TestCase):
             daily["rows"].append([d.isoformat(), 1, None, False])
         with patch.object(sc.trade, "FIRST", first - sc.WEEK), patch.object(sc.spreads, "shares_in_force",
                 return_value={d.isoformat(): (0.1 if d == first else 0.2) for d, _, _ in history_days}):
+            observer = Mock()
             def read(rows):
                 return sc.weekly_inputs([(first - sc.WEEK + i * sc.DAY, {}, {}) for i in range(7)] + rows,
-                                        daily, [{"end": close.isoformat()}], close)
+                                        daily, [{"end": close.isoformat()}], close, observer)
             for i in range(7):
                 daily["rows"].append([(first - sc.WEEK + i * sc.DAY).isoformat(), 0, None, False])
             sc.spreads.shares_in_force.return_value.update({row[0]: 0.2 for row in daily["rows"][7:]})
             weeks, groups = read(history_days)
             self.assertEqual(weeks[close][7], 40 * sc.MICRO)
             self.assertEqual(groups[close], {7: 2})
+            self.assertEqual([call.args for call in observer.observe.call_args_list[-7:]],
+                             [(d, {7: sc.MICRO * (10 if d == first else 5)}) for d, _, _ in history_days])
             with self.assertRaisesRegex(ValueError, "missing latest"):
                 read(history_days[:-1])
             with self.assertRaisesRegex(ValueError, "duplicate"):

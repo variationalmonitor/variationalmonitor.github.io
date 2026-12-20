@@ -55,6 +55,7 @@ from datetime import date, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import compare  # noqa: E402
+from reports import execution_depth  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG = os.path.join(ROOT, "pipeline", "config", "venues.json")
@@ -537,6 +538,13 @@ def main():
             cdoc = load(COMPARE_OUT)
             errors += compare.check(config, args.store, cdoc, latest)
             print(compare_summary(cdoc))
+            # Check both fee modes against the same archived observations and quote boundary.
+            depth = execution_depth.build(config, args.store, latest, cdoc, compare.read(args.store, config))
+            for name, expected in depth.items():
+                actual = load(os.path.join(SITE_DATA, name + ".json"))
+                execution_depth.check_public(actual, history=name.endswith("/history"))
+                if actual != expected:
+                    errors.append(name + " differs from the seven-day execution rebuild")
         except Exception as error:
             errors.append("cannot check %s: %s: %s" % (COMPARE_OUT, type(error).__name__, error))
         try:
@@ -556,6 +564,7 @@ def main():
     samples = compare.read(args.store, config)
     cdoc = compare.build(config, args.store, latest, samples)
     write(cdoc, COMPARE_OUT)
+    execution_depth.write(config, args.store, latest, cdoc, samples, SITE_DATA)
     ddocs = compare.daily(config, args.store, pages, cdoc["as_of"], samples)
     write_daily(ddocs, cdoc["as_of"])
     for text in warnings:

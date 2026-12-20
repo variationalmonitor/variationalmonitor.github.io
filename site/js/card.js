@@ -77,7 +77,7 @@ export function applyParams(entry, params) {
     if (size === '1m') st.quoteSize = size;
     if (group === 'swap' || group === 'tradfi_perp') st.group = 'tradfi';
   }
-  if(entry.id==='fin.table'||entry.id==='fin.waterfall')restoreFinancialPeriod(params);
+  if(entry.id==='fin.table'||entry.id==='fin.waterfall'||entry.id==='fin.cumulative')restoreFinancialPeriod(params);
   const coverage = COVERAGE[entry.coverage];
   if (coverage) {
     st.coverageView = params.get('view') === coverage.view ? coverage.view : null;
@@ -105,7 +105,7 @@ export function paramsOf(entry) {
     if (st.quoteView !== 'market' && st.quoteView !== 'history') return [['view', 'snapshot'], ['group', st.quoteGroup], ['size', st.quoteSize]];
     out.push(['view', 'market']);
   }
-  if (entry.id === 'fin.table' || entry.id === 'fin.waterfall') {
+  if (entry.id === 'fin.table' || entry.id === 'fin.waterfall'||entry.id==='fin.cumulative') {
     if (financeChoice.group !== 'report') out.push(['comparison', financeChoice.group]);
     if (financeChoice.key !== 'latest') out.push(['period', financeChoice.key]);
   }
@@ -278,6 +278,14 @@ export function buildTime(cfg, file, st, app) {
   const canCum = (cfg.toggles || []).includes('cum'), canShare = (cfg.toggles || []).includes('share');
   let cumOn = st.cum && canCum;
   let defs = cfg.series || (cfg.dynamic ? dynamicSeries(cfg, file) : []);
+  if (cfg.id === 'fin.perdollar') {
+    // The opening date is the prior close. Use the same inclusive dates as the statement.
+    fr.starts = file.periods.map(p => isoDay(dayNum(p.start) + 1));
+    // Use the report amounts directly. The separately published bps fields round to two decimals.
+    defs = defs.map(d => ({ ...d, arr: file.periods.map(p =>
+      Number.isFinite(p[d.col]) && Number.isFinite(p.volume) && p.volume > 0
+        ? p[d.col] / p.volume * 1e6 : null) }));
+  }
   // a series' values: a column of the file, the sum of several (the crypto bands as one), or one derived here
   // (Not split)
   const colOf = d => d.arr || (d.sum ? sumCols(d.sum.map(c => fr.col(c))) : fr.col(d.col));
@@ -1392,6 +1400,7 @@ function financialPeriods(file, app) {
     Object.assign(financeChoice, { group: a.group, key: a.key });
     app.reparam?.(byId('fin.waterfall'));
     app.reparam?.(byId('fin.table'));
+    app.reparam?.(byId('fin.cumulative'));
   }
   return { options, list, a, b, range };
 }
@@ -1412,7 +1421,7 @@ const selectFinancialPeriod = (group, key, entryId, viaTab = false) => {
   closePop();
   selectedDate[financeChoice.group] = financeChoice.key;
   Object.assign(financeChoice, { group, key });
-  const nodes = [...document.querySelectorAll('[data-card="fin.waterfall"],[data-card="fin.table"]')];
+  const nodes = [...document.querySelectorAll('[data-card="fin.waterfall"],[data-card="fin.table"],[data-card="fin.cumulative"]')];
   const owner = nodes.find((el) => el.dataset.card === entryId)?.__card;
   if (owner) owner.app.onState(owner.entry);
   Promise.all(nodes.map((el) => el.__card?.update())).then(() => {
@@ -1511,6 +1520,46 @@ function calendarTable(v, caption) {
   return shell;
 }
 
+
+function payerHistory(cfg, file, st, app) {
+  const {list,a,b}=financialPeriods(file,app);
+  const notice=(message)=>({type:'notice',fit:true,legend:[],message});
+  if (!a || !b || a.partial || b.partial) return notice('Two complete periods needed');
+  const all = a.key==='range'?[b,a]:list;
+  const ends=all.map(p=>p.end);
+  const visible=new Set(periodsIn(ends,app.G.range,refOf(app)).idx);
+  const arr=[];
+  for(let i=1;i<all.length;i++){
+    const item=all[i],prev=earlierGroup(all,i);
+    if(!prev||item.end>a.end||!visible.has(i))continue;
+    const r=file.attribution?.[[prev.from,item.from,item.end].join('_')];
+    if(!r||r.end!==item.end||r.before!==prev.from)continue;
+    const added=r.new+r.rejoined,prior=r.continuing+r.inactive,net=r.now-r.prior;
+    if(![added,prior,net].every(Number.isFinite)||Math.abs(added+prior-net)>.04)continue;
+    const period=a.key==='range'||item.group==='report'?shortSpan(item):item.label;
+    arr.push({r,added,prior,net,point:{key:item.end,from:item.from,to:item.end,tick:a.key==='range'?period:item.group==='report'?fmtDay(item.end):item.label.split(' ')[0],label:period+' vs '+(prev.group==='report'?shortSpan(prev):prev.label)}});
+  }
+  if(!arr.length)return notice('No complete comparison in range');
+  const options=[['prior','Prior payers','blue','bar'],['added','New & returning','teal','bar'],['net','Total change',theme().text,'line']];
+  const iso=options.find(([id])=>id===st.iso)?.[0]||null;
+  const series=options.map(([id,label,color,mark])=>{
+    const values=arr.map(r=>r[id]);
+    return {id,label,color,mark,values,draw:values,lg:id,hidden:!!iso&&iso!==id,gappy:mark==='line'&&(arr.length<10||!!iso),breaks:true};
+  });
+  const legend=series.map(s=>({id:s.id,label:s.label,color:s.color,key:s.mark==='line'?'line':'rect'}));
+  const breakdown=r=>[
+    ['Paid more',r.up,r.upN,'prior'],['Paid less',r.down,r.downN,'prior'],['Inactive',r.inactive,r.count-r.back,'prior'],
+    ['New',r.new,r.newN,'added'],['Returning',r.rejoined,r.rejoinedN,'added']
+  ];
+  const rows=arr.map(p=>breakdown(p.r));
+  const exact=z=>fmt(z,'usd',{whole:true,sign:true});
+  return {type:'time',grain:a.group==='report'?'p':'m',unit:'usd',x:arr.map(p=>p.point),cat:true,range:app.G.range,
+    unitLabel:a.key==='range'?'Selected range':a.group==='report'?'Per reporting period':timeHelp[a.group],
+    legend,series,iso,paired:!iso,stacked:false,headline:null,payerRows:rows,table:()=>({
+      cols:['Period','Change','Prior payers','New','Returning','Paid more','Paid less','Inactive'].map((label,i)=>({label,num:i>0})),
+      rows:arr.map(({r,net,prior})=>[fmtSpan(r.from,r.end),...[net,prior,r.new,r.rejoined,r.up,r.down,r.inactive].map(exact)]).reverse()
+    })};
+}
 function buildWaterfall(cfg, file, st, app) {
   const P = file.periods || [];
   if (!P.length) return null;
@@ -1634,7 +1683,7 @@ function buildUnlock(cfg, file) {
 
 // `days`: a time chart's periods as a table (renderDays)
 const buildDays = (cfg, file, st, app) => { const v = buildTime({ ...cfg, form: 'time' }, file, { ...st, cum: false }, app); return v && v.type === 'time' ? { type: 'days', grain: v.grain, unit: v.unit, x: v.x, series: v.series, legend: [], fit: true } : null; };
-const BUILD = { weeklyComparison: buildSizeHeat, retentionTrend: buildTrend, netbars: buildNet, days: buildDays, time: buildTime, retention: buildRetention, tradingRetention: buildTradingRetention, weeklyRetention: buildWeeklyRetention, price: buildPrice, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
+const BUILD = { payerHistory, weeklyComparison: buildSizeHeat, retentionTrend: buildTrend, netbars: buildNet, days: buildDays, time: buildTime, retention: buildRetention, tradingRetention: buildTradingRetention, weeklyRetention: buildWeeklyRetention, price: buildPrice, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
 
 // what a view's model holds for its layout or its look, not its figures
 const NOT_FIGURES = new Set(['legend', 'plotH', 'fit', 'colors', 'color', 'notes', 'pager', 'interval', 'pick', 'missing', 'unitLabel']);
@@ -1962,6 +2011,9 @@ export class Card {
     // sampled days are drawn as they are (buildTime), so the file's running total does not stand in for them either
     if (view && view.scattered) this.cumLock = false;
     if (view?.pick) view.explore = detailAction(e.id, view, cfg);
+    if (e.id==='ex.venue'&&view?.type==='dots'&&view.unit==='bps') {
+      view.pick=true;view.execution=true;view.explore='for execution details';
+    }
     this.renderControls(cfg, shown, view);
     if (!view) { this.empty(true); return; }
     this.el.classList.remove('is-empty');
@@ -2246,7 +2298,15 @@ export class Card {
     this.bodyEl.replaceChildren(h('div', { class: 'nodata', text: message }));
   }
 
-  set(patch) { Object.assign(this.st, patch); this.app.onState(this.entry); return this.update(); }
+  async set(patch) {
+    Object.assign(this.st, patch);
+    this.app.onState(this.entry);
+    await this.update();
+    const id = this.entry.id;
+    if (!this.dead && (id === 'ex.venue' || id === 'rt.trend') && this.app.inspector?.selected?.(id)) {
+      this.app.inspector.refresh();
+    }
+  }
 
   /** The width of the card's plot as drawn, less the value axis's labels; 0 while the card is not laid out. */
   plotWidth() { const w = this.bodyEl.clientWidth; return w > 0 ? Math.max(0, w - 48) : 0; }

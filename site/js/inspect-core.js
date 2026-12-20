@@ -417,6 +417,9 @@ export function wanted(params) {
   if ((by === 'w' && new Date(at).getUTCDay() !== 1) || (by === 'm' && !at.endsWith('-01'))) return null;
   const card = /^[a-z0-9_.]{1,40}$/i.test(g('card') || '') ? g('card') : null;
   const detail = g('detail');
+  if (card === 'ex.venue' && /^[A-Za-z0-9_.-]{1,64}-(?:PERP|SWAP)$/.test(detail || '')) {
+    return { card, at, by: null, detail };
+  }
   if (detail && /^(?:w[1-9][0-9]{0,3}|(?:balance|spend|frequency)[0-5])$/.test(detail)) return { card, at, by, detail };
   return { card, at, by };
 }

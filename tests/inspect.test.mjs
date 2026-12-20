@@ -492,3 +492,61 @@ test('pool status and historical million-dollar tier labels describe inclusive b
     assert.equal(view.table().rows[0][0], '$1M or more');
   }
 });
+
+test('financials use full reported amounts per million and skip missing or empty volume', async () => {
+  const { buildTime } = await cardModule();
+  const { fmt } = await import('../site/js/format.js');
+  const periods = [null, 0, 2e6].map((volume, i) => ({
+    start: ['2026-01-01','2026-01-15','2026-01-29'][i],
+    end: ['2026-01-15','2026-01-29','2026-02-12'][i],
+    volume, spreads_paid: 340.64, net_revenue: 42.6, net_profit: -1.88, spreads_bps: 1.70
+  }));
+  const m = buildTime(byId('fin.perdollar'), { periods }, {}, { G: { range:'all', f:{} } });
+  assert.equal(m.x.at(-1).from, '2026-01-30');
+  assert.deepEqual(m.series.map(s => fmt(s.values.at(-1), m.unit)), ['$170.32', '$21.30', '−$0.94']);
+  assert.ok(m.series.every(s => s.values.slice(0,-1).every(n => n == null)));
+});
+
+test('late responses cannot replace the inspector cache after refresh or pin', async t => {
+  const { load, peek, reset, pin, unpin } = await import('../site/js/data.js');
+  const key = 'ex-depth/summary', queue = [], original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; unpin(key); reset(); });
+  globalThis.fetch = () => new Promise(resolve => queue.push(v => resolve({ok:true,json:async()=>v})));
+  const late = load(key);
+  reset();
+  const next = load(key);
+  queue[1](2);
+  assert.equal(await next, 2);
+  queue[0](1);
+  await late;
+  assert.equal(peek(key), 2);
+  reset();
+  const replaced = load(key);
+  pin(key, 4);
+  queue[2](3);
+  await replaced;
+  assert.equal(peek(key), 4);
+});
+
+test('execution details follow the quote clock, market and fees, and reject stale or malformed data', async t => {
+  await cardModule();
+  const { execution, executionLevel } = await import('../site/js/inspect-depth.js');
+  const { pin, unpin } = await import('../site/js/data.js');
+  const id='BTC-PERP', boundary='2026-12-18T15:30:00Z', key='ex-depth/summary';
+  t.after(()=>unpin(key));
+  const c={ file:{snapshot:{boundary,rows:[{id}]}}, view:{type:'dots',execution:true,cats:[id]}, cfg:{fees:'1',size:'100k'} };
+  const lv=executionLevel(c,id);
+  assert.equal(executionLevel(c,'ETH-PERP'),null);
+  const row={id,sizes:{'100k':{omni:{},hl:{},lighter:{}}}};
+  const doc={as_of:boundary,slots:336,rows:[row]};
+  for(const bad of [null,{...doc,rows:{}},{...doc,rows:[{id}]},{...doc,as_of:'2026-12-18T15:00:00Z'}]) {
+    pin(key,bad);
+    assert.deepEqual(execution({},lv,c).sections.map(x=>x.k),['ex-empty']);
+  }
+  pin(key,doc);
+  const vm=execution({},lv,c);
+  assert.match(vm.when,/15:30 UTC/);
+  assert.equal(vm.sections[0].k,'ex-prices');
+  c.cfg.fees='0';
+  assert.deepEqual(execution({},lv,c).needs,['ex-depth-net/summary','ex-depth-net/history']);
+});

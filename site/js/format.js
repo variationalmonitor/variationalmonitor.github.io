@@ -55,6 +55,8 @@ function compact(a, axis) {
 
 function plain(a, unit, axis, tight, smallPP) {
   switch (unit) {
+    case 'usdPerMillion':
+      return '$' + group(axis ? trim(a.toFixed(2)) : a.toFixed(2));
     case 'usd':
       if (a >= 9999.5 || (tight && a >= 1000)) return '$' + compact(a, axis);
       if (a < 0.005) return '$0';

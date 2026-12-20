@@ -918,9 +918,13 @@ export const CATALOG = [
     ],
   },
   {
-    id: 'fin.cumulative', tab: 'financials/results', span: 6, title: 'Cumulative revenue and profit',
-    info: "Running totals of gross revenue, net revenue and net profit from two-week reports since 6 Mar 2026.",
-    source: 'Variational reports', file: 'financials', shape: 'ends:cumulative',
+    id: 'fin.cumulative', tab: 'financials/results', span: 6, title: 'Change in implied gross revenue',
+    info: "Bars split the change in implied gross revenue between prior payers and new or returning payers. The line shows their total. We divide wallet spread payments by the Treasury share in force, excluding other inflows. Payment dates can differ from report dates. New means first observed since 24 Jan 2026.",
+    source: 'Arbitrum, Variational reports', file: 'financials', shape: 'ends:cumulative', keyPrefix: 'cumulative.',
+    controls: [{key:'view',label:'View',default:'change',options:[
+      {v:'change',label:'Change',set:{form:'payerHistory'}},
+      {v:'cumulative',label:'Cumulative',set:{form:'time',title:'Cumulative revenue and profit',info:'Running totals of gross revenue, net revenue and net profit from two-week reports since 6 Mar 2026.'}}
+    ]}],
     unit: 'usd', agg: 'last', mark: 'line',
     series: [S('spreads_paid', 'Gross revenue', 'blue'), S('net_revenue', 'Net revenue', 'teal'), S('net_profit', 'Net profit', 'amber')],
   },
@@ -943,11 +947,11 @@ export const CATALOG = [
     series: [S('net_revenue_margin', 'Net revenue', 'teal'), S('net_profit_margin', 'Net profit', 'amber')],
   },
   {
-    id: 'fin.perdollar', tab: 'financials/results', span: 6, title: 'Revenue and profit per $1 traded',
-    info: "Gross revenue, net revenue and profit divided separately by the same period’s trading volume. One basis point equals $1 per $10,000 traded.",
+    id: 'fin.perdollar', tab: 'financials/results', span: 6, title: 'Revenue and profit per $1M traded',
+    info: "Gross revenue, net revenue and net profit per $1M of trading volume in each report. One basis point equals $100 per $1M traded.",
     source: 'Variational reports', file: 'financials', shape: 'periods',
-    unit: 'bps', agg: 'last', mark: 'line',
-    series: [S('spreads_bps', 'Gross revenue', 'blue'), S('net_revenue_bps', 'Net revenue', 'teal'), S('net_profit_bps', 'Net profit', 'amber')],
+    unit: 'usdPerMillion', agg: 'last', mark: 'line',
+    series: [S('spreads_paid', 'Gross revenue', 'blue'), S('net_revenue', 'Net revenue', 'teal'), S('net_profit', 'Net profit', 'amber')],
   },
   {
     id: 'fin.daily', tab: 'financials/results', span: 12, title: 'Implied gross revenue',

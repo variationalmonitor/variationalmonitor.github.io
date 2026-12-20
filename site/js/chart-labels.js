@@ -25,6 +25,7 @@ export function detailAction(id, view, cfg) {
 
 export function readable(m, i) {
   if (!m?.pick || i < 0) return false;
+  if(m.execution) return !!m.cats[i];
   if (m.type === 'waterfall') return !!m.period;
   return m.type === 'time' && m.series.some(s => !s.hidden && Number.isFinite(s.values?.[i]));
 }

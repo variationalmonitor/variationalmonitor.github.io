@@ -160,3 +160,73 @@ a.ins-tk { display: inline-flex; align-items: center; gap: var(--sp-1); }
  .ins.is-analysis .tbl-mk tr>:first-child {padding-left:7px}
  .ins.is-analysis .tbl-mk tr>:last-child {padding-right:7px}
 }
+
+.ins [data-k^='ex-'] .card-t,.ins [data-k^='rev-'] .card-t {align-items:center}
+.ins .rd-value{display:flex;align-items:baseline;flex-wrap:wrap;column-gap:var(--sp-3);margin-bottom:var(--sp-4)}
+.ins .rd-value .hl-v{font-variant-numeric:var(--nums)}
+.ins .rd-value .hl-l{white-space:nowrap}
+.ins .rd-block{margin-inline:calc(-1 * var(--sp-5));padding-top:var(--sp-1)}
+.ins .rd-list{border-collapse:collapse;border-spacing:0;width:100%;font-weight:var(--fw-text);font-size:var(--fs-12);font-variant-numeric:var(--nums);white-space:nowrap}
+.ins .rd-list th,.ins .rd-list td{padding:10px 5px;text-align:right;vertical-align:middle;line-height:var(--lh-13)}
+.ins .rd-list th{font-weight:var(--fw-text)}
+.ins .rd-list tr>:first-child{text-align:left;padding-left:var(--sp-5)}
+.ins .rd-list tr>:last-child{padding-right:var(--sp-5)}
+.ins .rd-list tbody td{font-family:var(--mono);font-weight:var(--fw-label);letter-spacing:var(--tr-12)}
+.ins .rd-list thead{background:var(--fill);color:var(--text-2)}
+.ins .rd-list thead th{font-size:var(--fs-11);font-weight:var(--fw-label)}
+.ins .rd-list tbody tr{border-top:1px solid var(--line)}
+.ins .rd-list tbody tr:last-child>*{padding-bottom:0}
+.ins .rd-list tbody tr:hover{background:var(--fill)}
+.ins .rd-quote{display:inline-grid;vertical-align:middle;min-width:46px;gap:3px;text-align:right}
+.ins .rd-track{background:var(--line-strong);height:3px;display:block;border-radius:var(--r-mark);overflow:hidden}
+.ins .rd-track i{background:var(--brand);display:block;height:100%}
+.ins [data-k='ex-trend'] .legend,.ins [data-k='rev-path'] .legend{justify-content:center;gap:var(--sp-4)}
+.ins [data-k='ex-trend'] .plot,.ins [data-k='rev-path'] .plot {height:170px;min-height:170px;flex:0 0 170px}
+.q-dot[data-quote-focus]{box-shadow:0 0 0 1.5px var(--card-solid),0 0 0 2.5px var(--text),0 0 0 6px var(--brand-fill);z-index:2}
+.card.ins-room:is([data-card="rt.trend"],[data-card="ex.venue"]) {margin-right:var(--ins-room);width:auto;min-width:0}
+.card.ins-room:is([data-card="rt.trend"],[data-card="ex.venue"]) > .card-body{margin-right:0}
+.card.ins-room:is([data-card="rt.trend"],[data-card="ex.venue"]) .card-head{flex-wrap:wrap}
+@media(max-width:480px){
+ .ins .rd-block{margin-inline:calc(-1 * var(--sp-4))}
+ .ins .rd-list tr>:first-child{padding-left:var(--sp-4)}
+ .ins .rd-list tr>:last-child{padding-right:var(--sp-4)}
+ .ins .rd-list th,.ins .rd-list td{padding-inline:3px}
+}
+@media(max-width:359px){
+ .ins .rd-list{font-size:var(--fs-11)}
+ .ins .rd-list tr>:first-child{padding-left:var(--sp-2)}
+ .ins .rd-list tr>:last-child{padding-right:var(--sp-2)}
+ .ins .rd-list th,.ins .rd-list td{padding-inline:2px}
+}
+
+.page:has(>.ins-room:is([data-card="ex.venue"],[data-card="rt.trend"]))>.span-12:not(.ins-room) {margin-right:var(--rd-offset,0px); min-width:0;}
+@media(min-width:961px) and (max-width:1279px){.ins.has-depth:not(.is-analysis){width:clamp(342px,34vw,432px)}}
+@media(min-width:761px) and (max-width:960px){
+.ins.has-depth{top:auto;left:var(--rail-w);width:auto;max-height:56dvh;transition:max-height var(--t-mid) var(--ease);border-radius:var(--r-card) var(--r-card) 0 0}
+.ins.has-depth.is-tall{max-height:74dvh}
+.ins.has-depth .ins-grip{flex:none;display:flex;align-items:center;justify-content:center;height:20px;touch-action:none;cursor:grab}
+.ins.has-depth .ins-grip>span{width:36px;height:4px;border-radius:var(--r-sm);background:var(--line-hover)}
+.ins.has-depth .ins-head{padding-top:0}
+}
+
+.rd-pairs+.rd-pairs{margin-top:var(--sp-4)}
+.ins .rd-pairs .rd-list {table-layout:fixed}
+.ins .rd-pairs .rd-list th:first-child{width:34%}
+.ins .rd-pairs .rd-list th:last-child{width:36%}
+.ins .rd-pairs .rd-list thead th:first-child{color:var(--text-3);font-variant-numeric:var(--nums)}
+@media(max-width:360px){
+.ins.has-depth .ins-ctl .icon-btn{width:36px;padding-inline:4px}
+.ins.has-depth .ins-card .card-head{column-gap:2px}
+.ins.has-depth .ins-head .hl{row-gap:2px}
+.ins.has-depth .ins-head .ins-when{margin-top:8px}
+}
+
+@media (min-width:961px) and (max-width:1366px) {
+ .page>.card.ins-room[data-card="ex.venue"]:not(.quote-snapshot) .card-head .card-ctl {gap:4px;justify-content:flex-end}
+ .page>.card.ins-room[data-card="ex.venue"]:not(.quote-snapshot) .card-ctl .ctl {padding-inline:6px;gap:2px}
+}
+@media(min-width:961px) and (max-width:1180px){
+ .page>.card.ins-room[data-card="ex.venue"]:not(.quote-snapshot) .card-head .card-ctl{display:grid;grid-template-columns:repeat(3,max-content) 28px;grid-auto-flow:row;justify-content:start;width:100%}
+ .page>.card.ins-room[data-card="ex.venue"]:not(.quote-snapshot) .cam{grid-column:4;grid-row:1}
+ .page>.card.ins-room[data-card="ex.venue"]:not(.quote-snapshot) .more{grid-column:4;grid-row:2}
+}

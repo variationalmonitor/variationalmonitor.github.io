@@ -831,8 +831,10 @@ async function refresh() {
         reset();
         await loadMeta();
         await Promise.all(cards.map(c => c.update()));
-        // Recalculate the selected week's detail from the same refreshed files as its chart.
-        if (inspecting && tab === 'omni/retention') (await inspector()).refresh();
+        // An open detail panel must follow the same publish as its parent chart.
+        if (inspecting && ['omni/retention', 'omni/execution', 'financials/results'].includes(tab)) {
+          (await inspector()).refresh();
+        }
         const page = pageOf(tab);
         if ((page.few || page.state || page.phaseFrom) && !sub) {
           await layoutFile(page);

@@ -1051,3 +1051,13 @@ tr[data-retention-focus] > * {background:var(--brand-fill)}
 
 
 .q-missing {position:absolute;top:50%;transform:translateY(-50%);font-size:11px;color:var(--text-3)}
+
+.tip-rows.payer-tip{grid-template-columns:8px 1fr auto auto;gap:4px 8px;align-items:baseline}
+.payer-tip .p-desc{display:contents}
+.payer-tip .p-desc .tip-key{align-self:center}
+.payer-tip .p-desc .tip-n{color:var(--text);font-weight:500}
+.payer-tip .p-head .tip-v{font:var(--fw-label) var(--fs-11)/var(--lh-11) var(--sans);color:var(--text-3)}
+.payer-tip .p-desc.p-sub span{color:var(--text-2);font-size:var(--fs-11);font-weight:400}
+.payer-tip .p-desc.p-sub .tip-n{padding-left:6px}
+.payer-tip .p-sub + .p-main::before,.payer-tip .p-sub + .p-total::before{content:'';grid-column:1/-1;height:1px;margin:3px 0;background:var(--line-strong)}
+@media(max-width:368px){.tip-rows.payer-tip{column-gap:6px}.tip-rows.payer-tip .tip-n,.tip-rows.payer-tip .tip-v{font-size:11px}}

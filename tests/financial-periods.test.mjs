@@ -80,13 +80,14 @@ test('calendar volume accepts only observed Omni or Variational days with aligne
   }
 });
 
-test('the displayed fallback owns both card links across refresh, navigation and range changes', async () => {
+test('the displayed fallback owns all three financial links across refresh, navigation and range changes', async () => {
   globalThis.document = {createElement: () => ({getContext: () => ({})}), addEventListener() {}};
   globalThis.window = {addEventListener() {}};
   globalThis.ResizeObserver = class {};
   const { Card, applyParams, paramsOf } = await import('../site/js/card.js');
   const table = CATALOG.find(c => c.id === 'fin.table');
   const waterfall = CATALOG.find(c => c.id === 'fin.waterfall');
+  const history = CATALOG.find(c => c.id === 'fin.cumulative');
   const changed = [];
   const app = { G: {range: 'all'}, meta: {data_as_of: '2024-04-07'}, reparam: e => changed.push(e.id) };
   const draw = rows => Card.prototype.viewOf.call({}, table, {periods:rows}, {}, app, false, 0);
@@ -96,18 +97,24 @@ test('the displayed fallback owns both card links across refresh, navigation and
     assert.equal(draw(reports).cols.find(c => c.focus).key, '2024-02');
     assert.equal(link(waterfall), 'comparison=month&period=2024-02');
     assert.equal(link(table), link(waterfall));
+    assert.equal(link(history), link(waterfall));
     const longer = [...reports, report(71, 14), report(85, 14)];
     assert.equal(draw(longer).cols.find(c => c.focus).key, '2024-02');
     applyParams(table, new URLSearchParams(url.replace('13', '03')));
     assert.equal(draw(longer).cols.find(c => c.focus).key, '2024-03');
   }
-  assert.deepEqual(changed, ['fin.waterfall', 'fin.table', 'fin.waterfall', 'fin.table']);
+  const owners = ['fin.waterfall', 'fin.table', 'fin.cumulative'];
+  assert.deepEqual(changed, [...owners, ...owners]);
   applyParams(table, new URLSearchParams('period=range'));
   assert.equal(draw(reports).activePeriod, 0);
   app.G.range = '30d';
   assert.equal(draw(reports).activePeriod, 2);
   assert.equal(link(table), 'period=' + reports.at(-1).end);
   assert.equal(link(waterfall), link(table));
+  assert.equal(link(history), link(table));
+  applyParams(history, new URLSearchParams('comparison=quarter&period=2024-01'));
+  assert.equal(link(waterfall), 'comparison=quarter&period=2024-01');
+  assert.equal(link(table), link(waterfall));
   applyParams(table, new URLSearchParams());
   assert.equal(link(waterfall), '');
 });

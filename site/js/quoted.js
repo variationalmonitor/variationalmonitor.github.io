@@ -353,6 +353,7 @@ export class QuotedPanel {
      if(p.ids.length>1&&!parts.length)parts.push('Shared contract');
      if(parts.length)tip.append(h('div',{class:'q-aside',text:parts.join(' / ')}));
    }
+   tip.append(h('div',{class:'detail-cue',text:(matchMedia('(pointer:coarse)').matches?'Tap':'Click')+' for execution details'}));
    tip.hidden=false;
    const anchor=btn.getBoundingClientRect(),box=host.getBoundingClientRect(),gap=narrow?13:18;
    const x=anchor.left+anchor.width/2,y=anchor.top+anchor.height/2;
@@ -407,6 +408,7 @@ export class QuotedPanel {
    const {bands,diam,ticks}=drawn;
    const firstBand=bands.findIndex(b=>b.marks.length);
    const area=h('div',{class:'q-area'});plot.append(area);
+   const at=new URLSearchParams(location.search).get('detail');
    const guides=h('div',{class:'q-guides','aria-hidden':'true',style:{left:left+'px',right:right+'px'}});
    area.append(guides);
    for(const x of ticks)guides.append(h('i',{style:{left:x.x+'px'}}));
@@ -425,6 +427,7 @@ export class QuotedPanel {
          onfocus:e=>{if(e.currentTarget.matches(':focus-visible'))focusDot(p)},
          onblur:()=>{if(!locked&&active===p)clear()}});
         p.button=button;track.append(button);
+        if(at&&p.ids.includes(at)&&document.querySelector('.ins:not([hidden])'))button.setAttribute('data-quote-focus','');
       }
       const getClosest=e=>{
        const r=track.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top-b.height/2;
@@ -442,7 +445,7 @@ export class QuotedPanel {
       track.onpointerleave=()=>{if(!locked)clear()};
       track.onclick=e=>{
         const p=e.detail===0?b.marks.find(m=>m.button===e.target):getClosest(e);
-        if(!p||p===locked)clear();else focusDot(p,true);
+        clear();if(p)plot.dispatchEvent(new CustomEvent('vm:pick',{bubbles:true,detail:{quote:p.row.id}}));
       };
    }
    const mark=h('span',{class:'q-water','aria-hidden':'true',text:'varmonitor.xyz'});area.append(mark);

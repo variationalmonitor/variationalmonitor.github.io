@@ -9,7 +9,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from itertools import chain
 
-from . import payer_migration, retention_activity, spreads, trader_cohorts as trade
+from . import payer_attribution, payer_migration, retention_activity, spreads, trader_cohorts as trade
 
 NAME = "size-cohorts"
 TRENDS = retention_activity.NAME
@@ -60,7 +60,7 @@ def tail_days(doc):
         yield trade.day(day), paid, {w: bisect_right(edges, v) for w, v in settled.items()}
 
 
-def weekly_inputs(days, daily, periods, close):
+def weekly_inputs(days, daily, periods, close, attribution=None):
     """Reprice each day when a report supersedes the provisional share. Discard the unfinished week."""
     col = daily["columns"].index("fees_to_treasury_spread_usd")
     totals = {r[0]: r[col] for r in daily["rows"] if not r[3]}
@@ -80,8 +80,10 @@ def weekly_inputs(days, daily, periods, close):
         factor = Decimal(1) / Decimal(str(share))
         if factor == int(factor):
             factor = int(factor)
-        for owner, micro in paid.items():
-            amounts[owner] += micro * factor
+        gross = {owner: micro * factor for owner, micro in paid.items()}
+        amounts.update(gross)
+        if attribution is not None:
+            attribution.observe(d, gross)
         if d.weekday() == 6:
             if d >= trade.FIRST + WEEK:
                 require(amounts.keys() == tier.keys() and all(0 <= t <= len(BAL) for t in tier.values()),
@@ -125,10 +127,21 @@ def split_week(weeks, groups, ends, i, paid, weekly_days):
     for owner, tier in groups[end].items():
         balances[tier].add(owner)
     result["balance"] = [measure(label, group, base, later) for label, group in zip(BAL_LABELS, balances)]
+    partitions = {"balance": balances}
     if paid is not None:
         result["spend"] = [measure(label, group, base, later) for label, group in zip(PAY_SPLIT, paid)]
         frequency = bands(base, [weekly_days[d] for d in ends[i-3:i+1]], FREQ_EDGES)
         result["frequency"] = [measure(label, group, base, later) for label, group in zip(FREQ_LABELS, frequency)]
+        partitions.update(spend=paid, frequency=frequency)
+    # Use the same frozen memberships as the comparison cards. The combined
+    # largest bands are computed directly for the matching inspector selection.
+    attribution = {}
+    for kind, groups in partitions.items():
+        for i, members in enumerate(reversed(groups)):
+            attribution[kind + str(i)] = payer_attribution.movement(base, later[0], members)
+        if kind != "frequency":
+            attribution[kind + "6"] = payer_attribution.movement(base, later[0], groups[-2] | groups[-1])
+    result["attribution"] = attribution
     return result
 
 
@@ -145,7 +158,8 @@ def build_bundle(source, fin, close_day, reference, first_trade=None):
     require(daily["coverage"]["last_complete_day"] == close_day, "daily snapshot close differs")
     activity = retention_activity.Activity(close)
     days = activity.observe(chain(seed_days(seed), tail_days(tail)))
-    weeks, groups = weekly_inputs(days, daily, fin["periods"], close)
+    ledger = payer_attribution.Ledger(fin["periods"], close, activity.first) if first_trade is not None else None
+    weeks, groups = weekly_inputs(days, daily, fin["periods"], close, ledger)
     ends = sorted(weeks)
     require(len(ends) > 1 and all(b-a == WEEK for a, b in zip(ends, ends[1:])), "incomplete weekly history")
     rows, payer_counts = [], {}
@@ -179,6 +193,9 @@ def build_bundle(source, fin, close_day, reference, first_trade=None):
         migration = dict(as_of=doc["as_of"], through=doc["through"], weeks=migrations)
         payer_migration.check_public(migration, doc, outputs[TRENDS])
         outputs[payer_migration.NAME] = migration
+        attribution = ledger.build()
+        payer_attribution.check_public(attribution, fin["periods"])
+        outputs["financials"] = dict(fin, attribution=attribution)
     return outputs
 
 
@@ -221,7 +238,7 @@ def check_public(doc):
     require(doc["as_of"] == trade.stamp(end), "timestamp differs from weekly close")
     expected = date(2026, 2, 1)
     for week in doc["weeks"]:
-        require(set(week) == {"end", "spend", "balance", "frequency"}
+        require(set(week) == {"end", "spend", "balance", "frequency", "attribution"}
                 and trade.day(week["end"]) == expected, "invalid baseline")
         span = (end - expected).days // 7
         require(span > 0 and end.weekday() == 6, "incomplete week")
@@ -240,5 +257,43 @@ def check_public(doc):
         for i, bounds in enumerate(zip(*ranges)):
             require(max(lo for lo, _ in bounds) <= min(hi for _, hi in bounds),
                     ("baseline" if i == 0 else "returning") + " dollars differ")
+        check_attribution(week)
         expected += WEEK
     require(expected == end, "missing baseline")
+
+
+def check_attribution(week):
+    expected = {}
+    for kind in ("balance", "spend", "frequency"):
+        rows = week[kind]
+        for i, row in enumerate(reversed(rows)):
+            expected[kind + str(i)] = [row]
+        if rows and kind != "frequency":
+            expected[kind + "6"] = rows[-2:]
+    attribution = week["attribution"]
+    require(isinstance(attribution, dict) and set(attribution) == set(expected), "invalid attribution groups")
+    for key, rows in expected.items():
+        value = attribution[key]
+        payer_attribution.check_movement(value)
+        require(value["count"] == sum(r["n"] for r in rows)
+                and value["back"] == sum(r["active"][0] for r in rows), "attribution counts differ")
+        for field, amounts in (("prior", [r["base"] for r in rows]), ("now", [r["revenue"][0] for r in rows])):
+            require(abs(amount_cents(value[field]) - sum(map(amount_cents, amounts))) <= len(rows) - 1,
+                    "attribution dollars differ")
+    for kind in ("balance", "spend"):
+        if not week[kind]:
+            continue
+        combined = attribution[kind + "6"]
+        for field in ("continuing", "inactive"):
+            amounts = [payer_attribution.cents(attribution[kind + str(i)][field]) for i in (0, 1)]
+            require(abs(payer_attribution.cents(combined[field]) - sum(amounts)) <= 1, "combined attribution dollars differ")
+    # Every partition covers the same prior-week wallets. Signed movement totals
+    # may differ by at most the independent rounding in each band.
+    for field in ("continuing", "inactive"):
+        bounds = []
+        for kind in ("balance", "spend", "frequency"):
+            rows = week[kind]
+            if rows:
+                total = sum(payer_attribution.cents(attribution[kind + str(i)][field]) for i in range(len(rows)))
+                bounds.append((2 * total - len(rows), 2 * total + len(rows)))
+        require(max(lo for lo, _ in bounds) <= min(hi for _, hi in bounds), "attribution dollars differ across partitions")

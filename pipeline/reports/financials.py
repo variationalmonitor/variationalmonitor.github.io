@@ -201,9 +201,16 @@ def check(fin: dict) -> list[str]:
             "net_revenue_bps", "net_profit_bps", "olp_bps", "cost_share", "net_revenue_margin",
             "net_profit_margin", "rewards_share", "treasury_share", "treasury_inflow_onchain",
             "lifetime_olp_pnl", "source_url", "notes"]
-    if sorted(fin.keys()) != ["annualised", "as_of", "cumulative", "lifetime_olp_pnl", "olp_summary", "periods"]:
+    if sorted(fin.keys() - {"attribution"}) != ["annualised", "as_of", "cumulative", "lifetime_olp_pnl", "olp_summary", "periods"]:
         errors.append("financials: top-level keys %s" % sorted(fin.keys()))
         return errors
+    if "attribution" in fin:
+        from .payer_attribution import check_public
+        try:
+            check_public(fin["attribution"], fin["periods"])
+        except (ValueError, KeyError, TypeError, IndexError, OverflowError):
+            errors.append("financials: invalid payer attribution")
+            return errors
     last_end = None
     for p in fin["periods"]:
         tag = "financials %s" % p.get("end")

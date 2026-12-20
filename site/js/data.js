@@ -107,7 +107,14 @@ async function fetchJson(name) {
 }
 
 export function load(name) {
-  if (!cache.has(name)) cache.set(name, fetchJson(name).then(v => { ready.set(name, v); return v; }));
+  if (!cache.has(name)) {
+    const request = fetchJson(name).then(v => {
+      // A refresh or pin can supersede an in-flight response before it arrives.
+      if (cache.get(name) === request) ready.set(name, v);
+      return v;
+    });
+    cache.set(name, request);
+  }
   return cache.get(name);
 }
 /** A file that has already arrived, without waiting; undefined until then. */

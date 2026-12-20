@@ -381,7 +381,12 @@ def check() -> int:
         errors.append("financials.json is a fixture")
     else:
         errors += financials.check(fin)
-        if fin != financials.build(records, spreads.load_treasury(SITE_DATA)[0]):
+        # Reports reconstruct every statement field. The gate separately rebuilds all
+        # payer movements (including this file's attribution) from the private daily ledger.
+        if "attribution" not in fin:
+            errors.append("financials.json is missing payer attribution")
+        statement = {k: v for k, v in fin.items() if k != "attribution"}
+        if statement != financials.build(records, spreads.load_treasury(SITE_DATA)[0]):
             errors.append("financials.json differs from a rebuild from reports.json and treasury.json")
         errors += spreads.check(read_json_or_none(SITE_DATA / "spreads_daily.json"), fin, SITE_DATA)
         sd, rc = read_json_or_none(SITE_DATA / "spreads_daily.json"), read_json_or_none(SITE_DATA / "revenue_check.json")

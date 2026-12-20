@@ -235,7 +235,7 @@ function timeOption(m, W, H, small) {
   const ring = stackedBars && band >= 6 ? 1 : 0;
   const gap = ring ? 0 : band >= 6 ? 2 : band >= 3 ? 1 : 0;
   // every bar caps at 24px; paired bars stand side by side, two to a slot. Only the data end is rounded, 2px.
-  const barW = m.paired ? clamp((band - 8) / bars.length - 2, 1, 20) : clamp(band - gap, 0.5, 24);
+  const barW = m.payerRows && m.paired && bars.length>0 ? clamp(band * .36,2,23) : m.paired ? clamp((band - 8) / bars.length - 2, 1, 20) : clamp(band - gap, 0.5, 24);
   const rad = Math.min(2, barW / 4);
   const outerPos = new Array(n).fill(-1), outerNeg = new Array(n).fill(-1);
   bars.forEach((s, si) => s.draw.forEach((v, i) => { if (v > 0) outerPos[i] = si; else if (v < 0) outerNeg[i] = si; }));
@@ -288,13 +288,13 @@ function timeOption(m, W, H, small) {
       const lit = (c, k) => ({ type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: lighten(c, k * 0.36) }, { offset: 1, color: lighten(c, k * 0.04) }] });
       const lastI = lastOf(s.draw);
       return {
-        ...common, type: 'bar', stack: m.paired ? `bar${si}` : 'bars', stackStrategy: 'samesign', barWidth: barW, barGap: m.paired ? '12%' : undefined, barMinHeight: 0,
+        ...common, type: 'bar', stack: m.paired ? `bar${si}` : 'bars', stackStrategy: 'samesign', barWidth: barW, barGap: m.payerRows&&m.paired?'19%':m.paired ? '12%' : undefined, barMinHeight: 0,
         itemStyle: { color: lit(color, 0.2), opacity: s.opacity ?? 1, borderColor: t.card, borderWidth: ring },
         emphasis: { itemStyle: { color: lit(color, 0.4) } },
         data: s.draw.map((v, i) => (v == null ? null : {
           value: v,
           itemStyle: {
-            ...(i === lastI && s.id !== 'notsplit' ? { color: lit(color, 0.42) } : {}),
+            ...(!m.payerRows && i === lastI && s.id !== 'notsplit' ? { color: lit(color, 0.42) } : {}),
             // `bySign`: above zero in the up colour, below in the down (net buy volume, spec 42)
             ...(s.bySign ? { color: lit(v >= 0 ? t.up : t.down, i === lastI ? 0.42 : 0.2) } : {}),
             borderRadius: m.paired ? (v >= 0 ? [rad, rad, 0, 0] : [0, 0, rad, rad]) : outerPos[i] === si ? [rad, rad, 0, 0] : outerNeg[i] === si ? [0, 0, rad, rad] : 0,
@@ -320,7 +320,7 @@ function timeOption(m, W, H, small) {
       symbolSize: s.path ? (_, p) => { const i = p.dataIndex; return s.draw[i] != null && (s.gappy || (s.path[i - 1] == null && s.path[i + 1] == null)) ? 7 : 0; } : s.gappy ? 7 : 8,
       lineStyle: primary(s)
         ? { color: s.color === 'blue' ? accentLine : color, width: 2, cap: 'round', join: 'round', opacity: s.faint ? 0.5 : 1, shadowBlur: 5, shadowColor: alpha(color, 0.23) }
-        : { color, width: s.dim ? 1.5 : 2, cap: 'round', join: 'round', opacity: s.faint ? 0.5 : 1 },
+        : { color, width: m.payerRows&&!m.iso ? 1.65 : s.dim ? 1.5 : 2, cap: 'round', join: 'round', opacity: s.faint ? 0.5 : 1 },
       itemStyle: { color, borderColor: t.card, borderWidth: s.gappy ? 1.5 : 2, opacity: s.faint ? 0.5 : 1 },
       areaStyle: s === wash ? { color: gradient(color, s.faint ? 0.1 : 0.225), origin: 'start' } : area ? { color, opacity: s.wash ?? 0.1 } : undefined,
       emphasis: { scale: false, lineStyle: { width: primary(s) ? 2.5 : s.dim ? 1.5 : 2 }, areaStyle: s === wash ? { color: gradient(color, s.faint ? 0.1 : 0.225), origin: 'start' } : area ? { color, opacity: s.wash ?? 0.1 } : undefined },
@@ -671,7 +671,7 @@ export async function drawCharts(before) {
 // ---------- the inspector (inspect.js): what a click opens, and the marker at the date its panel is open on ----------
 // a time chart's bar or point, and the period a waterfall shows, on a card that says what its click opens (the catalog's
 // `drill`, card.js `pick`): a card with nothing more to say about a date than its own figure is not clickable
-const pickable = m => !!m && m.pick === true && (m.type === 'time' || (m.type === 'waterfall' && !!m.period));
+const pickable = m => !!m && m.pick === true && (m.type === 'time' || m.execution || (m.type === 'waterfall' && !!m.period));
 let marked = null;
 /** Mark a day or a half-hourly reading on every time chart on the page (null clears it); a chart drawn later keeps it. */
 export function markAt(key) {
@@ -1207,6 +1207,23 @@ function tipContent(m, i) {
     ev.forEach(e => out.push(el('div', 'tip-e', e.label)));
     const rows = el('div', 'tip-rows');
     const vis = m.series.filter(s => !s.hidden && s.values[i] != null);
+    if(m.payerRows?.[i]){
+      const details=m.payerRows[i],v=(n)=>fmt(n,'usd',{sign:true});
+      rows.classList.add('payer-tip');
+      const entry=(label,count,amount,kind,s)=>{
+        const row=el('div','p-desc '+kind),key=el('i','tip-key '+(s?.mark==='bar'?'sq':''));
+        if(s)key.style.background=colorOf(s.color);else key.style.visibility='hidden';
+        row.append(key,el('span','tip-n',label),el('span','tip-v',count),el('span','tip-v',amount));
+        rows.append(row);
+      };
+      if(!m.iso||m.iso!=='net')entry('','Wallets','Change','p-head');
+      for(const s of vis){
+        entry(s.label,'',v(s.values[i]),s.id==='net'?'p-total':'p-main',s);
+        for(const [name,amount,n,group] of details)if(group===s.id)
+          entry(name,fmt(n,'count'),v(amount),'p-sub');
+      }
+      return [...out,rows];
+    }
     if (m.tierDetails?.[i] && vis.length) {
       rows.classList.add('tier-rows');
       for (const s of vis) {
