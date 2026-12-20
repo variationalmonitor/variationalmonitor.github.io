@@ -37,8 +37,12 @@ UTC_STAMP = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z')
 def utc(value):
     if not isinstance(value, str) or not UTC_STAMP.fullmatch(value):
         return None
+    # Omni also emits nanoseconds. Match datetime's microsecond precision on
+    # the Mac standby, where Python 3.9 rejects nine fractional digits.
+    seconds, dot, fraction = value[:-1].partition('.')
+    stamp = seconds + ('.' + fraction[:6].ljust(6, '0') if dot else '')
     try:
-        return datetime.fromisoformat(value[:-1] + '+00:00').astimezone(timezone.utc)
+        return datetime.fromisoformat(stamp + '+00:00')
     except ValueError:
         return None
 

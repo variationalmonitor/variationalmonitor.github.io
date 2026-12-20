@@ -79,6 +79,16 @@ class ExecutionDepth(unittest.TestCase):
         depth.check_documents(output)
         return output
 
+    def test_nanosecond_snapshot_precision_on_the_standby(self):
+        for fraction, micro in [('1', 100000), ('123', 123000), ('123456', 123456), ('123456789', 123456)]:
+            self.assertEqual(depth.utc(AS_OF[:-1] + '.' + fraction + 'Z'), END.replace(microsecond=micro))
+        for suffix in ('.Z', '.1234567890Z', '.123+00:00', '.123456789'):
+            self.assertIsNone(depth.utc(AS_OF[:-1] + suffix))
+        self.snapshot(0, quote={'updated_at': depth.iso(END-timedelta(seconds=15))[:-1]+'.012345678Z',
+                                'size_100k': {'bid': '99.99', 'ask': '100.01'}})
+        doc = self.build([market('EURUSD-SWAP')], samples([]))
+        self.assertEqual(rows(doc)['EURUSD-SWAP']['sizes']['100k']['omni']['quoted_n'], 1)
+
     def test_current_window_own_quotes_and_exact_matched_fee_cohort(self):
         records = [line(age) for age in list(range(9)) + [48]]
         # One fee not verified, one quote outside an exact 45-second match. A duplicate
