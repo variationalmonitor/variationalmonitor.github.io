@@ -83,6 +83,29 @@ function nextWeek(rows,labels,wanted){
   }
   return {n:sum(r=>r.n),returned:sum(r=>r.active[0]),base:sum(r=>r.base),earned:sum(r=>r.revenue[0])};
 }
+// Keep the axes on four aligned intervals. Show at least 40 percentage
+// points on the trader axis so a quiet week doesn't fill the plot.
+function retentionAxes(series) {
+  const axes = [];
+  for (const s of series) {
+    const values = s.draw.filter(Number.isFinite);
+    if (s.hidden || !values.length) continue;
+    s.yAxisIndex = axes.length;
+    if (s.id === 'traders') {
+      const low = Math.min(...values);
+      const min = [0.6, 0.4, 0.2].find(floor => low >= floor + 0.02) ?? 0;
+      axes.push({ position: 'left', color: 'brand', min, max: 1 });
+    } else {
+      // 100% is last week's revenue. Leave room for expansion without clipping spikes.
+      const peak = Math.max(1, ...values);
+      const unit = 10 ** Math.floor(Math.log10(peak));
+      const max = [1, 2, 3, 4, 6, 8, 10].map(n => n * unit).find(n => n >= peak);
+      axes.push({ position: 'right', color: 'teal', min: 0, max, reference: 1 });
+    }
+  }
+  return axes.length ? axes : null;
+}
+
 function buildTierTrend(cfg,file,st,app) {
   const labels=GROUPS[cfg.tier], wanted=labels[Number(cfg.segment.slice(cfg.tier.length))];
   const end=file.through, days=rangeDays(app.G.range,end);
@@ -115,6 +138,7 @@ function buildTierTrend(cfg,file,st,app) {
   const notes=[{balance:'Collateral is settled USDC at the prior Sunday close.',spend:'Tiers use 28 days of implied gross revenue through the prior Sunday.',frequency:'Frequency counts trading days in the 28 days through the prior Sunday.'}[cfg.tier],
     'Implied revenue equals spread collections divided by the Treasury share. Weeks with no qualifying traders have no retention rate.'];
   return {type:'time',unit:'pct',x,grain:'wk',cat:x.length>1,range:app.G.range,legend,iso,series,stacked:false,tierDetails,headline:null,notes,observedThrough:end,
+    valueAxes:retentionAxes(series),
     table:()=>({cols:[{label:'Week ended (UTC)'},...[...series,...tipExtra].map(s=>({label:s.label,num:true}))],
       rows:x.map((d,i)=>[fmtDate(d.to),...[...series,...tipExtra].map(s=>fmt(s.values[i],s.unit||'pct'))]).reverse()})};
 }

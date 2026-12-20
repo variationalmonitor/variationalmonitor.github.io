@@ -171,14 +171,16 @@ function timeOption(m, W, H, small) {
   const endFont = `500 11px ${t.sans}`;
   const lineOnly = (vis.length > 0 && vis.every(s => s.mark === 'line' || s.mark === 'marker')) || (!!m.candles && !vis.length);
   // a line keeps room at the right for the halo round its last point; bars run to the card's text edge
-  const right = ends.length ? Math.ceil(Math.max(...ends.map(s => textWidth(s.label, endFont)))) + 16 : hasBars ? 0 : 12;
+  const endRoom = ends.length ? Math.ceil(Math.max(...ends.map(s => textWidth(s.label, endFont)))) + 16 : hasBars ? 0 : 12;
 
   // The value axis: three or four round steps, so a plot carries four or five grid lines. A line
   // chart runs from a round value just below its minimum in view to one just above its maximum (a tenth of the span
   // as padding), and takes in zero only when the series cross it; bars and areas always start at zero.
   let yLo = m.yMin, yHi = m.yMax, yStep;
   const fix = v => +v.toPrecision(12);
-  if (yLo === undefined && yHi === undefined) {
+  if (m.valueAxes) {
+    yLo = m.valueAxes[0].min; yHi = m.valueAxes[0].max; yStep = fix((yHi - yLo) / 4);
+  } else if (yLo === undefined && yHi === undefined) {
     let lo = Infinity, hi = -Infinity;
     if (m.stacked) {
       m.x.forEach((_, i) => {
@@ -210,7 +212,23 @@ function timeOption(m, W, H, small) {
   const yFmt = axisFmt(m.unit, yLo ?? 0, yHi ?? 1, yStep, { abs: m.absAxis });
   const yTicks = yStep ? Array.from({ length: Math.round((yHi - yLo) / yStep) + 1 }, (_, k) => fix(yLo + k * yStep)) : [];
   const labW = Math.ceil(Math.max(24, ...yTicks.map(v => textWidth(yFmt(v), `400 11px ${t.sans}`))));
-  const plotW = Math.max(40, W - labW - 12 - right);
+  // Measure both sides before placing date labels. Only the first scale draws
+  // the grid, and either side can stand alone when a legend item is isolated.
+  const scales = m.valueAxes?.map(({ position, color, min, max }, index) => {
+    const interval = fix((max - min) / 4);
+    const formatter = axisFmt(m.unit, min, max, interval);
+    const widths = [0, 1, 2, 3, 4].map(i => textWidth(formatter(min + i * interval), `400 11px ${t.sans}`));
+    return {
+      type: 'value', position, min, max, interval, splitNumber: 4,
+      axisLine: { show: false }, axisTick: { show: false },
+      splitLine: { show: index === 0, lineStyle: { color: GRID, width: 1 } },
+      axisLabel: { ...baseAxisLabel(t), color: colorOf(color), align: position,
+        margin: Math.ceil(Math.max(...widths)) + (W < 360 ? 8 : 12), formatter },
+    };
+  });
+  const left = scales ? scales.find(a => a.position === 'left')?.axisLabel.margin ?? 12 : labW + 12;
+  const right = scales?.find(a => a.position === 'right')?.axisLabel.margin ?? endRoom;
+  const plotW = Math.max(40, W - left - right);
   const band = plotW / n;
   // first and last x labels: a bar chart centres them under their bars when there is room; a line chart, or a
   // category axis whose slots are narrower than a label, aligns them to the plot's edges
@@ -221,7 +239,7 @@ function timeOption(m, W, H, small) {
   const alignMax = m.cat ? (ends.length || (hasBars && band >= tickW) ? null : 'right') : null;
   const tickFont = `400 11px ${t.sans}`;
   const geo = {
-    plotW, room: { left: labW + 12, right },
+    plotW, room: { left, right },
     place: i => (hasBars || m.pane ? (i + 0.5) * band : n > 1 ? i * plotW / (n - 1) : plotW / 2),
     measure: text => textWidth(text, tickFont),
   };
@@ -282,6 +300,7 @@ function timeOption(m, W, H, small) {
   const series = vis.map(s => {
     const color = colorOf(s.color);
     const common = { id: s.id, name: s.label, silent: true, z: s.dim ? 2 : 3, cursor: 'default' };
+    if (s.yAxisIndex != null) common.yAxisIndex = s.yAxisIndex;
     if (s.mark === 'bar') {
       const si = bars.indexOf(s);
       // a bar is lit from above: a lighter top running to its own colour at the base; the latest bar is lit brighter
@@ -399,19 +418,13 @@ function timeOption(m, W, H, small) {
     backgroundColor: 'transparent',
     textStyle: { fontFamily: t.sans },
     // the plot starts 12px past the widest tick label, which sits at the card's text edge; the dates take 24px beneath
-    grid: { left: labW + 12, right, top, bottom: 24, containLabel: false },
+    grid: { left, right, top, bottom: 24, containLabel: false },
     xAxis: m.positionAxis ? {
       type: 'value', min: 0, max: m.x.at(-1).position || 1, splitNumber: maxTicks,
       axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false },
       axisLabel: { show: false },
     } : xAxis,
-    yAxis: {
-      type: 'value', splitNumber: 4, min: yLo, max: yHi, interval: yStep,
-      axisLine: { show: false }, axisTick: { show: false },
-      splitLine: { lineStyle: { color: GRID, width: 1, type: 'solid' } },
-      // left-aligned at the card's text edge; the plot starts 12px past the widest label
-      axisLabel: { ...baseAxisLabel(t), align: 'left', margin: labW + 12, formatter: yFmt },
-    },
+    yAxis: scales ?? yAxis,
     series,
   };
 }
@@ -818,7 +831,7 @@ export class Chart {
     let i = s.draw.length - 1;
     while (i >= 0 && s.draw[i] == null) i--;
     if (i < 0) return;
-    const [cx, cy] = [this.xPixel(i), this.ec.convertToPixel({ yAxisIndex: 0 }, s.draw[i])];
+    const [cx, cy] = [this.xPixel(i), this.ec.convertToPixel({ yAxisIndex: s.yAxisIndex ?? 0 }, s.draw[i])];
     const ring = el('span', 'pulse');
     ring.style.left = `${cx}px`; ring.style.top = `${cy}px`;
     this.host.append(ring);
@@ -897,8 +910,19 @@ export class Chart {
     // bars say what one bar is: a small unit label at the top-left of the plot
     if (m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: `400 11px ${t.sans}` } });
     const px = i => this.xPixel(i);
-    const py = v => this.ec.convertToPixel({ yAxisIndex: 0 }, v);
+    const py = (v, s) => this.ec.convertToPixel({ yAxisIndex: s?.yAxisIndex ?? 0 }, v);
     const vis = m.series.filter(s => !s.hidden);
+    // Keep last week's revenue (100%) readable when a spike pushes it between
+    // regular ticks. A short tick belongs to this axis only, never across both.
+    m.valueAxes?.forEach(({ position, reference, min, max, color }, yAxisIndex) => {
+      if (position !== 'right' || !(min < reference && reference < max)) return;
+      const tick = 4 * (reference - min) / (max - min);
+      if (Math.abs(tick - Math.round(tick)) * r.height / 4 < 16) return;
+      const y = py(reference, { yAxisIndex }), x = r.x + r.width, fill = colorOf(color);
+      g.push({ type: 'line', silent: true, shape: { x1: x - 4, x2: x + 2, y1: y, y2: y }, style: { stroke: fill } },
+        { type: 'text', silent: true, x: this.w, y, style: { text: fmt(reference, m.unit, { axis: true }),
+          fill, font: `400 11px ${t.sans}`, textAlign: 'right', textVerticalAlign: 'middle' } });
+    });
     if (m.positionAxis) {
       const ends = { min: 'left', max: 'right' }, last = m.x.length - 1;
       const ticks = catTicks(m.x, r.width, false, ends, i => px(i) - r.x);
@@ -921,7 +945,7 @@ export class Chart {
       while (i >= 0 && s.draw[i] == null) i--;
       if (i < 1) return;
       // the primary line ends in the accent's cyan, where its gradient arrives
-      const c = s.color === 'blue' && (ending.length === 1 || s.strong) ? t.cyan : colorOf(s.color), cx = px(i), cy = py(s.draw[i]), op = s.faint ? 0.5 : 1;
+      const c = s.color === 'blue' && (ending.length === 1 || s.strong) ? t.cyan : colorOf(s.color), cx = px(i), cy = py(s.draw[i], s), op = s.faint ? 0.5 : 1;
       if (ending.length === 1) g.push({ type: 'circle', silent: true, z: 6, shape: { cx, cy, r: 9 }, style: { fill: alpha(c, 0.16 * op) }, ...late });
       g.push({ type: 'circle', silent: true, z: 7, shape: { cx, cy, r: 4 }, style: { fill: c, stroke: t.card, lineWidth: 2, opacity: op }, ...late });
     });
@@ -955,7 +979,7 @@ export class Chart {
         let i = s.draw.length - 1;
         while (i >= 0 && s.draw[i] == null) i--;
         if (i < 0) return null;
-        return { s, x: px(i), y: py(s.draw[i]) };
+        return { s, x: px(i), y: py(s.draw[i], s) };
       }).filter(Boolean).sort((a, b) => a.y - b.y);
       const H = 14, top = r.y + 2, bottom = r.y + r.height - 2;
       items.forEach((it, i) => { it.ly = i ? Math.max(it.y, items[i - 1].ly + H) : Math.max(top, it.y); });

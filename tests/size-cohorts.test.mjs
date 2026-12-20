@@ -190,6 +190,46 @@ test('weekly trends reset the cohort each week and preserve missing rates and to
   assert.equal(text(cells(weekly.body)[0][1]), '—');
 });
 
+test('weekly retention uses separate scales and leaves the values, export and dates unchanged', () => {
+  const input = { ...file, weeks: [
+    { end: '2026-11-29', balance: [row('≥$1M', 100, [90], 100, [163])] },
+    { end: '2026-12-06', balance: [row('≥$1M', 100, [69], 100, [39])] },
+  ] };
+  const both = model(trend, {}, input).view;
+  assert.deepEqual(both.valueAxes, [
+    { position: 'left', color: 'brand', min: 0.6, max: 1 },
+    { position: 'right', color: 'teal', min: 0, max: 2, reference: 1 },
+  ]);
+  assert.deepEqual(both.series.map(s => s.yAxisIndex), [0, 1]);
+  assert.deepEqual(both.series.map(s => s.draw), [[0.9, 0.69], [1.63, 0.39]]);
+  assert.deepEqual(both.table().rows[0].slice(1, 3), ['69.0%', '39.0%']);
+  for (const [i, iso] of ['traders', 'revenue'].entries()) {
+    const one = model(trend, { iso }, input).view;
+    assert.deepEqual(one.valueAxes, [both.valueAxes[i]]);
+    assert.equal(one.series[i].yAxisIndex, 0);
+    assert.deepEqual(one.table(), both.table());
+  }
+  const short = model(trend, {}, input, '7d').view;
+  assert.equal(short.x.length, 1);
+  assert.equal(short.valueAxes[1].max, 1);
+  assert.equal(model(trend, {view:'fixed'}, input).view.valueAxes, undefined);
+});
+
+test('a revenue spike cannot compress trader retention or turn an absent rate into zero', () => {
+  const screen = (n, base, amount) => model(trend, {}, { ...file, weeks: [
+    { end: '2026-12-06', balance: [row('≥$1M', 20, [n], base, [amount])] },
+  ] }).view;
+  const spike = screen(18, 100, 622);
+  assert.deepEqual(spike.valueAxes[0], screen(18, 100, 23).valueAxes[0]);
+  assert.ok(spike.valueAxes[1].max >= 6.22);
+  assert.equal(spike.valueAxes[1].reference, 1);
+  assert.equal(spike.series[1].values[0], 6.22);
+  assert.equal(screen(0, 100, 0).valueAxes[0].min, 0);
+  const gap = screen(20, 0, 145);
+  assert.deepEqual(gap.series.map(s => s.draw), [[1], [null]]);
+  assert.deepEqual(gap.valueAxes.map(a => a.position), ['left']);
+});
+
 test('weekly trend tier changes distinguish published split tiers from their combined group', () => {
   const top = model(trend, { tier: 'spend', segment: 'spend0' }).view;
   assert.deepEqual(top.x.map(week => week.key), ['2026-12-13']);

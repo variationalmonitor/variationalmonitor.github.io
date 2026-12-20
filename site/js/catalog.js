@@ -675,7 +675,7 @@ export const CATALOG = [
   {
     id: 'rt.trend', drill: ['retentionWeek'], compactCtl: true, tab: 'omni/retention', span: 12, form: 'retentionTrend', title: 'Trader and implied revenue retention',
     source: 'Arbitrum, Variational reports', file: 'size-cohorts', keys: ['weeks', 'through'], requires: 'weeks', siteEvents: false, legendRow: true,
-    info: 'Each week starts with the prior week’s traders. The lines show the share who returned and their group’s implied gross revenue relative to the prior week. Revenue retention can exceed 100%.',
+    info: 'The left axis shows the share of last week’s traders who returned. The right shows the same group’s implied gross revenue as a percentage of last week’s. Above 100% means revenue grew.',
     controls: [
       { key: 'view', label: 'View', default: 'trends', options: [
         { v:'trends', label:'Weekly trends' },
