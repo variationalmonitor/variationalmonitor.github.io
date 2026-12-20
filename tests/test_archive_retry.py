@@ -1,11 +1,13 @@
-"""The archive guard retries only temporary metadata failures within its capture budget."""
+"""The archive guard retries only temporary metadata or clone connection failures."""
 import contextlib
 from email.utils import formatdate
 import io
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -14,12 +16,18 @@ from ci import archive
 
 PRIVATE = {"id": archive.REPOSITORY_ID, "full_name": archive.REPOSITORY, "private": True, "visibility": "private"}
 CANARY = "do-not-print-response-or-token"
+CONNECT_ERROR = ("fatal: unable to access '%s/': Failed to connect to github.com port 443 after 20 ms: "
+                 "Could not connect to server" % archive.URL)
 
 
 def reply(status, body="", headers=None):
     extra = ["%s: %s" % (key, value) for key, value in (headers or {}).items()]
     lines = ["HTTP/2.0 %d" % status, *extra, "", body]
     return subprocess.CompletedProcess([], int(status >= 400), "\r\n".join(lines), CANARY)
+
+
+def git_reply(status, error="", stdout=""):
+    return subprocess.CompletedProcess([], status, stdout, error)
 
 
 class ArchiveRetry(unittest.TestCase):
@@ -123,3 +131,163 @@ class ArchiveRetry(unittest.TestCase):
                 remote.assert_not_called()
                 self.assertIn("repository metadata: HTTP 503 after 3 attempts", stderr.getvalue())
                 self.assertNotIn(CANARY, stderr.getvalue())
+
+    def clone_script(self, store, results, metadata=None, remote=archive.URL):
+        """Simulate the external commands with real disposable directories, without any Git or network calls."""
+        replies = iter(results)
+        verifications = iter(metadata) if metadata is not None else None
+        operations, checkouts = [], []
+
+        def run(cmd, **kwargs):
+            if cmd[0] == "gh":
+                operations.append("metadata")
+                self.assertEqual(kwargs["env"]["GH_TOKEN"], CANARY)
+                return next(verifications) if verifications is not None else reply(200, json.dumps(PRIVATE))
+            if cmd[:2] == ["git", "clone"]:
+                operations.append("clone")
+                path = Path(cmd[-1])
+                self.assertEqual(cmd, archive.clone_args(path))
+                self.assertFalse(os.path.lexists(store))
+                self.assertEqual(path.parent.parent, store.parent)
+                self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
+                self.assertTrue(all(not old.exists() for old in checkouts))
+                self.assertNotIn("VM_ARCHIVE_WRITE_TOKEN", kwargs["env"])
+                self.assertEqual(kwargs["env"]["GIT_CONFIG_KEY_2"], "http." + archive.URL + ".extraHeader")
+                self.assertEqual(kwargs["env"]["GIT_CONFIG_VALUE_1"], "false")
+                self.assertEqual(kwargs["env"]["GIT_TERMINAL_PROMPT"], "0")
+                checkouts.append(path)
+                path.mkdir()
+                (path / "marker").write_text(str(len(checkouts)))
+                result = next(replies)
+                return result() if callable(result) else result
+            if cmd[:2] == ["git", "-C"]:
+                operations.append("remote")
+                self.assertEqual(Path(cmd[2]), checkouts[-1])
+                return git_reply(0, stdout=remote + "\n")
+            self.fail("unexpected external command")
+
+        return run, operations, checkouts
+
+    def test_clone_connection_recovers_from_partial_checkout_then_seeds_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Path(directory) / ".store"
+            stub, operations, checkouts = self.clone_script(store, [git_reply(128, CONNECT_ERROR), git_reply(0)])
+            with patch.object(sys, "argv", ["archive.py", "clone", str(store), "--with-first-trade-seed"]), \
+                    patch.dict(os.environ, VM_ARCHIVE_WRITE_TOKEN=CANARY), \
+                    patch.object(archive.subprocess, "run", side_effect=stub), \
+                    patch.object(archive, "prepare_cohort_seeds") as seeds, contextlib.redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(archive.main(), 0)
+            self.assertEqual(operations, ["metadata", "clone", "metadata", "clone", "remote", "remote"])
+            self.assertEqual(self.waits, [1])
+            self.assertEqual((store / "marker").read_text(), "2")
+            self.assertTrue(all(not p.parent.exists() for p in checkouts))
+            seeds.assert_called_once()
+            self.assertEqual(seeds.call_args.args[0], store)
+            self.assertNotIn(CANARY, stderr.getvalue())
+            self.assertNotIn(archive.URL, stderr.getvalue())
+
+    def test_persistent_clone_connection_failure_is_bounded_and_leaves_no_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Path(directory) / ".store"
+            stub, operations, checkouts = self.clone_script(store, [git_reply(128, CONNECT_ERROR)] * 3)
+            with patch.object(archive.subprocess, "run", side_effect=stub), contextlib.redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(archive.clone_private(store, {}, CANARY), 128)
+            self.assertEqual(operations, ["metadata", "clone"] * 3)
+            self.assertEqual(self.waits, [1, 2])
+            self.assertFalse(store.exists())
+            self.assertTrue(all(not p.parent.exists() for p in checkouts))
+            self.assertIn("connection failure after 3 attempts", stderr.getvalue())
+            self.assertNotIn(archive.URL, stderr.getvalue())
+
+    def test_clone_auth_permission_certificate_and_ambiguous_failures_do_not_retry(self):
+        url = "fatal: unable to access '%s/': " % archive.URL
+        errors = [url + "The requested URL returned error: 403", "fatal: Authentication failed for " + CANARY,
+                  "fatal: Permission denied", url + "SSL certificate problem: unable to get local issuer certificate",
+                  CONNECT_ERROR + "\nfatal: authentication failed", CONNECT_ERROR.replace(archive.URL, "https://other.example"),
+                  "fatal: repository not found " + CANARY, CONNECT_ERROR + " " + CANARY]
+        for error in errors:
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as directory:
+                store = Path(directory) / ".store"
+                stub, operations, checkouts = self.clone_script(store, [git_reply(128, error)])
+                with patch.object(archive.subprocess, "run", side_effect=stub), contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    self.assertEqual(archive.clone_private(store, {}, CANARY), 128)
+                self.assertEqual(operations, ["metadata", "clone"])
+                self.assertFalse(store.exists())
+                self.assertTrue(all(not p.parent.exists() for p in checkouts))
+                self.assertIn("non-retryable failure after 1 attempt", stderr.getvalue())
+                self.assertNotIn(CANARY, stderr.getvalue())
+                self.assertNotIn(archive.URL, stderr.getvalue())
+        self.assertEqual(self.waits, [])
+
+    def test_recheck_identity_before_second_clone_and_verify_remote_before_install(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Path(directory) / ".store"
+            metadata = [reply(200, json.dumps(PRIVATE)), reply(200, json.dumps(dict(PRIVATE, private=False)))]
+            stub, operations, checkouts = self.clone_script(store, [git_reply(128, CONNECT_ERROR)], metadata)
+            with patch.object(archive.subprocess, "run", side_effect=stub), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaisesRegex(ValueError, "identity or visibility mismatch"):
+                    archive.clone_private(store, {}, CANARY)
+            self.assertEqual(operations, ["metadata", "clone", "metadata"])
+            self.assertFalse(store.exists())
+            self.assertTrue(all(not p.parent.exists() for p in checkouts))
+            stub, operations, checkouts = self.clone_script(store, [git_reply(0)], remote="https://different.example/" + CANARY)
+            with patch.object(archive.subprocess, "run", side_effect=stub):
+                with self.assertRaisesRegex(ValueError, "origin must point only") as error:
+                    archive.clone_private(store, {}, CANARY)
+            self.assertNotIn(CANARY, str(error.exception))
+            self.assertEqual(operations, ["metadata", "clone", "remote"])
+            self.assertFalse(store.exists())
+            self.assertTrue(all(not p.parent.exists() for p in checkouts))
+
+    def test_preexisting_or_concurrently_created_destination_is_never_removed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            store = parent / ".store"
+            store.mkdir()
+            (store / "keep").write_text("existing")
+            dangling = parent / "dangling"
+            dangling.symlink_to(parent / "missing")
+            with patch.object(archive.subprocess, "run") as run:
+                for path in (store, dangling):
+                    with self.assertRaisesRegex(ValueError, "destination already exists"):
+                        archive.clone_private(path, {}, CANARY)
+                run.assert_not_called()
+            self.assertEqual((store / "keep").read_text(), "existing")
+            self.assertTrue(dangling.is_symlink())
+            store = parent / "new"
+
+            def race():
+                store.mkdir()
+                (store / "keep").write_text("concurrent")
+                return git_reply(0)
+
+            stub, operations, checkouts = self.clone_script(store, [race])
+            with patch.object(archive.subprocess, "run", side_effect=stub):
+                with self.assertRaisesRegex(ValueError, "destination already exists"):
+                    archive.clone_private(store, {}, CANARY)
+            self.assertEqual((store / "keep").read_text(), "concurrent")
+            self.assertTrue(all(not p.parent.exists() for p in checkouts))
+
+    def test_retry_window_does_not_cap_a_successful_long_clone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Path(directory) / ".store"
+
+            def slow_failure():
+                self.elapsed += archive.CLONE_RETRY_BUDGET_S
+                return git_reply(128, CONNECT_ERROR)
+
+            stub, operations, _ = self.clone_script(store, [slow_failure])
+            with patch.object(archive.subprocess, "run", side_effect=stub), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(archive.clone_private(store, {}, CANARY), 128)
+            self.assertEqual(operations, ["metadata", "clone"])
+            self.assertFalse(store.exists())
+
+            def slow_success():
+                self.elapsed += archive.CLONE_RETRY_BUDGET_S + 10
+                return git_reply(0)
+
+            stub, operations, _ = self.clone_script(store, [slow_success])
+            with patch.object(archive.subprocess, "run", side_effect=stub):
+                self.assertEqual(archive.clone_private(store, {}, CANARY), 0)
+            self.assertEqual(operations, ["metadata", "clone", "remote", "remote"])
+            self.assertEqual(self.waits, [])

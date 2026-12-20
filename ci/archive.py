@@ -21,12 +21,22 @@ BRANCH = "data"
 METADATA_BUDGET_S = 30
 METADATA_TIMEOUT_S = 8
 METADATA_ATTEMPTS = 3
+CLONE_ATTEMPTS = 3
+CLONE_RETRY_BUDGET_S = 30
 TRANSIENT_HTTP = {408, 500, 502, 503, 504}
 HTTP_STATUS = re.compile(r"HTTP/[0-9.]+ ([1-5][0-9]{2})(?:[ \t].*)?")
 TRANSIENT_TRANSPORT = re.compile(
     r"context deadline exceeded|i/o timeout|TLS handshake timeout|connection (?:reset by peer|refused|timed out)|"
     r"temporary failure in name resolution|server misbehaving|http2: (?:client connection lost|server sent GOAWAY)|"
     r"unexpected EOF|: EOF\s*$", re.IGNORECASE,
+)
+# Only the Git connection diagnostics for the fixed archive URL are retryable. An
+# additional line (e.g. an authentication, permission or certificate failure) blocks a retry.
+CLONE_TRANSPORT = re.compile(
+    r"fatal: unable to access '" + re.escape(URL) + r"/?': (?:"
+    r"Failed to connect to github\.com port 443(?: after [0-9]+ ms)?: "
+    r"(?:Could not connect to server|Couldn't connect to server|Connection refused|Connection timed out|Timeout was reached)|"
+    r"Could not resolve host: github\.com|(?:Recv|Send) failure: Connection reset by peer)"
 )
 
 
@@ -137,12 +147,13 @@ def check_metadata(env, timeout):
     return reason, None
 
 
-def require_private(env, token=None):
+def require_private(env, token=None, *, deadline=None):
     """Confirm the archive's immutable identity and visibility before moving private data."""
     metadata_env = dict(env, GH_PROMPT_DISABLED="1")
     if token is not None:
         metadata_env["GH_TOKEN"] = token
-    deadline = time.monotonic() + METADATA_BUDGET_S
+    metadata_deadline = time.monotonic() + METADATA_BUDGET_S
+    deadline = metadata_deadline if deadline is None else min(deadline, metadata_deadline)
     reason, attempts = "lookup budget elapsed", 0
     for attempt in range(1, METADATA_ATTEMPTS + 1):
         remaining = deadline - time.monotonic()
@@ -160,6 +171,70 @@ def require_private(env, token=None):
         time.sleep(delay)
     raise ValueError("could not verify the private archive's repository identity and visibility "
                      "(repository metadata: %s after %d attempt%s)" % (reason, attempts, "" if attempts == 1 else "s"))
+
+
+def install_clone(checkout, store):
+    """Reserve the destination exclusively; replace only the empty directory we created."""
+    try:
+        store.mkdir(mode=0o700)
+    except FileExistsError:
+        raise ValueError("private archive clone destination already exists") from None
+    reserved = store.lstat()
+    try:
+        os.replace(checkout, store)
+    except OSError:
+        try:
+            current = store.lstat()
+            if (current.st_dev, current.st_ino) == (reserved.st_dev, reserved.st_ino):
+                store.rmdir()
+        except OSError:
+            pass
+        raise ValueError("could not install the verified private archive clone") from None
+
+
+def clone_private(store, env, token):
+    """Retry early connection failures, using a new disposable checkout after each metadata check."""
+    store = Path(store)
+    if os.path.lexists(store):
+        raise ValueError("private archive clone destination already exists")
+    git = dict(git_env(env, token), LC_ALL="C")
+    deadline = None
+    attempts = 0
+    status, transient = 1, False
+    for attempt in range(1, CLONE_ATTEMPTS + 1):
+        require_private(env, token, deadline=deadline)
+        if deadline is None:
+            # Bound the retry window, without imposing a new timeout on successful transfers.
+            deadline = time.monotonic() + CLONE_RETRY_BUDGET_S
+        elif time.monotonic() >= deadline:
+            break
+        try:
+            store.parent.mkdir(parents=True, exist_ok=True)
+            # A failed transfer is confined to this private temporary directory, never the final store.
+            with tempfile.TemporaryDirectory(prefix=".archive-clone-", dir=store.parent) as folder:
+                checkout = Path(folder) / "checkout"
+                attempts = attempt
+                result = subprocess.run(clone_args(checkout), env=git, capture_output=True,
+                                        text=True, encoding="utf-8", errors="replace")
+                status = result.returncode
+                if status == 0:
+                    verify_remote(checkout, git)
+                    checkout.chmod(0o700)
+                    install_clone(checkout, store)
+                    return 0
+                transient = (status == 128 and not result.stdout.strip() and
+                             CLONE_TRANSPORT.fullmatch(result.stderr.strip()) is not None)
+        except OSError:
+            raise ValueError("could not prepare or run the private archive clone") from None
+        delay = 2 ** (attempt - 1)
+        if not transient or attempt == CLONE_ATTEMPTS or delay >= deadline - time.monotonic():
+            break
+        print("Archive: clone connection failure on attempt %d; retrying" % attempt, file=sys.stderr)
+        time.sleep(delay)
+    print("Archive: clone failed (exit %d, %s after %d attempt%s)" %
+          (status, "connection failure" if transient else "non-retryable failure", attempts,
+           "" if attempts == 1 else "s"), file=sys.stderr)
+    return status
 
 
 FIRST_TRADE_ASSET = "first-trade-seed.json.gz"
@@ -220,16 +295,16 @@ def main():
         parser.error("VM_ARCHIVE_WRITE_TOKEN is required for the private archive")
     if args.mode == "run" and not args.command:
         parser.error("run requires a command")
-    env = git_env(os.environ, secret.strip())
     try:
-        require_private(os.environ, secret.strip())
         if args.mode == "clone":
             if args.command not in ([], ["--with-first-trade-seed"]):
                 parser.error("unexpected clone arguments")
-            status = subprocess.call(clone_args(args.store), env=env)
+            status = clone_private(args.store, os.environ, secret.strip())
             if status == 0 and args.command:
                 prepare_cohort_seeds(args.store, os.environ, secret.strip())
             return status
+        env = git_env(os.environ, secret.strip())
+        require_private(os.environ, secret.strip())
         verify_remote(args.store, env)
         return subprocess.call(args.command, env=env)
     except (OSError, ValueError) as exc:

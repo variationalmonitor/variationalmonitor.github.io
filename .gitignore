@@ -23,6 +23,7 @@ playwright-report/
 /site/og/
 /data/
 /.store/
+.archive-clone-*/
 /qa/out/
 qa/node_modules/
 

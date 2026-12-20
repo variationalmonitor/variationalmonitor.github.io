@@ -1,8 +1,6 @@
 // The watch: a Cloudflare Worker that runs at :15 and :45 each hour and sends the owner a Telegram message when
-//   - the hourly build has not reached the site (one build missed, at the first run after it should have landed: the
-//     hourly publish lands by about :10, reading the treasury for up to 150 s; the watch allows 12 minutes), with the
-//     link to the open gate issues and whether the site still answers;
-//   - the data is stale (data_as_of older than stale_after_minutes) or meta.json cannot be read, as before;
+//   - the data is stale (data_as_of older than stale_after_minutes) or meta.json cannot be read,
+//     with whether the site still answers and, for stale data, the Publish workflow's run history;
 //   - the live relay (<SITE_URL>/live/state.json) stops: unreachable, or its clock (src.ticks.last_at) more than five
 //     minutes old. One message when it stops and one when it is back, remembered in the KV namespace bound as OPS (key
 //     `watch`); without that binding, one message an hour while it lasts and none for its return.
@@ -19,7 +17,7 @@
 // Telegram took its message: a refused send is tried again on the next check, dated from the first check that saw the
 // relay stopped; and "back" needs an answer whose clock is recent, not just an answer (audit B35).
 //
-// Config (wrangler.toml): SITE_URL, GATE_ISSUES_URL. Secrets, set by the owner with `wrangler secret put`:
+// Config (wrangler.toml): SITE_URL, PUBLISH_RUNS_URL. Secrets, set by the owner with `wrangler secret put`:
 // TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID. Without them the message is only logged. A failed send throws (after the
 // other check has had its turn), so it shows in the Worker's logs. Every request gets 404: the Worker has no public
 // address.
@@ -29,8 +27,6 @@
 
 const SLOT_MS = 30 * 60e3;       // the cron's spacing
 const REPEAT_MS = 6 * 3600e3;    // while stale, one message per 6 hours
-const HOUR = 3600e3;
-const LAND_MS = 12 * 60e3;       // the hourly build is live by :12 (its deploy lands at about :06 to :10)
 const RELAY_STOPPED_MS = 5 * 60e3;
 const ATTEMPTS = 3;
 const PAUSE_MS = 5000;
@@ -63,7 +59,6 @@ export function utc(ms) {
   const d = new Date(ms);
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
 }
-const hhmm = (ms) => utc(ms).slice(11);
 
 export function age(ms) {
   const min = Math.floor(ms / 60e3);
@@ -130,16 +125,6 @@ export function verdict(site, read, now) {
   return { send: r > 0 && r <= SLOT_MS, text };
 }
 
-/** One hourly build missed: {send, text}, sent at the first check after the build should have landed (by :12), and
- *  only when exactly one is missing (two and more are the stale message's). */
-export function heldVerdict(site, read, now) {
-  if (!read.ok) return { send: false, text: "" };
-  const due = Math.floor((now - LAND_MS) / HOUR) * HOUR;   // the latest hourly build that should be live by now
-  const missed = Math.round((due - Math.floor(read.asOf / HOUR) * HOUR) / HOUR);
-  const text = `The ${hhmm(due)} build has not reached ${hostOf(site)}: the data is still as of ${utc(read.asOf)}, so the gate has probably held it.`;
-  return { send: missed === 1 && now - (due + LAND_MS) < SLOT_MS, text, missed };
-}
-
 /** The live relay: {send, text, memo}. `memo` (KV, or null without the binding): {down_since, told}; the caller
  *  writes `memo` only once the message was sent (when `send`), and else `pending` (the outage's start, not yet told). */
 export function relayVerdict(site, read, now, memo) {
@@ -200,17 +185,16 @@ export async function relayNotice(env, text) {
   return notify(env, line.startsWith("varmonitor relay:") ? line : `varmonitor relay: ${line}`);
 }
 
-/** The build: one missed (earlier, with where to look), or stale and unreadable as before. */
+/** The build: stale data or unreadable metadata. */
 async function checkBuild(env, now) {
   const read = await readMeta(env.SITE_URL);
-  const held = heldVerdict(env.SITE_URL, read, now), stale = verdict(env.SITE_URL, read, now);
-  const build = held.send ? held : stale;
+  const build = verdict(env.SITE_URL, read, now);
   if (!build.send) {
-    console.log(`${read.ok ? "checked" : "unreadable, reported on the hour"}: ${stale.text}`);
+    console.log(`${read.ok ? "checked" : "unreadable, reported on the hour"}: ${build.text}`);
     return;
   }
-  const issues = env.GATE_ISSUES_URL ? ` The gate's first failing lines are in its open issues: ${env.GATE_ISSUES_URL}` : "";
-  const text = `${build.text} ${await siteAnswers(env.SITE_URL)}${read.ok ? issues : ""}`;
+  const history = read.ok && env.PUBLISH_RUNS_URL ? ` See Publish history at ${env.PUBLISH_RUNS_URL}` : "";
+  const text = `${build.text} ${await siteAnswers(env.SITE_URL)}${history}`;
   if (await notify(env, text)) console.log(`sent: ${text}`);
 }
 

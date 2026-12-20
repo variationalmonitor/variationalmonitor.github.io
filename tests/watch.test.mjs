@@ -1,14 +1,14 @@
-// watch/worker.js with a stubbed fetch: a missed hourly build reported at the first check after it should have landed,
-// with the gate issues' link and whether the site answers; stale data once at first and then every 6 hours; unreadable
+// watch/worker.js with a stubbed fetch: stale data once at first and then every 6 hours,
+// with the Publish history link and whether the site answers; unreadable
 // once an hour; the live relay stopped and back, once each (remembered in OPS), or hourly without the binding; no
 // Telegram secrets = log only; every request gets 404. Telegram is never called.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import worker, { verdict, heldVerdict, relayVerdict, age, utc } from "../watch/worker.js";
+import worker, { verdict, relayVerdict, age, utc } from "../watch/worker.js";
 
 const SITE = "https://example.com";
-const ISSUES = "https://github.com/o/r/issues?q=is%3Aissue+is%3Aopen+label%3Aqa-gate";
+const PUBLISH_RUNS = "https://github.com/o/r/actions/workflows/publish.yml";
 const SECRETS = { SITE_URL: SITE, TELEGRAM_BOT_TOKEN: "bot-token", TELEGRAM_CHAT_ID: "42" };
 const AS_OF = "2026-11-30T09:00:00Z";
 const T = (iso) => Date.parse(iso);
@@ -48,10 +48,10 @@ const kv = () => { const m = new Map(); return { m, get: async (k) => (m.has(k) 
 
 const meta = (asOf = AS_OF, stale = 120) => ({ built_at: asOf, data_as_of: asOf, stale_after_minutes: stale });
 
-test("the watch runs at :15 and :45, after the hourly deploy lands (about :06 to :10)", () => {
+test("the watch runs at :15 and :45 and links to the Publish workflow", () => {
   const toml = readFileSync(new URL("../watch/wrangler.toml", import.meta.url), "utf8");
   assert.match(toml, /crons = \["15,45 \* \* \* \*"\]/);
-  assert.match(toml, /GATE_ISSUES_URL = "https:\/\/github\.com\/variationalmonitor\/variationalmonitor\.github\.io\/issues\?q=is%3Aissue\+is%3Aopen\+label%3Aqa-gate"/);
+  assert.match(toml, /PUBLISH_RUNS_URL = "https:\/\/github\.com\/variationalmonitor\/variationalmonitor\.github\.io\/actions\/workflows\/publish\.yml"/);
 });
 
 test("fresh data sends nothing and reads <site>/data/meta.json with a cache-busting query", async (t) => {
@@ -61,39 +61,41 @@ test("fresh data sends nothing and reads <site>/data/meta.json with a cache-bust
   assert.match(calls.meta[0], /^https:\/\/example\.com\/data\/meta\.json\?t=\d+$/);
 });
 
-test("one missed hourly build: told at the first check after it should have landed, with the gate issues and whether the site answers", async (t) => {
-  const calls = stub(t, [meta()]);
-  await run(calls, "2026-11-30T09:45:00Z", { ...SECRETS, GATE_ISSUES_URL: ISSUES });
-  assert.equal(calls.telegram.length, 0, "the 09:00 build is there");
-  await run(calls, "2026-11-30T10:15:00Z", { ...SECRETS, GATE_ISSUES_URL: ISSUES });
-  assert.equal(calls.telegram.length, 1);
-  assert.equal(calls.telegram[0].body.text, "The 10:00 UTC build has not reached example.com: the data is still as of 2026-11-30 09:00 UTC, so the gate has " +
-    `probably held it. The site itself still answers with the last good build. The gate's first failing lines are in its open issues: ${ISSUES}`);
-  await run(calls, "2026-11-30T10:45:00Z", { ...SECRETS, GATE_ISSUES_URL: ISSUES });
-  await run(calls, "2026-11-30T11:15:00Z", { ...SECRETS, GATE_ISSUES_URL: ISSUES });
-  assert.equal(calls.telegram.length, 2, "not again at :45; at 11:15 it is the stale message's turn (two missed, 2 h 15 min old)");
-  assert.match(calls.telegram[1].body.text, /^The data on example\.com is 2 h 15 min old, as of 2026-11-30 09:00 UTC\. The site itself still answers/);
+test("one missed hourly build is silent at both checks and after the next build lands", async (t) => {
+  const delayed = meta("2026-12-18T19:00:00Z");
+  const calls = stub(t, [delayed, delayed, meta("2026-12-18T21:00:00Z")]);
+  const env = { ...SECRETS, PUBLISH_RUNS_URL: PUBLISH_RUNS };
+  await run(calls, "2026-12-18T20:15:00Z", env);
+  assert.equal(calls.telegram.length, 0);
+  await run(calls, "2026-12-18T20:45:00Z", env);
+  assert.equal(calls.telegram.length, 0);
+  await run(calls, "2026-12-18T21:15:00Z", env);
+  assert.equal(calls.telegram.length, 0);
+  assert.equal(calls.home.length, 0);
+  assert.equal(calls.meta.length, 3);
+  assert.equal(calls.relay.length, 3);
 });
 
-test("a held build while the site itself does not answer says so", async (t) => {
+test("a sustained delay is reported with the data age, site availability and Publish history", async (t) => {
   const calls = stub(t, [meta()], { site: 522 });
-  await run(calls, "2026-11-30T10:15:00Z");
-  assert.match(calls.telegram[0].body.text, /The site itself does not answer \(HTTP 522\)\.$/);
+  const env = { ...SECRETS, PUBLISH_RUNS_URL: PUBLISH_RUNS };
+  await run(calls, "2026-11-30T10:45:00Z", env);
+  assert.equal(calls.telegram.length, 0);
+  await run(calls, "2026-11-30T11:15:00Z", env);
+  assert.equal(calls.telegram.length, 1);
+  assert.equal(calls.telegram[0].body.text, "The data on example.com is 2 h 15 min old, as of 2026-11-30 09:00 UTC. " +
+    `The site itself does not answer (HTTP 522). See Publish history at ${PUBLISH_RUNS}`);
+  await run(calls, "2026-11-30T11:45:00Z", env);
+  assert.equal(calls.telegram.length, 1);
 });
 
-test("the held-build rule: exactly one build missed, at the first check past :08", () => {
+test("the data age must strictly exceed the stale threshold", () => {
   const read = { ok: true, asOf: T("2026-11-30T09:00:00Z"), staleAfterMin: 120 };
-  const sent = [];
-  for (let ms = T("2026-11-30T09:15:00Z"); ms <= T("2026-11-30T13:45:00Z"); ms += 30 * 60e3) if (heldVerdict(SITE, read, ms).send) sent.push(new Date(ms).toISOString().slice(11, 16));
-  assert.deepEqual(sent, ["10:15"]);
-  // a build from a push at :35 counts for its hour
-  assert.equal(heldVerdict(SITE, { ok: true, asOf: T("2026-11-30T09:30:00Z") }, T("2026-11-30T10:15:00Z")).send, true);
-  assert.equal(heldVerdict(SITE, { ok: true, asOf: T("2026-11-30T10:00:00Z") }, T("2026-11-30T10:15:00Z")).send, false);
-  // the deploy lands at about :06 to :10 (the treasury read for the $VAR page takes up to 150 s): 12 minutes allowed
-  assert.equal(heldVerdict(SITE, read, T("2026-11-30T10:11:00Z")).send, false, "not before :12");
+  assert.equal(verdict(SITE, read, T("2026-11-30T11:00:00Z")).send, false);
+  assert.equal(verdict(SITE, read, T("2026-11-30T11:15:00Z")).send, true);
 });
 
-test("stale data: one message at first, then one every 6 hours, over two days of half-hourly checks (after the held one)", async (t) => {
+test("stale data: one message at first, then one every 6 hours, over two days of half-hourly checks", async (t) => {
   const calls = stub(t, [meta()]);
   const sentAt = [];
   for (let ms = T("2026-11-30T09:45:00Z"); ms <= T("2026-12-02T09:15:00Z"); ms += 30 * 60e3) {
@@ -101,7 +103,7 @@ test("stale data: one message at first, then one every 6 hours, over two days of
     await run(calls, new Date(ms).toISOString());
     if (calls.telegram.length > before) sentAt.push(new Date(ms).toISOString().slice(0, 16));
   }
-  assert.deepEqual(sentAt, ["2026-11-30T10:15", "2026-11-30T11:15", "2026-11-30T17:15", "2026-11-30T23:15", "2026-12-01T05:15",
+  assert.deepEqual(sentAt, ["2026-11-30T11:15", "2026-11-30T17:15", "2026-11-30T23:15", "2026-12-01T05:15",
     "2026-12-01T11:15", "2026-12-01T17:15", "2026-12-01T23:15", "2026-12-02T05:15"]);
 });
 
@@ -273,9 +275,9 @@ test("a relay that never answers does not hold the build's message", { timeout: 
   const original = globalThis.fetch;
   t.mock.method(globalThis, "fetch", (url, init = {}) =>
     String(url).includes("/live/state.json") ? new Promise(() => {}) : original(url, init));
-  await run(calls, "2026-11-30T10:15:00Z", { ...SECRETS, OPS: kv() });
+  await run(calls, "2026-11-30T11:15:00Z", { ...SECRETS, OPS: kv() });
   const texts = calls.telegram.map((x) => x.body.text);
-  assert.ok(texts.some((x) => x.startsWith("The 10:00 UTC build has not reached example.com")), texts.join(" | "));
+  assert.ok(texts.some((x) => x.startsWith("The data on example.com is 2 h 15 min old")), texts.join(" | "));
   assert.ok(texts.some((x) => x.startsWith("The live relay has stopped: example.com/live/state.json does not answer (no answer within")), texts.join(" | "));
 });
 
