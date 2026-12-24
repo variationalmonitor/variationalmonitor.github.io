@@ -451,6 +451,8 @@ class BlockClock:
                     if len(got) != len(chunk):
                         raise ValueError("short batch")
                     break
+                except C.ProviderUnavailable:
+                    continue  # next provider, same block numbers
                 except Exception:
                     time.sleep(delay)
                     delay = min(delay * 1.7, 30)
@@ -756,6 +758,8 @@ def eth_call_batch(calls, order=("sequence", "tenderly"), size=4):
                 if len(values) != len(chunk):
                     raise ValueError("short batch")
                 break
+            except C.ProviderUnavailable:
+                continue  # same calls at the same pinned blocks
             except Exception:
                 time.sleep(delay)
                 delay = min(delay * 1.7, 20)

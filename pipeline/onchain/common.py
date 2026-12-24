@@ -6,6 +6,7 @@ import gzip
 import json
 import os
 import sqlite3
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -112,23 +113,82 @@ class RpcError(Exception):
     pass
 
 
+class ProviderUnavailable(RpcError):
+    """An access restriction applies to this provider, across methods and batches."""
+
+
+ACCESS_PAUSE_S = 600
+_paused_until = {}
 _last_call = {}
+_pace = {p: threading.Lock() for p in PROVIDERS_RPC}
+
+
+def _check_access(provider, reply):
+    # -32005 also covers log-size limits. Only an explicit public access denial
+    # should take the endpoint out of rotation for the whole process.
+    for item in reply if isinstance(reply, list) else [reply]:
+        err = item.get("error") if isinstance(item, dict) else None
+        if not isinstance(err, dict) or err.get("code") != -32005:
+            continue
+        message = str(err.get("message", "")).lower()
+        if "public access is temporarily limited" in message and "access key" in message:
+            _pause_provider(provider)
+
+
+def _pause_provider(provider):
+    with _pace[provider]:
+        _paused_until[provider] = time.monotonic() + ACCESS_PAUSE_S
+    raise ProviderUnavailable("%s public access is unavailable" % provider)
+
+
+def _read_body(response):
+    body = response.read()
+    return gzip.decompress(body) if body[:2] == b"\x1f\x8b" else body
+
+
+def _error_body(exc):
+    # HTTPError is a one-shot stream. Both access and request-level error
+    # handling need the same message, including for an ordinary HTTP 429.
+    if not hasattr(exc, "rpc_body"):
+        try:
+            with exc:
+                exc.rpc_body = _read_body(exc)
+        except Exception:
+            exc.rpc_body = b""
+    return exc.rpc_body
 
 
 def rpc_raw(provider, payload, timeout=90):
     cfg = PROVIDERS_RPC[provider]
-    wait = cfg["min_interval"] - (time.time() - _last_call.get(provider, 0))
-    if wait > 0:
-        time.sleep(wait)
-    _last_call[provider] = time.time()
+    # Balance checks run in three threads. Space their starts even when all
+    # three have fallen back to the same endpoint. Never lock during I/O.
+    with _pace[provider]:
+        now = time.monotonic()
+        if _paused_until.get(provider, 0) > now:
+            raise ProviderUnavailable("%s public access is paused" % provider)
+        wait = cfg["min_interval"] - (now - _last_call.get(provider, 0))
+        if wait > 0:
+            time.sleep(wait)
+        _last_call[provider] = time.monotonic()
     req = urllib.request.Request(
         cfg["url"], data=json.dumps(payload).encode(),
         headers={"content-type": "application/json", "user-agent": UA, "accept-encoding": "gzip"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        body = resp.read()
-        if resp.headers.get("content-encoding") == "gzip":
-            body = gzip.decompress(body)
-    return json.loads(body)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            reply = json.loads(_read_body(resp))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            body = _error_body(exc)
+            if exc.headers.get("x-tdly-egress-remaining") == "0":
+                _pause_provider(provider)
+            try:
+                error = json.loads(body)
+            except ValueError:
+                error = None
+            _check_access(provider, error)
+        raise
+    _check_access(provider, reply)
+    return reply
 
 
 # Errors that will not go away on retry with the same provider (pruned state, body size limits).
@@ -144,20 +204,12 @@ def rpc(provider, method, params, timeout=90, tries=7):
     for attempt in range(tries):
         try:
             out = rpc_raw(provider, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, timeout)
+        except ProviderUnavailable:
+            raise  # let the caller use the next source at the same block immediately
         except urllib.error.HTTPError as exc:
-            text = ""
-            try:
-                raw = exc.read()
-                if raw[:2] == b"\x1f\x8b":
-                    raw = gzip.decompress(raw)
-                text = raw[:400].decode("utf-8", "replace")
-            except Exception:
-                pass
+            text = _error_body(exc)[:400].decode("utf-8", "replace")
             last = "HTTP %s %s" % (exc.code, text)
             low = text.lower()
-            if exc.code == 429 and exc.headers.get("x-tdly-egress-remaining") == "0":
-                # Tenderly public gateway: 1 GB of response bytes per day, then 429 until the reset
-                raise RpcError("%s daily egress quota exhausted (resets at ms %s)" % (provider, exc.headers.get("x-tdly-egress-reset-timestamp")))
             if method == "eth_getLogs" and exc.code in (400, 413, 500) and any(h in low for h in SPLIT_HINTS):
                 raise RpcSplit(last)
             if any(h in low for h in FATAL_HINTS):
