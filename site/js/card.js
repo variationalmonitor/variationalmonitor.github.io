@@ -1682,28 +1682,57 @@ export function calcFigures(view, st) {
   return { pp, value: balanceValue(parseAmount(st.balance), pp) };
 }
 
-// Unlocks as far as the docs fix them: one row per allocation on a four-year line from launch. What is unlocked at
-// launch spans it; a lock runs to its last month and what follows fades, with no end the docs do not give; what is
-// at someone's discretion is a label and is never placed on a date. The line counts years from launch.
-const UNLOCK_MONTHS = 48;
-function buildUnlock(cfg, file) {
-  const u = file && file.unlock;
-  if (!u || !Array.isArray(u.rows) || !u.rows.length) return null;
-  const colors = ['blue', 'teal', 'grey'], lock = u.team_lock_months, years = u.team_min_years;
-  const rows = u.rows.map((r, i) => {
-    const k = String(r.label).toLowerCase(), color = colors[i] || 'grey';
-    if (k.startsWith('genesis')) return { label: String(r.label), pct: r.pct, color, segs: u.genesis_unlocked === 1 ? [{ a: 0, b: UNLOCK_MONTHS, text: 'Unlocked at launch' }] : [], note: u.genesis_unlocked === 1 ? 'Unlocked at launch' : null };
-    if (k.startsWith('ecosystem')) return { label: String(r.label), pct: r.pct, color, segs: [], free: "At the Foundation's discretion", note: "At the Foundation's discretion" };
-    if (k.startsWith('team') && lock > 0) return { label: String(r.label), pct: r.pct, color, segs: [{ a: 0, b: lock, text: 'Locked' }, { a: lock, b: UNLOCK_MONTHS, text: `Unlocking over at least ${years} years`, fade: true }],
-      note: `Locked ${lock} months, then unlocking over at least ${years} years` };
-    return { label: String(r.label), pct: r.pct, color, segs: [], free: 'No schedule published', note: 'No schedule published' };
+// Keep the archived combined schedule readable. A new, unverified schedule
+// carries the checked allocations only, without dates or stale release terms.
+export function buildUnlock(cfg, file) {
+  const u = file?.unlock;
+  if (!Array.isArray(u?.rows) || !u.rows.length) return null;
+  const colors = byId('var.alloc').colors;
+  const split = u.reserve === 'first_year_grants_excluding_liquidity_loans'
+    && u.grant_min_months === 12 && u.team_lock_months === 12 && u.team_monthly_tranches === 24
+    && u.investor_lock_months === 12 && Array.isArray(u.investor_daily_thirds_by_year)
+    && u.investor_daily_thirds_by_year.join(',') === '2,1';
+  const combined = u.reserve === 'discretionary' && u.team_lock_months > 0 && u.team_min_years > 0;
+  const verified = !u.status && u.genesis_unlocked === 1 && (split || combined);
+  const months = split ? 36 : 48;
+  const rows = u.rows.map(({ label, pct }, i) => {
+    const row = { label, pct, color: colors[i] || 'grey', segs: [] };
+    const free = (text, note = text) => ({ ...row, free: text, note });
+    const locked = (end, text, note) => ({ ...row, note, segs: [
+      { a: 0, b: u.team_lock_months, text: 'Locked', locked: true },
+      { a: u.team_lock_months, b: end, text, fade: combined },
+    ] });
+    if (!verified) return free('Under review');
+    switch (label.toLowerCase()) {
+      case 'genesis distribution':
+        return { ...row, segs: [{ a: 0, b: months, text: 'Unlocked at launch' }], note: 'Unlocked at launch' };
+      case 'ecosystem':
+        if (split) return free('First-year grants ≥12 mo', 'First-year grants unlock no earlier than month 12. Initial liquidity loans are exempt.');
+        break;
+      case 'team':
+        if (split) return locked(months, 'Monthly', 'Months 13–36, 1/24 of the team allocation each month');
+        break;
+      case 'investors':
+        if (split) return locked(months, 'Daily', 'Months 13–36, two thirds of the investor allocation in year 2 and one third in year 3');
+        break;
+      case 'ecosystem reserve':
+        if (combined) return free("At the Foundation's discretion");
+        break;
+      case 'team and investors':
+        if (combined) return locked(months, `At least ${u.team_min_years} years`,
+          `Locked ${u.team_lock_months} months, then unlocking over at least ${u.team_min_years} years`);
+    }
+    return free('Under review');
   });
-  const ticks = [0, 12, 24, 36, 48].map(m => ({ m, label: m ? `${m / 12} year${m > 12 ? 's' : ''}` : 'Launch' }));
+  const ticks = verified ? Array.from({ length: months / 12 + 1 }, (_, i) =>
+    ({ m: i * 12, label: i ? `${i} year${i > 1 ? 's' : ''}` : 'Launch' })) : [];
   return {
-    type: 'unlock', fit: true, legend: [], rows, ticks,
+    type: 'unlock', fit: true, legend: [], rows, ticks, months,
+    notes: !verified ? ['The new terms have not been verified. Release dates are withheld.'] : split
+      ? ['Initial liquidity loans are exempt from the grant lock. The team receives 24 equal monthly instalments. Investors unlock daily, two thirds in year two and one third in year three.'] : [],
     table: () => ({
       cols: [{ label: 'Allocation' }, { label: 'Share of supply', num: true }, { label: 'Unlock' }],
-      rows: rows.map(r => [r.label, fmt(r.pct, 'pct'), r.note || '']),
+      rows: rows.map(r => [r.label, fmt(r.pct, 'pct'), r.note]),
     }),
   };
 }
@@ -2856,20 +2885,20 @@ function address(v, explorer, kind = 'address') {
   return h('a', { class: 'addr', href: `${base}/${kind}/${s}`, target: '_blank', rel: 'noopener noreferrer', title: s, text: short });
 }
 
-// The unlock line: a label column (allocation and share) and a track per row over four years, then the axis.
+// The unlock line: a label column (allocation and share) and a track per row over the documented horizon.
 function unlockChart(view) {
-  const pctOf = m => `${(m / UNLOCK_MONTHS) * 100}%`;
+  const pctOf = m => `${(m / view.months) * 100}%`;
   const rows = view.rows.map(r => {
     const c = colorOf(r.color);
     const track = h('div', { class: 'ul-t' }, r.segs.map(sg => h('div', {
-      class: 'ul-b' + (sg.fade ? ' is-fade' : ''), title: `${r.label}, ${sg.text}`,
-      style: { left: pctOf(sg.a), width: pctOf(sg.b - sg.a), background: sg.fade ? `linear-gradient(90deg, ${c}, ${c}00)` : c, color: sg.fade ? 'var(--text)' : ink(c) },
-    }, h('span', { text: sg.text }))), r.free ? h('span', { class: 'ul-free', style: { borderColor: c }, text: r.free }) : null);
+      class: 'ul-b' + (sg.locked ? ' is-locked' : sg.fade ? ' is-fade' : ''), title: `${r.label}, ${r.note}`,
+      style: { left: pctOf(sg.a), width: pctOf(sg.b - sg.a), background: sg.locked ? 'var(--fill)' : sg.fade ? `linear-gradient(90deg, ${c}, ${c}00)` : c, color: sg.fade || sg.locked ? 'var(--text)' : ink(c) },
+    }, h('span', { text: sg.text }))), r.free ? h('span', { class: 'ul-free', style: { borderColor: c }, title: r.note, text: r.free }) : null);
     return h('div', { class: 'ul-r' }, h('div', { class: 'ul-l' }, h('span', { class: 'ul-n', text: r.label }), h('span', { class: 'ul-p', text: fmt(r.pct, 'pct', { axis: true }) })), track);
   });
   const axis = h('div', { class: 'ul-ax', 'aria-hidden': 'true' }, h('div', { class: 'ul-l' }), h('div', { class: 'ul-ticks' },
     view.ticks.map((t, i) => h('span', { class: 'ul-tick' + (i === 0 ? ' is-first' : i === view.ticks.length - 1 ? ' is-last' : ''), style: { left: pctOf(t.m) }, text: t.label }))));
-  return h('div', { class: 'ul', role: 'img', 'aria-label': view.rows.map(r => `${r.label} ${fmt(r.pct, 'pct')}: ${r.note || ''}`).join('. ') }, rows, axis);
+  return h('div', { class: 'ul', role: 'img', 'aria-label': view.rows.map(r => `${r.label} ${fmt(r.pct, 'pct')}: ${r.note || ''}`).join('. ') }, rows, view.ticks.length ? axis : null);
 }
 
 function statementDelta(value,prior,unit) {

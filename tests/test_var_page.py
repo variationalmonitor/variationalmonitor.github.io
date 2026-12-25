@@ -4,6 +4,7 @@ import copy
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -45,6 +46,17 @@ At TGE, $VAR tokens will be split across the following buckets:
 We intend to use 100% of revenue directed to the treasury to buy and burn the $VAR token.
 
 # Media Kit
+"""
+
+SPLIT_DOCS = r"""# $VAR
+* Genesis Distribution \[32%]: Distribution to registered users.
+  100% of these tokens will be unlocked at TGE, with the unclaimed balance burned.&#x20;
+* Ecosystem \[18%]: Grants. Other than tokens loaned for initial token liquidity, any grant made in the first year will not unlock until at least 12 months after TGE.
+* Team \[20%]: Contributors. Locked for 12 months after TGE. Unlocks begin at month 13 and complete at month 36, with tokens unlocking in equal tranches (1/24th) each month.&#x20;
+* Investors \[30%]: Locked for 12 months after TGE. Unlocks begin at month 13 and complete at month 36, with two-thirds unlocking daily over year 2, and one-third daily over year 3.
+
+Additional notes.
+# Roadmap
 """
 
 POSTS = [
@@ -107,6 +119,10 @@ class Arithmetic(unittest.TestCase):
         self.assertEqual(var.annual_revenue(FIN["periods"], "2026-11-01"), (None, None))
 
 
+# Pin the two shortened fixtures independently of production. Updating either
+# reviewed source must never register a test-only document as a live schedule.
+@patch.object(docs, "_COMBINED_TERMS", "dcf95bcefd791af374542794cdf3f8636b668cc7ca959791c35a0b19ffe5da91")
+@patch.object(docs, "_SPLIT_TERMS", "5653f5862fd56cb26949e05065912b23bc65859f100e50f0094cd0a055a8521c")
 class Build(unittest.TestCase):
     def build(self, **over):
         tok = copy.deepcopy(TOKEN)
@@ -154,6 +170,59 @@ class Build(unittest.TestCase):
     def test_unlock_sentences_must_keep_their_shape(self):
         with self.assertRaises(ValueError):
             docs.unlocks(DOCS.replace("locked for 12 months after TGE", "locked for a while"))
+
+    def test_split_schedules_keep_the_genesis_and_financial_math(self):
+        tok = dict(TOKEN, allocation=docs.allocation(SPLIT_DOCS))
+        new = var.build(tok, FIN, TREASURY, POSTS, SPLIT_DOCS)
+        self.assertEqual(var.check(new, tok), [])
+        old, _ = self.build()
+        self.assertEqual(new, dict(old, unlock=new["unlock"]))
+        terms = new["unlock"]
+        self.assertEqual([a["pct"] for a in terms["rows"]], [.32, .18, .20, .30])
+        self.assertEqual(terms["grant_min_months"], 12)
+        self.assertEqual(terms["team_lock_months"] + terms["team_monthly_tranches"], 36)
+        self.assertEqual(terms["investor_lock_months"], 12)
+        self.assertEqual(terms["investor_daily_thirds_by_year"], [2, 1])
+        self.assertNotIn("team_min_years", terms)
+
+    def test_unknown_terms_only_withhold_the_schedule(self):
+        tok = dict(TOKEN, allocation=docs.allocation(SPLIT_DOCS))
+        for old, new in [("# $VAR", "# $VAR\nAll releases are suspended."),
+                         ("* Genesis", "Investor release delayed.\n* Genesis"),
+                         ("100% of", "50% of"), ("equal tranches", "variable tranches"),
+                         ("1/24th", "1/12th"), ("month 13", "month 14"), ("month 36", "month 42"),
+                         ("one-third daily", "one-third monthly"), ("at least", "less than"),
+                         ("Other than tokens", "Including tokens"),
+                         ("at TGE,", "at TGE, except that half remains locked for twelve months,"),
+                         ("Additional notes.", "    Investor releases are now delayed.\n\nAdditional notes.")]:
+            text = SPLIT_DOCS.replace(old, new)
+            with self.subTest(new=new):
+                with self.assertRaises(docs.UnknownUnlockTerms):
+                    docs.unlocks(text)
+                result = var.build(tok, FIN, TREASURY, POSTS, text)
+                self.assertEqual(result["unlock"], {"rows": tok["allocation"], "status": "unverified"})
+                self.assertEqual(var.check(result, tok), [])
+                result["unlock"]["team_min_years"] = 3
+                self.assertTrue(var.check(result, tok))
+
+    def test_negations_and_addenda_cannot_preserve_the_old_schedule(self):
+        for text in (DOCS.replace("at the Foundation", "no longer at the Foundation"),
+                     DOCS.replace("We intend", "Investors are exempt from this lock.\n\nWe intend")):
+            with self.assertRaises(docs.UnknownUnlockTerms):
+                docs.unlocks(text)
+        self.assertEqual(docs.unlocks(DOCS), docs.unlocks(DOCS.replace("tokens will", "tokens\n  will")))
+
+    def test_allocation_failures_and_source_disagreement_still_block(self):
+        for change in [("30%", "29%"), ("Investors", "Team"), ("30%", "30.001%")]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                docs.allocation(SPLIT_DOCS.replace(*change))
+        with self.assertRaisesRegex(ValueError, "allocation differs"):
+            var.build(TOKEN, FIN, TREASURY, POSTS, SPLIT_DOCS)
+
+    def test_schedule_cannot_come_from_other_allocation_or_page(self):
+        swapped = SPLIT_DOCS.replace("Team", "swap").replace("Investors", "Team").replace("swap", "Investors")
+        with self.assertRaises(docs.UnknownUnlockTerms):
+            docs.unlocks(swapped + SPLIT_DOCS)
 
 
 def live_doc():

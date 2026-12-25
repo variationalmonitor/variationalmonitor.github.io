@@ -104,11 +104,18 @@ def _ratio(a, b, places):
 
 
 def build(token: dict, financials: dict, treasury: dict, posts: list[dict], docs_text: str) -> dict:
+    if token["allocation"] != docs.allocation(docs_text):
+        raise ValueError("var: allocation differs from the documentation")
     alloc = {a["label"].lower(): a["pct"] for a in token["allocation"]}
     share = alloc.get("genesis distribution")
     if share is None:
         raise ValueError("var: no Genesis Distribution in the allocation")
-    terms = docs.unlocks(docs_text)
+    try:
+        terms = docs.unlocks(docs_text)
+    except docs.UnknownUnlockTerms:
+        # Never keep an obsolete schedule or make a new one up. The verified
+        # allocation, points and other pages are independent of release timing.
+        terms = {"status": "unverified"}
     pts = announced(posts, token["points"])
 
     fdv = token["fdv"]["median"]
@@ -142,13 +149,7 @@ def build(token: dict, financials: dict, treasury: dict, posts: list[dict], docs
         "inflow_fdv": _ratio(inflow, fdv, 4),
         "history": history,
         "calc": {"strikes": [{"label": s["label"], "fdv": s["strike"], "p": s["p"]} for s in token["fdv"]["strikes"]]},
-        "unlock": {
-            "rows": [{"label": a["label"], "pct": a["pct"]} for a in token["allocation"]],
-            "genesis_unlocked": terms["genesis_unlocked"],
-            "reserve": terms["reserve"],
-            "team_lock_months": terms["team_lock_months"],
-            "team_min_years": terms["team_min_years"],
-        },
+        "unlock": {"rows": [dict(a) for a in token["allocation"]], **terms},
     }
 
 
@@ -173,8 +174,13 @@ def check(var: dict, token: dict) -> list[str]:
         errors.append("var: history arrays misaligned")
     if h["dates"] and h["dates"] == token["fdv"]["history"]["dates"] and h["fdv"] != token["fdv"]["history"]["median"]:
         errors.append("var: history fdv differs from token.json")
-    if abs(sum(r["pct"] for r in var["unlock"]["rows"]) - 1) > 1e-9:
+    unlock = var["unlock"]
+    if unlock["rows"] != token["allocation"]:
+        errors.append("var: unlock rows differ from token.json")
+    if abs(sum(r["pct"] for r in unlock["rows"]) - 1) > 1e-9:
         errors.append("var: unlock rows do not sum to 1")
+    if "status" in unlock and (unlock["status"] != "unverified" or set(unlock) != {"status", "rows"}):
+        errors.append("var: unverified unlocks must omit all terms")
     return errors
 
 

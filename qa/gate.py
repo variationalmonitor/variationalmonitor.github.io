@@ -1049,6 +1049,14 @@ def check_identities(rep, docs):
         share = next((a.get("pct") for a in alloc if str(a.get("label", "")).lower() == "genesis distribution"), None)
         if v.get("genesis_share") != share:
             bad.append("var.genesis_share %r is not the allocation's Genesis Distribution %r" % (v.get("genesis_share"), share))
+        unlock = v.get("unlock") or {}
+        if unlock.get("rows") != alloc:
+            bad.append("var.unlock rows differ from token.json's allocation")
+        if "status" in unlock:
+            if unlock.get("status") != "unverified" or set(unlock) != {"status", "rows"}:
+                bad.append("var.unlock contains an invalid schedule status or unverified terms")
+            else:
+                rep.add("identities", "VAR unlock schedule", "warn", ["Unrecognised terms, schedule withheld for review"])
     rep.check("identities", "var: FDV, weekly points and Genesis Distribution share are token.json's; value per point follows", bad)
 
     # var_live.json: the $VAR page's launch state. Until a launch indexer is built it holds only its time and a null

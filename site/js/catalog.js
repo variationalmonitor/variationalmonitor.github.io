@@ -1084,14 +1084,14 @@ export const CATALOG = [
   },
   {
     id: 'var.alloc', tab: 'token/var', span: 6, form: 'segmented', state: 'before', title: '$VAR supply at genesis, by allocation',
-    info: "The Genesis Distribution unlocks at launch. Team and investor allocations remain locked for 12 months, then unlock over at least three years.",
+    info: 'Share of total supply assigned to each group. The Genesis allocation can exceed the amount distributed.',
     source: 'Variational docs', file: 'token', keys: ['allocation'],
-    colors: ['blue', 'teal', 'grey'],
+    colors: ['blue', 'teal', 'sky', 'amber'],
   },
   {
     // the reader's entries stay in the browser
     id: 'var.calc', tab: 'token/var', span: 6, form: 'calc', state: 'before', title: 'Value of your points',
-    info: "Estimated value per point equals fully diluted valuation × 32% divided by total points. The default includes announced points only. Additional points reduce the estimate.",
+    info: "Assumes the full Genesis allocation is divided in proportion to points. Multiply fully diluted valuation by the Genesis share and divide by total points. Only eligible holders can receive tokens. The default uses announced points.",
     source: 'Polymarket, Variational announcements, Variational docs', file: 'var',
     controls: [
       { key: 'fdv', label: 'FDV', choices: 'fdv', options: [{ v: 'custom', label: 'Custom' }] },
@@ -1275,7 +1275,7 @@ export const CATALOG = [
   },
   {
     id: 'var.unlock', tab: 'token/var', span: 6, form: 'unlock', state: 'before', title: '$VAR supply unlocks',
-    info: "Genesis tokens unlock at launch. Team and investor tokens unlock over at least three years after a 12-month lock. The Foundation controls the Ecosystem Reserve. No detailed schedule is published.",
+    info: "Timing is measured from launch. Percentages show each group’s share of total supply.",
     source: 'Variational docs', file: 'var', keys: ['unlock'],
   },
   // ---- live: holders, from the chain

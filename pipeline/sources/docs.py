@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import html
 import json
 import os
 import re
@@ -122,7 +123,7 @@ def _section(text: str, heading: str) -> str:
     return "\n".join(out)
 
 
-_ALLOC = re.compile(r"^\*\s+(?P<label>[^\[\\]+?)\s*\\?\[(?P<pct>\d+(?:\.\d+)?)%\\?\]\s*:", re.M)
+_ALLOC = re.compile(r"^[*-][ \t]+(?P<label>[^\[\\\r\n]+?)[ \t]*\\?\[(?P<pct>\d{1,3}(?:\.\d{1,2})?)%\\?\][ \t]*:", re.M)
 _CHECK = re.compile(r"^\*\s+\[(?P<mark>[xX ])\]\s+(?P<item>.+?)\s*$", re.M)
 
 
@@ -134,28 +135,38 @@ def allocation(text: str) -> list[dict]:
         label = " ".join(m.group("label").split())
         label = label[:1].upper() + label[1:].lower()
         rows.append({"label": label, "pct": round(float(m.group("pct")) / 100, 4)})
-    if not rows or abs(sum(r["pct"] for r in rows) - 1) > 1e-9:
+    if len({r["label"] for r in rows}) != len(rows):
+        raise ValueError("docs: duplicate $VAR allocation")
+    if not rows or any(r["pct"] <= 0 for r in rows) or abs(sum(r["pct"] for r in rows) - 1) > 1e-9:
         raise ValueError("docs: $VAR allocation does not sum to 100%%: %s" % rows)
     return rows
 
 
-_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
-_GENESIS = re.compile(r"Genesis Distribution[^\n]*?(?P<pct>\d+)% of these tokens will be unlocked at TGE")
-_RESERVE = re.compile(r"Ecosystem Reserve[^\n]*?at the Foundation's discretion")
-_TEAM = re.compile(r"Team and Investors[^\n]*?locked for (?P<months>\d+) months after TGE, unlocking over a minimum of "
-                   r"(?P<years>\w+) years")
+# Fingerprint the entire reviewed $VAR section in llms-full.txt. Changes to
+# the preamble or a paragraph after the bullets can override one of the terms.
+# Refresh only after checking the named allocations, timing and exceptions
+# against the official terms, and updating the corresponding chart.
+_COMBINED_TERMS = "2eb6af15bd3d5303da296f1704bc915f9051bdd3d2d89a78c3b035e8e08dcd55"
+_SPLIT_TERMS = "4d7b4978ab6d4f7b101f57f18a35e49522bfca5d88440d19b7be1dda9970ee35"
+
+
+class UnknownUnlockTerms(ValueError):
+    """Allocation is valid, but a release schedule cannot be read with confidence."""
 
 
 def unlocks(text: str) -> dict:
-    """What the `$VAR` page fixes about unlocks, read word for word: the share of the Genesis Distribution unlocked at
-    TGE, that the Ecosystem Reserve is at the Foundation's discretion, and the Team and Investors lock (months after
-    TGE) and the shortest unlock period (years). Fails when any sentence changes shape."""
-    sec = _section(text, "$VAR")
-    g, r, t = _GENESIS.search(sec), _RESERVE.search(sec), _TEAM.search(sec)
-    if not (g and r and t) or t.group("years").lower() not in _WORDS:
-        raise ValueError("docs: the $VAR unlock sentences changed shape")
-    return {"genesis_unlocked": round(int(g.group("pct")) / 100, 4), "reserve": "discretionary",
-            "team_lock_months": int(t.group("months")), "team_min_years": _WORDS[t.group("years").lower()]}
+    """Return only the schedule verified for this edition of the terms."""
+    allocation(text)  # malformed amounts and duplicate labels remain hard errors
+    block = " ".join(html.unescape(_section(text, "$VAR")).split())
+    version = hashlib.sha256(block.encode("utf-8")).hexdigest()
+    if version == _COMBINED_TERMS:
+        return {"genesis_unlocked": 1.0, "reserve": "discretionary",
+                "team_lock_months": 12, "team_min_years": 3}
+    if version == _SPLIT_TERMS:
+        return {"genesis_unlocked": 1.0, "reserve": "first_year_grants_excluding_liquidity_loans",
+                "grant_min_months": 12, "team_lock_months": 12, "team_monthly_tranches": 24,
+                "investor_lock_months": 12, "investor_daily_thirds_by_year": [2, 1]}
+    raise UnknownUnlockTerms("docs: unrecognised $VAR unlock schedule")
 
 
 def roadmap(text: str) -> dict:
