@@ -14,7 +14,7 @@ import { h, icon, infoPop, menu, closePop, toast, download, copyText } from './u
 import { fillInfo } from './publishers.js';
 import { renderTable } from './table.js';
 import { readGenesisTrading } from './genesis.js';
-import { parseAmount, perPoint, balanceValue, fdvChoices, pointsChoices } from './calc.js';
+import { parseAmount, perPoint, balanceValue, fdvChoices, pointsChoices, estimateAllocation } from './calc.js';
 import { COVERAGE, coverageData, coverageWindow, flowTable } from './coverage.js';
 
 const pick = (obj, path) => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
@@ -1663,14 +1663,36 @@ function buildStatement(cfg, file, st, app) {
   };
 }
 
+// A date-only milestone deliberately has no clock. Format the UTC strings
+// directly so a visitor's time zone cannot move a deadline to another day.
+const milestones = [
+  ['initial_cutoff', 'TGE registration closes', true],
+  ['final_points', 'Final points distribution', true],
+  ['tge', 'TGE and first airdrop on Arc'],
+  ['late_cutoff', 'Late registration closes', true],
+  ['follow_up', 'Airdrop for late registrants'],
+  ['burn', 'Undistributed VAR burned'],
+];
+function buildTimeline(cfg, file) {
+  const dates = file?.announcement?.dates;
+  if (!dates || !milestones.every(([key, , timed], i) => {
+    const at = dates[key];
+    if (typeof at !== 'string' || !at.startsWith('2027-') || !Number.isFinite(Date.parse(at))) return false;
+    const day = new Date(at).toISOString().slice(0, 10);
+    return at === day + (timed ? 'T00:00:00Z' : '') && (!i || at > dates[milestones[i - 1][0]]);
+  })) return null;
+  const rows = milestones.map(([key, label]) => ({ key, label, at: dates[key] }));
+  return { type: 'timeline', fit: true, legend: [], rows };
+}
+
 // The points calculator (Token, $VAR): value per point at the FDV and points total chosen, and of the reader's balance.
 // The FDV and points choices come from the files (calc.js); Custom takes the reader's own figure. The reader's entries
 // live in the card's state for the session and never leave the browser.
 function buildCalc(cfg, file) {
-  if (!file || !file.points || !(file.genesis_share > 0)) return null;
+  if (!file?.points || !(file.genesis_share > 0) || !(file.announcement?.genesis_tokens > 0)) return null;
   const f = fdvChoices(file).find(o => o.v === cfg.fdv), p = pointsChoices(file).find(o => o.v === cfg.pts);
   return {
-    type: 'calc', fit: true, legend: [], share: file.genesis_share,
+    type: 'calc', fit: true, legend: [], share: file.genesis_share, genesis: file.announcement.genesis_tokens,
     fdv: f && f.fdv != null ? f.fdv : null, points: p && p.points != null ? p.points : null,
     customFdv: !f || f.v === 'custom', customPoints: !p || p.v === 'custom',
   };
@@ -1679,7 +1701,14 @@ export function calcFigures(view, st) {
   const fdv = view.customFdv ? parseAmount(st.fdvIn) : view.fdv;
   const points = view.customPoints ? parseAmount(st.ptsIn) : view.points;
   const pp = perPoint(fdv, view.share, points);
-  return { pp, value: balanceValue(parseAmount(st.balance), pp) };
+  const allocation = estimateAllocation(view.genesis, points, st.balance, st.slashed);
+  const rate = perPoint(view.genesis, 1, points);
+  return { ...allocation, pp, rate, value: balanceValue(allocation.eligible, pp) };
+}
+
+function calculatorHeadline({ pp, rate }) {
+  const label = rate == null ? 'Est. per point' : '≈' + fmt(rate, 'price').slice(1) + ' VAR/point';
+  return { value: pp, text: pp == null ? '—' : null, unit: 'price', label, delta: null };
 }
 
 // Keep the archived combined schedule readable. A new, unverified schedule
@@ -1739,7 +1768,7 @@ export function buildUnlock(cfg, file) {
 
 // `days`: a time chart's periods as a table (renderDays)
 const buildDays = (cfg, file, st, app) => { const v = buildTime({ ...cfg, form: 'time' }, file, { ...st, cum: false }, app); return v && v.type === 'time' ? { type: 'days', grain: v.grain, unit: v.unit, x: v.x, series: v.series, legend: [], fit: true } : null; };
-const BUILD = { payerHistory, weeklyComparison: buildSizeHeat, retentionTrend: buildTrend, netbars: buildNet, days: buildDays, time: buildTime, retention: buildRetention, tradingRetention: buildTradingRetention, weeklyRetention: buildWeeklyRetention, price: buildPrice, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, calc: buildCalc, unlock: buildUnlock };
+const BUILD = { payerHistory, weeklyComparison: buildSizeHeat, retentionTrend: buildTrend, netbars: buildNet, days: buildDays, time: buildTime, retention: buildRetention, tradingRetention: buildTradingRetention, weeklyRetention: buildWeeklyRetention, price: buildPrice, hbar: buildHbar, dots: buildDotForm, segmented: buildSegmented, stat: buildStat, multiples: buildMultiples, heatmap: buildHeatmap, rows: buildRows, waterfall: buildWaterfall, statement: buildStatement, timeline: buildTimeline, calc: buildCalc, unlock: buildUnlock };
 
 // what a view's model holds for its layout or its look, not its figures
 const NOT_FIGURES = new Set(['legend', 'plotH', 'fit', 'colors', 'color', 'notes', 'pager', 'interval', 'pick', 'missing', 'unitLabel']);
@@ -1976,6 +2005,10 @@ export class Card {
   // a second clock (`asOfAlso`: the treasury's, beside a rehearsal's token figures) names it on its own line
   openInfo() {
     if (this.quoted?.openInfo()) return;
+    if (this.entry.requiresAnnouncement && !this.view) {
+      infoPop(this.infoBtn, 'These figures are pending verification against the latest Variational terms.');
+      return;
+    }
     if (this.coverageActive) {
       const { info, source } = COVERAGE[this.entry.coverage];
       infoPop(this.infoBtn, info, [['Source', source], ['As of', this.asOf()], ...(this.coverageDetails || [])]);
@@ -2050,6 +2083,10 @@ export class Card {
     const plotW = this.plotWidth();
     const view = this.viewOf(cfg, file, st, app, cumOff, plotW);
     this.view = view;
+    if (view?.type === 'timeline') {
+      this.setTitle(e.title + ', ' + view.rows[0].at.slice(0, 4));
+      this.infoBtn.setAttribute('aria-label', 'About: ' + this.title());
+    }
     // what the page checks ask every option of (probe): the file, the app it was read with, the headline's other file
     this.drawn = { file, app, extra, plotW };
     // the interval drawn and its range's own, which the card's link names (paramsOf); a change the address does not yet
@@ -2071,7 +2108,11 @@ export class Card {
       view.pick=true;view.execution=true;view.explore='for execution details';
     }
     this.renderControls(cfg, shown, view);
-    if (!view) { this.empty(true); return; }
+    if (!view) {
+      if (e.requiresAnnouncement) this.empty(false, 'Pending verification');
+      else this.empty(true);
+      return;
+    }
     this.el.classList.remove('is-empty');
     this.el.hidden = false;
     this.el.classList.toggle('is-stat', view.type === 'stat');   // a bare figure is a tile: title, value, label
@@ -2260,6 +2301,10 @@ export class Card {
       : e;
     const res = resolve(dyn, st, offer, choices);
     let cfg = res.cfg;
+    if (e.id === 'var.t_points' && file?.points?.final_before_slashing === true) {
+      cfg = { ...cfg, figure: { ...cfg.figure, label: 'Final, before slashing' },
+        info: 'Variational’s final Omni points total before slashing. The calculator uses this total for the Genesis distribution.' };
+    }
     const title = cfg.heat === 'traderSize' ? sizeTitle(cfg) : cfg.title;
     if (cfg.snapshotUntil && !(file.launch || []).some(l => (l.history || []).filter(v => v != null).length >= cfg.snapshotUntil)) cfg = { ...cfg, ...cfg.snapshot };
     // a card that is a cross-section until its file holds enough days of history (`cross`: { path, min, set })
@@ -2271,6 +2316,10 @@ export class Card {
 
   /** The view that configuration draws; none while the file lacks what the card needs (`needs` on the entry). */
   viewOf(cfg, file, st, app, cumOff, plotW) {
+    if (cfg.requiresAnnouncement && (!file?.announcement || file.unlock?.status
+      || file.unlock?.reserve !== 'first_year_grants_excluding_liquidity_loans' || file.unlock.genesis_unlocked !== 1
+      || file.announcement.supply !== 1e9 || file.genesis_share !== 0.32
+      || file.announcement.genesis_tokens !== file.announcement.supply * file.genesis_share)) return null;
     if (cfg.needs && pick(file, cfg.needs) == null) return null;
     return (BUILD[cfg.form || 'time'] || buildTime)(cfg, file, { ...st, plotW, ...(cumOff ? { cum: false } : {}) }, app);
   }
@@ -2278,7 +2327,7 @@ export class Card {
   /** The headline a view prints. */
   headlineFor(view, cfg, file, st, app, cumLock, extra) {
     const e = this.entry;
-    if (view.type === 'calc') { const f = calcFigures(view, st); view.headline = { value: f.pp, text: f.pp == null ? '—' : null, unit: 'price', label: 'Per point', delta: null }; }
+    if (view.type === 'calc') view.headline = calculatorHeadline(calcFigures(view, st));
     let out = view.headline !== undefined ? view.headline : headlineOf(e, cfg, file, app, { cumulative: cumLock, extra });
     const hd = e.headline;
     if (hd && hd.noCum && st.cum && (e.toggles || []).includes('cum') && !view.scattered) out = null;
@@ -2618,6 +2667,12 @@ export class Card {
             s.pct >= 0.06 && !view.shares ? h('span', { text: fmt(s.pct, 'pct', { axis: true }) }) : null);
         }));
       this.bodyEl.replaceChildren(h('div', { class: 'segwrap' }, view.asOf ? h('div', { class: 'seg-asof', text: view.asOf }) : null, bar));
+    } else if (view.type === 'timeline') {
+      this.bodyEl.replaceChildren(h('ol', { class: 'tge-list' }, view.rows.map(({ key, label, at }) =>
+        h('li', { class: key === 'tge' ? 'tge-main' : '' },
+          h('time', { datetime: at, text: fmtDay(at) }),
+          h('span', { class: 'tge-event', text: label }),
+          at.includes('T') ? h('span', { class: 'tge-hour', text: fmtTime(at) }) : null))));
     } else if (view.type === 'calc') {
       this.renderCalc(view);
     } else if (view.type === 'unlock') {
@@ -2655,34 +2710,47 @@ export class Card {
   // what the points are worth. Typing changes the figures in place; nothing else on the card moves.
   renderCalc(view) {
     const st = this.st;
-    const out = h('span', { class: 'calc-v' });
+    const outputs = ['Estimated VAR', 'Estimated USD'].map(label =>
+      h('div', { class: 'calc-o' }, h('span', { class: 'calc-k', text: label }), h('span', { class: 'calc-v' })));
+    const inputs = new Map();
     const show = () => {
       const f = calcFigures(view, st);
-      out.replaceChildren(...figure(f.value == null ? '—' : fmt(f.value, 'usd')));
-      out.classList.toggle('is-none', f.value == null);
+      const errors = { balance: 'Exceeds total points', slashed: 'Exceeds your points', minimum: 'At least 1 point required' };
+      for (const [key, { input, echo }] of inputs) {
+        const amount = parseAmount(input.value);
+        const minimum = key === 'ptsIn' ? 1 : key === 'fdvIn' ? Number.MIN_VALUE : 0;
+        const error = input.value.trim() && (amount == null || amount < minimum)
+          ? (key === 'ptsIn' ? 'Enter at least 1 point' : 'Use 1,500 or 1.5M')
+          : key === f.error || (f.error === 'minimum' && key === 'balance') ? errors[f.error] : '';
+        input.setAttribute('aria-invalid', String(!!error));
+        echo.textContent = error || (amount != null && /[kmbt]/i.test(input.value)
+          ? (key === 'fdvIn' ? '$' : '') + amount.toLocaleString('en-US', { maximumSignificantDigits: 17 }) : '');
+      }
+      [f.tokens, f.value].forEach((v, i) => {
+        const out = outputs[i].lastElementChild;
+        const result = v == null ? '—' : i ? fmt(v, 'price')
+          : v > 0 && v < 1 ? v.toLocaleString('en-US', { maximumSignificantDigits: 4 })
+          : fmt(v, v >= 1e6 ? 'tokens' : 'count');
+        out.replaceChildren(...figure(result));
+        out.classList.toggle('is-none', v == null);
+      });
       const was = this.headline;
-      this.headline = { value: f.pp, text: f.pp == null ? '—' : null, unit: 'price', label: 'Per point', delta: null };
-      if (!was || was.value !== f.pp) this.renderHeadline(view);
+      this.headline = calculatorHeadline(f);
+      if (was?.value !== f.pp || was?.label !== this.headline.label) this.renderHeadline(view);
     };
     const field = (label, key, hint) => {
       const echo = h('span', { class: 'calc-k calc-echo', 'aria-live': 'polite' });
-      const input = h('input', { class: 'calc-in', type: 'text', inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false', placeholder: hint, value: st[key] || '',
-        'data-calc': key, oninput: () => { st[key] = input.value; interpret(); show(); } });
-      const interpret = () => {
-        const amount = parseAmount(input.value);
-        const invalid = input.value.trim() && (amount == null || (key !== 'balance' && amount === 0));
-        input.setAttribute('aria-invalid', String(!!invalid));
-        echo.textContent = invalid ? 'Use 1,500 or 1.5M' : amount == null ? '' :
-          (key === 'fdvIn' ? '$' : '') + amount.toLocaleString('en-US', { maximumSignificantDigits: 17 });
-      };
-      interpret();
+      const input = h('input', { class: 'calc-in', type: 'text', inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false',
+        'aria-label': label, placeholder: hint, value: st[key] || '', maxlength: 30,
+        'data-calc': key, oninput: () => { st[key] = input.value; show(); } });
+      inputs.set(key, { input, echo });
       return h('label', { class: 'calc-f' }, h('span', { class: 'calc-k', text: label }), input, echo);
     };
-    const fields = [field('Your points', 'balance', 'Points')];
+    const fields = [field('Your points', 'balance', 'Enter points'), field('Points slashed', 'slashed', '0')];
     if (view.customFdv) fields.push(field('FDV, USD', 'fdvIn', 'FDV'));
-    if (view.customPoints) fields.push(field('Points counted', 'ptsIn', 'Points'));
+    if (view.customPoints) fields.push(field('Total before slashing', 'ptsIn', 'Points'));
     this.bodyEl.replaceChildren(h('div', { class: 'calc' }, h('div', { class: 'calc-fs' }, fields),
-      h('div', { class: 'calc-o' }, h('span', { class: 'calc-k', text: 'Your points are worth' }), out)));
+      h('div', { class: 'calc-results', 'aria-live': 'polite' }, outputs)));
     show();
   }
 

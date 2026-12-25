@@ -301,10 +301,34 @@ button.lg:active { opacity: 0.7; }
 .panel .nodata { min-height: var(--plot-sm); }
 .panels.is-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
+/* ---------- prelaunch calendar (Token, $VAR) ---------- */
+.card.is-fit[data-card="var.launch"] > .card-body { flex: 1 0 auto; }
+.tge-list {
+  display: grid; grid-template-rows: repeat(6, 1fr); flex: 1; padding: 0; margin: 0; list-style: none;
+  font: var(--fw-text) var(--fs-13)/var(--lh-13) var(--sans); color: var(--text-2);
+  font-variant-numeric: var(--nums);
+}
+.tge-list li { position: relative; display: flex; gap: var(--sp-3); align-items: center; min-height: 36px; }
+.tge-list li:not(:last-child)::before {
+  content: ''; position: absolute; left: 3px; top: 50%; height: 100%; width: 1px; background: var(--line-strong);
+}
+.tge-list time { display: flex; position: relative; align-items: center; gap: var(--sp-3); flex: 0 0 72px; color: var(--text-3); }
+.tge-list time::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); }
+.tge-main time::before { background: var(--brand); box-shadow: 0 0 0 5px var(--brand-fill); }
+.tge-main, .tge-main time { font-weight: var(--fw-label); color: var(--text); }
+.tge-main time { color: var(--brand); }
+.tge-hour { margin-left: auto; white-space: nowrap; color: var(--text-3); font-size: var(--fs-12); }
+@media (max-width: 480px) {
+  .tge-list time { flex-basis: 65px; gap: var(--sp-2); }
+  .tge-list li { gap: var(--sp-2); min-height: 40px; }
+  .tge-hour { font-size: var(--fs-11); }
+}
+
 /* ---------- the points calculator (Token, $VAR) ---------- */
 .calc { display: flex; flex-direction: column; gap: var(--sp-4); }
-.calc-fs { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
-.calc-f { display: flex; flex-direction: column; gap: var(--sp-1); flex: 1 1 140px; min-width: 0; }
+.calc-fs, .calc-results { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); }
+.calc-f { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+.calc-f:nth-child(3):last-child { grid-column: 1 / -1; }
 .calc-k { font: var(--fw-text) var(--fs-12)/var(--lh-12) var(--sans); letter-spacing: var(--tr-12); color: var(--text-3); }
 .calc-in {
   height: 36px; width: 100%; padding: 0 var(--sp-3);
@@ -313,12 +337,17 @@ button.lg:active { opacity: 0.7; }
   transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
 }
 .calc-echo { min-height: 1lh; overflow-wrap: anywhere; }
-.calc-in::placeholder { color: var(--text-off); }
+.calc-in[aria-invalid=true] + .calc-echo { color: var(--down); }
+.calc-in::placeholder { color: var(--text-3); }
 .calc-in:hover { border-color: var(--line-hover); }
 .calc-in:focus { outline: none; border-color: var(--brand-line); background: var(--fill-hover); }
-.calc-o { display: flex; flex-direction: column; gap: var(--sp-1); padding-top: var(--sp-3); border-top: 1px solid var(--line); }
+.calc-results { padding-top: var(--sp-3); border-top: 1px solid var(--line); }
+.calc-o { display: flex; flex-direction: column; gap: var(--sp-1); }
 .calc-v { font: var(--fw-figure) var(--fs-28)/var(--lh-28) var(--sans); letter-spacing: var(--tr-28); font-variant-numeric: var(--nums); color: var(--text); white-space: nowrap; }
 .calc-v.is-none { color: var(--text-3); }
+@media (max-width: 480px) {
+  .calc-v { font-size: 22px; }
+}
 
 /* ---------- unlocks over time (Token, $VAR) ---------- */
 .ul { display: flex; flex-direction: column; gap: var(--sp-3); padding-top: var(--sp-1); container: unlock / inline-size; }

@@ -2,7 +2,7 @@
 // balance, and the FDV and points choices it offers. Also the `price` unit the page prints them in.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseAmount, perPoint, balanceValue, fdvChoices, pointsChoices } from '../site/js/calc.js';
+import { parseAmount, perPoint, balanceValue, fdvChoices, pointsChoices, estimateAllocation } from '../site/js/calc.js';
 import { fmt } from '../site/js/format.js';
 import { readFile } from 'node:fs/promises';
 
@@ -73,6 +73,38 @@ test('the price unit: as USD from $1, four significant digits below it, one colo
 test('the calculator card computes with calc.js only', async () => {
   // the card's figures come from calcFigures, which reads the reader's entries through parseAmount and the choices
   const src = await readFile(new URL('../site/js/card.js', import.meta.url), 'utf8');
-  assert.match(src, /import \{ parseAmount, perPoint, balanceValue, fdvChoices, pointsChoices \} from '\.\/calc\.js';/);
+  assert.match(src, /import \{ parseAmount, perPoint, balanceValue, fdvChoices, pointsChoices, estimateAllocation \} from '\.\/calc\.js';/);
   assert.match(src, /const pp = perPoint\(fdv, view\.share, points\);/);
+});
+
+test('Genesis units and value use the same gross denominator before deductions', () => {
+  const estimate = (input, cut) => estimateAllocation(320e6, 10517849.88, input, cut);
+  const before = estimate('1,000', '');
+  const after = estimate('1,000', '100');
+  close(before.tokens, 320e6 * 1000 / 10517849.88);
+  close(after.tokens, before.tokens * 0.9);
+  close(balanceValue(after.eligible, perPoint(894427191, 0.32, 10517849.88)), after.tokens * 894427191 / 1e9);
+  assert.equal(estimate('1k', '1k').tokens, 0);
+  assert.equal(estimate('2.3', '1.3').eligible, 1);
+  assert.equal(estimate('1.4', '0.4').eligible, 1);
+  for (let cents = 0; cents < 10000; cents++) {
+    assert.equal(estimate((cents + 100) / 100, cents / 100).eligible, 1);
+  }
+  assert.equal(estimate('0.00114k', '0.14').eligible, 1);
+  assert.equal(estimate('1.14', '0.14000000000000001').error, 'minimum');
+  assert.equal(estimate('1.4', '0.40001').error, 'minimum');
+  assert.equal(estimate('1', '2').error, 'slashed');
+  assert.equal(estimate('11M', '0').error, 'balance');
+  assert.equal(estimate('10,517,849.88', '0').tokens, 320e6);
+  assert.equal(estimate('10.51784988M', '').tokens, 320e6);
+  assert.equal(estimateAllocation(320e6, 1e10, '1', '').tokens, 0.032);
+  for (const bad of ['1,5', '-1', 'abc', 'Infinity', '<img>', '1e3']) {
+    assert.equal(estimate('100', bad).tokens, null);
+    assert.equal(estimate(bad, '').tokens, null);
+  }
+  for (const bad of [0, -1, null, NaN, Infinity, 0.99]) {
+    assert.equal(estimateAllocation(320e6, bad, '100', '0').tokens, null);
+  }
+  assert.equal(estimate('', '0').tokens, null);
+  assert.equal(estimateAllocation(null, 1e7, '5', '').tokens, null);
 });

@@ -279,7 +279,7 @@ class Described(Fixture):
                          "XAU-SWAP, the swap on Gold Spot on Variational Omni, traded $95.9M on 2 Dec 2026 with $25.8M in open interest. Volume, open interest and financing.")
         # no valuation figure on the $VAR page: points only
         self.assertEqual(self.desc("token/var/index.html"),
-                         "10,067,850 points distributed to week 51 before the $VAR launch, with supply at genesis and supply unlocks.")
+                         "10,067,850 Omni points announced. See the $VAR launch dates, Genesis allocation and unlock schedule.")
         for rel in ("overview/index.html", "token/var/index.html", "omni/markets/XAU-SWAP/index.html"):
             self.assertLess(len(self.desc(rel)), 160)
 
@@ -294,7 +294,7 @@ class Described(Fixture):
         files = B.build(self.data)
         d = lambda rel: html.unescape(re.search(r'<meta name="description" content="([^"]+)"', files[rel]).group(1))
         self.assertEqual(d("overview/index.html"), "Trading volume, open interest, revenue and accounts of Variational Omni, updated hourly.")
-        self.assertEqual(d("token/var/index.html"), "$VAR before launch: points distributed, supply at genesis and supply unlocks.")
+        self.assertEqual(d("token/var/index.html"), "$VAR launch dates, announced points, Genesis allocation and unlock schedule.")
 
     def test_a_text_of_160_characters_or_more_keeps_the_plain_sentence(self):
         long = {"text": "x" * 150 + " {volume} {day}", "figures": {"volume": {"file": "volume_daily", "col": "total", "unit": "usd"}}}

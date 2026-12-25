@@ -11,7 +11,7 @@
     "omni/olp": "PnL and offsetting open interest of Variational's OLP, and the Core OLP Vault balance.",
     "financials/results": "Gross revenue, net revenue, rewards and net profit of Variational, per two-week report period.",
     "financials/treasury": "Holdings and inflow of Variational's Protocol Treasury in on-chain USDC, and its share of gross revenue.",
-    "token/var": "$VAR before launch: points distributed, supply at genesis and supply unlocks.",
+    "token/var": "$VAR launch dates, announced points, Genesis allocation and unlock schedule.",
     "token/rewards": "Referral rewards and loss refunds paid by Variational.",
     "research": "Published research on Variational.",
     "data": "Definitions and sources of every figure on Variational Monitor.",
@@ -193,19 +193,13 @@
       }
     },
     "token/var": {
-      "text": "{points} points distributed to week {week} before the $VAR launch, with supply at genesis and supply unlocks.",
+      "text": "{points} Omni points announced. See the $VAR launch dates, Genesis allocation and unlock schedule.",
       "figures": {
         "points": {
           "file": "var",
           "path": "points.total",
           "dated": "points.through",
           "unit": "count"
-        },
-        "week": {
-          "file": "var",
-          "path": "points.last_week",
-          "dated": "points.through",
-          "unit": "plain"
         }
       },
       "dormant_only": true

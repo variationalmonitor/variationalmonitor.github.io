@@ -11,9 +11,50 @@ from sources import docs, polymarket
 from . import parse
 from .util import iso_z, money, parse_time, utc_now
 
+# Accept completed awards only. Do not infer a typical week's size or parse
+# future distributions, cumulative totals, examples or unrelated campaigns.
+COUNT = r"(?:[1-9][0-9]{0,2}(?:,[0-9]{3}){1,4}|[1-9][0-9]{0,14})"
 POINTS = re.compile(
-    r"For week (?P<week>\d+) of the Omni points program, (?P<points>[\d,]+) points "
-    r"were distributed across (?P<accounts>[\d,]+) accounts")
+    r"(?:For\s+)?week\s+(?P<week>[1-9][0-9]{0,3})\s+"
+    r"of\s+the\s+Omni\s+points\s+program\s*[,:\u2013\u2014-]\s*"
+    rf"(?P<points>{COUNT})\s+points\s+(?:were|have\s+been)\s+distributed\s+"
+    rf"(?:across|to|among)\s+(?P<accounts>{COUNT})\s+accounts\.?",
+    re.IGNORECASE)
+_HEADER = re.compile(r"(?:New announcement from (?:[\w.-]+ in )?Discord|Announcement):", re.I)
+_FOOTER = re.compile(r"@ *here|X post|https://x\.com/variational_io/status/[0-9]+|"
+                     r"\[X Post\]\(<https://x\.com/variational_io/status/[0-9]+>\)", re.I)
+
+
+def points_declaration(text: str) -> str:
+    """Strip only the channel's wrappers. The entire remaining message must
+    describe the award, so a quoted example cannot become a distribution."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if lines and _HEADER.fullmatch(lines[0]):
+        lines = lines[1:]
+    while lines and _FOOTER.fullmatch(lines[-1]):
+        lines.pop()
+    return " ".join(" ".join(lines).split())
+
+
+def weekly_points(posts: list[dict]) -> list[dict]:
+    """Count each announced week once, dated to its first publication."""
+    weeks = {}
+    for post in posts:
+        m = POINTS.fullmatch(points_declaration(post["text"]))
+        if not m:
+            continue
+        week = int(m["week"])
+        row = {"date": post["time"][:10], "week": week,
+               "accounts": int(m["accounts"].replace(",", "")),
+               "points": int(m["points"].replace(",", ""))}
+        prior = weeks.get(week)
+        if prior:
+            if (row["accounts"], row["points"]) != (prior["accounts"], prior["points"]):
+                raise ValueError(f"conflicting points announcements for week {week}")
+            if prior["date"] <= row["date"]:
+                continue
+        weeks[week] = row
+    return [weeks[w] for w in sorted(weeks)]
 
 
 def write_points_archive(path, rows):
@@ -107,18 +148,7 @@ def build(store, posts: list[dict], today: str | None = None, use_clob: bool = F
         })
 
     # ---- weekly points
-    points = []
-    for post in posts:
-        m = POINTS.search(post["text"])
-        if not m:
-            continue
-        points.append({"date": post["time"][:10], "week": int(m.group("week")),
-                       "accounts": int(m.group("accounts").replace(",", "")),
-                       "points": int(m.group("points").replace(",", ""))})
-    points.sort(key=lambda r: r["week"])
-    weeks = [r["week"] for r in points]
-    if len(set(weeks)) != len(weeks):
-        raise ValueError("a points week is announced twice: %s" % weeks)
+    points = weekly_points(posts)
 
     # ---- allocation
     text, meta = docs.load(store)

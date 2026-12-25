@@ -14,6 +14,7 @@ Built every run from files already built in this run and from the store:
   history       the last two per day of the Polymarket FDV history, each day against the revenue and inflow known then
   calc          what the calculator offers: Polymarket's strikes as other FDVs, the Genesis Distribution share
   unlock        the $VAR docs' unlock terms, as far as they are fixed
+    announcement  the reviewed prelaunch calendar and supply, never a live switch
 
 var_live.json, the page's launch state: the page draws its live cards when `token` is not null. Until the launch indexer
 is built it is {as_of, token: null} (build_live). The shape that indexer will write is LIVE_KEYS, held by check_live;
@@ -27,6 +28,7 @@ from datetime import datetime, timezone
 
 from sources import docs
 
+from .token import COUNT, points_declaration
 from .util import iso_z, parse_time, utc_now
 
 # Announced distributions that are not in the weekly posts token.json reads. Each is read from the store's posts,
@@ -37,6 +39,13 @@ EXTRA = [
     {"label": "Week 3.5", "week": None, "re": r"resulted in ([\d,]+(?:\.\d+)?) additional points"},
 ]
 TREASURY_DAYS = 30
+FINAL_POINTS_AT = "2027-01-15T00:00:00Z"
+# Only a final, explicitly pre-slashing program total may supersede the
+# subtotal. An outstanding balance or the size of a final week is not one.
+FINAL_POINTS = re.compile(
+    r"^(?:The )?final (?:total (?:of )?|number of )Omni points "
+    r"(?:before|prior to) (?:any )?slashing(?: is | was |: *)"
+    rf"(?P<total>{COUNT}(?:\.[0-9]{{1,2}})?)(?: points)?\.?$", re.IGNORECASE)
 
 
 def _num(text: str) -> float:
@@ -55,10 +64,17 @@ def announced(posts: list[dict], weekly: list[dict]) -> dict:
                      "points": round(_num(m.group(1)) * x.get("scale", 1), 2)})
     if not weekly:
         raise ValueError("var: token.json has no weekly points")
+    by_week = {r["week"]: r["points"] for r in weekly}
+    if len(by_week) != len(weekly):
+        raise ValueError("var: duplicate weekly points")
+    for row in rows:
+        if row["week"] in by_week and row["points"] != by_week[row["week"]]:
+            raise ValueError(f"var: conflicting amounts for {row['label']}")
+    rows = [r for r in rows if r["week"] not in by_week]
     weeks = sorted({r["week"] for r in weekly} | {r["week"] for r in rows if r["week"]})
     last = weeks[-1]
     total = sum(r["points"] for r in rows) + sum(r["points"] for r in weekly)
-    return {
+    result = {
         "total": round(total, 2),
         "announced": rows,
         "weekly": sum(r["points"] for r in weekly),
@@ -68,6 +84,18 @@ def announced(posts: list[dict], weekly: list[dict]) -> dict:
         "through": max(r["date"] for r in weekly),
         "unannounced": [w for w in range(1, last + 1) if w not in weeks],
     }
+    finals = {}
+    for post in posts:
+        match = FINAL_POINTS.fullmatch(points_declaration(post["text"]))
+        if match and parse_time(post["time"]) >= parse_time(FINAL_POINTS_AT):
+            amount = _num(match["total"])
+            day = parse_time(post["time"]).date().isoformat()
+            finals[amount] = max(day, finals.get(amount, day))
+    if len(finals) == 1:
+        amount, day = next(iter(finals.items()))
+        if amount >= result["total"] and day >= result["through"]:
+            result.update(total=amount, through=day, final_before_slashing=True)
+    return result
 
 
 def per_point(fdv, share, points):
@@ -101,6 +129,30 @@ def annual_revenue(periods: list[dict], upto: str):
 
 def _ratio(a, b, places):
     return round(a / b, places) if a is not None and b else None
+
+
+def announcement(terms: dict, share: float) -> dict | None:
+    """Display only. https://x.com/variational_io/status/2136226676518363566
+
+    The 24 Dec post accompanies the reviewed split schedule. No times were
+    given for either delivery or the burn. Never copy these into var_launch.
+    """
+    if (terms.get("status") or terms.get("reserve") != "first_year_grants_excluding_liquidity_loans"
+            or share != 0.32 or terms.get("genesis_unlocked") != 1):
+        return None
+    supply = 1_000_000_000
+    return {
+        "as_of": "2026-12-24T22:25:03Z",
+        "supply": supply, "genesis_tokens": round(supply * share),
+        "dates": {
+            "initial_cutoff": "2027-01-07T00:00:00Z",
+            "final_points": FINAL_POINTS_AT,
+            "tge": "2027-01-20",
+            "late_cutoff": "2027-02-27T00:00:00Z",
+            "follow_up": "2027-03-01",
+            "burn": "2027-03-04",
+        },
+    }
 
 
 def build(token: dict, financials: dict, treasury: dict, posts: list[dict], docs_text: str) -> dict:
@@ -139,6 +191,7 @@ def build(token: dict, financials: dict, treasury: dict, posts: list[dict], docs
         "as_of": iso_z(as_of),
         "points": pts,
         "genesis_share": share,
+        "announcement": announcement(terms, share),
         "fdv": fdv,
         "per_point": round(pp, 4) if pp is not None else None,
         "revenue": round(revenue, 2) if revenue is not None else None,
@@ -156,11 +209,17 @@ def build(token: dict, financials: dict, treasury: dict, posts: list[dict], docs
 def check(var: dict, token: dict) -> list[str]:
     errors = []
     keys = ["as_of", "points", "genesis_share", "fdv", "per_point", "revenue", "revenue_end", "inflow", "inflow_through",
-            "fdv_revenue", "inflow_fdv", "history", "calc", "unlock"]
+            "fdv_revenue", "inflow_fdv", "history", "calc", "unlock", "announcement"]
     if sorted(var) != sorted(keys):
         return ["var: top-level keys %s" % sorted(var)]
     p = var["points"]
-    if abs(sum(r["points"] for r in p["announced"]) + p["weekly"] - p["total"]) > 0.01:
+    if {r["week"] for r in p["announced"]} & {r["week"] for r in token["points"]}:
+        errors.append("var: a week was counted twice")
+    subtotal = round(sum(r["points"] for r in p["announced"]) + p["weekly"], 2)
+    if p.get("final_before_slashing") is True:
+        if p["total"] < subtotal or p["through"] < FINAL_POINTS_AT[:10]:
+            errors.append("var: invalid final pre-slashing total")
+    elif abs(subtotal - p["total"]) > 0.01:
         errors.append("var: points.total is not the sum of its parts")
     if p["weekly"] != sum(r["points"] for r in token["points"]):
         errors.append("var: weekly points differ from token.json")
@@ -175,6 +234,9 @@ def check(var: dict, token: dict) -> list[str]:
     if h["dates"] and h["dates"] == token["fdv"]["history"]["dates"] and h["fdv"] != token["fdv"]["history"]["median"]:
         errors.append("var: history fdv differs from token.json")
     unlock = var["unlock"]
+    share = next((a["pct"] for a in token["allocation"] if a["label"].lower() == "genesis distribution"), None)
+    if var["genesis_share"] != share or var["announcement"] != announcement(unlock, share):
+        errors.append("var: supply or calendar differs from the reviewed announcement")
     if unlock["rows"] != token["allocation"]:
         errors.append("var: unlock rows differ from token.json")
     if abs(sum(r["pct"] for r in unlock["rows"]) - 1) > 1e-9:

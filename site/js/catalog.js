@@ -1044,22 +1044,49 @@ export const CATALOG = [
   // Genesis Distribution claimed, where claimed tokens are, the unlocks) and who holds it (the largest recipients), then
   // the price. Clean data only: no market cap, no FDV, no multiple, no Polymarket figure (the owner, 3 Dec 2026).
   {
-    id: 'var.t_points', tab: 'token/var', span: 4, form: 'stat', state: 'before', title: 'Points distributed',
-    info: "Announced points include 3M retroactive points and published weekly awards since 17 Dec 2025. Totals exclude weeks 1, 2, 4 and 5 and unpublished referral, boost and campaign awards.",
-    source: 'Variational announcements', file: 'var', asOfPath: 'points.through',
-    figure: { path: 'points.total', unit: 'count', label: 'To week {n}', n: 'points.last_week' },
+    id: 'var.t_supply', tab: 'token/var', span: 3, form: 'stat', state: 'before', requiresAnnouncement: true, title: 'Total VAR supply',
+    info: 'Variational will issue one billion VAR on Arc. Initial circulating supply depends on actual airdrop deliveries and Ecosystem loans for liquidity.',
+    source: 'Variational tokenomics', file: 'var', asOfPath: 'announcement.as_of',
+    figure: { path: 'announcement.supply', unit: 'tokens', label: 'At genesis' },
   },
   {
-    id: 'var.t_fdvrev', tab: 'token/var', span: 4, form: 'stat', state: 'before', title: 'FDV to gross revenue',
+    id: 'var.t_genesis', tab: 'token/var', span: 3, form: 'stat', state: 'before', requiresAnnouncement: true, title: 'Genesis allocation',
+    info: 'VAR reserved for points holders. All 320 million tokens unlock at TGE. Actual deliveries depend on eligibility, registration and point deductions.',
+    source: 'Variational tokenomics', file: 'var', asOfPath: 'announcement.as_of',
+    figure: { path: 'announcement.genesis_tokens', unit: 'tokens', label: '32% of supply' },
+  },
+  {
+    id: 'var.t_points', tab: 'token/var', span: 3, form: 'stat', state: 'before', title: 'Points announced',
+    info: "Includes 3M retroactive points and published awards since 17 Dec 2025. Excludes weeks, referrals, boosts and campaigns with no published amount.",
+    source: 'Variational announcements', file: 'var', asOfPath: 'points.through',
+    figure: { path: 'points.total', unit: 'count', label: 'Week {n} (provisional)', n: 'points.last_week' },
+  },
+  {
+    id: 'var.t_fdvrev', tab: 'token/var', span: 3, form: 'stat', state: 'before', title: 'FDV to gross revenue',
     info: "Polymarket’s implied fully diluted valuation one day after launch divided by annualised gross revenue. Annualised revenue equals the latest two weeks of trading spreads multiplied by 26.",
     source: 'Polymarket, Variational reports', file: 'var',
     figure: { path: 'fdv_revenue', unit: 'times', label: 'Polymarket-implied FDV' },
   },
   {
-    id: 'var.t_inflow', tab: 'token/var', span: 4, form: 'stat', state: 'before', title: 'Treasury inflow to FDV',
+    id: 'var.t_inflow', tab: 'token/var', span: 3, form: 'stat', state: 'before', title: 'Treasury inflow to FDV',
     info: "Treasury receipts over 30 days, annualised and divided by implied fully diluted valuation. Variational intends to use these funds for buybacks and burns. Actual purchases require separate evidence.",
     source: 'Arbitrum, Polymarket', file: 'var',
     figure: { path: 'inflow_fdv', unit: 'pct', label: 'Last 30 days' },
+  },
+  {
+    id: 'var.launch', tab: 'token/var', span: 6, form: 'timeline', state: 'before', requiresAnnouncement: true, title: 'TGE timeline',
+    info: 'You need at least one point. Register and sign the airdrop terms in Omni before the relevant deadline. Eligible wallets receive VAR on Arc. Variational will burn unclaimed allocations on 4 March. Tokens tied to slashed points return to the Ecosystem.',
+    source: 'Variational, VAR Tokenomics & TGE Date', file: 'var', asOfPath: 'announcement.as_of', keys: ['announcement.dates'],
+  },
+  {
+    // the reader's entries stay in the browser
+    id: 'var.calc', tab: 'token/var', span: 6, form: 'calc', state: 'before', requiresAnnouncement: true, title: 'Points calculator',
+    info: "Eligible holders must register and sign the terms in Omni. Enter points before deductions. The estimate divides Genesis tokens by total pre-slashing points, then multiplies by remaining points. The total is provisional until confirmed. Slashed allocations return to the Ecosystem. USD estimates use the selected FDV.",
+    source: 'Polymarket, Variational announcements, Variational docs', file: 'var',
+    controls: [
+      { key: 'fdv', label: 'FDV', choices: 'fdv', options: [{ v: 'custom', label: 'Custom' }] },
+      { key: 'pts', label: 'Points', choices: 'points', options: [{ v: 'custom', label: 'Custom' }] },
+    ],
   },
   {
     id: 'var.fdv', tab: 'token/var', span: 6, rows: 2, state: 'before', title: 'FDV one day after launch, Polymarket-implied',
@@ -1074,29 +1101,10 @@ export const CATALOG = [
     headline: { rule: 'value', path: 'fdv.median', label: 'Implied median', unit: 'usd' },
   },
   {
-    id: 'var.launch', tab: 'token/var', span: 6, state: 'before', title: 'Token launch by date, Polymarket-implied',
-    info: 'Polymarket’s implied probability of a Variational token launch by each date.',
-    source: 'Polymarket', file: 'token', shape: 'launch',
-    unit: 'pct', agg: 'last', mark: 'line', dynamic: 'launch', keys: ['launch'],
-    // until a market has seven daily readings the card shows current values as bars in one hue, not lines
-    snapshotUntil: 7, snapshot: { form: 'hbar', list: 'launch', prefix: 'By ', category: 'Market', oneHue: true, field: 'p', unit: 'pct', name: 'Probability' },
-    headline: { rule: 'launchP', label: 'By 31 Dec 2026', match: '31 Dec 2026', unit: 'pct', delta: 'pp' },
-  },
-  {
     id: 'var.alloc', tab: 'token/var', span: 6, form: 'segmented', state: 'before', title: '$VAR supply at genesis, by allocation',
     info: 'Share of total supply assigned to each group. The Genesis allocation can exceed the amount distributed.',
     source: 'Variational docs', file: 'token', keys: ['allocation'],
     colors: ['blue', 'teal', 'sky', 'amber'],
-  },
-  {
-    // the reader's entries stay in the browser
-    id: 'var.calc', tab: 'token/var', span: 6, form: 'calc', state: 'before', title: 'Value of your points',
-    info: "Assumes the full Genesis allocation is divided in proportion to points. Multiply fully diluted valuation by the Genesis share and divide by total points. Only eligible holders can receive tokens. The default uses announced points.",
-    source: 'Polymarket, Variational announcements, Variational docs', file: 'var',
-    controls: [
-      { key: 'fdv', label: 'FDV', choices: 'fdv', options: [{ v: 'custom', label: 'Custom' }] },
-      { key: 'pts', label: 'Points', choices: 'points', options: [{ v: 'custom', label: 'Custom' }] },
-    ],
   },
   // ---- live, top to bottom: five tiles (the buyback third); $VAR price with its volume beneath and the launch's events
   // marked; the buyback and burn; the Genesis Distribution (claimed and still held two rows tall, beside where claimed
@@ -1356,7 +1364,7 @@ export const CATALOG = [
   },
   {
     id: 'rw.t_points', tab: 'token/rewards', state: 'before', span: 4, form: 'stat', title: 'Accounts receiving points, latest week',
-    info: "Accounts that shared the latest announced weekly distribution of 150,000 points.",
+    info: "Accounts that received points in Variational’s latest weekly distribution.",
     source: 'Variational announcements', file: 'token', shape: 'points', throughSeries: 'points',
     headline: { rule: 'last', col: 'accounts', label: 'Week {n}', unit: 'count', delta: 'pct' },
   },
@@ -1371,7 +1379,7 @@ export const CATALOG = [
   },
   {
     id: 'rw.points', tab: 'token/rewards', state: 'before', span: 6, title: 'Accounts receiving weekly points',
-    info: "Accounts sharing each Friday’s announced distribution of 150,000 Omni points.",
+    info: "Accounts that received Omni points each week, as reported by Variational.",
     source: 'Variational announcements', file: 'token', shape: 'points', throughSeries: 'points', keyPrefix: 'points.',
     unit: 'count', agg: 'last', mark: 'bar', minPoints: 12,
     series: [S('accounts', 'Accounts', 'blue')],

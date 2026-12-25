@@ -274,7 +274,14 @@ main { flex: 1; padding: var(--sp-5) var(--pad) var(--sp-8); }
 /* ---------- responsive ---------- */
 @media (max-width: 1279px) {
   .span-3 { grid-column: span 6; }
-  .page > .span-3:not([hidden]):nth-child(odd of .span-3:not([hidden])):nth-last-child(1 of .span-3:not([hidden])) { grid-column: span 12; }
+  .page > .span-3:where(:not([data-card="var.t_inflow"])):not([hidden]):nth-child(odd of .span-3:not([hidden])):nth-last-child(1 of .span-3:not([hidden])) { grid-column: span 12; }
+}
+/* On smaller screens keep the two ratios together, below the launch figures. */
+@media (min-width: 900px) and (max-width: 1279px) {
+  .page > :is([data-card="var.t_supply"], [data-card="var.t_genesis"], [data-card="var.t_points"]) { grid-column: span 4; }
+}
+@media (max-width: 899px) {
+  .page > [data-card="var.t_points"] { grid-column: span 12; }
 }
 @media (max-width: 1180px) {
   .span-8 { grid-column: span 12; }

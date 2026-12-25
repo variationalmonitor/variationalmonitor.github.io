@@ -49,3 +49,35 @@ test('archived combined terms use the original open-ended timeline', () => {
   assert.equal(view.rows[2].segs[1].fade, true);
   assert.match(view.rows[2].note, /at least 3 years/);
 });
+
+test('the announcement supplies six milestones but a time on only three', async () => {
+  const { Card, calcFigures } = await import('../site/js/card.js');
+  const dates = {
+    initial_cutoff: '2027-01-07T00:00:00Z', final_points: '2027-01-15T00:00:00Z',
+    tge: '2027-01-20', late_cutoff: '2027-02-27T00:00:00Z', follow_up: '2027-03-01', burn: '2027-03-04',
+  };
+  const announcement = { supply: 1e9, genesis_tokens: 320e6, dates };
+  const file = { announcement, unlock: split, genesis_share: .32, points: { total: 10517849.88 }, fdv: 894427191 };
+  const read = (id, f = file) => Card.prototype.viewOf({ ...byId('var.' + id), fdv: 'median', pts: 'announced' }, f, {}, {});
+  assert.deepEqual(read('launch').rows.map(r => r.at), Object.values(dates));
+  for (const change of [{ tge: '2027-01-20T00:00:00Z' }, { initial_cutoff: '2027-01-07' },
+    { follow_up: '2027-02-30' }, { burn: '2027-01-01' }, { late_cutoff: null }]) {
+    assert.equal(read('launch', { ...file, announcement: { ...announcement, dates: { ...dates, ...change } } }), null);
+  }
+  for (const id of ['t_supply', 't_genesis', 'calc', 'launch']) {
+    assert.equal(byId('var.' + id).state, 'before');
+    assert.ok(read(id));
+    for (const patch of [{ announcement: null }, { unlock: { ...split, status: 'unverified' } },
+      { announcement: { ...announcement, genesis_tokens: 310e6 } }]) {
+      assert.equal(read(id, { ...file, ...patch }), null);
+    }
+  }
+  const input = { balance: '1,000', slashed: '100' };
+  const result = calcFigures(read('calc'), input);
+  assert.equal(Math.round(result.tokens), 27382);
+  assert.equal(Math.round(result.value), 24491);
+  assert.equal(result.pp, calcFigures(read('calc'), { balance: '1,000' }).pp);
+  const noPrice = calcFigures(read('calc', { ...file, fdv: null }), input);
+  assert.equal(noPrice.tokens, result.tokens);
+  assert.equal(noPrice.value, null);
+});

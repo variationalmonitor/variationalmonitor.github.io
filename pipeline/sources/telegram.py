@@ -38,7 +38,7 @@ def _utc_now() -> str:
 
 def _iso_z(value: str) -> str:
     """'2026-05-29T14:51:40+00:00' -> '2026-05-29T14:51:40Z' (always UTC)."""
-    dt = datetime.fromisoformat(value)
+    dt = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
     if dt.tzinfo is None:
         raise ValueError("timestamp without zone: %r" % value)
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -249,13 +249,16 @@ def refresh(store: Path, cache_dir: Path | None = None, lookback_pages: int = 2,
     seen_at = _utc_now()
     before = None
     pages = new = revised = 0
+    latest = None
     while pages < max_pages:
         html = fetch_page(before)
-        if pages == 0:
-            raw = store / "telegram" / "page_latest.html"
-            raw.parent.mkdir(parents=True, exist_ok=True)
-            raw.write_text(html, encoding="utf-8")
         posts = parse_page(html)
+        if pages == 0:
+            if not any(p["text"] for p in posts):
+                raise ValueError("Variational channel returned no readable announcements")
+            latest = html
+        if any(not p["text"] and known.get(p["id"], {}).get("text") for p in posts):
+            raise ValueError("Variational channel lost the body of a saved announcement")
         pages += 1
         if not posts:
             break
@@ -268,6 +271,10 @@ def refresh(store: Path, cache_dir: Path | None = None, lookback_pages: int = 2,
             break
         before = lowest
         time.sleep(pause)
+    if latest is not None:
+        raw = store / "telegram" / "page_latest.html"
+        raw.parent.mkdir(parents=True, exist_ok=True)
+        raw.write_text(latest, encoding="utf-8")
     if new or revised or not _store_file(store).exists():
         _write_json(_store_file(store), {"channel": CHANNEL, "posts": [known[i] for i in sorted(known)]})
     _write_json(_state_file(store), {"checked_at": seen_at, "pages": pages})

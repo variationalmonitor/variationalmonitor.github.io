@@ -21,11 +21,11 @@ test('token amounts are compact from 10,000, without a currency sign', () => {
   assert.equal(fmt(0, 'tokens'), '0');
 });
 
-test('the page has two states, and the before-launch page is what it was', () => {
+test('the calendar and estimates appear only before launch', () => {
   assert.deepEqual(page.state, { file: 'var_live', live: 'token', ranges: ['24h', '7d', '30d', 'all'], range: 'all', span: 'hourly.ts' });
   assert.equal(page.tag, 'Not Live');
   assert.equal(RANGE_DAYS['24h'], 1);
-  assert.deepEqual(cards('before'), ['var.t_points', 'var.t_fdvrev', 'var.t_inflow', 'var.fdv', 'var.launch', 'var.alloc', 'var.calc', 'var.unlock', 'var.multiples']);
+  assert.deepEqual(cards('before'), ['var.t_supply', 'var.t_genesis', 'var.t_points', 'var.t_fdvrev', 'var.t_inflow', 'var.launch', 'var.calc', 'var.fdv', 'var.alloc', 'var.unlock', 'var.multiples']);
   // five tiles, the buyback third; $VAR price, then the buyback and burn, the Genesis Distribution and the holders; the
   // unlocks and the perp DEX tokens are not in the live state (the owner, 4 Dec 2026: "useless after tge")
   // since spec 37 the live state is a group of four pages; each tile sits on the page it belongs to (the owner, 4 Dec

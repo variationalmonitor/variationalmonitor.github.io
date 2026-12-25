@@ -8,7 +8,8 @@ import path from 'node:path';
 const root = path.resolve(process.argv[2] || '.'), reference = path.resolve(process.argv[3] || path.join(root, 'site/data'));
 const saved = JSON.parse(await readFile(path.join(root, 'tests/fixtures/relay_state.json'), 'utf8'));
 const ms = Math.floor(Date.now() / 60000) * 60000, iso = t => new Date(t).toISOString();
-const launch = { venues: [{ venue: 'bybit', symbol: 'VARUSDT' }], at: iso(ms - 600000), token: `0x${'a'.repeat(40)}`, chain: 'ethereum', decimals: 18 };
+// Only this simulated relay is authorised. No production file is used to arm it.
+const launch = { public_armed: true, venues: [{ venue: 'bybit', symbol: 'VARUSDT' }], at: iso(ms - 600000), token: `0x${'a'.repeat(40)}`, chain: 'ethereum', decimals: 18 };
 const first = { trade: launch.at, launch_price: 6, launch_price_at: iso(ms - 300000) };
 const fixture = { t: 'snap', v: 1, epoch: 'new', seq: 1, ver: 1, at: ms, launch, first: null,
   heads: {}, src: {}, tk: null, bar: null, bars: [], events: [], cover: {}, gap: {}, more: 0,
@@ -25,6 +26,7 @@ try {
     await context.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin !== 'http://127.0.0.1:45969') { external++; return route.abort(); }
+      if (url.pathname === '/live/var-arm') return route.fulfill({ json: { public_armed: true } });
       if (url.pathname === '/live/state.json') { reads++; return failed ? route.fulfill({ status: 503, body: '' }) : route.fulfill({ json: fixture }); }
       if (url.pathname === '/data/var_live.json') return route.fulfill({ json: file });
       const rel = url.pathname.slice(1);
@@ -54,9 +56,15 @@ try {
       socket.send(JSON.stringify({ ...fixture, epoch: 'newer', seq: 3 }));
       await page.waitForFunction(() => document.querySelector('[data-card="var.t_points"]:not([hidden])'));
     }
+    const beforeDisconnect = reads;
     failed = true; socket.close();
-    await page.clock.runFor(70000);
-    assert.ok(reads >= 2, 'HTTP retry/fallback path exercised');
+    // Socket close and intercepted responses run outside the page's virtual
+    // clock. Yield to the transport between ticks, even on a busy runner.
+    for (let sec = 0; sec < 70; sec++) {
+      await page.clock.runFor(1000);
+      await page.waitForTimeout(20);
+    }
+    assert.ok(reads >= 2 && reads > beforeDisconnect, 'HTTP retry after the disconnect');
     assert.ok((await visible()).includes('var.t_points'));
     assert.ok(!(await visible()).includes('var.t_price'), 'a stale hourly first never reactivates Price');
     assert.equal(external, 0); assert.deepEqual(errors, []);

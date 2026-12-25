@@ -402,12 +402,7 @@ def check() -> int:
     else:
         errors += token.check(tok)
         posts = telegram.load(STORE, TELEGRAM_CACHE)["posts"]
-        want_points = sorted(
-            ({"date": p["time"][:10], "week": int(m.group("week")),
-              "accounts": int(m.group("accounts").replace(",", "")),
-              "points": int(m.group("points").replace(",", ""))}
-             for p in posts for m in [token.POINTS.search(p["text"])] if m),
-            key=lambda r: r["week"])
+        want_points = token.weekly_points(posts)
         if tok["points"] != want_points:
             errors.append("token: points differ from the Telegram store")
         text, _ = docs.load(STORE)

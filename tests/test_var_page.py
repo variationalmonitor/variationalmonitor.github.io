@@ -3,6 +3,7 @@ No network, no store: posts, token.json, financials and treasury are stubs."""
 import copy
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -17,17 +18,17 @@ def _pipeline():
     saved_path = list(sys.path)
     sys.path[:] = [str(ROOT / "pipeline")] + [p for p in sys.path if Path(p or ".").resolve() != ROOT / "tools"]
     try:
-        from reports import var
-        from sources import docs
+        from reports import token, var
+        from sources import docs, telegram
     finally:
         sys.path[:] = saved_path
         for k in [k for k in sys.modules if own(k)]:
             del sys.modules[k]
         sys.modules.update(saved_modules)
-    return var, docs
+    return var, docs, token, telegram
 
 
-var, docs = _pipeline()
+var, docs, token, telegram = _pipeline()
 
 DOCS = """# Points
 
@@ -84,6 +85,88 @@ TREASURY = {"as_of": "2026-11-29T00:00:00Z", "dates": DATES, "inflow": [100000.0
 
 
 class Points(unittest.TestCase):
+    def test_weekly_post_reprices_both_figures_and_repost_is_idempotent(self):
+        first = {"time": "2026-01-23T00:00:00Z",
+                 "text": "Announcement:\n\nFor week 6 of the Omni points program, 150,000 points were distributed across 31,238 accounts."}
+        second = {"time": "2026-01-30T00:00:00Z",
+                  "text": "Week 7 of the Omni Points Program:\n126,500 points have been distributed to 29454 accounts."}
+        repost = dict(second, time="2026-01-31T00:00:00Z")
+        old = var.build(dict(TOKEN, points=token.weekly_points([first])), FIN, TREASURY, POSTS, DOCS)
+        rows = token.weekly_points([repost, first, second])
+        self.assertEqual(rows, [WEEKLY[0], dict(WEEKLY[1], points=126500)])
+        tok = dict(TOKEN, points=rows)
+        v = var.build(tok, FIN, TREASURY, POSTS + [first, second, repost], DOCS)
+        self.assertEqual(var.check(v, tok), [])
+        self.assertEqual(v["points"]["total"], old["points"]["total"] + 126500)
+        self.assertEqual(v["per_point"], round(v["fdv"] * .32 / v["points"]["total"], 4))
+        self.assertLess(v["per_point"], old["per_point"])
+        with self.assertRaisesRegex(ValueError, "conflicting"):
+            token.weekly_points([second, dict(repost, text=second["text"].replace("126,500", "126,501"))])
+
+    def test_do_not_count_plans_unrelated_campaigns_or_malformed_amounts(self):
+        text = "For week 8 of the Omni points program, 123,456 points were distributed across 1,234 accounts."
+        for body in (text.replace("were", "will be"), text.replace("Omni", "Other"),
+                     text.replace("123,456", "12,34"), "Example: " + text,
+                     "Example only:\n" + text, text + "\nThese are hypothetical numbers."):
+            self.assertEqual(token.weekly_points([{"time": "2026-02-06T00:00:00Z", "text": body}]), [])
+
+    def test_historical_week_three_cannot_be_counted_twice(self):
+        earlier = [dict(WEEKLY[0], week=w) for w in range(3, 6)]
+        result = var.announced(POSTS, earlier + WEEKLY)
+        self.assertEqual(result["total"], 3000000 + 17849.88 + 5 * 150000)
+        earlier[0]["points"] += 1
+        with self.assertRaisesRegex(ValueError, "conflicting amounts"):
+            var.announced(POSTS, earlier + WEEKLY)
+
+    def test_explicit_final_program_total_replaces_the_subtotal_once(self):
+        final = {"time": "2027-01-15T00:22:00Z", "text": "Final total Omni points before slashing: 4,000,000.25"}
+        v = var.build(TOKEN, FIN, TREASURY, POSTS + [final, final], DOCS)
+        self.assertTrue(v["points"]["final_before_slashing"])
+        self.assertEqual(v["points"]["total"], 4000000.25)
+        self.assertEqual(v["points"]["through"], "2027-01-15")
+        self.assertEqual(v["per_point"], round(v["fdv"] * .32 / 4000000.25, 4))
+        self.assertEqual(var.check(v, TOKEN), [])
+        later = dict(final, time="2027-01-17T08:00:00Z")
+        delayed = WEEKLY + [dict(WEEKLY[-1], date="2027-01-16", week=8)]
+        confirmed = var.announced(POSTS + [later, final], delayed)
+        self.assertEqual(confirmed["total"], 4000000.25)
+        self.assertEqual(confirmed["through"], "2027-01-17")
+        provisional = var.announced(POSTS, WEEKLY)
+        for extra in ([dict(final, time="2027-01-14T23:59:59Z")],
+                      [dict(final, text="Example only:\n" + final["text"] + "\nHypothetical figures.")],
+                      [dict(final, text=final["text"].replace("before", "after"))],
+                      [dict(final, text=final["text"].replace("4,000,000", "1,000,000"))],
+                      [dict(final, text=final["text"] + " million")],
+                      [final, dict(final, text=final["text"].replace(".25", ".50"))]):
+            self.assertEqual(var.announced(POSTS + extra, WEEKLY), provisional)
+
+    def test_empty_channel_response_does_not_overwrite_the_last_good_read(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(telegram, "fetch_page", return_value="<html></html>"):
+            store = Path(folder)
+            (store / "telegram").mkdir()
+            latest = store / "telegram/page_latest.html"
+            latest.write_text("last good page")
+            with self.assertRaisesRegex(ValueError, "no readable announcements"):
+                telegram.refresh(store)
+            self.assertEqual(latest.read_text(), "last good page")
+            self.assertFalse((store / "telegram/state.json").exists())
+
+    def test_bodyless_message_cannot_erase_an_announcement_or_mark_it_fresh(self):
+        def message(i, text):
+            return (f'<div data-post="variational_io/{i}"><div class="js-message_text">{text}</div>'
+                    '<a class="tgme_widget_message_date"><time datetime="2026-12-25T00:00:00Z"></time></a></div>')
+        with tempfile.TemporaryDirectory() as folder:
+            store = Path(folder)
+            with patch.object(telegram, "fetch_page", return_value=message(1, "Original award")):
+                telegram.refresh(store)
+            def saved():
+                return {p.name: p.read_bytes() for p in (store / "telegram").iterdir()}
+            prior = saved()
+            for pages in ([message(1, "")], [message(2, "New post"), message(1, "")]):
+                with patch.object(telegram, "fetch_page", side_effect=pages), self.assertRaises(ValueError):
+                    telegram.refresh(store, pause=0)
+                self.assertEqual(saved(), prior)
+
     def test_announced_total_is_every_post_and_every_week(self):
         p = var.announced(POSTS, WEEKLY)
         self.assertEqual(p["total"], 3000000 + 150000 + 17849.88 + 300000)
@@ -176,7 +259,20 @@ class Build(unittest.TestCase):
         new = var.build(tok, FIN, TREASURY, POSTS, SPLIT_DOCS)
         self.assertEqual(var.check(new, tok), [])
         old, _ = self.build()
-        self.assertEqual(new, dict(old, unlock=new["unlock"]))
+        self.assertIsNone(old["announcement"])
+        self.assertEqual(new, dict(old, unlock=new["unlock"], announcement=new["announcement"]))
+        post = new["announcement"]
+        self.assertEqual(post["supply"], 1_000_000_000)
+        self.assertEqual(post["genesis_tokens"], 320_000_000)
+        self.assertEqual(post["dates"], {
+            "initial_cutoff": "2027-01-07T00:00:00Z", "final_points": "2027-01-15T00:00:00Z",
+            "tge": "2027-01-20", "late_cutoff": "2027-02-27T00:00:00Z",
+            "follow_up": "2027-03-01", "burn": "2027-03-04",
+        })
+        bad = copy.deepcopy(new)
+        bad["announcement"]["dates"]["tge"] += "T00:00:00Z"
+        self.assertTrue(var.check(bad, tok))
+        self.assertIsNone(var.announcement(new["unlock"], 0.33))
         terms = new["unlock"]
         self.assertEqual([a["pct"] for a in terms["rows"]], [.32, .18, .20, .30])
         self.assertEqual(terms["grant_min_months"], 12)
@@ -201,6 +297,7 @@ class Build(unittest.TestCase):
                     docs.unlocks(text)
                 result = var.build(tok, FIN, TREASURY, POSTS, text)
                 self.assertEqual(result["unlock"], {"rows": tok["allocation"], "status": "unverified"})
+                self.assertIsNone(result["announcement"])
                 self.assertEqual(var.check(result, tok), [])
                 result["unlock"]["team_min_years"] = 3
                 self.assertTrue(var.check(result, tok))
