@@ -8,6 +8,7 @@ from email.utils import parsedate_to_datetime
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -23,6 +24,8 @@ METADATA_TIMEOUT_S = 8
 METADATA_ATTEMPTS = 3
 CLONE_ATTEMPTS = 3
 CLONE_RETRY_BUDGET_S = 30
+TICK_CLONE_TIMEOUT_S = 90
+TICK_CHECKOUT_BUDGET_S = 150  # the timer dispatches Tick about three minutes before the boundary
 TRANSIENT_HTTP = {408, 500, 502, 503, 504}
 HTTP_STATUS = re.compile(r"HTTP/[0-9.]+ ([1-5][0-9]{2})(?:[ \t].*)?")
 TRANSIENT_TRANSPORT = re.compile(
@@ -192,19 +195,38 @@ def install_clone(checkout, store):
         raise ValueError("could not install the verified private archive clone") from None
 
 
+def tick_clone(checkout, git, timeout):
+    """A stalled clone must not occupy Tick's single runner through the following boundary."""
+    cmd = clone_args(checkout)
+    with subprocess.Popen(cmd, env=git, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, encoding="utf-8", errors="replace", start_new_session=True) as proc:
+        try:
+            out, error = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # Git's HTTPS and pack helpers can outlive git itself and keep writing into the checkout.
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+            raise
+        return subprocess.CompletedProcess(cmd, proc.returncode, out, error)
+
+
 def clone_private(store, env, token):
-    """Retry early connection failures, using a new disposable checkout after each metadata check."""
+    """Retry early connection failures and Tick transfer timeouts in fresh, reverified checkouts."""
     store = Path(store)
     if os.path.lexists(store):
         raise ValueError("private archive clone destination already exists")
     git = dict(git_env(env, token), LC_ALL="C")
-    deadline = None
+    tick = env.get("GITHUB_ACTIONS") == "true" and env.get("GITHUB_WORKFLOW") == "Tick"
+    deadline = time.monotonic() + TICK_CHECKOUT_BUDGET_S if tick else None
     attempts = 0
-    status, transient = 1, False
+    status, transient, reason = 1, False, "non-retryable failure"
     for attempt in range(1, CLONE_ATTEMPTS + 1):
         require_private(env, token, deadline=deadline)
         if deadline is None:
-            # Bound the retry window, without imposing a new timeout on successful transfers.
+            # Non-Tick clones retain the early retry window and allow long successful transfers.
             deadline = time.monotonic() + CLONE_RETRY_BUDGET_S
         elif time.monotonic() >= deadline:
             break
@@ -214,8 +236,11 @@ def clone_private(store, env, token):
             with tempfile.TemporaryDirectory(prefix=".archive-clone-", dir=store.parent) as folder:
                 checkout = Path(folder) / "checkout"
                 attempts = attempt
-                result = subprocess.run(clone_args(checkout), env=git, capture_output=True,
-                                        text=True, encoding="utf-8", errors="replace")
+                if tick:
+                    result = tick_clone(checkout, git, min(TICK_CLONE_TIMEOUT_S, deadline - time.monotonic()))
+                else:
+                    result = subprocess.run(clone_args(checkout), env=git, capture_output=True,
+                                            text=True, encoding="utf-8", errors="replace")
                 status = result.returncode
                 if status == 0:
                     verify_remote(checkout, git)
@@ -224,15 +249,18 @@ def clone_private(store, env, token):
                     return 0
                 transient = (status == 128 and not result.stdout.strip() and
                              CLONE_TRANSPORT.fullmatch(result.stderr.strip()) is not None)
+                reason = "connection failure" if transient else "non-retryable failure"
+        except subprocess.TimeoutExpired:
+            status, transient, reason = 124, True, "transfer timeout"
         except OSError:
             raise ValueError("could not prepare or run the private archive clone") from None
         delay = 2 ** (attempt - 1)
         if not transient or attempt == CLONE_ATTEMPTS or delay >= deadline - time.monotonic():
             break
-        print("Archive: clone connection failure on attempt %d; retrying" % attempt, file=sys.stderr)
+        print("Archive: clone %s on attempt %d; retrying" % (reason, attempt), file=sys.stderr)
         time.sleep(delay)
     print("Archive: clone failed (exit %d, %s after %d attempt%s)" %
-          (status, "connection failure" if transient else "non-retryable failure", attempts,
+          (status, reason, attempts,
            "" if attempts == 1 else "s"), file=sys.stderr)
     return status
 

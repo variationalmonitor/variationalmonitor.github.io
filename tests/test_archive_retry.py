@@ -9,13 +9,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from ci import archive
 
 
 PRIVATE = {"id": archive.REPOSITORY_ID, "full_name": archive.REPOSITORY, "private": True, "visibility": "private"}
 CANARY = "do-not-print-response-or-token"
+TICK_ENV = {"GITHUB_ACTIONS": "true", "GITHUB_WORKFLOW": "Tick"}
 CONNECT_ERROR = ("fatal: unable to access '%s/': Failed to connect to github.com port 443 after 20 ms: "
                  "Could not connect to server" % archive.URL)
 
@@ -167,6 +168,106 @@ class ArchiveRetry(unittest.TestCase):
             self.fail("unexpected external command")
 
         return run, operations, checkouts
+
+    def tick_process(self, stub):
+        """Return a fake Git process. A scripted None represents a transfer that never finishes."""
+        processes, limits = [], []
+
+        def launch(cmd, **kwargs):
+            self.assertIs(kwargs["start_new_session"], True)
+            self.assertEqual((kwargs["stdout"], kwargs["stderr"]), (subprocess.PIPE, subprocess.PIPE))
+            result = stub(cmd, **kwargs)
+            proc = Mock(pid=9000 + len(processes))
+            processes.append(proc)
+            proc.__enter__ = Mock(return_value=proc)
+            proc.__exit__ = Mock(return_value=False)
+
+            def communicate(timeout):
+                limits.append(timeout)
+                if result is None:
+                    self.elapsed += timeout
+                    raise subprocess.TimeoutExpired(cmd, timeout, output=CANARY, stderr=CANARY)
+                proc.returncode = result.returncode
+                return result.stdout, result.stderr
+
+            proc.communicate.side_effect = communicate
+            return proc
+
+        return launch, processes, limits
+
+    def test_tick_stalled_clone_kills_helpers_then_recovers_in_a_new_verified_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Path(directory) / ".store"
+            stub, operations, checkouts = self.clone_script(store, [None, git_reply(0)])
+            launch, processes, limits = self.tick_process(stub)
+            with patch.object(archive.subprocess, "run", side_effect=stub), \
+                    patch.object(archive.subprocess, "Popen", side_effect=launch), patch.object(archive.os, "killpg") as kill, \
+                    contextlib.redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(archive.clone_private(store, TICK_ENV, CANARY), 0)
+            self.assertEqual(operations, ["metadata", "clone", "metadata", "clone", "remote", "remote"])
+            self.assertEqual(limits, [90, 59])
+            self.assertEqual(self.waits, [1])
+            kill.assert_called_once_with(processes[0].pid, archive.signal.SIGKILL)
+            processes[0].wait.assert_called_once()
+            self.assertEqual((store / "marker").read_text(), "2")
+            self.assertTrue(all(not path.parent.exists() for path in checkouts))
+            self.assertIn("transfer timeout on attempt 1; retrying", stderr.getvalue())
+            self.assertNotIn(CANARY, stderr.getvalue())
+            self.assertNotIn(archive.URL, stderr.getvalue())
+
+    def test_tick_repeated_timeouts_stop_before_the_dispatch_lead_expires(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Path(directory) / ".store"
+            stub, operations, checkouts = self.clone_script(store, [None] * 3)
+            launch, processes, limits = self.tick_process(stub)
+            with patch.object(archive.subprocess, "run", side_effect=stub), \
+                    patch.object(archive.subprocess, "Popen", side_effect=launch), \
+                    patch.object(archive.os, "killpg", side_effect=ProcessLookupError) as kill, \
+                    contextlib.redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(archive.clone_private(store, TICK_ENV, CANARY), 124)
+            self.assertEqual(operations, ["metadata", "clone"] * 2)
+            self.assertEqual(limits, [90, 59])
+            self.assertEqual(self.elapsed, archive.TICK_CHECKOUT_BUDGET_S)
+            self.assertLess(self.elapsed, 180)
+            self.assertEqual(kill.call_count, 2)
+            self.assertTrue(all(p.wait.call_count == 1 for p in processes))
+            self.assertFalse(store.exists())
+            self.assertTrue(all(not p.parent.exists() for p in checkouts))
+            self.assertIn("transfer timeout after 2 attempts", stderr.getvalue())
+            self.assertNotIn(CANARY, stderr.getvalue())
+
+    def test_tick_rechecks_visibility_after_timeout_and_stops_on_access_denial(self):
+        cases = [([None], [reply(200, json.dumps(PRIVATE)), reply(200, json.dumps(dict(PRIVATE, private=False)))]),
+                 ([git_reply(128, "fatal: Authentication failed " + CANARY)], None)]
+        for replies, metadata in cases:
+            with self.subTest(retry=bool(metadata)), tempfile.TemporaryDirectory() as directory:
+                store = Path(directory) / ".store"
+                stub, operations, checkouts = self.clone_script(store, replies, metadata)
+                launch, _, _ = self.tick_process(stub)
+                with patch.object(archive.subprocess, "run", side_effect=stub), \
+                        patch.object(archive.subprocess, "Popen", side_effect=launch), patch.object(archive.os, "killpg"), \
+                        contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    if metadata:
+                        with self.assertRaisesRegex(ValueError, "identity or visibility mismatch"):
+                            archive.clone_private(store, TICK_ENV, CANARY)
+                    else:
+                        self.assertEqual(archive.clone_private(store, TICK_ENV, CANARY), 128)
+                self.assertEqual(operations, ["metadata", "clone", "metadata"] if metadata else ["metadata", "clone"])
+                self.assertFalse(store.exists())
+                self.assertTrue(all(not p.parent.exists() for p in checkouts))
+                self.assertNotIn(CANARY, stderr.getvalue())
+
+    def test_only_actions_tick_limits_clone_transfers(self):
+        for env in ({"GITHUB_ACTIONS": "true", "GITHUB_WORKFLOW": "Publish"}, {"GITHUB_WORKFLOW": "Tick"}, {}):
+            with self.subTest(env=env), tempfile.TemporaryDirectory() as directory:
+                store = Path(directory) / ".store"
+                stub, operations, _ = self.clone_script(store, [git_reply(0)])
+                with patch.object(archive.subprocess, "run", side_effect=stub) as run, \
+                        patch.object(archive.subprocess, "Popen") as popen:
+                    self.assertEqual(archive.clone_private(store, env, CANARY), 0)
+                self.assertEqual(operations, ["metadata", "clone", "remote", "remote"])
+                self.assertNotIn("timeout", run.call_args_list[1].kwargs)
+                popen.assert_not_called()
 
     def test_clone_connection_recovers_from_partial_checkout_then_seeds_once(self):
         with tempfile.TemporaryDirectory() as directory:
