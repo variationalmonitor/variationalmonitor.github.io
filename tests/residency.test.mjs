@@ -5,9 +5,83 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { residency, agree } from '../qa/residency.mjs';
+import { residency, agree, reportOverlap } from '../qa/residency.mjs';
+import { CATALOG } from '../site/js/catalog.js';
 
 const kind = id => `tile ${id}`;
+
+// The December rollover changed no amount. The older end date dropped out at midnight.
+const statement = { start: '2026-11-27', end: '2026-12-11', days: 14,
+  spreads_paid: 7898570, mm_costs: 4350264, net_revenue: 3548306, rewards: 280122,
+  net_profit: 3268184, treasury_inflow: 1579714, olp_pnl: 1688470 };
+const earlier = { ...statement, start: '2026-11-13', end: '2026-11-27' };
+const later = { ...statement, start: '2026-12-11', end: '2026-12-25' };
+const fields = JSON.parse(await readFile(new URL('../qa/accept.json', import.meta.url), 'utf8')).singleReport.fields;
+function scene() {
+  const figures = ['$7.90M', '$3.55M', '$3.27M', '$1.69M'].map((text, i) => {
+    const field = Object.values(fields)[i];
+    return { text, field, value: statement[field], unit: 'usd' };
+  });
+  return {
+    periods: [earlier, statement], range: '30d', asOf: '2026-12-27T00:00:00Z', fields,
+    catalog: new Map(CATALOG.map(c => [c.id, c])),
+    cards: [{ id: 'fin.waterfall', period: statement.end, days: 14, estimate: false, barEnds: figures },
+      ...Object.keys(fields).map((id, i) => ({ id, headlineLabel: '28 Nov–11 Dec', figures: [{ ...figures[i] }] }))],
+  };
+}
+
+test('Financials exception opens at the Dec 27 UTC boundary and closes when the next statement arrives', () => {
+  assert.deepEqual(fields, { 'fin.t_spreads': 'spreads_paid', 'fin.t_netrev': 'net_revenue',
+    'fin.t_profit': 'net_profit', 'fin.t_olp': 'olp_pnl' });
+  const state = scene();
+  assert.deepEqual(reportOverlap(state), { matches: state.cards.slice(1).map(c => ({ id: c.id, text: c.figures[0].text })), errors: [] });
+  for (const change of [{ asOf: '2026-12-26T23:30:00Z' }, { periods: [...state.periods, later] },
+    { range: '90d' }, { range: 'all' }, { asOf: '2027-01-01T00:00:00Z', range: 'ytd' }]) {
+    assert.deepEqual(reportOverlap({ ...state, ...change }), { matches: [], errors: [] });
+  }
+});
+
+test('a mismatched day, estimated period, invalid statement, wrong metric or rounded match cannot qualify', () => {
+  for (const change of [s => s.cards[0].period = earlier.end, s => s.cards[0].days = 13,
+    s => s.cards[0].estimate = true, s => s.periods = [{ ...statement, rewards: 1 }],
+    s => s.cards[0].barEnds[0].field = 'net_profit', s => s.cards[0].barEnds[0].value += 1,
+    s => s.cards[1].figures[0].value += 0.001, s => s.cards[1].figures[0].unit = 'count',
+    s => s.cards[1].headlineLabel = 'A different period', s => s.cards[1].figures = []]) {
+    const state = scene();
+    change(state);
+    const got = reportOverlap(state);
+    assert.ok(got.errors.length);
+    assert.ok(!got.matches.some(m => m.id === 'fin.t_spreads'));
+  }
+});
+
+test('the exception is per pair, route, state, text and exact dollars, never a blanket waiver', () => {
+  const state = 'financials/results|30d@390', text = '$7.90M', tile = 'fin.t_spreads';
+  const approved = [`${state}|${text}|${tile} and fin.waterfall`];
+  const f = { value: statement.spreads_paid, unit: 'usd' }, cards = { [tile]: f, 'fin.waterfall': f };
+  const run = (overrides, key = state, label = text) => residency(page({ [label]: { ...cards, ...overrides } }, key), approved);
+  assert.equal(run({}).waived.length, 1);
+  assert.equal(run({ 'other.card': f }).repeated.length, 2);
+  for (const r of [run({}, 'overview|30d@390'), run({}, 'financials/results|90d@390'),
+    run({}, 'financials/results|30d@1440'), run({}, state, '$7.91M'), run({ [tile]: { value: null } }),
+    run({ [tile]: { ...f, unit: 'count' } }), run({ [tile]: { ...f, value: f.value + 0.001 } })])
+    assert.equal(r.repeated.length, 1);
+});
+
+test('an equal-looking previous column cannot supply the current mark, nor can another dataset', () => {
+  const state = scene(), bars = state.cards[0].barEnds;
+  bars.push({ text: '$7.90M', value: 7898584, unit: 'usd', field: null });
+  assert.equal(reportOverlap(state).matches.length, 4);
+  bars.shift();
+  assert.equal(reportOverlap(state).matches.length, 3);
+  assert.equal(reportOverlap(state).errors.length, 1);
+  for (const id of ['fin.t_spreads', 'fin.waterfall']) {
+    const other = scene();
+    other.catalog.set(id, { ...other.catalog.get(id), file: 'unrelated' });
+    assert.ok(!reportOverlap(other).matches.some(m => m.id === 'fin.t_spreads'));
+    assert.ok(reportOverlap(other).errors.length);
+  }
+});
 // one page state: text -> { card: { value, unit } }
 const page = (figures, state = 'overview|90d@1440') => new Map(Object.entries(figures).map(([text, cards]) => [`${state}|${text}`, new Map(Object.entries(cards))]));
 

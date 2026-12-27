@@ -81,7 +81,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { residency } from './residency.mjs';
+import { residency, reportOverlap } from './residency.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.dirname(HERE);
@@ -389,7 +389,7 @@ async function staticChecks() {
     if (!page || !page.state) return true;
     return (c.state === 'live') === hasValue(pick(stateDoc(page.state.file), page.state.live));
   };
-  return { CATALOG, cardRoutes, guessed, derived, waterfalls, tiles, legacy, home, inState };
+  return { CATALOG, cardRoutes, guessed, derived, waterfalls, tiles, legacy, home, inState, stateDoc };
 }
 
 // ---------------------------------------------------------------- old links
@@ -469,16 +469,29 @@ const inspect = waterfalls => {
   const text = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
   const cards = [...document.querySelectorAll('section.card')].map(el => {
     const id = el.getAttribute('data-card') || el.id.replace(/^card-/, '');
-    // a waterfall draws the value at each bar's end on the canvas: read the text elements it drew
-    let barEnds = [];
+    // Inspect the canvas itself. A previous statement and the current one can
+    // round to the same label, so text alone cannot identify a reported field.
+    let barEnds = [], statement;
     if (waterfalls.includes(id) && window.echarts) {
-      // each bar end's unrounded value from the card's own model (card.js buildWaterfall `value`), matched by its text
-      const bars = (el.__card && el.__card.view && el.__card.view.bars) || [];
+      const view = el.__card?.view, bars = view?.bars || [];
+      if (id === 'fin.waterfall' && view) statement = { period: view.period, days: view.days, estimate: view.estimate };
       for (const host of el.querySelectorAll('.plot-canvas, .plot')) {
         const inst = window.echarts.getInstanceByDom(host);
         if (!inst) continue;
-        barEnds = inst.getZr().storage.getDisplayList().map(e => e.style && e.style.text).filter(t => typeof t === 'string' && /\d/.test(t)).map(t => t.trim())
-          .map(t => { const b = bars.find(x => x.text === t && Number.isFinite(x.value)); return { text: t, value: b ? b.value : null, unit: b ? b.unit : null }; });
+        const labels = inst.getZr().storage.getDisplayList().filter(e => typeof e.style?.text === 'string');
+        const data = inst.getModel().getSeriesByIndex(0).getData();
+        const rows = new Map(bars.map((_, i) => [data.getItemGraphicEl(i), i]));
+        const heading = view.solo ? 'USD' : view.headers[0];
+        const column = labels.find(e => e.style.text === heading)?.parent?.x;
+        barEnds = labels.filter(e => /\d/.test(e.style.text)).map(e => {
+          const t = e.style.text.trim(), i = rows.get(e.parent?.parent);
+          const current = i != null && Number.isFinite(column) && e.parent.x === column;
+          // Keep other labels in the ordinary duplicate check. Only the current
+          // dollar column can prove the single-report exception.
+          const b = current ? bars[i] : bars.find(x => x.text === t && Number.isFinite(x.value));
+          return { text: t, value: b?.value ?? null, unit: b?.unit ?? null,
+            field: current ? el.__card.cfg.steps[i].field : null };
+        });
         break;
       }
     }
@@ -512,7 +525,7 @@ const inspect = waterfalls => {
       return { points, w: Math.round(r.width), h: Math.round(r.height), canvas: !!p.querySelector('canvas') };
     });
     return {
-      id, barEnds,
+      id, barEnds, ...statement,
       hidden: el.hidden || getComputedStyle(el).display === 'none',
       empty: el.classList.contains('is-empty') || !!el.querySelector('.nodata'),
       nodata: text(el.querySelector('.nodata')),
@@ -1092,8 +1105,12 @@ async function main() {
     for (const c of checks) { console.log(`${c.problems.length ? 'FAIL' : 'pass'}  ${c.name}${c.note ? '  ·  ' + c.note : ''}`); c.problems.forEach(x => console.log('      ' + x)); }
     process.exit(checks.some(c => c.problems.length) ? 1 : 0);
   }
-  const { CATALOG, cardRoutes, guessed, derived, waterfalls, tiles, legacy, home, inState } = await staticChecks();
+  const { CATALOG, cardRoutes, guessed, derived, waterfalls, tiles, legacy, home, inState, stateDoc } = await staticChecks();
   const byId = new Map(CATALOG.map(c => [c.id, c]));
+  const accept = JSON.parse(readFileSync(path.join(HERE, 'accept.json'), 'utf8'));
+  const waived = (accept.headline || []).map(w => [...w.cards].sort().join(' and '));
+  const periods = stateDoc('financials')?.periods, asOf = stateDoc('meta')?.data_as_of;
+  const reportErrors = [];
   const routes = (opt('routes', null) ? opt('routes').split(',') : cardRoutes.concat(guessed, derived.map(d => d.route)));
   const notRoutes = new Set();
 
@@ -1150,6 +1167,14 @@ async function main() {
         if (s.fixture) found.fixture.push(`${where}: the FIXTURE DATA bar is showing`);
         if (s.scrollWidth > s.clientWidth + 1) found.scroll.push(`${where}: page is ${s.scrollWidth}px wide in a ${s.clientWidth}px viewport (${s.widest.join(', ')})`);
         const visible = s.cards.filter(c => !c.hidden);
+        if (route === 'financials/results') {
+          // A 7D deep link resolves to 30D here. Use the range the page actually drew.
+          const effective = new URL(s.at, base).searchParams.get('range') || range;
+          const { matches, errors } = reportOverlap({ periods, asOf, range: effective, cards: visible,
+            catalog: byId, fields: accept.singleReport?.fields });
+          for (const { id, text } of matches) waived.push(`${route}|${range}@${width}|${text}|${id} and fin.waterfall`);
+          for (const error of errors) reportErrors.push(`${where}: ${error}`);
+        }
         if (!visible.length) found.empty.push(`${where}: no card on the page`);
         // a card flagged `page: true` lives on the sub-pages of its route (the market page), not on the route itself,
         // and each of its panels is a card there (`<id>.<panel>`). A card with `only` belongs to one scope or one
@@ -1286,9 +1311,7 @@ async function main() {
     { blocking: !argv.includes('--no-shift'), note: `${tried.controls} controls, ${tried.options} options on ${routes.length} routes x ${RANGES.length} ranges at ${WIDTHS[0]} px in ${tried.seconds.toFixed(1)}s${argv.includes('--no-shift') ? ' (an hourly publish: a warning)' : ''}` });
   check('page: the Interval draws a weekly and a monthly view, named on the control, the unit line and the address, with the headline unchanged', found.interval,
     { note: `${intervalStates} views (${INTERVAL_VIEWS.map(([, id, r, g]) => `${id} ${r} ${g}`).join(', ')}) at ${WIDTHS[0]} px in ${intervalSeconds.toFixed(1)}s` });
-  // qa/accept.json may list pairs of cards whose figures are allowed to coincide: {"headline": [{"cards": ["a.x", "b.y"], "reason": "..."}]}
-  let waived = [];
-  try { waived = (JSON.parse(readFileSync(path.join(HERE, 'accept.json'), 'utf8')).headline || []).map(w => [...(w.cards || [])].sort().join(' and ')); } catch { /* none */ }
+  check('page: single-report amounts agree with the reported statement', collapse(reportErrors));
   // a headline figure printed on two cards (qa/residency.mjs): the same text with at least three digits blocks when the
   // unrounded values agree or one carries none; two different values printed alike only warn
   const kind = id => (tiles.has(id) ? 'tile ' : waterfalls.includes(id) ? 'waterfall ' : 'chart ') + id;

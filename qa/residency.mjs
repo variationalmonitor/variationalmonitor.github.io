@@ -1,3 +1,6 @@
+import { combine } from '../site/js/financial-periods.js';
+import { dayNum, fmt, fmtDay, fmtSpan, rangeDays } from '../site/js/format.js';
+
 // The rendered residency check's rule (qa/render.mjs): one measure is printed once on a page. Two cards whose headline
 // figures print the same text are the same figure only if their unrounded values agree too: then it blocks, as a
 // figure printed twice under two definitions (a tile adding a column up, a chart's last point of that column's running
@@ -19,6 +22,40 @@ export const agree = (a, b) => Math.abs(a.value - b.value) <= tolerance(a, b) + 
 // the digits a value carries at the precision two values agree to (42.00 dollars: 4200 cents, four digits)
 const digitsAt = (a, b) => String(Math.round(Math.abs(a.value) / (2 * tolerance(a, b)))).replace(/^0+/, '').length;
 const hasValue = v => v && v.value != null && Number.isFinite(v.value);
+
+// A rolling window can shrink to the latest statement between releases. Prove the
+// exception from the published file, the selected dates and both rendered values.
+// Never add a blanket tile/waterfall pair to the ordinary waiver list.
+export function reportOverlap({ periods, asOf, range, cards, catalog, fields }) {
+  const matches = [], errors = [];
+  if (!fields || !Array.isArray(periods) || !periods.length || !asOf) return { matches, errors };
+  const ref = asOf.slice(0, 10), from = dayNum(ref) - rangeDays(range, ref);
+  const selected = periods.filter(p => dayNum(p.end) > from && p.end <= ref);
+  if (selected.length !== 1 || selected[0] !== periods.at(-1)) return { matches, errors };
+  const report = combine(selected);
+  const chart = cards.find(c => c.id === 'fin.waterfall');
+  if (!report || !chart || catalog.get(chart.id)?.file !== 'financials' || chart.estimate !== false ||
+      chart.period !== report.end || chart.days !== report.days)
+    return { matches, errors: ['Latest waterfall does not match the single reported period'] };
+  const compact = day => fmtDay(day) + '’' + day.slice(2, 4);
+  const span = report.from.slice(0, 4) === report.end.slice(0, 4)
+    ? fmtSpan(report.from, report.end).replace(' ' + report.end.slice(0, 4), '').replace(/ – /g, '–')
+    : compact(report.from) + '–' + compact(report.end);
+  for (const [id, field] of Object.entries(fields)) {
+    const tile = cards.find(c => c.id === id), hd = catalog.get(id)?.headline;
+    const value = report[field], text = fmt(value, 'usd');
+    const agrees = f => f?.unit === 'usd' && f.value === value && f.text === text;
+    const ends = chart.barEnds.filter(f => f.field === field);
+    if (catalog.get(id)?.file !== 'financials' || hd?.rule !== 'periodSum' || hd.col !== field || !Number.isFinite(value) ||
+        tile?.headlineLabel !== span || tile.figures.length !== 1 || !agrees(tile.figures[0]) ||
+        ends.length !== 1 || !agrees(ends[0])) {
+      errors.push(id + ' and waterfall must agree with the same reported field and period');
+      continue;
+    }
+    matches.push({ id, text });
+  }
+  return { matches, errors };
+}
 
 /** The rendered residency findings from the figures of every page state: `headline` maps `<route>|<range>@<width>|<text>`
  *  to a Map of card id -> { value, unit } (value null where the figure carries none); `waived` lists the pairs the owner
@@ -45,7 +82,10 @@ export function residency(headline, waived = [], kind = id => id, fmtValue = v =
         } else if (!both || agree(a, b)) list = lists.repeated;       // a figure without its value, or the same value
         else list = lists.chance;
         // the owner's waivers (qa/accept.json) are for repeats only, and each for its own pair
-        if (list === lists.repeated && allowed.has(`${ids[i]} and ${ids[j]}`)) list = lists.waived;
+        const pair = `${ids[i]} and ${ids[j]}`;
+        if (list === lists.repeated && (allowed.has(pair) ||
+            (both && a.unit === 'usd' && b.unit === 'usd' && a.value === b.value &&
+             allowed.has(`${key}|${pair}`)))) list = lists.waived;
         const k = list === lists.chance ? `${at} (${ids[i]} ${fmtValue(a.value)}, ${ids[j]} ${fmtValue(b.value)})` : at;
         if (!list.has(k)) list.set(k, new Set());
         list.get(k).add(state.split('@')[0]);

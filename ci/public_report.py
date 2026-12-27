@@ -4,6 +4,21 @@ import json
 import sys
 
 
+# Only count known verdicts. Neither the check names nor their free-form
+# diagnostics are safe to echo from job scratch into a public issue.
+PAGE_FAILURES = {
+    "residency: no headline figure on two charts or tiles of the same page (rendered)": "Duplicate figures",
+    "page: single-report amounts agree with the reported statement": "Statement mismatch",
+    "page: no empty card where data exists": "Empty cards",
+    "page: no chart without a point": "Empty charts",
+    "page: no horizontal page scroll": "Page overflow",
+    "page: no layout shift over the budget on any route, at a phone and a desktop width": "Layout shift",
+    "page: no console error, page error or failed request": "Browser errors",
+    "page: no card control offers two options that draw the same figures": "Repeated control options",
+    "qa/render.mjs": "Browser runner",
+}
+
+
 def report(path):
     try:
         with open(path) as source:
@@ -20,6 +35,16 @@ def report(path):
         rows = doc.get(field)
         if isinstance(rows, list):
             print("- %s — %d" % (label, len(rows)))
+    if isinstance(doc.get("blocking"), list):
+        counts = {}
+        for row in doc["blocking"]:
+            if not isinstance(row, dict) or row.get("section") != "page":
+                continue
+            name = row.get("name")
+            label = PAGE_FAILURES.get(name, "Other page checks") if isinstance(name, str) else "Other page checks"
+            counts[label] = counts.get(label, 0) + 1
+        for label, count in sorted(counts.items()):
+            print("- %s — %d" % (label, count))
 
 
 if __name__ == "__main__":
