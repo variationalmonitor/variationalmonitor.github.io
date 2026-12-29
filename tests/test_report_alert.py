@@ -34,16 +34,16 @@ def _collect():
     saved_path = list(sys.path)
     sys.path[:] = [str(ROOT / "pipeline")] + [p for p in sys.path if Path(p or ".").resolve() != ROOT / "tools"]
     try:
-        from reports import collect
+        from reports import collect, financials, spreads, var
     finally:
         sys.path[:] = saved_path
         for k in [k for k in sys.modules if own(k)]:
             del sys.modules[k]
         sys.modules.update(saved_modules)
-    return collect
+    return collect, financials, spreads, var
 
 
-collect = _collect()
+collect, financials, spreads, var = _collect()
 
 CORE = {"spreads_paid": 4908930, "net_revenue": 3208936, "rewards": -217813, "net_profit": 2991123,
         "treasury_inflow": 981786, "olp_pnl": 2009337, "lifetime_olp_pnl": 26492418}
@@ -99,6 +99,15 @@ class Conditions(unittest.TestCase):
         legacy = record("2026-02-20T15:00:00Z", 300, drop=tuple(CORE))
         self.assertEqual(ra.alerts([legacy] + today(), at("2026-11-24T12:00:00Z")), [])
 
+    def test_untrusted_date_never_reaches_public_issue(self):
+        records = today() + [INCOMPLETE]
+        records[-2]["metrics_date"] = "2026-11-13 internal details"
+        with patch.object(ra, "load_records", return_value=records), patch.object(ra, "sync_issue") as send, \
+                patch("builtins.print") as output:
+            self.assertEqual(ra.main(["issue"]), 2)
+            send.assert_not_called()
+            output.assert_called_once_with("the report store is unreadable")
+
     def test_overdue_gives_date_and_days(self):
         self.assertEqual(ra.alerts(today(), at(NOV13) + timedelta(days=17)), [OVERDUE_LINE])
         line, = ra.alerts(today(), at(NOV13) + timedelta(days=16, seconds=1))
@@ -142,6 +151,128 @@ class Conditions(unittest.TestCase):
         self.assertTrue(filled[-1]["full"])
         self.assertEqual(filled[-1]["filled_from_x"], ["lifetime_olp_pnl"])
         self.assertEqual(ra.alerts(filled, at("2026-11-14T00:00:00Z")), [])
+
+
+class DelayedReport(unittest.TestCase):
+    HEADING = "The metrics included in this update are from 12/25/26.\n**Metrics (From 12/25/26)**"
+
+    @staticmethod
+    def post(i, stamp, heading):
+        lines = [heading, "Total Volume Traded: $%dB" % (10 + i),
+                 "2W Spreads Paid (Gross Revenue): $100,000", "2W Net Revenue: $60,000",
+                 "2W Rewards: ($10,000)", "2W Net Profit: $50,000",
+                 "2W Protocol Treasury Inflow: $20,000", "2W OLP PnL: $30,000",
+                 "Lifetime OLP PnL: $%d" % (30000 * i)]
+        return {"id": i, "time": stamp + "T16:51:28Z", "text": "\n".join(lines)}
+
+    def reports(self, heading, xp=None, follow=False, day="2026-12-28", omit=False):
+        posts = [self.post(1, "2026-12-11", "Metrics"), self.post(2, day, heading)]
+        if omit:
+            posts[1]["text"] = posts[1]["text"].replace("Gross Revenue", "unknown line")
+        if follow:
+            posts.append(self.post(3, "2027-01-08", "Metrics"))
+        with patch.object(collect.telegram, "load", return_value={"posts": posts}), \
+                patch.object(collect.xposts, "load", return_value=[xp] if xp else []):
+            return collect.collect(Path("."))
+
+    def test_cutoff_drives_current_and_next_window_without_lookahead(self):
+        records = self.reports(self.HEADING, follow=True)
+        self.assertNotIn("metrics_date", records[0])
+        self.assertEqual(records[1]["metrics_date"], "2026-12-25")
+        days = {d: 1 for d in spreads.period_days("2026-12-11", "2026-12-25")}
+        f = financials.build(records[:2], days)
+        self.assertEqual(financials.check(f), [])
+        self.assertEqual(f["as_of"], "2026-12-28T16:51:28Z")
+        self.assertEqual(f["olp_summary"]["lifetime_as_of"], "2026-12-25")
+        self.assertEqual(f["periods"][-1]["treasury_inflow_onchain"], 14)
+        full = financials.build(records)
+        self.assertEqual(financials.check(full), [])
+        for p, end in zip(full["periods"][1:], ["2026-12-25", "2027-01-08"]):
+            self.assertEqual((p["end"], p["days"], p["volume"], p["spreads_bps"]), (end, 14, 10**9, 1))
+        shares = spreads.shares_in_force(full["periods"])
+        self.assertTrue(all(shares[d] == 0.2 for d in spreads.period_days("2026-12-11", "2027-01-08")))
+        for when, end in [("2026-12-27", "2026-12-11"), ("2026-12-28", "2026-12-25")]:
+            self.assertEqual(var.annual_revenue(full["periods"], when)[1], end)
+        full["periods"][1]["published_at"] += " invalid"
+        self.assertTrue(financials.check(full))
+
+    def test_cross_check_and_later_evidence(self):
+        xp = dict(self.post(2, "2026-12-29", "METRICS (FROM 12/25/26)"),
+                  id="2137593724343660560", url="https://x.com/variational_io/status/2137593724343660560")
+        self.assertIn(xp["id"], collect.xposts.STATUS_IDS)
+        rows = self.reports(self.HEADING, xp)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(financials.build(rows)["as_of"], rows[-1]["published_at"])
+        for rows in [self.reports("Metrics", xp), self.reports(self.HEADING, xp, omit=True)]:
+            f = financials.build(rows)
+            self.assertEqual(f["as_of"], xp["time"])
+            self.assertEqual(var.annual_revenue(f["periods"], "2026-12-28")[1], "2026-12-11")
+        self.assertFalse(self.reports("Metrics (From 12/24/26)", xp)[-1]["full"])
+        earlier = dict(xp, time="2026-12-24T23:00:00Z", text=self.post(2, "2026-12-24", "Metrics")["text"])
+        self.assertFalse(self.reports(self.HEADING, earlier, day="2026-12-26", omit=True)[-1]["full"])
+
+    def test_ambiguous_dates_hold_only_the_candidate_until_corrected(self):
+        for heading in ["Metrics", "Metrics (From 2/30/26)", "Metrics (From 12/29/26)",
+                        "Metrics (From unknown)", "Metrics (From 12/23/26)",
+                        self.HEADING.replace("12/25", "12/24", 1),
+                        "The metrics included in this update are from 12/25/26. "
+                        "The metrics included in this update are from 12/24/26."]:
+            with self.subTest(heading=heading):
+                rows = self.reports(heading)
+                self.assertFalse(rows[-1]["full"])
+                self.assertTrue(rows[-1]["date_issue"])
+                self.assertEqual(financials.build(rows), financials.build(rows[:1]))
+                alerts = ra.alerts(rows, at("2026-12-28T19:00:00Z"), public=True)
+                self.assertIn("check the period dates", alerts[0])
+                self.assertNotIn("https://", alerts[0])
+        self.assertEqual(ra.alerts(self.reports(self.HEADING), at("2026-12-28T19:00:00Z")), [])
+        gap = self.reports("Metrics", follow=True)
+        self.assertFalse(gap[-1]["full"])
+        self.assertIn("Restore the next consecutive", ra.alerts(gap, at("2027-01-09T00:00:00Z"))[0])
+        self.assertTrue(self.reports(self.HEADING, follow=True)[-1]["full"])
+
+    def test_gate_checks_both_clocks_and_the_volume_delta(self):
+        rows = self.reports(self.HEADING)
+        rows[0]["cumulative_volume"] = 100000000000.02
+        rows[1]["cumulative_volume"] = 120000000000.11
+        f = financials.build(rows)
+        now = "2026-12-29T00:00:00Z"
+        with tempfile.TemporaryDirectory() as tmp, patch.object(gate, "STORE", tmp), \
+                patch.object(gate, "ONCHAIN_DATA", tmp):
+            (Path(tmp) / "telegram").mkdir()
+            for path, obj in [("reports.json", rows), ("telegram/posts.json", {"posts": []}),
+                              ("telegram/state.json", {"checked_at": now})]:
+                (Path(tmp) / path).write_text(json.dumps(obj))
+            def status():
+                result = gate.Report()
+                gate.check_freshness(result, {"financials": f}, at(now))
+                return next(s for _, k, s, _ in result.rows if k.startswith("reports parsed"))
+            self.assertEqual(status(), "pass")
+            p = f["periods"][-1]
+            for field, bad in [("end", "2026-12-28"), ("start", "2026-12-14"),
+                               ("published_at", now), ("volume", p["volume"] + 0.01)]:
+                with patch.dict(p, {field: bad}):
+                    self.assertEqual(status(), "fail")
+
+    def test_only_explicit_metrics_dates_override_normal_cadence(self):
+        for heading in ["Metrics (as of: 12/25/26)", "### Metrics (from 12/25/26)", "Metrics (Through 2026-12-25)",
+                        "Metrics: as of 12/25/26", "Metrics – through 12/25/26",
+                        "Welcome! The metrics included in this update are from 12/25/2026."]:
+            self.assertEqual(self.reports(heading, day="2026-12-26")[-1]["metrics_date"], "2026-12-25")
+        for d in ["2026-12-24", "2026-12-25", "2026-12-26"]:
+            rec = self.reports("Next contest from 01/01/27.\nMetrics", day=d)[-1]
+            self.assertTrue(rec["full"])
+            self.assertNotIn("metrics_date", rec)
+
+    def test_material_edit_controls_availability_but_later_wording_does_not(self):
+        post = self.post(2, "2026-12-28", self.HEADING)
+        post["revisions"] = [
+            {"text": post["text"].replace("$100,000", ""), "seen_at": "2026-12-29T08:00:00Z"},
+            {"text": post["text"] + "\nOther news", "seen_at": "2026-12-30T12:00:00Z"}]
+        with patch.object(collect.telegram, "load", return_value={"posts": [post]}), \
+                patch.object(collect.xposts, "load", return_value=[]):
+            r, = collect.collect(Path("."))
+        self.assertEqual(r["available_at"], "2026-12-29T08:00:00Z")
 
 
 class Gate(unittest.TestCase):

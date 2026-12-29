@@ -123,9 +123,21 @@ def alerts(records, now, check=None, public=False):
         missing = [f for f in FULL_REPORT_FIELDS if r.get(f) is None]
         source = "" if public else " (%s)" % r.get("source_url")
         warning = "" if public else " Warnings: %s." % ("; ".join(r.get("warnings") or []) or "none")
+        through = parse_time(last["published_at"]).date()
+        if "metrics_date" in last:
+            cutoff = dt.date.fromisoformat(last["metrics_date"])
+            if cutoff.isoformat() != last["metrics_date"] or cutoff > through:
+                raise ValueError("invalid report cutoff")
+            through = cutoff
+        if r.get("date_issue"):
+            out.append("Incomplete: check the period dates in the report posted %s%s. "
+                       "Operating Results stays on the period ending %s. Restore the next consecutive "
+                       "report before subsequent periods can be included.%s"
+                       % (_stamp(r["published_at"]), source, through, warning))
+            continue
         out.append("Incomplete: the report posted %s%s is not a full update, so Operating Results stays on the "
                    "period ending %s. Core lines missing: %s.%s"
-                   % (_stamp(r["published_at"]), source, parse_time(last["published_at"]).date(),
+                   % (_stamp(r["published_at"]), source, through,
                       ", ".join(missing) or "none", warning))
     age = now - parse_time(last["published_at"])
     if age > dt.timedelta(days=OVERDUE_DAYS):

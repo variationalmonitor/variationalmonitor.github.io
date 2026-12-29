@@ -35,6 +35,15 @@ def _load(name, path):
 capture = _load("capture_under_test", ROOT / "ci" / "capture.py")
 ds = capture.datastore
 
+
+class ReportSchedule(unittest.TestCase):
+    def test_delayed_release_does_not_delay_next_report_probe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = [{"full": True, "published_at": "2026-12-28T16:51:28Z", "metrics_date": "2026-12-25"}]
+            (Path(tmp) / "reports.json").write_text(json.dumps(data))
+            self.assertFalse(capture.in_report_window(tmp, capture.dt.datetime(2027, 1, 6, 11)))
+            self.assertTrue(capture.in_report_window(tmp, capture.dt.datetime(2027, 1, 6, 12)))
+
 T0 = calendar.timegm((2026, 11, 24, 10, 0, 0, 0, 0, 0))     # a :00 boundary, 10:00 UTC
 HALF = T0 + 1800                                            # the :30 boundary after it
 PERIOD = 1800

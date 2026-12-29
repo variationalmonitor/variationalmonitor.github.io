@@ -2052,8 +2052,9 @@ def check_v3(rep, docs, now):
     if not covered:
         bad.append("no report period is covered by the on-chain inflow series")
     try:
-        want = sorted(({"date": r["published_at"][:10], "holdings": r["treasury_holdings"]} for r in strict_load(os.path.join(STORE, "reports.json"))
-                       if r.get("treasury_holdings") is not None and r.get("published_at")), key=lambda x: x["date"])
+        want = sorted(({"date": r.get("metrics_date") or r["published_at"][:10], "holdings": r["treasury_holdings"]}
+                       for r in strict_load(os.path.join(STORE, "reports.json"))
+                       if r.get("treasury_holdings") is not None and r.get("published_at") and not r.get("date_issue")), key=lambda x: x["date"])
         if tre.get("reported") != want:
             bad.append("treasury.reported differs from the holdings printed in the reports store (%d against %d)" % (len(tre.get("reported", [])), len(want)))
     except (OSError, ValueError, KeyError) as exc:
@@ -3930,10 +3931,31 @@ def check_freshness(rep, docs, now):
         bad.append("the report store is unreadable (%s)" % str(exc)[:100])
     if reports is not None:
         full = [r for r in reports if r.get("full")]
-        if not full or fin.get("as_of") != full[-1]["published_at"]:
-            bad.append("financials.as_of %s is not the newest full report (%s)" % (fin.get("as_of"), full[-1]["published_at"] if full else None))
-        elif not fin.get("periods") or fin["periods"][-1]["end"] != full[-1]["published_at"][:10]:
-            bad.append("the newest period does not end on the newest full report's date")
+        newest = (full[-1].get("available_at") or full[-1]["published_at"]) if full else None
+        if not newest or fin.get("as_of") != newest:
+            bad.append("financials.as_of %s is not the newest full report (%s)" % (fin.get("as_of"), newest))
+        else:
+            periods = fin.get("periods") or []
+            if len(periods) != len(full):
+                bad.append("financial period count differs from full reports")
+            edits = {"telegram:%s" % post.get("id"): {v.get("seen_at") for v in post.get("revisions", [])}
+                     for post in posts if post.get("revisions")}
+            for i, (p, r) in enumerate(zip(periods, full)):
+                posted = r["published_at"]
+                day = r.get("metrics_date") or posted[:10]
+                available = r.get("available_at") or posted
+                if (r.get("date_issue") or not is_date(day) or day > posted[:10] or p.get("end") != day
+                        or not is_time(available) or available < posted
+                        or (available not in (posted, r.get("x_published_at")) and available not in edits.get(r.get("id"), ()))
+                        or p.get("published_at") != (available if day != available[:10] else None)):
+                    bad.append("statement dates do not match the report posted %s" % posted)
+                if i and (p.get("start") != periods[i-1]["end"] or p.get("days") not in (13, 14, 15)
+                          or not num(p.get("volume")) or not num(r.get("cumulative_volume"))
+                          or not num(full[i-1].get("cumulative_volume"))
+                          or round(p["volume"] * 100) != round((r["cumulative_volume"] - full[i-1]["cumulative_volume"]) * 100)):
+                    bad.append("statement window or volume disagrees with consecutive reports at %s" % day)
+            if periods and (fin.get("lifetime_olp_pnl") or {}).get("as_of") != periods[-1]["end"]:
+                bad.append("lifetime OLP date differs from the latest statement end")
         newest_report_post = max((p["time"] for p in posts if "Total Volume Traded" in p.get("text", "")), default=None)
         if newest_report_post and newest_report_post > max(r["published_at"] for r in reports):
             bad.append("a report posted %s is in the Telegram store but not in reports.json" % newest_report_post)

@@ -45,6 +45,10 @@ def load_reports():
     out = []
     if os.path.exists(path):
         for r in read_json(path):
+            # A delayed release gives no intraday observation time. Never
+            # anchor the live counters to a rounded reading from days ago.
+            if r.get("date_issue") or r.get("metrics_date", r["published_at"][:10]) != r["published_at"][:10]:
+                continue
             out.append({"t": parse_iso(r["published_at"]), "cum": r.get("cumulative_volume"),
                         "oi": r.get("dual_sided_oi"), "markets": r.get("markets"),
                         "tokens": r.get("tokens_listed"), "url": r.get("source_url")})

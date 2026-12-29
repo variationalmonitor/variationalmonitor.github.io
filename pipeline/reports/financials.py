@@ -36,7 +36,8 @@ from __future__ import annotations
 import re
 from datetime import timedelta
 
-from .util import money, parse_date, usd
+from .spreads import period_inflow
+from .util import iso_z, money, parse_date, parse_time, usd
 
 MIN_DAYS, MAX_DAYS = 13, 15
 STATED_WINDOW_DAYS = 14          # every period line is labelled "2w"
@@ -63,24 +64,27 @@ PERIODS_PER_YEAR = 26
 def build(reports: list[dict], treasury_days: dict | None = None) -> dict:
     """reports: the records of reports.json, oldest first.
     treasury_days: {date: on-chain treasury inflow} over complete UTC days, or None."""
-    from .spreads import period_inflow
     periods = []
     prev_any = None       # previous report of any format
     prev_full = None      # previous full financial update
     for rec in reports:
+        if rec.get("date_issue"):
+            continue
         if not rec["full"]:
-            prev_any = rec
+            if prev_full is None:
+                prev_any = rec  # legacy starting counter, before full statements
             continue
         notes = []
-        end = parse_date(rec["published_at"])
+        end = parse_date(rec.get("metrics_date") or rec["published_at"])
 
         # ---- window and volume
         volume = None
         tied = False              # True when the previous report marks the period start
-        gap = (end - parse_date(prev_any["published_at"])).days if prev_any is not None else None
+        prior_end = parse_date(prev_any.get("metrics_date") or prev_any["published_at"]) if prev_any else None
+        gap = (end - prior_end).days if prior_end else None
         if gap is not None and MIN_DAYS <= gap <= MAX_DAYS:
             tied = True
-            start = parse_date(prev_any["published_at"])
+            start = prior_end
             days = gap
             volume = rec["cumulative_volume"] - prev_any["cumulative_volume"]
             steps = (_print_step(rec["raw"]["cumulative_volume"]), _print_step(prev_any["raw"]["cumulative_volume"]))
@@ -93,7 +97,7 @@ def build(reports: list[dict], treasury_days: dict | None = None) -> dict:
             notes.append(
                 "No report marks the start of this period (previous report %s); the window is the two weeks "
                 "the post states and period volume is not derivable."
-                % (_fmt_date(parse_date(prev_any["published_at"])) if prev_any is not None else "none"))
+                % (_fmt_date(prior_end) if prior_end else "none"))
 
         # ---- printed lines
         spreads = rec["spreads_paid"]
@@ -169,16 +173,20 @@ def build(reports: list[dict], treasury_days: dict | None = None) -> dict:
             "source_url": rec["source_url"],
             "notes": " ".join(notes) if notes else None,
         })
+        available = rec.get("available_at") or rec["published_at"]
+        if end.isoformat() != available[:10]:
+            # Retain the actual availability clock for point-in-time history.
+            periods[-1]["published_at"] = available
         prev_any = rec
         prev_full = rec
 
     if not periods:
         raise ValueError("no full financial update found")
     return {
-        "as_of": prev_full["published_at"],
+        "as_of": prev_full.get("available_at") or prev_full["published_at"],
         "periods": periods,
         "lifetime_olp_pnl": {"value": money(prev_full["lifetime_olp_pnl"]),
-                             "as_of": prev_full["published_at"][:10]},
+                             "as_of": periods[-1]["end"]},
         "cumulative": dict(
             [("ends", [p["end"] for p in periods])] +
             [(k, [money(sum(q[k] for q in periods[:i + 1])) for i in range(len(periods))]) for k in DOLLAR_LINES]),
@@ -186,7 +194,7 @@ def build(reports: list[dict], treasury_days: dict | None = None) -> dict:
         "olp_summary": {
             "latest": periods[-1]["olp_pnl"],                       # OLP PnL of the latest period
             "lifetime": money(prev_full["lifetime_olp_pnl"]),       # as printed in the latest report
-            "lifetime_as_of": prev_full["published_at"][:10],
+            "lifetime_as_of": periods[-1]["end"],
             "positive": sum(1 for p in periods if p["olp_pnl"] > 0),
             "periods": len(periods),
         },
@@ -214,9 +222,17 @@ def check(fin: dict) -> list[str]:
     last_end = None
     for p in fin["periods"]:
         tag = "financials %s" % p.get("end")
-        if list(p.keys()) != keys:
+        if list(p.keys()) != keys + (["published_at"] if "published_at" in p else []):
             errors.append("%s: keys %s" % (tag, list(p.keys())))
             continue
+        if "published_at" in p:
+            stamp = p["published_at"]
+            try:
+                valid = isinstance(stamp, str) and iso_z(parse_time(stamp)) == stamp and stamp[:10] > p["end"]
+            except ValueError:
+                valid = False
+            if not valid:
+                errors.append("%s: invalid delayed publication" % tag)
         for k in ("spreads_paid", "mm_costs", "rewards", "treasury_inflow", "olp_pnl", "net_revenue", "net_profit"):
             if not isinstance(p[k], (int, float)) or isinstance(p[k], bool):
                 errors.append("%s: %s is not a number" % (tag, k))
@@ -299,8 +315,12 @@ def check(fin: dict) -> list[str]:
         for key, value in want.items():
             if summary[key] != value:
                 errors.append("financials: olp_summary.%s is %r, the periods give %r" % (key, summary[key], value))
-    if fin["periods"] and (fin["as_of"][:10] != fin["periods"][-1]["end"] or life["as_of"] != fin["periods"][-1]["end"]):
-        errors.append("financials: as_of is not the latest period's end")
+    if fin["periods"]:
+        latest = fin["periods"][-1]
+        if (latest.get("published_at", fin["as_of"]) != fin["as_of"]
+                or ("published_at" not in latest and fin["as_of"][:10] != latest["end"])
+                or life["as_of"] != latest["end"]):
+            errors.append("financials: publication or lifetime date disagrees with the latest period")
     return errors
 
 

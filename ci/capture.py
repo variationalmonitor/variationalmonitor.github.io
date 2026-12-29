@@ -462,7 +462,9 @@ def tick(store, url=STATS_URL, push=True, skip_hl=False, budget_s=FETCH_BUDGET_S
 def last_full_report(store):
     try:
         with open(os.path.join(store, "reports.json")) as fh:
-            times = [r["published_at"] for r in json.load(fh) if r.get("full")]
+            # A delayed post does not shift the next scheduled reporting week.
+            times = [(r["metrics_date"] + "T00:00:00Z" if r.get("metrics_date") else r["published_at"])
+                     for r in json.load(fh) if r.get("full")]
         return dt.datetime.strptime(max(times), "%Y-%m-%dT%H:%M:%SZ") if times else None
     except (OSError, ValueError, KeyError):
         return None

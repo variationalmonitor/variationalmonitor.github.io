@@ -8,6 +8,7 @@ Printed signs are kept: an amount in parentheses is negative.
 from __future__ import annotations
 
 import re
+from datetime import date
 from decimal import Decimal
 
 # normalised label (lower case, single spaces, no markdown) -> field
@@ -85,6 +86,46 @@ def norm_label(label: str) -> str:
     return " ".join(label.replace("*", "").replace("_", " ").split()).casefold()
 
 
+# Official updates may give the cut twice, in the introduction and in the
+# Metrics heading. Never take a date from a roadmap, contest, link or title.
+_DATED_METRICS = re.compile(r"^metrics\b.*(?:\d|\(|\b(?:from|as of|through)\b)", re.I)
+_METRICS_INTRO = re.compile(r"\bthe metrics included in this update are\b", re.I)
+_CUTOFF = re.compile(r"(?:from|as of|through)\s*:?\s*([0-9/-]+)", re.I)
+
+
+def _date_value(value: str) -> date:
+    us = re.fullmatch(r"([0-9]{1,2})/([0-9]{1,2})/((?:20)?[0-9]{2})", value)
+    if us:
+        month, day, year = map(int, us.groups())
+        return date(year + 2000 if year < 100 else year, month, day)
+    if re.fullmatch(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}", value):
+        return date.fromisoformat(value)
+    raise ValueError("unrecognised metrics date")
+
+
+def metrics_date(text: str) -> str | None:
+    """The stated UTC calendar day. No statement means the usual posting day."""
+    dates = set()
+    for line in text.splitlines():
+        line = norm_label(_BULLET.sub("", line)).lstrip("# ").strip()
+        if _DATED_METRICS.match(line):
+            body = line[len("metrics"):].lstrip(" :–—-").rstrip(":").strip()
+            if body.startswith("(") and body.endswith(")"):
+                body = body[1:-1].strip()
+            m = _CUTOFF.fullmatch(body)
+            if not m:
+                raise ValueError("invalid metrics heading")
+            dates.add(_date_value(m[1]))
+        for declaration in _METRICS_INTRO.finditer(line):
+            m = _CUTOFF.fullmatch(line[declaration.end():].split(".", 1)[0].strip())
+            if not m:
+                raise ValueError("invalid metrics introduction")
+            dates.add(_date_value(m[1]))
+    if len(dates) > 1:
+        raise ValueError("conflicting metrics dates")
+    return dates.pop().isoformat() if dates else None
+
+
 def parse_amount(raw: str):
     """'($36,821)' -> (-36821, '($36,821)'); '$178.52B' -> (178520000000, …).
 
@@ -126,7 +167,7 @@ def parse_post(text: str) -> dict:
     in_metrics = False
     for line in text.split("\n"):
         stripped = _BULLET.sub("", line).strip()
-        if re.fullmatch(r"[*_\s]*metrics[*_\s]*", stripped, re.I):
+        if re.fullmatch(r"[*_\s]*metrics[*_\s]*", stripped, re.I) or _DATED_METRICS.match(norm_label(stripped).lstrip("# ")):
             in_metrics = True
             continue
         m = _LINE.match(stripped)

@@ -22,7 +22,7 @@ ACCOUNT = "variational_io"
 API = "https://api.fxtwitter.com/" + ACCOUNT + "/status/{id}"
 USER_AGENT = "Mozilla/5.0"
 
-# Biweekly updates on X, 6 Mar 2026 to 13 Nov 2026.
+# Selected biweekly updates on X. The automatic feed is Telegram.
 STATUS_IDS = (
     "2029983510824636491",  # 6 Mar 2026, not on Telegram
     "2035011447072440602", "2040164994764124195", "2045195227615613390",
@@ -31,6 +31,7 @@ STATUS_IDS = (
     "2080694730460151877", "2085772888293228829", "2090861899730812971",
     "2095924511921336444", "2100975039118225440", "2106063274114723997",
     "2111139394547818854", "2116210079758524489", "2121317860740063501",
+    "2137593724343660560",  # 25 Dec metrics published 28 Dec
 )
 
 

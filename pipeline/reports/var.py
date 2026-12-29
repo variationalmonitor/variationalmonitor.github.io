@@ -119,8 +119,8 @@ def trailing_inflow(dates: list[str], inflow: list, upto: str, days: int = TREAS
 
 
 def annual_revenue(periods: list[dict], upto: str):
-    """Gross revenue of the latest two-week period ending on or before `upto`, times 26, and that period's end."""
-    known = [p for p in periods if p["end"] <= upto and p.get("spreads_paid") is not None]
+    """Use the last statement public by this day, returning its actual period end."""
+    known = [p for p in periods if p.get("published_at", p["end"])[:10] <= upto and p.get("spreads_paid") is not None]
     if not known:
         return None, None
     p = known[-1]

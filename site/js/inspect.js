@@ -32,7 +32,7 @@ import { renderTable } from './table.js';
 import { h, icon, toast, copyText, infoPop } from './ui.js';
 import { stylesheet, pathTo, current } from './route.js';
 import {
-  dayName, cardLabel, drillSections, drillNeeds, drillHead, drillsOf, drillSegs, drillDays, drillDayOnly, listingsOf, nextIndex, bucketSpan, matchedBucket, daysOf, periodOf,
+  dayName, spanName, cardLabel, drillSections, drillNeeds, drillHead, drillsOf, drillSegs, drillDays, drillDayOnly, listingsOf, nextIndex, bucketSpan, matchedBucket, daysOf, periodOf,
   rangeFor, deltaKind, addressOf, wanted, same, dayMarkets, monthMarkets, pointMarkets, comparisonOf, versusDay,
 } from './inspect-core.js';
 
@@ -272,7 +272,7 @@ function bucketName(lv) {
 }
 function periodSpan(end) {
   const p = ((peek('financials') || {}).periods || []).find(x => x.end === end);
-  return p ? fmtSpan(p.start || p.end, p.end) : fmtDate(end);
+  return p ? spanName(p) : fmtDate(end);
 }
 function pointName(lv) {
   const m = viewOf(lv, cardOf(lv.card)), x = m && m.x ? m.x.find(p => p.key === lv.key) : null;

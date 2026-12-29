@@ -398,7 +398,8 @@ export function deltaKind(headline, unit) {
 }
 
 /** A report period as the panel names it. */
-export const spanName = p => fmtSpan(p.start || p.end, p.end);
+// Statement start is the prior close, excluded from this report's UTC days.
+export const spanName = p => fmtSpan(p.start ? isoDay(dayNum(p.start) + 1) : p.end, p.end);
 
 // ---------- the address ----------
 /** A level's own parameters in the address (app.js adds the card it is on): its point and a bucket's grain. */

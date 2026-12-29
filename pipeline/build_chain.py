@@ -99,8 +99,8 @@ def reported_holdings():
     out = []
     for report in load(path):
         value = report.get("treasury_holdings")
-        if value is not None and report.get("published_at"):
-            out.append({"date": report["published_at"][:10], "holdings": value})
+        if value is not None and report.get("published_at") and not report.get("date_issue"):
+            out.append({"date": report.get("metrics_date") or report["published_at"][:10], "holdings": value})
     return sorted(out, key=lambda item: item["date"])
 
 

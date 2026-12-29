@@ -7,7 +7,12 @@ globalThis.ResizeObserver = class {};
 globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' });
 const { priorReport, periodEffects } = await import('../site/js/inspect.js');
 const { change } = await import('../site/js/card.js');
-const { deltaKind } = await import('../site/js/inspect-core.js');
+const { deltaKind, spanName } = await import('../site/js/inspect-core.js');
+
+test('statement labels exclude the previous close and include the last UTC day', () => {
+  assert.equal(spanName({start:'2026-12-11', end:'2026-12-25'}), '12–25 Dec 2026');
+  assert.equal(spanName({start:'2026-11-27', end:'2026-12-11'}), '28 Nov – 11 Dec 2026');
+});
 
 const q = { start: '2026-01-01', end: '2026-01-16', days: 15, spreads_paid: 100, mm_costs: 90,
   rewards: 20, net_profit: -10, treasury_inflow: 10, olp_pnl: -20, volume: 1e6 };
