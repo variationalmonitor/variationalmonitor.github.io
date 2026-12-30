@@ -111,10 +111,12 @@ def load(store: Path):
 def _section(text: str, heading: str) -> str:
     """Lines of the page that starts with `# <heading>`, up to the next page."""
     lines = text.split("\n")
-    try:
-        start = next(i for i, line in enumerate(lines) if line.strip() == "# " + heading)
-    except StopIteration:
+    starts = [i for i, line in enumerate(lines) if line.strip() == "# " + heading]
+    if not starts:
         raise ValueError("docs: section %r not found" % heading)
+    if heading == "$VAR" and len(starts) != 1:
+        raise ValueError("docs: ambiguous $VAR sections")
+    start = starts[0]
     out = []
     for line in lines[start + 1:]:
         if line.startswith("# "):
@@ -148,6 +150,9 @@ def allocation(text: str) -> list[dict]:
 # against the official terms, and updating the corresponding chart.
 _COMBINED_TERMS = "2eb6af15bd3d5303da296f1704bc915f9051bdd3d2d89a78c3b035e8e08dcd55"
 _SPLIT_TERMS = "4d7b4978ab6d4f7b101f57f18a35e49522bfca5d88440d19b7be1dda9970ee35"
+# 30 Dec: the Omni buyback paragraph and the link to the original X post
+# changed. The supply, allocations, launch date and each unlock are identical.
+_SPLIT_BUYBACK_TERMS = "5113738085d23d5b44915c3bfc1e3c4f95224a1bcb551fc753484b60a0edd2e5"
 
 
 class UnknownUnlockTerms(ValueError):
@@ -162,7 +167,7 @@ def unlocks(text: str) -> dict:
     if version == _COMBINED_TERMS:
         return {"genesis_unlocked": 1.0, "reserve": "discretionary",
                 "team_lock_months": 12, "team_min_years": 3}
-    if version == _SPLIT_TERMS:
+    if version in (_SPLIT_TERMS, _SPLIT_BUYBACK_TERMS):
         return {"genesis_unlocked": 1.0, "reserve": "first_year_grants_excluding_liquidity_loans",
                 "grant_min_months": 12, "team_lock_months": 12, "team_monthly_tranches": 24,
                 "investor_lock_months": 12, "investor_daily_thirds_by_year": [2, 1]}

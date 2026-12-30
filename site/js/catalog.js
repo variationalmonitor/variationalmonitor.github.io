@@ -1045,12 +1045,14 @@ export const CATALOG = [
   // the price. Clean data only: no market cap, no FDV, no multiple, no Polymarket figure (the owner, 3 Dec 2026).
   {
     id: 'var.t_supply', tab: 'token/var', span: 3, form: 'stat', state: 'before', requiresAnnouncement: true, title: 'Total VAR supply',
+    definition: 'Total tokens scheduled for issuance at genesis. Only a portion may circulate at launch.',
     info: 'Variational will issue one billion VAR on Arc. Initial circulating supply depends on actual airdrop deliveries and Ecosystem loans for liquidity.',
     source: 'Variational tokenomics', file: 'var', asOfPath: 'announcement.as_of',
     figure: { path: 'announcement.supply', unit: 'tokens', label: 'At genesis' },
   },
   {
     id: 'var.t_genesis', tab: 'token/var', span: 3, form: 'stat', state: 'before', requiresAnnouncement: true, title: 'Genesis allocation',
+    definition: 'Tokens reserved for the Genesis Distribution. The number delivered depends on eligibility and registration.',
     info: 'VAR reserved for points holders. All 320 million tokens unlock at TGE. Actual deliveries depend on eligibility, registration and point deductions.',
     source: 'Variational tokenomics', file: 'var', asOfPath: 'announcement.as_of',
     figure: { path: 'announcement.genesis_tokens', unit: 'tokens', label: '32% of supply' },
@@ -1069,18 +1071,20 @@ export const CATALOG = [
   },
   {
     id: 'var.t_inflow', tab: 'token/var', span: 3, form: 'stat', state: 'before', title: 'Treasury inflow to FDV',
-    info: "Treasury receipts over 30 days, annualised and divided by implied fully diluted valuation. Variational intends to use these funds for buybacks and burns. Actual purchases require separate evidence.",
+    info: "Treasury receipts over 30 days, annualised and divided by implied fully diluted valuation. Receipts alone do not confirm buybacks or burns.",
     source: 'Arbitrum, Polymarket', file: 'var',
     figure: { path: 'inflow_fdv', unit: 'pct', label: 'Last 30 days' },
   },
   {
     id: 'var.launch', tab: 'token/var', span: 6, form: 'timeline', state: 'before', requiresAnnouncement: true, title: 'TGE timeline',
+    definition: 'Confirmed deadlines for registration, points and token distribution.',
     info: 'You need at least one point. Register and sign the airdrop terms in Omni before the relevant deadline. Eligible wallets receive VAR on Arc. Variational will burn unclaimed allocations on 4 March. Tokens tied to slashed points return to the Ecosystem.',
     source: 'Variational, VAR Tokenomics & TGE Date', file: 'var', asOfPath: 'announcement.as_of', keys: ['announcement.dates'],
   },
   {
     // the reader's entries stay in the browser
     id: 'var.calc', tab: 'token/var', span: 6, form: 'calc', state: 'before', requiresAnnouncement: true, title: 'Points calculator',
+    definition: 'Estimated VAR allocation based on eligible points and the verified Genesis allocation.',
     info: "Eligible holders must register and sign the terms in Omni. Enter points before deductions. The estimate divides Genesis tokens by total pre-slashing points, then multiplies by remaining points. The total is provisional until confirmed. Slashed allocations return to the Ecosystem. USD estimates use the selected FDV.",
     source: 'Polymarket, Variational announcements, Variational docs', file: 'var',
     controls: [
@@ -1133,16 +1137,16 @@ export const CATALOG = [
     // purchases are known, the unit otherwise
     // the money for buyback and burn, live from the first minute: the Protocol Treasury's inflow on Arbitrum, moving
     // USD receipts are distinct from verified purchases and token burns.
-    id: 'var.t_burn24', tab: 'token/var/buyback', span: 3, form: 'stat', state: 'live', title: 'Buyback funds received, 24h',
-    info: "USDC received by the Protocol Treasury in the past 24 hours versus the preceding 24 hours. Variational intends to use all receipts for buybacks and burns. Receipts alone do not establish purchases or burns.",
+    id: 'var.t_burn24', tab: 'token/var/buyback', span: 3, form: 'stat', state: 'live', title: 'Treasury receipts, 24h',
+    info: "USDC received by the Protocol Treasury in the past 24 hours versus the preceding 24 hours. Receipts alone do not confirm buybacks or burns.",
     source: 'Arbitrum', file: 'var_live', asOfPath: 'treasury.as_of',
     // spec 42: its change against the previous 24 hours
     figure: { path: 'treasury.inflow_24h', unit: 'usd', whole: true, change: 'treasury.change_24h' },
   },
   {
     // spec 42: the same money added up from the first trade, live; never the same figure as the 24-hour tile beside it
-    id: 'var.t_burn_all', tab: 'token/var/buyback', span: 3, form: 'stat', state: 'live', title: 'Buyback funds received since launch',
-    info: "USDC received by the Protocol Treasury since the first $VAR trade. Variational intends to use all receipts for buybacks and burns. Receipts alone do not establish purchases or burns.",
+    id: 'var.t_burn_all', tab: 'token/var/buyback', span: 3, form: 'stat', state: 'live', title: 'Treasury receipts since launch',
+    info: "USDC received by the Protocol Treasury since the first $VAR trade. Receipts alone do not confirm buybacks or burns.",
     source: 'Arbitrum', file: 'var_live', asOfPath: 'treasury.as_of', distinctFrom: 'treasury.inflow_24h',
     figure: { path: 'treasury.since_launch', unit: 'usd', whole: true, hideZero: true },
   },
@@ -1211,20 +1215,20 @@ export const CATALOG = [
     // beside it once buys are on chain: `spend`, USDC sent where the token file's `treasury.buy_to` names) or tokens
     // burned; beside the plot the latest transactions into the treasury, moving live. The days as a table are the next card
     id: 'var.burn', tab: 'token/var/buyback', span: 12, state: 'live', title: 'Buyback and burn',
-    info: 'Tokens sent to the burn address as a share of total supply. Daily USD amounts and recent transfers track funds received for buybacks. Only transfers to the burn address confirm burns.',
+    info: 'Tokens sent to the burn address as a share of total supply. Daily USD amounts and recent transfers track Treasury receipts. Only transfers to the burn address confirm burns.',
     source: 'On-chain, Arbitrum, Bybit', file: 'var_live', asOfAlso: { path: 'treasury.as_of', label: 'Protocol Treasury' },
     mark: 'bar', agg: 'sum', dailyUpTo: 90, toggles: ['cum'], unitLabel: false, siteEvents: false,
     controls: [BURN_UNIT],
     headline: { rule: 'value', path: 'burn.tokens', unit: 'tokens', label: '{n} of supply', n: 'burn.share', nUnit: 'pct' },
     progress: 'burn.share',
-    rates: [{ path: 'treasury.today', unit: 'usd', whole: true, label: 'Buyback funds received today' }],
+    rates: [{ path: 'treasury.today', unit: 'usd', whole: true, label: 'Treasury receipts today' }],
     tape: { list: 'treasury.latest', receipts: true, n: 5, title: 'Latest inflows', field: 'usd', unit: 'usd', explorer: 'treasury.explorer' },
   },
   {
     // the same days as a table, its own card under the chart (the owner, 4 Dec 2026: "daily buyback table should belong
     // independently"): newest first, today's row moving live, ten rows and the pager; its own Unit, as cards keep theirs
-    id: 'var.burn_days', tab: 'token/var/buyback', span: 12, form: 'days', state: 'live', title: 'Buyback funds and burns by day', tableOf: 'var.burn',
-    info: 'USDC received for buybacks and $VAR transferred to the burn address by UTC day. Receipts and burns can occur on different days.',
+    id: 'var.burn_days', tab: 'token/var/buyback', span: 12, form: 'days', state: 'live', title: 'Treasury receipts and burns by day', tableOf: 'var.burn',
+    info: 'USDC received by the Protocol Treasury and $VAR transferred to the burn address by UTC day. Receipts and burns can occur on different days.',
     source: 'On-chain, Arbitrum', file: 'var_live', asOfAlso: { path: 'treasury.as_of', label: 'Protocol Treasury' },
     mark: 'bar', agg: 'sum', dailyUpTo: 90, siteEvents: false,
     controls: [BURN_UNIT],

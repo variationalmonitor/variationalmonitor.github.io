@@ -82,6 +82,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { residency, reportOverlap } from './residency.mjs';
+import { termsUnderReview, announcementState } from './var-review.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.dirname(HERE);
@@ -524,8 +525,13 @@ const inspect = waterfalls => {
       const r = p.getBoundingClientRect();
       return { points, w: Math.round(r.width), h: Math.round(r.height), canvas: !!p.querySelector('canvas') };
     });
+    const notice = el.querySelector('.card-body > .nodata:only-child');
     return {
       id, barEnds, ...statement,
+      reviewOnly: !!notice && notice.getClientRects().length > 0
+        && getComputedStyle(notice).visibility === 'visible'
+        && text(el) === text(el.querySelector('.card-title')) + text(notice)
+        && !el.querySelector('.card-ctl > *, input, select, canvas, .card-body button'),
       hidden: el.hidden || getComputedStyle(el).display === 'none',
       empty: el.classList.contains('is-empty') || !!el.querySelector('.nodata'),
       nodata: text(el.querySelector('.nodata')),
@@ -543,6 +549,11 @@ const inspect = waterfalls => {
   const fx = document.getElementById('fixture');
   return {
     cards, at: location.pathname + location.search, title: document.title,
+    // Before launch the three deep links keep their URL but display the
+    // same home page. Verify the actual selected page, not just its URL.
+    prelaunchVar: document.querySelector('#title')?.textContent === '$VAR'
+      && [...document.querySelectorAll('a.nav-a[aria-current="page"]')]
+        .some(a => new URL(a.href).pathname === '/token/var' && a.querySelector('.nav-tag')?.textContent === 'Not Live'),
     scrollWidth: de.scrollWidth, clientWidth: de.clientWidth,
     fixture: !!fx && !fx.hidden,
     stale: !!document.querySelector('.asof.is-stale'),
@@ -1110,6 +1121,7 @@ async function main() {
   const accept = JSON.parse(readFileSync(path.join(HERE, 'accept.json'), 'utf8'));
   const waived = (accept.headline || []).map(w => [...w.cards].sort().join(' and '));
   const periods = stateDoc('financials')?.periods, asOf = stateDoc('meta')?.data_as_of;
+  const reviewing = termsUnderReview(stateDoc('var'), stateDoc('token'));
   const reportErrors = [];
   const routes = (opt('routes', null) ? opt('routes').split(',') : cardRoutes.concat(guessed, derived.map(d => d.route)));
   const notRoutes = new Set();
@@ -1212,6 +1224,12 @@ async function main() {
         }
         for (const c of visible) {
           const entry = byId.get(c.id);
+          const announcement = announcementState(entry, c, reviewing, s.prelaunchVar && entry && inState(entry), s.at);
+          if (announcement === 'pending') continue;
+          if (announcement === 'invalid') {
+            found.empty.push(`${where}: card ${c.id} does not match the VAR terms review state`);
+            continue;
+          }
           if (c.empty) {
             const has = entry ? fileHasData(entry) : true;      // a page without catalog cards (research, data, a market) always has data
             if (has) found.empty.push(`${where}: card ${c.id} says "${c.nodata || 'empty'}" but ${entry ? entry.file + '.json has values' : 'its page has data'}`);

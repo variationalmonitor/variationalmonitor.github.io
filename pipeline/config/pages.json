@@ -11,18 +11,18 @@
     "omni/olp": "PnL and offsetting open interest of Variational's OLP, and the Core OLP Vault balance.",
     "financials/results": "Gross revenue, net revenue, rewards and net profit of Variational, per two-week report period.",
     "financials/treasury": "Holdings and inflow of Variational's Protocol Treasury in on-chain USDC, and its share of gross revenue.",
-    "token/var": "$VAR launch dates, announced points, Genesis allocation and unlock schedule.",
+    "token/var": "Announced Omni points, $VAR supply allocations and verified release terms.",
     "token/rewards": "Referral rewards and loss refunds paid by Variational.",
     "research": "Published research on Variational.",
     "data": "Definitions and sources of every figure on Variational Monitor.",
-    "token/var/buyback": "Funds received for $VAR buybacks over 24 hours and since launch, alongside confirmed token burns.",
+    "token/var/buyback": "Treasury receipts over 24 hours and since launch, alongside confirmed $VAR burns.",
     "token/var/genesis": "$VAR Genesis Distribution: tokens claimed, still held, where they went and the largest recipients.",
     "token/var/holders": "$VAR holders: the count over time, holders by balance and the largest holders."
   },
   "pages_live_note": "A page's description once the $VAR token trades, where its before-launch one no longer fits (build_pages.py: used when the launch is named; no price, no market value and no multiple on any $VAR description).",
   "pages_live": {
     "token/var": "$VAR since launch: the price with its volume, net buy volume and volume by exchange.",
-    "token/var/buyback": "Funds received for $VAR buybacks over 24 hours and since launch, alongside confirmed token burns."
+    "token/var/buyback": "Treasury receipts over 24 hours and since launch, alongside confirmed $VAR burns."
   },
   "market": {
     "perp": "Trading volume, open interest and funding for {ticker}, the {name} perpetual, on Variational Omni.",
@@ -193,7 +193,7 @@
       }
     },
     "token/var": {
-      "text": "{points} Omni points announced. See the $VAR launch dates, Genesis allocation and unlock schedule.",
+      "text": "{points} Omni points announced. See $VAR supply allocations and verified release terms.",
       "figures": {
         "points": {
           "file": "var",

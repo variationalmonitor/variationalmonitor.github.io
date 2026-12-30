@@ -35,6 +35,10 @@ def report(path):
         rows = doc.get(field)
         if isinstance(rows, list):
             print("- %s — %d" % (label, len(rows)))
+    warnings = doc.get("warnings")
+    if isinstance(warnings, list) and any(isinstance(w, dict) and w.get("section") == "identities"
+                                          and w.get("name") == "VAR unlock schedule" for w in warnings):
+        print("- VAR terms need review. Unverified dates and amounts withheld.")
     if isinstance(doc.get("blocking"), list):
         counts = {}
         for row in doc["blocking"]:

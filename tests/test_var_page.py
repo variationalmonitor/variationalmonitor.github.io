@@ -281,6 +281,21 @@ class Build(unittest.TestCase):
         self.assertEqual(terms["investor_daily_thirds_by_year"], [2, 1])
         self.assertNotIn("team_min_years", terms)
 
+    @patch.object(docs, "_SPLIT_BUYBACK_TERMS", "6217e60ec407f546fb6389e21c939408e3f942668e5d305e09461874a311bd38")
+    def test_reviewed_buyback_edition_keeps_calendar_but_no_other_addenda_are_trusted(self):
+        revised = SPLIT_DOCS.replace("Additional notes.", "Buybacks are funded by Treasury profits.\n\nSee the announcement.")
+        tok = dict(TOKEN, allocation=docs.allocation(revised))
+        reviewed = var.build(tok, FIN, TREASURY, POSTS, revised)
+        self.assertEqual(reviewed, var.build(tok, FIN, TREASURY, POSTS, SPLIT_DOCS))
+        self.assertEqual(reviewed["announcement"]["genesis_tokens"], 320_000_000)
+        for changed in (revised.replace("1/24th", "1/36th"),
+                        revised.replace("See the announcement.", "Distribution suspended.")):
+            withheld = var.build(tok, FIN, TREASURY, POSTS, changed)
+            self.assertEqual(withheld["unlock"], {"rows": tok["allocation"], "status": "unverified"})
+            self.assertIsNone(withheld["announcement"])
+            self.assertEqual(withheld["points"], reviewed["points"])
+            self.assertTrue(var.check(dict(withheld, announcement=reviewed["announcement"]), tok))
+
     def test_unknown_terms_only_withhold_the_schedule(self):
         tok = dict(TOKEN, allocation=docs.allocation(SPLIT_DOCS))
         for old, new in [("# $VAR", "# $VAR\nAll releases are suspended."),
@@ -319,7 +334,10 @@ class Build(unittest.TestCase):
     def test_schedule_cannot_come_from_other_allocation_or_page(self):
         swapped = SPLIT_DOCS.replace("Team", "swap").replace("Investors", "Team").replace("swap", "Investors")
         with self.assertRaises(docs.UnknownUnlockTerms):
-            docs.unlocks(swapped + SPLIT_DOCS)
+            docs.unlocks(swapped)
+        for text in (swapped + SPLIT_DOCS, SPLIT_DOCS + swapped, SPLIT_DOCS + SPLIT_DOCS.replace("1/24th", "1/36th")):
+            with self.assertRaisesRegex(ValueError, "ambiguous"):
+                docs.unlocks(text)
 
 
 def live_doc():

@@ -26,6 +26,12 @@ class PublicReportTests(unittest.TestCase):
                          '- Numbers — failed\n- Rendered page — failed\n- Blocking checks — 6\n- Warnings — 1\n'
                          '- Duplicate figures — 1\n- Other page checks — 2\n')
 
+    def test_var_review_names_only_the_fixed_warning(self):
+        warning = dict(section="identities", name="VAR unlock schedule", details=["private text"])
+        out = self.render(dict(warnings=[warning, dict(warning, name="private text")]))
+        self.assertEqual(out.count("VAR terms need review"), 1)
+        self.assertNotIn("private text", out)
+
     def test_success_and_malformed_verdict_are_safe(self):
         self.assertEqual(self.render(dict(numbers_ok=True, page_ok=True, blocking=[], warnings=[])),
                          '- Numbers — passed\n- Rendered page — passed\n- Blocking checks — 0\n- Warnings — 0\n')

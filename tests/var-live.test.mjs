@@ -41,8 +41,8 @@ test('the calendar and estimates appear only before launch', () => {
   assert.ok(!CATALOG.some(c => c.pointer && c.tab.startsWith('token/')), 'no copies on the $VAR pages');
   assert.equal(CATALOG.find(c => c.id === 'var.price').title, '$VAR price');
   assert.equal(CATALOG.find(c => c.id === 'var.burn').title, 'Buyback and burn');
-  assert.equal(CATALOG.find(c => c.id === 'var.t_burn24').title, 'Buyback funds received, 24h');
-  assert.equal(CATALOG.find(c => c.id === 'var.t_burn_all').title, 'Buyback funds received since launch');
+  assert.equal(CATALOG.find(c => c.id === 'var.t_burn24').title, 'Treasury receipts, 24h');
+  assert.equal(CATALOG.find(c => c.id === 'var.t_burn_all').title, 'Treasury receipts since launch');
   assert.ok(!CATALOG.find(c => c.id === 'var.t_burn24').titleShort && !CATALOG.find(c => c.id === 'var.t_burn_all').titleShort, 'the same title at every width');
   assert.equal(CATALOG.find(c => c.id === 'var.unlock').state, 'before');
   assert.ok(!CATALOG.some(c => c.form === 'index' || c.id === 'var.peers'));
@@ -130,5 +130,5 @@ test('the treasury\'s name only inside a token card\'s info, never on a face (th
   for (const block of ['pages', 'pages_live']) for (const [k, t] of Object.entries(pages[block] || {})) if (k.startsWith('token/var') && banned.test(t)) faces.push(`${block}.${k}: ${t}`);
   for (const [k, e] of Object.entries(pages.described || {})) if (k.startsWith('token/var') && banned.test(e.text || '')) faces.push(`described.${k}: ${e.text}`);
   assert.deepEqual(faces, []);
-  assert.equal(pages.pages_live['token/var/buyback'], 'Funds received for $VAR buybacks over 24 hours and since launch, alongside confirmed token burns.');
+  assert.equal(pages.pages_live['token/var/buyback'], 'Treasury receipts over 24 hours and since launch, alongside confirmed $VAR burns.');
 });

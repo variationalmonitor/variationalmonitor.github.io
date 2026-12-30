@@ -2046,6 +2046,10 @@ export class Card {
     if (this.dead || seq !== this.seq) return;
     this.el.classList.remove('is-loading');
     const { file, app } = this.readAt(raw, also);
+    // The shared info popup lives outside the card. Invalidate its copy of
+    // the terms on a refresh in either direction, including a failed read.
+    if (e.tab === 'token/var' && e.state === 'before' && this.file !== file
+        && this.infoBtn.getAttribute('aria-expanded') === 'true') closePop();
     if (e.form === 'tradingRetention') {
       clearTimeout(this.tradingExpiry);
       if (file.expires && !file.stale) this.tradingExpiry = setTimeout(() => this.update().catch(console.error), Math.max(1, file.expires - Date.now()));

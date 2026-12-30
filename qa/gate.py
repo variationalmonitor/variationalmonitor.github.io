@@ -173,7 +173,7 @@ REQUIRED = {
     "concentration": ["as_of", "dates", "top10_share", "approx"],
     "share": ["as_of", "sources", "venues", "latest", "dates", "volume_7d", "oi"],
     "var": ["as_of", "points", "genesis_share", "fdv", "per_point", "revenue", "inflow", "fdv_revenue", "inflow_fdv", "history",
-            "calc", "unlock"],
+            "calc", "unlock", "announcement"],
     "flow": ["as_of", "monthly"],
     # the figures behind Market Share's ratios, per day, read only by the drill-down panel (market/share.py)
     "fixed-basket-volume": ["as_of", "venueNames", "rows"],
@@ -1053,7 +1053,8 @@ def check_identities(rep, docs):
         if unlock.get("rows") != alloc:
             bad.append("var.unlock rows differ from token.json's allocation")
         if "status" in unlock:
-            if unlock.get("status") != "unverified" or set(unlock) != {"status", "rows"}:
+            if (unlock.get("status") != "unverified" or set(unlock) != {"status", "rows"}
+                    or v.get("announcement") is not None):
                 bad.append("var.unlock contains an invalid schedule status or unverified terms")
             else:
                 rep.add("identities", "VAR unlock schedule", "warn", ["Unrecognised terms, schedule withheld for review"])

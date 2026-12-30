@@ -16,7 +16,8 @@ export class DataPage {
         h('h3', { class: 'th-group' }, p.section ? [h('span', { class: 'th-sec', text: p.section }), ' '] : null, h('span', { text: p.label })),
         CATALOG.filter(c => c.tab === p.id).map(c => h('a', { class: 'method-row', href: pathTo(c.page ? p.id : `${p.id}?card=${c.id}`) },
           h('span', { class: 'method-t', text: c.title }),
-          h('span', { class: 'method-i', text: fillInfo(c.info, chain) }),
+          // This static page cannot check the announcement. Dated terms belong in the verified card.
+          h('span', { class: 'method-i', text: fillInfo(c.definition ?? c.info, chain) }),
           h('span', { class: 'method-s', text: c.source }))))));
   }
 
