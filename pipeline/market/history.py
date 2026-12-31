@@ -114,7 +114,7 @@ def load_days(classifier):
         raw = store.load_day(ds)
         rows = {}
         for tk, r in raw["listings"].items():
-            group, cls = classifier.get(tk, r["type"], r["name"])[:2]
+            group, cls = classifier.at_close(tk, r, exact=not raw["approx"])[:2]
             # Newly configured FX financing can be read from the original payments.
             # Asset-class history is an independent series and never selects a payment rule.
             if (r.get("fin_basis") == "unconfigured" and r["type"] == "swap"

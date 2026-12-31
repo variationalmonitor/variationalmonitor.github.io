@@ -39,11 +39,12 @@ def extend_classification(seen):
     """Add every seen listing that is missing from the file, by rule. Existing entries are kept."""
     cfg = read_json(classify.PATH) if os.path.exists(classify.PATH) else {}
     listings = cfg.get("listings", {})
+    every = classify.Classifier(seen).every_listing()
     added = []
     for tk in sorted(seen):
         if tk in listings:
             continue
-        e = listings[tk] = classify.entry_by_rule(tk, seen[tk])
+        e = listings[tk] = every[tk]
         added.append((tk, e["group"], e["cls"], e["basis"], e["name"]))
     cfg["listings"] = {k: listings[k] for k in sorted(listings)}
     cfg.setdefault("swap_financing", {})

@@ -8,7 +8,9 @@ classified by the rules below at build time and reported, so the file can be ext
   3. a perpetual whose annualised funding has ever printed the crypto floor 0.1095 is `other_crypto`
   4. one that has printed exactly 0 is `tradfi_perp` (TradFi perpetuals carry a 0% interest rate)
   5. one that has printed 0.05475 is a pre-IPO perpetual: `tradfi_perp`, class `pre_ipo`
-  6. anything else, or a listing matching both 3 and 4, is `unclassified`
+  6. if both 3 and 4 occur, keep the classification at the most recent sealed
+     close for the same instrument when one of those rules reproduces it
+  7. anything else is `unclassified`
 
 Tokenised gold (PAXG, XAUT) is crypto: it is a token and it funds at the crypto floor.
 The class of a TradFi listing comes from its name (`name_class`): equity, etf, index, commodity or
@@ -19,6 +21,7 @@ class of its instrument until reviewed. In sums, `unclassified` counts inside `o
 import os
 import re
 
+from . import store
 from .common import CONFIG, GROUPS, CLASSES, read_json
 
 PATH = os.path.join(CONFIG, "classification.json")
@@ -75,10 +78,44 @@ def by_rule(ticker, typ, name, marks):
     return "unclassified", "crypto", "unresolved"
 
 
-def entry_by_rule(ticker, s):
+def entry_by_rule(ticker, s, settled=None):
     """The entry `build_market.py --classify` adds for a seen listing (`s`, from listings_seen.json) missing from the file."""
-    group, cls, basis = by_rule(ticker, s["type"], s["name"], s["marks"])
+    group, cls, basis = settled or by_rule(ticker, s["type"], s["name"], s["marks"])
     return {"group": group, "cls": cls, "name": s["name"], "basis": basis}
+
+
+def _settled_perps(seen, ambiguous):
+    """A variable funding rate can briefly equal another product's marker.
+
+    Only consult an exact close for this specific ambiguity on an unreviewed
+    perpetual. Require a matching ticker, instrument type, name and class.
+    """
+    pending = {tk for tk in ambiguous if seen[tk].get("type") == "perp"
+               and seen[tk].get("name") and seen[tk].get("first") and seen[tk].get("last")}
+    resolved = {}
+    if not pending:
+        return resolved
+    for ds in reversed(store.sealed_days()):
+        day = store.load_day(ds)
+        for tk in list(pending):
+            # A removed market may have its last reading before the latest close.
+            # Never look through a gap inside its observed lifetime for a match.
+            if day["boundary"] > seen[tk]["last"]:
+                continue
+            pending.remove(tk)
+            if day["boundary"] < seen[tk]["first"] or day.get("approx") is not False:
+                continue
+            row, name = day["listings"].get(tk), seen[tk]["name"]
+            if not row or row.get("type") != "perp" or row.get("name") != name:
+                continue
+            for mark in ("zero", "floor"):
+                choice = by_rule(tk, "perp", name, [mark])
+                if choice[:2] == (row.get("group"), row.get("cls")):
+                    resolved[tk] = choice
+                    break
+        if not pending:
+            break
+    return resolved
 
 
 class Classifier:
@@ -89,6 +126,9 @@ class Classifier:
         self.listings = cfg.get("listings", {})
         self.fin_cfg = cfg.get("swap_financing", {})
         self.seen = seen
+        self.ambiguous = {tk for tk, s in seen.items() if tk not in self.listings
+                          and set(s.get("marks", ())) == {"zero", "floor"}}
+        self.settled = _settled_perps(seen, self.ambiguous)
         self.extra_marks = extra_marks or {}
         self.not_in_file = {}
         self.unclassified = set()
@@ -100,7 +140,12 @@ class Classifier:
             group, cls, basis = e["group"], e["cls"], e.get("basis")
         else:
             marks = self.seen[ticker].get("marks", []) if ticker in self.seen else self.extra_marks.get(ticker, [])
-            group, cls, basis = by_rule(ticker, typ, name, marks)
+            if ticker in self.settled:
+                if typ != "perp" or name != self.seen[ticker]["name"]:
+                    raise ValueError("conflicting market identities for %s, review classification" % ticker)
+                group, cls, basis = self.settled[ticker]
+            else:
+                group, cls, basis = by_rule(ticker, typ, name, marks)
             self.not_in_file[ticker] = (group, cls, basis)
             if group in ("tradfi_perp", "tradfi_swap") and basis != "pre_ipo_rate" and name_class(name) is None:
                 self.class_unresolved.add(ticker)
@@ -115,8 +160,20 @@ class Classifier:
         out = dict(self.listings)
         for tk in sorted(self.seen):
             if tk not in out:
-                out[tk] = entry_by_rule(tk, self.seen[tk])
+                out[tk] = entry_by_rule(tk, self.seen[tk], self.settled.get(tk))
         return out
+
+    def at_close(self, ticker, row, exact):
+        """One public market file has one asset class across its entire history.
+
+        If the latest instrument cannot be matched, do not let an unresolved
+        fallback reassign previously classified volume from an exact close.
+        """
+        result = self.get(ticker, row["type"], row["name"])
+        if (exact and ticker in self.ambiguous and row.get("group") in GROUPS
+                and (row["group"], row["cls"]) != result[:2]):
+            raise ValueError("conflicting historical classification for %s, review classification" % ticker)
+        return result
 
 
 def first_tradfi(cfg=None):

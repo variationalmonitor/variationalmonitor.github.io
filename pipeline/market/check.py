@@ -62,6 +62,15 @@ def c(x):
     return 0 if x is None else int(round(x * 100))
 
 
+def scope_files(files, members):
+    """Use the same accounting groups for listed counts, concentration and intraday OI.
+
+    An unresolved listing keeps its public label, but its volume still enters the
+    aggregate under other_crypto. Include removed listings on their historical dates.
+    """
+    return [f for f in files if f["dates"] and classify.sum_group(f["group"]) in members]
+
+
 def check_market_close(k, volume, scopes, raw_days, classifier, first_tf):
     """Independently reconstruct closing-volume evidence from sealed days, without the builder's allocation."""
     expected = {}
@@ -687,6 +696,8 @@ def _run(k):
         want_listed = latest_row[t]["listed"] if t in latest_row else None
         k.ok(f.get("listed", "absent") == want_listed, "market/%s: listed %s, markets_latest gives %s" % (t, f.get("listed", "absent"), want_listed))
         if t in latest_row:
+            k.ok((f["group"], f["cls"]) == (latest_row[t]["group"], latest_row[t]["cls"]),
+                 "market/%s: group or class differs from markets_latest" % t)
             i_ = ranked.index(t)
             want_fx = {"rank": i_ + 1, "of": len(ranked), "share": round(c(latest_row[t]["vol24h"]) / float(vol_total), 6) if vol_total else None,
                        "prev": ranked[i_ - 1] if i_ else None, "next": ranked[i_ + 1] if i_ + 1 < len(ranked) else None, "removed": None}
@@ -754,7 +765,7 @@ def _run(k):
             intra_ts = ts_
         pos = {x: j for j, x in enumerate(ts_)}
         intra_at[t] = (pos, it)
-        gkey = "other_crypto" if f["group"] == "unclassified" else f["group"]
+        gkey = classify.sum_group(f["group"])
         for j, x in enumerate(ts_):
             lg_, sh_ = it["oi_long"][j], it["oi_short"][j]
             if not k.ok(lg_ is not None and sh_ is not None and it["oi"][j] is not None and c(it["oi"][j]) == c(lg_) + c(sh_),
@@ -1131,7 +1142,7 @@ def _run(k):
             # our snapshot days: listings and concentration repeat the market files
             # a scope starts on the first day one of its markets has a row, or (with no rows) the first day it has volume,
             # open interest or listings; a snapshot day may be absent only before that day, holding none of its markets
-            files_in = [f_ for f_ in mfiles.values() if f_["group"] in members[name] and f_["dates"]]
+            files_in = scope_files(mfiles.values(), members[name])
             first_row = min((f_["dates"][0] for f_ in files_in), default=None)
             if s_["dates"]:
                 d0 = s_["dates"][0]
@@ -1144,7 +1155,7 @@ def _run(k):
                     k.ok(bool(s_["dates"]) and ds < s_["dates"][0] and not any(ds in f_["dates"] for f_ in files_in),
                          "markets_scope %s: snapshot day %s missing" % (name, ds))
                     continue
-                inscope = [f_ for f_ in mfiles.values() if f_["group"] in members[name] and ds in f_["dates"]]
+                inscope = [f_ for f_ in files_in if ds in f_["dates"]]
                 k.ok(s_["listed"][i] == len(inscope), "markets_scope %s %s: listed %s, market files %d" % (name, ds, s_["listed"][i], len(inscope)))
                 vs = sorted((c(f_["vol24h"][f_["dates"].index(ds)]) for f_ in inscope), reverse=True)
                 k.ok(ratio_ok(s_["top10_share"][i], sum(vs[:10]), sum(vs)), "markets_scope %s %s: top10_share %s" % (name, ds, s_["top10_share"][i]))
