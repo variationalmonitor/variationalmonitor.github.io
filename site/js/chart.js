@@ -91,6 +91,12 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lastOf = arr => { for (let i = arr.length - 1; i >= 0; i--) if (arr[i] != null) return i; return -1; };
 const isPhone = () => window.matchMedia('(max-width: 760px)').matches;
 
+// The chart renderer and its label measurements must use the same font at each width.
+// Read the live query on redraw so moving a window between displays updates both.
+const wideAxes = globalThis.matchMedia?.('(min-width: 1160px)');
+const axisSize = () => wideAxes?.matches ? 12 : 11;
+const axisFont = (t, weight = 400) => `${weight} ${axisSize()}px ${t.sans}`;
+
 // ---------- x ticks: ticks.js (a time axis); catTicks below (sampled dates on a category axis) ----------
 
 // Sampled dates on a category axis: every slot may carry its date, thinned to what fits at an even step, and the
@@ -98,7 +104,7 @@ const isPhone = () => window.matchMedia('(max-width: 760px)').matches;
 function catTicks(x, plotW, bars, ends, place) {
   const n = x.length, ticks = new Map();
   if (!n) return ticks;
-  const font = `400 11px ${theme().sans}`, GAP = 16;
+  const font = axisFont(theme()), GAP = 16;
   const w = x.map(p => textWidth(p.tick, font));
   const slot = bars ? plotW / n : plotW / Math.max(1, n - 1);
   const pos = place || (i => (bars ? (i + 0.5) * slot : n > 1 ? i * slot : plotW / 2));
@@ -159,7 +165,7 @@ function watermark(x, y, width, height, rows = 0) {
 }
 
 // ---------- option builders ----------
-function baseAxisLabel(t) { return { color: t.text3, fontFamily: t.sans, fontSize: 11, fontWeight: 400 }; }
+function baseAxisLabel(t) { return { color: t.text3, fontFamily: t.sans, fontSize: axisSize(), fontWeight: 400 }; }
 
 function timeOption(m, W, H, small) {
   const t = theme();
@@ -168,7 +174,7 @@ function timeOption(m, W, H, small) {
   const bars = vis.filter(s => s.mark === 'bar');
   const hasBars = bars.length > 0;
   const ends = vis.filter(s => s.endLabel);
-  const endFont = `500 11px ${t.sans}`;
+  const endFont = axisFont(t, 500);
   const lineOnly = (vis.length > 0 && vis.every(s => s.mark === 'line' || s.mark === 'marker')) || (!!m.candles && !vis.length);
   // a line keeps room at the right for the halo round its last point; bars run to the card's text edge
   const endRoom = ends.length ? Math.ceil(Math.max(...ends.map(s => textWidth(s.label, endFont)))) + 16 : hasBars ? 0 : 12;
@@ -211,13 +217,14 @@ function timeOption(m, W, H, small) {
   // each tick in its natural form; the labels sit flush with the card's text edge
   const yFmt = axisFmt(m.unit, yLo ?? 0, yHi ?? 1, yStep, { abs: m.absAxis });
   const yTicks = yStep ? Array.from({ length: Math.round((yHi - yLo) / yStep) + 1 }, (_, k) => fix(yLo + k * yStep)) : [];
-  const labW = Math.ceil(Math.max(24, ...yTicks.map(v => textWidth(yFmt(v), `400 11px ${t.sans}`))));
+  const tickFont = axisFont(t);
+  const labW = Math.ceil(Math.max(24, ...yTicks.map(v => textWidth(yFmt(v), tickFont))));
   // Measure both sides before placing date labels. Only the first scale draws
   // the grid, and either side can stand alone when a legend item is isolated.
   const scales = m.valueAxes?.map(({ position, color, min, max }, index) => {
     const interval = fix((max - min) / 4);
     const formatter = axisFmt(m.unit, min, max, interval);
-    const widths = [0, 1, 2, 3, 4].map(i => textWidth(formatter(min + i * interval), `400 11px ${t.sans}`));
+    const widths = [0, 1, 2, 3, 4].map(i => textWidth(formatter(min + i * interval), tickFont));
     return {
       type: 'value', position, min, max, interval, splitNumber: 4,
       axisLine: { show: false }, axisTick: { show: false },
@@ -232,12 +239,11 @@ function timeOption(m, W, H, small) {
   const band = plotW / n;
   // first and last x labels: a bar chart centres them under their bars when there is room; a line chart, or a
   // category axis whose slots are narrower than a label, aligns them to the plot's edges
-  const tickW = m.cat ? Math.max(...m.x.map(p => textWidth(p.tick, `400 11px ${t.sans}`))) : 0;
+  const tickW = m.cat ? Math.max(...m.x.map(p => textWidth(p.tick, tickFont))) : 0;
   // a time axis centres every label under its tick (xTicks keeps them inside the card); a category axis of sampled
   // dates aligns its first and last to the plot's edges when its slots are narrower than a label
   const alignMin = m.cat ? (hasBars && band >= tickW ? null : 'left') : null;
   const alignMax = m.cat ? (ends.length || (hasBars && band >= tickW) ? null : 'right') : null;
-  const tickFont = `400 11px ${t.sans}`;
   const geo = {
     plotW, room: { left, right },
     place: i => (hasBars || m.pane ? (i + 0.5) * band : n > 1 ? i * plotW / (n - 1) : plotW / 2),
@@ -454,7 +460,7 @@ function hbarOption(m, W) {
     label: { show: true, position: 'right', distance: 8, color: t.text, fontFamily: t.mono, fontSize: 12, fontWeight: 500, formatter: p => f(p.value) },
     markLine: !k && m.ref != null ? {
       silent: true, symbol: 'none', animation: false,
-      label: { show: true, position: 'start', formatter: fmt(m.ref, 'times'), color: t.text3, fontFamily: t.sans, fontSize: 11, distance: 4 },
+      label: { show: true, position: 'start', formatter: fmt(m.ref, 'times'), color: t.text3, fontFamily: t.sans, fontSize: axisSize(), distance: 4 },
       lineStyle: { color: t.text3, width: 1, type: [3, 3], opacity: 0.8 }, data: [{ xAxis: m.ref }],
     } : !k && lo < 0 ? { silent: true, symbol: 'none', animation: false, label: { show: false }, lineStyle: { color: t.lineStrong, width: 1, type: 'solid' }, data: [{ xAxis: 0 }] } : undefined,
   });
@@ -509,7 +515,7 @@ function dotsOption(m, W) {
     sc = scaleOf(lo, Math.max(hi, lo + 1e-9));
   }
   const xFmt = ax.kind === 'log' ? v => fmt(10 ** v, m.unit, { axis: true }) : axisFmt(m.unit, sc.lo, sc.hi, sc.step);
-  const tickR = Math.ceil(textWidth(xFmt(sc.hi), `400 11px ${t.sans}`) / 2) + 8;
+  const tickR = Math.ceil(textWidth(xFmt(sc.hi), axisFont(t)) / 2) + 8;
   // Keep x exact. Separate adjacent markers only where their circles would overlap at this width.
   const px = (W - labW - tickR) / (sc.hi - sc.lo);
   const offsets = m.cats.map((_, i) => {
@@ -590,25 +596,26 @@ function dotsOption(m, W) {
 // to the next, parts of the last total beneath it. The value sits at each bar's end; hairlines carry the level.
 function waterfallLayout(W, solo) {
   const slim = W < 560, compact = W < 380;
+  const fontSize = compact ? 11 : W >= 800 && wideAxes?.matches ? 13 : 12;
   const labW = compact ? 90 : slim ? 124 : 151;
-  if (solo) return { slim, compact, labW, valW: compact ? 65 : 95, centres: [W - 1, 0, W - 1] };
+  if (solo) return { slim, compact, fontSize, labW, valW: compact ? 65 : 95, centres: [W - 1, 0, W - 1] };
   // The phone layout keeps the current value and change. The tooltip retains the prior value.
   const valW = compact ? 126 : slim ? 160 : W < 750 ? 252 : 290;
   const centres = compact ? [W - 67, 0, W - 1] : slim ? [W - 82, 0, W - 1]
     : W < 750 ? [W - 171, W - 85, W - 1] : [W - 194, W - 98, W - 1];
-  return { slim, compact, labW, valW, centres };
+  return { slim, compact, fontSize, labW, valW, centres };
 }
 function waterfallOption(m, W) {
   const t = theme();
-  const {slim,compact,labW,valW,centres}=waterfallLayout(W,m.solo);
-  const vfont=(compact?'500 11px ':'500 12px ')+t.mono;
+  const { slim, compact, fontSize, labW, valW, centres } = waterfallLayout(W, m.solo);
+  const vfont = `500 ${fontSize}px ${t.mono}`;
   const lo = Math.min(0, ...m.bars.map(b => Math.min(b.x0, b.x1))), hi = Math.max(0, ...m.bars.map(b => Math.max(b.x0, b.x1)));
   return {
     backgroundColor: 'transparent', textStyle: { fontFamily: t.sans },
     grid: { left: labW, right: valW, top: m.unitLabel ? 20 : 6, bottom: 6, containLabel: false },
     yAxis: {
       type: 'category', inverse: true, data: m.cats, axisLine: { show: false }, axisTick: { show: false },
-      axisLabel: { color: t.text2, fontFamily: t.sans, fontSize: compact?11:12, fontWeight: 500, lineHeight:14, formatter:x=>compact?x.replace("making costs","making\ncosts").replace("Protocol Treasury","Protocol\nTreasury"):x, align: 'left', margin: labW },
+      axisLabel: { color: t.text2, fontFamily: t.sans, fontSize, fontWeight: 500, lineHeight:14, formatter:x=>compact?x.replace("making costs","making\ncosts").replace("Protocol Treasury","Protocol\nTreasury"):x, align: 'left', margin: labW },
     },
     xAxis: { type: 'value', show: false, min: lo, max: hi },
     series: [{
@@ -621,7 +628,7 @@ function waterfallOption(m, W) {
           type: 'rect', shape: { x: left, y: y - hgt / 2, width: w, height: hgt, r: b.x1 < 0 && b.x0 === 0 ? [r, 0, 0, r] : b.x0 === 0 ? [0, r, r, 0] : [r, r, r, r] },
           style: { fill: b.color },
         }];
-        const label=(col,txt,shade)=>kids.push({type:'text',x:centres[col],y:y-6,style:{text:txt,fill:shade,font:vfont,align:'right'}});
+        const label=(col,txt,shade)=>kids.push({type:'text',x:centres[col],y:y-Math.max(12, fontSize)/2,style:{text:txt,fill:shade,font:vfont,align:'right'}});
         label(0,b.text,t.text);
         if(!slim&&!m.solo)label(1,b.prev,t.text2);
         if(!m.solo)label(2,b.diff?.label||'—',!b.diff||!b.diff.v||b.cost?t.text2:b.diff.v>0?t.up:t.down);
@@ -862,7 +869,7 @@ export class Chart {
     const late = entering ? { enterFrom: { style: { opacity: 0 } }, enterAnimation: { duration: t.mid, delay: t.slow * 0.8, easing: 'cubicOut' } } : {};
     if (m && m.type === 'dots' && r && m.logTicks) {
       // a log axis: a label for every tick that has room, powers of ten first, then 5s, then 2s; a grid line under each
-      const font = `400 11px ${t.sans}`, at = v => this.ec.convertToPixel({ xAxisIndex: 0 }, Math.log10(v));
+      const font = axisFont(t), at = v => this.ec.convertToPixel({ xAxisIndex: 0 }, Math.log10(v));
       const rank = v => { const d = v / 10 ** Math.floor(Math.log10(v) + 1e-9); return Math.abs(d - 1) < 1e-6 ? 0 : Math.abs(d - 5) < 1e-6 ? 1 : 2; };
       const kept = [];
       [...m.logTicks].sort((a, b) => rank(a) - rank(b) || a - b).forEach(v => {
@@ -885,14 +892,14 @@ export class Chart {
     }
     // a cross-section says which date it shows, where a bar chart says what one bar is
     if(m?.type==='waterfall' && this.ec){
-      const w=this.ec.getWidth(),{slim,compact,centres}=waterfallLayout(w,m.solo);
-      const text=(x,align,txt)=>g.push({type:'text',silent:true,z:1,x,y:1,style:{text:txt,fill:t.text3,font:(compact?'400 10px ':'400 11px ')+t.sans,align}});
+      const { slim, fontSize, centres } = waterfallLayout(this.ec.getWidth(), m.solo);
+      const text=(x,align,txt)=>g.push({type:'text',silent:true,z:1,x,y:1,style:{text:txt,fill:t.text3,font:`400 ${fontSize - 1}px ${t.sans}`,align}});
       text(0,'left',slim?m.mobileSpan:m.unitLabel);
       m.headers.forEach((v,i)=>{if(i!==1||!slim)text(centres[i],'right',slim?v.replace(/ [()].*/, ''):v)});
     }
-    if (m && (m.type === 'hbar' || m.type === 'dots') && m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: `400 11px ${t.sans}` } });
+    if (m && (m.type === 'hbar' || m.type === 'dots') && m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: axisFont(t) } });
     // the heading of a bar chart's end column (`tail`), right-aligned over it
-    if (m && m.type === 'hbar' && m.tail && this.ec) g.push({ type: 'text', silent: true, z: 1, x: this.ec.getWidth(), y: 1, style: { text: m.tail.title, fill: t.text3, font: `400 11px ${t.sans}`, align: 'right' } });
+    if (m && m.type === 'hbar' && m.tail && this.ec) g.push({ type: 'text', silent: true, z: 1, x: this.ec.getWidth(), y: 1, style: { text: m.tail.title, fill: t.text3, font: axisFont(t), align: 'right' } });
     // The watermark: the site's address, inside the plot and over the series, so the marks do not cut it into
     // pieces. On every plot wide enough to carry it, on the page and in an exported image, so a screenshot or a
     // download says where the chart is from.
@@ -905,10 +912,10 @@ export class Chart {
     if (m.pane) {
       const q = this.ec.getModel().getComponent('grid', 1).coordinateSystem.getRect();
       // the pane says what one bar is, at the plot's left edge in the gap above it, clear of both axes' labels
-      g.push({ type: 'text', silent: true, z: 1, x: q.x, y: q.y - 19, style: { text: m.pane.label, fill: t.text3, font: `400 11px ${t.sans}` } });
+      g.push({ type: 'text', silent: true, z: 1, x: q.x, y: q.y - 19, style: { text: m.pane.label, fill: t.text3, font: axisFont(t) } });
     }
     // bars say what one bar is: a small unit label at the top-left of the plot
-    if (m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: `400 11px ${t.sans}` } });
+    if (m.unitLabel) g.push({ type: 'text', silent: true, z: 1, x: 0, y: 1, style: { text: m.unitLabel, fill: t.text3, font: axisFont(t) } });
     const px = i => this.xPixel(i);
     const py = (v, s) => this.ec.convertToPixel({ yAxisIndex: s?.yAxisIndex ?? 0 }, v);
     const vis = m.series.filter(s => !s.hidden);
@@ -921,13 +928,13 @@ export class Chart {
       const y = py(reference, { yAxisIndex }), x = r.x + r.width, fill = colorOf(color);
       g.push({ type: 'line', silent: true, shape: { x1: x - 4, x2: x + 2, y1: y, y2: y }, style: { stroke: fill } },
         { type: 'text', silent: true, x: this.w, y, style: { text: fmt(reference, m.unit, { axis: true }),
-          fill, font: `400 11px ${t.sans}`, textAlign: 'right', textVerticalAlign: 'middle' } });
+          fill, font: axisFont(t), textAlign: 'right', textVerticalAlign: 'middle' } });
     });
     if (m.positionAxis) {
       const ends = { min: 'left', max: 'right' }, last = m.x.length - 1;
       const ticks = catTicks(m.x, r.width, false, ends, i => px(i) - r.x);
       ticks.forEach((text, i) => g.push({ type: 'text', silent: true, z: 1, x: px(i), y: r.y + r.height + 10,
-        style: { text, fill: t.text3, font: `400 11px ${t.sans}`, textAlign: i === 0 ? 'left' : i === last ? 'right' : 'center' } }));
+        style: { text, fill: t.text3, font: axisFont(t), textAlign: i === 0 ? 'left' : i === last ? 'right' : 'center' } }));
     }
 
     // the zero line reads one step stronger than the grid: over the grid's own line where zero is the foot of
@@ -951,7 +958,7 @@ export class Chart {
     });
 
     if (m.events && m.events.length) {
-      const font = `500 11px ${t.sans}`;
+      const font = axisFont(t, 500);
       const evs = m.events.map(e => ({ ...e, x: Math.round(px(e.index)) + 0.5, w: textWidth(e.label, font) })).sort((a, b) => a.x - b.x);
       // a label sits beside the top of its rule: to the right if it fits, else to the left, else one row up
       const rows = Array.from({ length: m.evRows || 1 }, () => []);
@@ -974,7 +981,7 @@ export class Chart {
 
     const ends = vis.filter(s => s.endLabel);
     if (ends.length) {
-      const font = `500 11px ${t.sans}`;
+      const font = axisFont(t, 500);
       const items = ends.map(s => {
         let i = s.draw.length - 1;
         while (i >= 0 && s.draw[i] == null) i--;
@@ -992,7 +999,7 @@ export class Chart {
         if (Math.abs(o.ly - o.y) > 3) {
           g.push({ type: 'polyline', silent: true, z: 1, shape: { points: [[x0 + 3, o.y], [x0 + 8, o.ly], [x0 + 10, o.ly]] }, style: { stroke: 'rgba(255,255,255,0.18)', lineWidth: 1, fill: 'none' } });
         }
-        g.push({ type: 'text', silent: true, z: 6, x: x0 + (Math.abs(o.ly - o.y) > 3 ? 12 : 8), y: o.ly - 6, style: { text: o.s.label, fill: o.s.strong ? t.text : t.text2, font: o.s.strong ? `600 11px ${t.sans}` : font } });
+        g.push({ type: 'text', silent: true, z: 6, x: x0 + (Math.abs(o.ly - o.y) > 3 ? 12 : 8), y: o.ly - 6, style: { text: o.s.label, fill: o.s.strong ? t.text : t.text2, font: o.s.strong ? axisFont(t, 600) : font } });
       });
     }
     // the inspector's marker (markAt): a thin solid rule in the axis labels' colour at the date its panel is open on;

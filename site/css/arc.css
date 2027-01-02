@@ -1,5 +1,5 @@
 /* Arc layout, including the responsive Overview band. */
-.head-in,.page,.subhead-in,.foot-in {max-width:1408px}
+.head-in,.page,.subhead-in,.foot-in {max-width:1520px}
 .shell {background:var(--glow);isolation:isolate;position:relative}
 .rail {background:linear-gradient(155deg,#0b172a 0%,#070f1c 33%,#050a14);border-color:var(--line-strong)}
 .rail>.lockup {height:64px; margin-bottom:8px}
@@ -19,26 +19,45 @@
  .nav-h {margin-top:14px}
  .rail>.lockup {height:56px}
 }
-/* Desktop rail only. Keep the phone bar and drawer at their existing sizes. */
-@media(min-width:761px) {
+/* Desktop only. A little more space for the type on wide screens comes from
+   the outer gutters. The phone drawer keeps the original rail rules. */
+@media (min-width:761px) {
  :root {--rail-w:264px}
- .rail {overscroll-behavior-y:contain}
- .rail>.lockup {justify-content:center;padding-inline:0}
- .rail .lk {font-size:22px;gap:8px}
- .rail .lk img {height:22px}
- .rail .nav-a,.rail .nav-p {font-size:16px;line-height:20px;padding-block:10px;min-height:40px;align-items:center}
- .rail .nav-h {font-size:14px;line-height:16px;margin-top:12px}
- .rail .nav-tag {font-size:11px}
- .rail>.qs-btn {font-size:14px;margin-bottom:15px}
+ /* Share the height left after the lockup, search, headings and footer among
+    the 15 normal rows. Extra pages and wrapped items can still scroll. */
+ .rail {--mark:23px;--row-size:clamp(35px,calc((100vh - 296px) / 15),42px);overscroll-behavior-y:contain}
+ .rail>.lockup {justify-content:center;padding-inline:0;height:52px;margin-bottom:4px}
+ .rail .lk {font-size:var(--mark);gap:8px}
+ .rail .lk img {height:var(--mark)}
+ .rail>.qs-btn {font-size:15px;min-height:36px;margin-bottom:8px}
+ .rail .qs-k {font-size:12px;line-height:16px}
+ .rail .nav {padding-bottom:3px}
+ .rail .nav-a,.rail .nav-p {font-size:17px;line-height:22px;letter-spacing:-.012em;padding-block:4px;min-height:var(--row-size);align-items:center}
+ .rail .nav-h {font-size:15px;font-weight:565;letter-spacing:-.005em;line-height:18px;margin:9px 0 1px}
+ .rail .nav-tag {font:450 12px/18px var(--mono);letter-spacing:-.035em;font-variant-numeric:var(--nums)}
+ .rail-foot {height:52px}
 }
-@media(min-width:761px) and (max-height:940px) {
- .rail>.lockup {height:52px;margin-bottom:4px}
- .rail .nav {padding-bottom:4px}
- .rail .nav-h {margin-top:9px}
- .rail>.qs-btn {margin-bottom:9px}
+@media (min-width:761px) and (max-height:835px) {
+ .rail {--row-size:clamp(30.5px,calc((100vh - 264px) / 15),37px)}
+ .rail>.lockup {height:50px;margin-bottom:2px}
+ .rail>.qs-btn {min-height:34px;margin-bottom:5px}
+ .rail .nav {padding-bottom:1px}
+ .rail .nav-h {margin-top:7px}
+ .rail-foot {height:42px}
 }
-@media(min-width:761px) and (min-height:950px) {
- .rail .nav-h {margin-top:17px}
+@media (min-width:761px) and (min-height:941px) {
+ .rail {--row-size:clamp(40px,calc((100vh - 345px) / 15),44px)}
+ .rail>.lockup {height:62px}
+ .rail>.qs-btn {height:38px;margin-bottom:12px}
+ .rail .nav-h {margin-top:clamp(10px,calc(15vh - 135px),18px)}
+ .rail-foot {height:56px}
+}
+@media (min-width:1440px) {
+ :root {--rail-w:280px;--pad:clamp(24px,calc(2.25vw - 8px),44px)}
+ .rail {--mark:24px}
+ .rail .nav-a,.rail .nav-p,.rail .nav-h {padding-inline:13px}
+ .rail .nav-g {margin-left:19px}
+ .rail>.qs-btn {padding-inline:12px}
 }
 @media(min-width:761px) {
  :root {--hd-h:92px; --hd-tuck:28px}
@@ -168,8 +187,8 @@
 }
 @media(min-width:1160px) and (max-width:1340px) {
   .page>.card.is-stat[data-card^='ov.t_'] {padding-inline:14px}
-  .page>.card.is-stat[data-card^='ov.t_'] .card-title {font-size:12px}
-  .page>.card.is-stat[data-card^='ov.t_'] .hl-v {font-size:25px}
+  .page>.card.is-stat[data-card^='ov.t_'] .card-title {font-size:13px}
+  .page>.card.is-stat[data-card^='ov.t_'] .hl-v {font-size:26px}
   .page>.card.is-stat[data-card^='ov.t_'] .spark {width:29%;right:14px}
 }
 @media(max-width:1159px){
@@ -263,7 +282,7 @@
 @media(min-width:761px) and (max-width:1100px){
  .head:not(.has-wallet).is-stuck .asof {display:block}
 }
-@media(min-width:1160px) and (max-width:1240px) {
+@media(min-width:1160px) and (max-width:1279px) {
  [data-card="ov.oi"] .card-ctl{gap:2px}
  [data-card="ov.oi"] .card-head{column-gap:1px}
  [data-card="ov.oi"] .card-t {gap:0}
@@ -371,8 +390,85 @@ html:root .hl-d.up { background: #3eab940f; }
 html:root .hl-d.down { background: #de79860f; }
 html:root .tip {background:linear-gradient(130deg,#101f35,#0b1424);box-shadow:inset 0 1px #a7d4ff0b,0 8px 20px #01050b88}
 
+/* Desktop typography follows the space available beside each card's controls.
+   On the Overview grid the right-hand plots set the height of the volume card. */
 @media (min-width:761px) {
-  .card.span-12:not(.is-xs,.is-sm,.is-md,[data-card="ov.volume"]) > .card-body > .plot.arc-single { --plot-12: 300px; }
+  html:root .rail .nav-h {color:var(--brand-tint)}
+  html:root .rail .nav-tag,html:root .rail .nav-p.is-off {color:var(--text-3)}
+  .legend .lg,.tip-v,.tip-n {font-size:13px}
+  .tip-d,.tip-e,.card:not(.is-stat) .hl-d {font-size:12px}
+  .card:not(.is-stat) .card-title {letter-spacing:-.016em}
+  .page>.card.is-stat[data-card^="ov.t_"] .hl-l {font-size:12px}
+  .card.span-12:not(.is-xs,.is-sm,.is-md,[data-card="ov.volume"]) > .card-body > .plot.arc-single {--plot-12:300px}
+}
+@media (min-width:1001px) {
+  .card.span-12:not(.is-stat) .card-title {font-size:15px}
+}
+@media (min-width:1160px) {
+  .head:not(.has-wallet) .page-title:not(.is-trail) {font-size:30px}
+  .seg.is-range button,.head .asof,.card .hl-l {font-size:13px}
+  .card.is-stat .hl-l {font-size:12px}
+  .card:not(.is-stat) .hl-v {font-size:29px}
+  [data-card="ov.volume"].card:not(.is-stat) .hl-v {font-size:36px}
+  .card:is([data-card="ov.oi"],[data-card="ov.tvl"]):not(.is-stat) .hl-v {font-size:27px}
+  .card:is([data-card="ov.volume"],[data-card="ov.oi"],[data-card="ov.tvl"]) .card-title {font-size:15px}
+}
+@media (min-width:1160px) and (max-width:1599px) {
+  .page>.card:is(.span-4,.span-6):not(.is-stat,.is-xs,.is-sm,.is-md) {padding-inline:16px}
+}
+@media (min-width:1240px) {
+  .card.span-6:not(.is-stat,.rows-2) .card-title {font-size:15px}
+  .card.span-6 .card-head {column-gap:6px}
+  .card.span-6 .card-ctl .ctl {padding-inline:10px}
+}
+@media (min-width:1240px) and (max-width:1599px) {
+  .card.span-6 .card-ctl {gap:4px}
+}
+@media (min-width:1341px) {
+  .page>.card.is-stat[data-card^="ov.t_"] .card-title {font-size:14px}
+  .page>.card.is-stat[data-card^="ov.t_"] .hl-v {font-size:29px}
+  .card.is-stat .hl-v {font-size:27px}
+  .card.span-12 .card-ctl .ctl {font-size:13px}
+}
+@media (min-width:1360px) {
+  .card[data-card="ov.oi"] .card-ctl .ctl {padding-inline:9px}
+}
+@media (min-width:1440px) {
+  .card.span-4:not(.is-stat) .card-title {font-size:15px}
+}
+@media (min-width:1540px) {
+  .card.span-6.rows-2 .card-title {font-size:15px}
+  .card-ctl .ctl {font-size:13px}
+}
+@media (min-width:1600px) {
+  .page>.card.is-stat:not(.span-2) .card-title {font-size:14px}
+}
+@media (min-width:1440px) and (min-height:960px) {
+  .card:not(.is-stat)>.card-body>.plot {--plot-6:296px;--plot-4:232px;--plot-12:360px}
+  .card.span-12:not(.is-xs,.is-sm,.is-md,[data-card="ov.volume"]) > .card-body > .plot.arc-single {--plot-12:316px}
+  :is([data-card="ov.oi"],[data-card="ov.tvl"]) .card-body>.plot {min-height:145px}
+}
+
+/* Compact Overview. Leave both axes and the chart controls visible. */
+@media (min-width:1160px) and (max-width:1359px) {
+  .page>.card.span-6:is([data-card="ov.oi"],[data-card="ov.tvl"]) {padding-inline:14px}
+  .page>.card.span-6:is([data-card="ov.oi"],[data-card="ov.tvl"]) .card-title {font-size:14px}
+  .card.span-6[data-card="ov.oi"] .card-ctl {gap:3px}
+  .card.span-6[data-card="ov.oi"] .card-head {column-gap:4px}
+  .card.span-6[data-card="ov.oi"] .card-ctl .ctl {padding-inline:6px}
+}
+@media (min-width:1160px) and (max-width:1239px) {
+  .page>.card.span-6:is([data-card="ov.oi"],[data-card="ov.tvl"]) {padding-inline:12px}
+  .page>.card.span-6[data-card="ov.oi"] .card-title {font-size:13px}
+  .card.span-6[data-card="ov.oi"] .card-ctl {gap:2px}
+  .card.span-6[data-card="ov.oi"] .card-head {column-gap:1px}
+  .card.span-6[data-card="ov.oi"] .card-ctl .ctl {padding-inline:5px}
+}
+@media (min-width:1160px) and (max-height:749px) {
+  .shell:has(.page>[data-card="ov.volume"]) {--hd-h:84px}
+  .shell:has(.page>[data-card="ov.volume"]) .head:not(.has-wallet) {padding-top:18px}
+  .page>.card.is-stat[data-card^="ov.t_"] {min-height:98px;padding-block:12px;margin-bottom:-4px}
+  .page>.card.is-stat[data-card^="ov.t_"] .spark {bottom:19px}
 }
 
 /* Small two-column laptops. Keep the rail, lockup and type scale unchanged. */
